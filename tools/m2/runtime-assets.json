@@ -1,0 +1,18 @@
+{
+  "version": "1.24.3",
+  "wsl": {
+    "file": "libonnxruntime.so.1.24.3",
+    "bytes": 22146944,
+    "sha256": "12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b"
+  },
+  "windows": {
+    "url": "https://files.pythonhosted.org/packages/36/13/27cf4d8df2578747584e8758aeb0b673b60274048510257f1f084b15e80e/onnxruntime-1.24.3-cp311-cp311-win_amd64.whl",
+    "archive_sha256": "c958222ef9eff54018332beecd32d5d94a3ab079d8821937b333811bf4da0d39",
+    "files": {
+      "onnxruntime/capi/onnxruntime.dll": "913887ea21284567cb3d72e16d003e2c8bb180aeb3045db1cdf9dea8a22d9803",
+      "onnxruntime/capi/onnxruntime_providers_shared.dll": "b9193e7a056f402b18259f496395d299a26c510d2a2daf04b6498d29122c695a",
+      "onnxruntime/LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+      "onnxruntime/ThirdPartyNotices.txt": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+    }
+  }
+}

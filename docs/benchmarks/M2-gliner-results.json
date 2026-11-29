@@ -1,0 +1,2598 @@
+{
+  "dataset_cases": 12,
+  "annotation_tracks": {
+    "model": 31,
+    "both": 2,
+    "nested": 1,
+    "preserved": 1,
+    "deterministic": 1
+  },
+  "reports": {
+    "python-torch": {
+      "engine": "python-torch",
+      "target": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "threads": 4,
+      "warmups": 2,
+      "repeats": 7,
+      "init_ms": 5747.36848,
+      "first_ms": 110.339554,
+      "peak_rss_bytes": 3297374208,
+      "cases": [
+        {
+          "id": "signature",
+          "bytes": 78,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 24,
+              "label": "person",
+              "score": 0.9986829161643982
+            },
+            {
+              "start": 37,
+              "end": 41,
+              "label": "location",
+              "score": 0.9833831191062927
+            },
+            {
+              "start": 60,
+              "end": 77,
+              "label": "organization",
+              "score": 0.9972901344299316
+            }
+          ],
+          "samples_ms": [
+            77.729957,
+            77.253271,
+            76.268949,
+            79.538535,
+            78.845018,
+            77.687422,
+            74.831009
+          ]
+        },
+        {
+          "id": "courriel",
+          "bytes": 99,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 17,
+              "end": 33,
+              "label": "person",
+              "score": 0.9984276294708252
+            },
+            {
+              "start": 35,
+              "end": 68,
+              "label": "email",
+              "score": 0.9935503005981445
+            },
+            {
+              "start": 84,
+              "end": 98,
+              "label": "phone_number",
+              "score": 0.9985793828964233
+            }
+          ],
+          "samples_ms": [
+            85.874938,
+            86.949593,
+            88.242352,
+            88.066458,
+            89.547425,
+            87.014464,
+            95.547635
+          ]
+        },
+        {
+          "id": "adresse",
+          "bytes": 92,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 28,
+              "label": "organization",
+              "score": 0.9281806349754333
+            },
+            {
+              "start": 40,
+              "end": 91,
+              "label": "address",
+              "score": 0.9915674328804016
+            }
+          ],
+          "samples_ms": [
+            78.649876,
+            80.422053,
+            79.46386,
+            79.813765,
+            80.581084,
+            81.564605,
+            79.157701
+          ]
+        },
+        {
+          "id": "repetitions",
+          "bytes": 110,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 14,
+              "label": "person",
+              "score": 0.9997430443763733
+            },
+            {
+              "start": 27,
+              "end": 41,
+              "label": "organization",
+              "score": 0.9990537762641907
+            },
+            {
+              "start": 43,
+              "end": 57,
+              "label": "person",
+              "score": 0.9997791647911072
+            },
+            {
+              "start": 85,
+              "end": 99,
+              "label": "organization",
+              "score": 0.999414324760437
+            },
+            {
+              "start": 103,
+              "end": 109,
+              "label": "location",
+              "score": 0.981187641620636
+            }
+          ],
+          "samples_ms": [
+            91.675578,
+            109.730356,
+            118.60346,
+            94.032199,
+            104.616015,
+            95.526518,
+            80.976619
+          ]
+        },
+        {
+          "id": "convention",
+          "bytes": 93,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            77.425122,
+            76.527079,
+            77.880353,
+            74.84079,
+            75.76287,
+            77.077056,
+            75.76666
+          ]
+        },
+        {
+          "id": "ambiguous",
+          "bytes": 97,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 17,
+              "label": "organization",
+              "score": 0.5769177675247192
+            },
+            {
+              "start": 46,
+              "end": 51,
+              "label": "location",
+              "score": 0.9791430234909058
+            },
+            {
+              "start": 66,
+              "end": 81,
+              "label": "organization",
+              "score": 0.968568742275238
+            }
+          ],
+          "samples_ms": [
+            78.46022,
+            76.506933,
+            77.395716,
+            77.369837,
+            80.944749,
+            77.457908,
+            78.948926
+          ]
+        },
+        {
+          "id": "nfd",
+          "bytes": 108,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 12,
+              "end": 28,
+              "label": "person",
+              "score": 0.8393387794494629
+            },
+            {
+              "start": 41,
+              "end": 64,
+              "label": "person",
+              "score": 0.993726372718811
+            },
+            {
+              "start": 68,
+              "end": 77,
+              "label": "location",
+              "score": 0.9853320717811584
+            }
+          ],
+          "samples_ms": [
+            83.399626,
+            82.633523,
+            81.234099,
+            83.326142,
+            81.477075,
+            81.162014,
+            81.818812
+          ]
+        },
+        {
+          "id": "negative",
+          "bytes": 130,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            81.468592,
+            81.202805,
+            79.722495,
+            81.039133,
+            80.587005,
+            83.100882,
+            80.418272
+          ]
+        },
+        {
+          "id": "multiline",
+          "bytes": 119,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 13,
+              "end": 43,
+              "label": "organization",
+              "score": 0.9558711051940918
+            },
+            {
+              "start": 53,
+              "end": 68,
+              "label": "person",
+              "score": 0.9881442785263062
+            },
+            {
+              "start": 112,
+              "end": 118,
+              "label": "location",
+              "score": 0.9839624762535095
+            }
+          ],
+          "samples_ms": [
+            91.128005,
+            132.63419,
+            87.085296,
+            88.944097,
+            154.554908,
+            146.775372,
+            94.026767
+          ]
+        },
+        {
+          "id": "medium",
+          "bytes": 415,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 27,
+              "label": "organization",
+              "score": 0.8686113357543945
+            },
+            {
+              "start": 63,
+              "end": 79,
+              "label": "location",
+              "score": 0.9938801527023315
+            },
+            {
+              "start": 81,
+              "end": 102,
+              "label": "person",
+              "score": 0.9994202852249146
+            },
+            {
+              "start": 390,
+              "end": 414,
+              "label": "organization",
+              "score": 0.9535217881202698
+            }
+          ],
+          "samples_ms": [
+            157.384694,
+            148.803333,
+            150.432606,
+            162.223081,
+            242.597504,
+            137.846047,
+            131.816818
+          ]
+        },
+        {
+          "id": "long_document",
+          "bytes": 2924,
+          "chunks": 4,
+          "spans": [
+            {
+              "start": 3,
+              "end": 11,
+              "label": "location",
+              "score": 0.9755378365516663
+            },
+            {
+              "start": 13,
+              "end": 30,
+              "label": "person",
+              "score": 0.999560534954071
+            },
+            {
+              "start": 1433,
+              "end": 1449,
+              "label": "person",
+              "score": 0.9992927312850952
+            },
+            {
+              "start": 1469,
+              "end": 1484,
+              "label": "location",
+              "score": 0.8276493549346924
+            },
+            {
+              "start": 1490,
+              "end": 1497,
+              "label": "person",
+              "score": 0.6046656966209412
+            },
+            {
+              "start": 2896,
+              "end": 2913,
+              "label": "person",
+              "score": 0.9993103742599487
+            },
+            {
+              "start": 2917,
+              "end": 2923,
+              "label": "location",
+              "score": 0.9599913358688354
+            }
+          ],
+          "samples_ms": [
+            757.678479,
+            773.402404,
+            738.688783,
+            731.286716,
+            762.621823,
+            759.486442,
+            817.868983
+          ]
+        },
+        {
+          "id": "long_unbroken",
+          "bytes": 930,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 912,
+              "end": 929,
+              "label": "person",
+              "score": 0.9987127780914307
+            }
+          ],
+          "samples_ms": [
+            315.79145,
+            310.435217,
+            324.810337,
+            329.063116,
+            328.808248,
+            317.637036,
+            327.649016
+          ]
+        }
+      ],
+      "initialization_scope": "imports, source verification, CPU session",
+      "versions": {
+        "gliner": "0.2.25",
+        "torch": "2.10.0",
+        "transformers": "5.1.0",
+        "tokenizers": "0.22.2",
+        "onnxruntime": "1.24.3",
+        "onnx": "1.20.1"
+      },
+      "model_quality": {
+        "tp": 25,
+        "fp": 9,
+        "fn": 8,
+        "precision": 0.7352941176470589,
+        "recall": 0.7575757575757576,
+        "f1": 0.746268656716418
+      },
+      "by_label": {
+        "address": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "email": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "location": {
+          "tp": 8,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8888888888888888,
+          "recall": 1.0,
+          "f1": 0.9411764705882353
+        },
+        "organization": {
+          "tp": 4,
+          "fp": 5,
+          "fn": 5,
+          "precision": 0.4444444444444444,
+          "recall": 0.4444444444444444,
+          "f1": 0.4444444444444444
+        },
+        "person": {
+          "tp": 10,
+          "fp": 3,
+          "fn": 3,
+          "precision": 0.7692307692307693,
+          "recall": 0.7692307692307693,
+          "f1": 0.7692307692307693
+        },
+        "phone_number": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "false_positives": [
+        {
+          "case": "adresse",
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "text": "Le siège d’Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "long_document",
+          "start": 1490,
+          "end": 1497,
+          "label": "person",
+          "text": "parties"
+        },
+        {
+          "case": "medium",
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "text": "Le cabinet Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "text": "cabinet Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "text": "L’association Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "text": "Mme Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "text": "Me Élise d’Aubrecourt"
+        }
+      ],
+      "false_negatives": [
+        {
+          "case": "adresse",
+          "start": 14,
+          "end": 28,
+          "label": "organization",
+          "text": "Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "person",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "organization",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "medium",
+          "start": 11,
+          "end": 27,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 398,
+          "end": 414,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 29,
+          "end": 43,
+          "label": "organization",
+          "text": "Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 57,
+          "end": 68,
+          "label": "person",
+          "text": "Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 3,
+          "end": 24,
+          "label": "person",
+          "text": "Élise d’Aubrecourt"
+        }
+      ],
+      "timings": {
+        "all": {
+          "samples": 84,
+          "median_ms": 83.36288400000001,
+          "p95_ms": 757.678479,
+          "documents_per_second": 5.930257554643046,
+          "bytes_per_second": 2567.3073330308857
+        },
+        "short": {
+          "samples": 56,
+          "median_ms": 81.0693165,
+          "p95_ms": 132.63419,
+          "documents_per_second": 11.497144008828196,
+          "bytes_per_second": 1143.9658288784055
+        },
+        "medium": {
+          "samples": 14,
+          "median_ms": 107.45885000000001,
+          "p95_ms": 242.597504,
+          "documents_per_second": 8.241871776129674,
+          "bytes_per_second": 2245.910058995336
+        },
+        "long": {
+          "samples": 14,
+          "median_ms": 530.1749159999999,
+          "p95_ms": 817.868983,
+          "documents_per_second": 1.843262625932608,
+          "bytes_per_second": 3551.9670801721354
+        }
+      }
+    },
+    "python-onnx": {
+      "engine": "python-onnx",
+      "target": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "threads": 4,
+      "warmups": 2,
+      "repeats": 7,
+      "init_ms": 5421.122358,
+      "first_ms": 57.277981,
+      "peak_rss_bytes": 2949062656,
+      "cases": [
+        {
+          "id": "signature",
+          "bytes": 78,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 24,
+              "label": "person",
+              "score": 0.9986829161643982
+            },
+            {
+              "start": 37,
+              "end": 41,
+              "label": "location",
+              "score": 0.9833832383155823
+            },
+            {
+              "start": 60,
+              "end": 77,
+              "label": "organization",
+              "score": 0.9972900152206421
+            }
+          ],
+          "samples_ms": [
+            45.929441,
+            39.416654,
+            39.781998,
+            42.750975,
+            41.017492,
+            40.289607,
+            43.122175
+          ]
+        },
+        {
+          "id": "courriel",
+          "bytes": 99,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 17,
+              "end": 33,
+              "label": "person",
+              "score": 0.9984277486801147
+            },
+            {
+              "start": 35,
+              "end": 68,
+              "label": "email",
+              "score": 0.9935500621795654
+            },
+            {
+              "start": 84,
+              "end": 98,
+              "label": "phone_number",
+              "score": 0.9985793828964233
+            }
+          ],
+          "samples_ms": [
+            46.416123,
+            52.684198,
+            52.321996,
+            45.695481,
+            58.485315,
+            53.028888,
+            54.297355
+          ]
+        },
+        {
+          "id": "adresse",
+          "bytes": 92,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 28,
+              "label": "organization",
+              "score": 0.9281815886497498
+            },
+            {
+              "start": 40,
+              "end": 91,
+              "label": "address",
+              "score": 0.9915673136711121
+            }
+          ],
+          "samples_ms": [
+            44.026699,
+            45.678109,
+            42.685943,
+            41.652909,
+            45.47769,
+            47.328169,
+            43.570777
+          ]
+        },
+        {
+          "id": "repetitions",
+          "bytes": 110,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 14,
+              "label": "person",
+              "score": 0.9997430443763733
+            },
+            {
+              "start": 27,
+              "end": 41,
+              "label": "organization",
+              "score": 0.9990537762641907
+            },
+            {
+              "start": 43,
+              "end": 57,
+              "label": "person",
+              "score": 0.9997791647911072
+            },
+            {
+              "start": 85,
+              "end": 99,
+              "label": "organization",
+              "score": 0.999414324760437
+            },
+            {
+              "start": 103,
+              "end": 109,
+              "label": "location",
+              "score": 0.9811878800392151
+            }
+          ],
+          "samples_ms": [
+            42.00083,
+            41.619392,
+            41.513795,
+            43.96317,
+            44.086784,
+            42.688413,
+            43.557908
+          ]
+        },
+        {
+          "id": "convention",
+          "bytes": 93,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            39.505361,
+            39.656744,
+            39.327249,
+            39.929979,
+            43.069859,
+            44.291507,
+            44.038468
+          ]
+        },
+        {
+          "id": "ambiguous",
+          "bytes": 97,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 17,
+              "label": "organization",
+              "score": 0.5768998265266418
+            },
+            {
+              "start": 46,
+              "end": 51,
+              "label": "location",
+              "score": 0.9791430234909058
+            },
+            {
+              "start": 66,
+              "end": 81,
+              "label": "organization",
+              "score": 0.9685689210891724
+            }
+          ],
+          "samples_ms": [
+            45.901718,
+            45.015856,
+            45.982102,
+            49.71122,
+            44.802458,
+            47.496213,
+            45.442272
+          ]
+        },
+        {
+          "id": "nfd",
+          "bytes": 108,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 12,
+              "end": 28,
+              "label": "person",
+              "score": 0.8393359184265137
+            },
+            {
+              "start": 41,
+              "end": 64,
+              "label": "person",
+              "score": 0.9937261939048767
+            },
+            {
+              "start": 68,
+              "end": 77,
+              "label": "location",
+              "score": 0.9853318333625793
+            }
+          ],
+          "samples_ms": [
+            52.176113,
+            52.274788,
+            46.34991,
+            50.921809,
+            52.265647,
+            49.927915,
+            47.927189
+          ]
+        },
+        {
+          "id": "negative",
+          "bytes": 130,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            48.556158,
+            48.140766,
+            44.441999,
+            45.403215,
+            43.867035,
+            49.562569,
+            45.535649
+          ]
+        },
+        {
+          "id": "multiline",
+          "bytes": 119,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 13,
+              "end": 43,
+              "label": "organization",
+              "score": 0.9558727145195007
+            },
+            {
+              "start": 53,
+              "end": 68,
+              "label": "person",
+              "score": 0.9881440997123718
+            },
+            {
+              "start": 112,
+              "end": 118,
+              "label": "location",
+              "score": 0.9839624762535095
+            }
+          ],
+          "samples_ms": [
+            47.835807,
+            46.92819,
+            50.038437,
+            49.592653,
+            49.04745,
+            47.350311,
+            51.262334
+          ]
+        },
+        {
+          "id": "medium",
+          "bytes": 415,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 27,
+              "label": "organization",
+              "score": 0.8686105608940125
+            },
+            {
+              "start": 63,
+              "end": 79,
+              "label": "location",
+              "score": 0.9938801527023315
+            },
+            {
+              "start": 81,
+              "end": 102,
+              "label": "person",
+              "score": 0.9994202852249146
+            },
+            {
+              "start": 390,
+              "end": 414,
+              "label": "organization",
+              "score": 0.9535200595855713
+            }
+          ],
+          "samples_ms": [
+            90.540934,
+            87.278636,
+            94.977559,
+            92.370091,
+            94.298642,
+            105.315175,
+            91.280038
+          ]
+        },
+        {
+          "id": "long_document",
+          "bytes": 2924,
+          "chunks": 4,
+          "spans": [
+            {
+              "start": 3,
+              "end": 11,
+              "label": "location",
+              "score": 0.9755374789237976
+            },
+            {
+              "start": 13,
+              "end": 30,
+              "label": "person",
+              "score": 0.999560534954071
+            },
+            {
+              "start": 1433,
+              "end": 1449,
+              "label": "person",
+              "score": 0.9992927312850952
+            },
+            {
+              "start": 1469,
+              "end": 1484,
+              "label": "location",
+              "score": 0.8276453614234924
+            },
+            {
+              "start": 1490,
+              "end": 1497,
+              "label": "person",
+              "score": 0.604667067527771
+            },
+            {
+              "start": 2896,
+              "end": 2913,
+              "label": "person",
+              "score": 0.9993103742599487
+            },
+            {
+              "start": 2917,
+              "end": 2923,
+              "label": "location",
+              "score": 0.9599922299385071
+            }
+          ],
+          "samples_ms": [
+            612.436594,
+            615.628071,
+            587.177334,
+            576.193311,
+            598.090208,
+            597.369776,
+            580.182295
+          ]
+        },
+        {
+          "id": "long_unbroken",
+          "bytes": 930,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 912,
+              "end": 929,
+              "label": "person",
+              "score": 0.9987127780914307
+            }
+          ],
+          "samples_ms": [
+            266.580516,
+            249.325549,
+            246.938743,
+            239.76158,
+            238.785782,
+            238.059114,
+            240.93763
+          ]
+        }
+      ],
+      "initialization_scope": "imports, source verification, CPU session",
+      "versions": {
+        "gliner": "0.2.25",
+        "torch": "2.10.0",
+        "transformers": "5.1.0",
+        "tokenizers": "0.22.2",
+        "onnxruntime": "1.24.3",
+        "onnx": "1.20.1"
+      },
+      "model_quality": {
+        "tp": 25,
+        "fp": 9,
+        "fn": 8,
+        "precision": 0.7352941176470589,
+        "recall": 0.7575757575757576,
+        "f1": 0.746268656716418
+      },
+      "by_label": {
+        "address": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "email": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "location": {
+          "tp": 8,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8888888888888888,
+          "recall": 1.0,
+          "f1": 0.9411764705882353
+        },
+        "organization": {
+          "tp": 4,
+          "fp": 5,
+          "fn": 5,
+          "precision": 0.4444444444444444,
+          "recall": 0.4444444444444444,
+          "f1": 0.4444444444444444
+        },
+        "person": {
+          "tp": 10,
+          "fp": 3,
+          "fn": 3,
+          "precision": 0.7692307692307693,
+          "recall": 0.7692307692307693,
+          "f1": 0.7692307692307693
+        },
+        "phone_number": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "false_positives": [
+        {
+          "case": "adresse",
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "text": "Le siège d’Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "long_document",
+          "start": 1490,
+          "end": 1497,
+          "label": "person",
+          "text": "parties"
+        },
+        {
+          "case": "medium",
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "text": "Le cabinet Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "text": "cabinet Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "text": "L’association Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "text": "Mme Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "text": "Me Élise d’Aubrecourt"
+        }
+      ],
+      "false_negatives": [
+        {
+          "case": "adresse",
+          "start": 14,
+          "end": 28,
+          "label": "organization",
+          "text": "Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "person",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "organization",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "medium",
+          "start": 11,
+          "end": 27,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 398,
+          "end": 414,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 29,
+          "end": 43,
+          "label": "organization",
+          "text": "Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 57,
+          "end": 68,
+          "label": "person",
+          "text": "Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 3,
+          "end": 24,
+          "label": "person",
+          "text": "Élise d’Aubrecourt"
+        }
+      ],
+      "timings": {
+        "all": {
+          "samples": 84,
+          "median_ms": 47.423261999999994,
+          "p95_ms": 587.177334,
+          "documents_per_second": 8.896238580878444,
+          "bytes_per_second": 3851.329952305293
+        },
+        "short": {
+          "samples": 56,
+          "median_ms": 45.5778995,
+          "p95_ms": 53.028888,
+          "documents_per_second": 21.763142167440567,
+          "bytes_per_second": 2165.432645660336
+        },
+        "medium": {
+          "samples": 14,
+          "median_ms": 68.4206025,
+          "p95_ms": 105.315175,
+          "documents_per_second": 14.26288688455075,
+          "bytes_per_second": 3886.6366760400797
+        },
+        "long": {
+          "samples": 14,
+          "median_ms": 421.3869135,
+          "p95_ms": 615.628071,
+          "documents_per_second": 2.377932849871197,
+          "bytes_per_second": 4582.276601701797
+        }
+      }
+    },
+    "gline": {
+      "engine": "gline",
+      "target": "linux-x86_64",
+      "cpu": "Intel(R) Core(TM) i5-14600KF",
+      "os_version": "6.18.58.1-microsoft-standard-WSL2",
+      "ort_build": "ORT Build Info: git-branch=HEAD, git-commit-id=3a728b7506, build type=Release",
+      "threads": 4,
+      "warmups": 2,
+      "repeats": 7,
+      "asset_verification_ms": 589.76615,
+      "init_ms": 1933.308298,
+      "first_ms": 43.198206000000006,
+      "peak_rss_bytes": 1971036160,
+      "executable_bytes": 8236288,
+      "assets": {
+        "model.onnx": {
+          "bytes": 1157108162,
+          "sha256": "aaa003afb6e272691c58f8ca2e22d0d19de35d073bf903af9efebf1d340f9256"
+        },
+        "onnxruntime": {
+          "bytes": 22146944,
+          "sha256": "12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b"
+        },
+        "tokenizer.json": {
+          "bytes": 16034824,
+          "sha256": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1"
+        }
+      },
+      "cases": [
+        {
+          "id": "signature",
+          "bytes": 78,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 24,
+              "label": "person",
+              "score": 0.9986829
+            },
+            {
+              "start": 37,
+              "end": 41,
+              "label": "location",
+              "score": 0.98338324
+            },
+            {
+              "start": 60,
+              "end": 77,
+              "label": "organization",
+              "score": 0.99729
+            }
+          ],
+          "samples_ms": [
+            38.842646,
+            39.212384,
+            38.389925,
+            39.800387,
+            40.711219,
+            40.010904,
+            39.19715
+          ]
+        },
+        {
+          "id": "courriel",
+          "bytes": 99,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 17,
+              "end": 33,
+              "label": "person",
+              "score": 0.99842775
+            },
+            {
+              "start": 35,
+              "end": 68,
+              "label": "email",
+              "score": 0.99355006
+            },
+            {
+              "start": 84,
+              "end": 98,
+              "label": "phone_number",
+              "score": 0.9985794
+            }
+          ],
+          "samples_ms": [
+            45.438857999999996,
+            46.127297,
+            46.329243,
+            47.931571999999996,
+            47.246286999999995,
+            44.862232,
+            44.947545
+          ]
+        },
+        {
+          "id": "adresse",
+          "bytes": 92,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 28,
+              "label": "organization",
+              "score": 0.9281816
+            },
+            {
+              "start": 40,
+              "end": 91,
+              "label": "address",
+              "score": 0.9915673
+            }
+          ],
+          "samples_ms": [
+            42.717185,
+            43.353404999999995,
+            45.40213,
+            46.376064,
+            42.882582,
+            47.568223,
+            47.342834
+          ]
+        },
+        {
+          "id": "repetitions",
+          "bytes": 110,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 14,
+              "label": "person",
+              "score": 0.99974304
+            },
+            {
+              "start": 27,
+              "end": 41,
+              "label": "organization",
+              "score": 0.9990538
+            },
+            {
+              "start": 43,
+              "end": 57,
+              "label": "person",
+              "score": 0.99977916
+            },
+            {
+              "start": 85,
+              "end": 99,
+              "label": "organization",
+              "score": 0.9994143
+            },
+            {
+              "start": 103,
+              "end": 109,
+              "label": "location",
+              "score": 0.9811879
+            }
+          ],
+          "samples_ms": [
+            45.128295,
+            44.142441,
+            42.454989999999995,
+            46.796272,
+            42.492816000000005,
+            46.163845,
+            43.538317
+          ]
+        },
+        {
+          "id": "convention",
+          "bytes": 93,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            42.857523,
+            40.212176,
+            42.261914999999995,
+            43.154897,
+            40.205763,
+            42.926934,
+            39.868294999999996
+          ]
+        },
+        {
+          "id": "ambiguous",
+          "bytes": 97,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 17,
+              "label": "organization",
+              "score": 0.5768998
+            },
+            {
+              "start": 46,
+              "end": 51,
+              "label": "location",
+              "score": 0.979143
+            },
+            {
+              "start": 66,
+              "end": 81,
+              "label": "organization",
+              "score": 0.9685689
+            }
+          ],
+          "samples_ms": [
+            42.473751,
+            40.168825,
+            42.799677,
+            40.723341000000005,
+            40.435405,
+            40.797024,
+            40.080676000000004
+          ]
+        },
+        {
+          "id": "nfd",
+          "bytes": 108,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 12,
+              "end": 28,
+              "label": "person",
+              "score": 0.98338956
+            },
+            {
+              "start": 41,
+              "end": 64,
+              "label": "person",
+              "score": 0.9967566
+            },
+            {
+              "start": 68,
+              "end": 77,
+              "label": "location",
+              "score": 0.9860985
+            }
+          ],
+          "samples_ms": [
+            45.919685,
+            45.006777,
+            43.942731,
+            47.37993,
+            48.868815000000005,
+            50.07015,
+            53.33417
+          ]
+        },
+        {
+          "id": "negative",
+          "bytes": 130,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            48.592808,
+            58.771027000000004,
+            52.279442,
+            60.30756,
+            51.133045,
+            65.13781,
+            49.726895999999996
+          ]
+        },
+        {
+          "id": "multiline",
+          "bytes": 119,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 13,
+              "end": 43,
+              "label": "organization",
+              "score": 0.9558727
+            },
+            {
+              "start": 53,
+              "end": 68,
+              "label": "person",
+              "score": 0.9881441
+            },
+            {
+              "start": 112,
+              "end": 118,
+              "label": "location",
+              "score": 0.9839625
+            }
+          ],
+          "samples_ms": [
+            60.695978,
+            76.30656099999999,
+            51.940331,
+            48.06751,
+            50.065134,
+            47.429271,
+            52.531323
+          ]
+        },
+        {
+          "id": "medium",
+          "bytes": 415,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 27,
+              "label": "organization",
+              "score": 0.86861056
+            },
+            {
+              "start": 63,
+              "end": 79,
+              "label": "location",
+              "score": 0.99388015
+            },
+            {
+              "start": 81,
+              "end": 102,
+              "label": "person",
+              "score": 0.9994203
+            },
+            {
+              "start": 390,
+              "end": 414,
+              "label": "organization",
+              "score": 0.95352006
+            }
+          ],
+          "samples_ms": [
+            89.64306599999999,
+            92.34931,
+            87.88690100000001,
+            88.223914,
+            89.52308000000001,
+            95.888408,
+            87.903443
+          ]
+        },
+        {
+          "id": "long_document",
+          "bytes": 2924,
+          "chunks": 4,
+          "spans": [
+            {
+              "start": 3,
+              "end": 11,
+              "label": "location",
+              "score": 0.9755375
+            },
+            {
+              "start": 13,
+              "end": 30,
+              "label": "person",
+              "score": 0.99956053
+            },
+            {
+              "start": 1433,
+              "end": 1449,
+              "label": "person",
+              "score": 0.99929273
+            },
+            {
+              "start": 1469,
+              "end": 1484,
+              "label": "location",
+              "score": 0.82764536
+            },
+            {
+              "start": 1490,
+              "end": 1497,
+              "label": "person",
+              "score": 0.60466707
+            },
+            {
+              "start": 2896,
+              "end": 2913,
+              "label": "person",
+              "score": 0.9993104
+            },
+            {
+              "start": 2917,
+              "end": 2923,
+              "label": "location",
+              "score": 0.95999223
+            }
+          ],
+          "samples_ms": [
+            583.038878,
+            599.105415,
+            611.075213,
+            580.9519909999999,
+            569.7268909999999,
+            585.991932,
+            590.329872
+          ]
+        },
+        {
+          "id": "long_unbroken",
+          "bytes": 930,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 912,
+              "end": 929,
+              "label": "person",
+              "score": 0.9987128
+            }
+          ],
+          "samples_ms": [
+            245.93873399999998,
+            257.51216900000003,
+            262.098297,
+            266.16730900000005,
+            253.746041,
+            244.075602,
+            242.393628
+          ]
+        }
+      ],
+      "model_quality": {
+        "tp": 25,
+        "fp": 9,
+        "fn": 8,
+        "precision": 0.7352941176470589,
+        "recall": 0.7575757575757576,
+        "f1": 0.746268656716418
+      },
+      "by_label": {
+        "address": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "email": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "location": {
+          "tp": 8,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8888888888888888,
+          "recall": 1.0,
+          "f1": 0.9411764705882353
+        },
+        "organization": {
+          "tp": 4,
+          "fp": 5,
+          "fn": 5,
+          "precision": 0.4444444444444444,
+          "recall": 0.4444444444444444,
+          "f1": 0.4444444444444444
+        },
+        "person": {
+          "tp": 10,
+          "fp": 3,
+          "fn": 3,
+          "precision": 0.7692307692307693,
+          "recall": 0.7692307692307693,
+          "f1": 0.7692307692307693
+        },
+        "phone_number": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "false_positives": [
+        {
+          "case": "adresse",
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "text": "Le siège d’Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "long_document",
+          "start": 1490,
+          "end": 1497,
+          "label": "person",
+          "text": "parties"
+        },
+        {
+          "case": "medium",
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "text": "Le cabinet Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "text": "cabinet Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "text": "L’association Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "text": "Mme Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "text": "Me Élise d’Aubrecourt"
+        }
+      ],
+      "false_negatives": [
+        {
+          "case": "adresse",
+          "start": 14,
+          "end": 28,
+          "label": "organization",
+          "text": "Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "person",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "organization",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "medium",
+          "start": 11,
+          "end": 27,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 398,
+          "end": 414,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 29,
+          "end": 43,
+          "label": "organization",
+          "text": "Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 57,
+          "end": 68,
+          "label": "person",
+          "text": "Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 3,
+          "end": 24,
+          "label": "person",
+          "text": "Élise d’Aubrecourt"
+        }
+      ],
+      "timings": {
+        "all": {
+          "samples": 84,
+          "median_ms": 47.2945605,
+          "p95_ms": 583.038878,
+          "documents_per_second": 8.902595779430388,
+          "bytes_per_second": 3854.082089511739
+        },
+        "short": {
+          "samples": 56,
+          "median_ms": 44.042586,
+          "p95_ms": 53.33417,
+          "documents_per_second": 22.17003803479057,
+          "bytes_per_second": 2205.9187844616613
+        },
+        "medium": {
+          "samples": 14,
+          "median_ms": 76.51235550000001,
+          "p95_ms": 95.888408,
+          "documents_per_second": 13.761016418553739,
+          "bytes_per_second": 3749.8769740558937
+        },
+        "long": {
+          "samples": 14,
+          "median_ms": 417.9471,
+          "p95_ms": 611.075213,
+          "documents_per_second": 2.376041905661832,
+          "bytes_per_second": 4578.63275221035
+        }
+      }
+    },
+    "direct": {
+      "engine": "direct",
+      "target": "linux-x86_64",
+      "cpu": "Intel(R) Core(TM) i5-14600KF",
+      "os_version": "6.18.58.1-microsoft-standard-WSL2",
+      "ort_build": "ORT Build Info: git-branch=HEAD, git-commit-id=3a728b7506, build type=Release",
+      "threads": 4,
+      "warmups": 2,
+      "repeats": 7,
+      "asset_verification_ms": 602.423737,
+      "init_ms": 1914.8481120000001,
+      "first_ms": 47.240496,
+      "peak_rss_bytes": 1971372032,
+      "executable_bytes": 8236288,
+      "assets": {
+        "model.onnx": {
+          "bytes": 1157108162,
+          "sha256": "aaa003afb6e272691c58f8ca2e22d0d19de35d073bf903af9efebf1d340f9256"
+        },
+        "onnxruntime": {
+          "bytes": 22146944,
+          "sha256": "12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b"
+        },
+        "tokenizer.json": {
+          "bytes": 16034824,
+          "sha256": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1"
+        }
+      },
+      "cases": [
+        {
+          "id": "signature",
+          "bytes": 78,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 24,
+              "label": "person",
+              "score": 0.9986829
+            },
+            {
+              "start": 37,
+              "end": 41,
+              "label": "location",
+              "score": 0.98338324
+            },
+            {
+              "start": 60,
+              "end": 77,
+              "label": "organization",
+              "score": 0.99729
+            }
+          ],
+          "samples_ms": [
+            41.176985,
+            41.396754,
+            45.76553,
+            40.861744,
+            40.954330999999996,
+            42.687323,
+            40.459122
+          ]
+        },
+        {
+          "id": "courriel",
+          "bytes": 99,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 17,
+              "end": 33,
+              "label": "person",
+              "score": 0.99842775
+            },
+            {
+              "start": 35,
+              "end": 68,
+              "label": "email",
+              "score": 0.99355006
+            },
+            {
+              "start": 84,
+              "end": 98,
+              "label": "phone_number",
+              "score": 0.9985794
+            }
+          ],
+          "samples_ms": [
+            51.574397,
+            49.127302,
+            49.842612,
+            51.442572,
+            47.893370999999995,
+            44.724576,
+            51.07812199999999
+          ]
+        },
+        {
+          "id": "adresse",
+          "bytes": 92,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 28,
+              "label": "organization",
+              "score": 0.9281816
+            },
+            {
+              "start": 40,
+              "end": 91,
+              "label": "address",
+              "score": 0.9915673
+            }
+          ],
+          "samples_ms": [
+            42.417842,
+            43.197133,
+            45.117215,
+            46.103671,
+            44.406936,
+            41.672989,
+            42.801472
+          ]
+        },
+        {
+          "id": "repetitions",
+          "bytes": 110,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 14,
+              "label": "person",
+              "score": 0.99974304
+            },
+            {
+              "start": 27,
+              "end": 41,
+              "label": "organization",
+              "score": 0.9990538
+            },
+            {
+              "start": 43,
+              "end": 57,
+              "label": "person",
+              "score": 0.99977916
+            },
+            {
+              "start": 85,
+              "end": 99,
+              "label": "organization",
+              "score": 0.9994143
+            },
+            {
+              "start": 103,
+              "end": 109,
+              "label": "location",
+              "score": 0.9811879
+            }
+          ],
+          "samples_ms": [
+            42.699523000000006,
+            42.149019,
+            44.253421,
+            43.815285,
+            44.247306,
+            43.589023999999995,
+            43.645277
+          ]
+        },
+        {
+          "id": "convention",
+          "bytes": 93,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            41.284649,
+            41.007713,
+            40.872966,
+            40.760307000000005,
+            41.270493,
+            39.580906999999996,
+            39.325571
+          ]
+        },
+        {
+          "id": "ambiguous",
+          "bytes": 97,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 17,
+              "label": "organization",
+              "score": 0.5768998
+            },
+            {
+              "start": 46,
+              "end": 51,
+              "label": "location",
+              "score": 0.979143
+            },
+            {
+              "start": 66,
+              "end": 81,
+              "label": "organization",
+              "score": 0.9685689
+            }
+          ],
+          "samples_ms": [
+            40.123219,
+            43.17428,
+            44.945129,
+            46.097811,
+            40.597951,
+            42.699699,
+            41.321629
+          ]
+        },
+        {
+          "id": "nfd",
+          "bytes": 108,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 12,
+              "end": 28,
+              "label": "person",
+              "score": 0.8393359
+            },
+            {
+              "start": 41,
+              "end": 64,
+              "label": "person",
+              "score": 0.9937262
+            },
+            {
+              "start": 68,
+              "end": 77,
+              "label": "location",
+              "score": 0.98533183
+            }
+          ],
+          "samples_ms": [
+            51.158607,
+            44.817112,
+            48.591281,
+            44.800785000000005,
+            50.540237000000005,
+            46.908863000000004,
+            49.341215
+          ]
+        },
+        {
+          "id": "negative",
+          "bytes": 130,
+          "chunks": 1,
+          "spans": [],
+          "samples_ms": [
+            45.669102,
+            47.762908,
+            48.598794,
+            47.67825,
+            44.992521,
+            44.357085,
+            45.090136
+          ]
+        },
+        {
+          "id": "multiline",
+          "bytes": 119,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 13,
+              "end": 43,
+              "label": "organization",
+              "score": 0.9558727
+            },
+            {
+              "start": 53,
+              "end": 68,
+              "label": "person",
+              "score": 0.9881441
+            },
+            {
+              "start": 112,
+              "end": 118,
+              "label": "location",
+              "score": 0.9839625
+            }
+          ],
+          "samples_ms": [
+            47.277055999999995,
+            47.874988,
+            48.551528,
+            50.282453999999994,
+            45.915665000000004,
+            50.571611000000004,
+            46.537358
+          ]
+        },
+        {
+          "id": "medium",
+          "bytes": 415,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 0,
+              "end": 27,
+              "label": "organization",
+              "score": 0.86861056
+            },
+            {
+              "start": 63,
+              "end": 79,
+              "label": "location",
+              "score": 0.99388015
+            },
+            {
+              "start": 81,
+              "end": 102,
+              "label": "person",
+              "score": 0.9994203
+            },
+            {
+              "start": 390,
+              "end": 414,
+              "label": "organization",
+              "score": 0.95352006
+            }
+          ],
+          "samples_ms": [
+            97.491785,
+            97.32874199999999,
+            91.528825,
+            95.00085,
+            97.474853,
+            99.958761,
+            102.236072
+          ]
+        },
+        {
+          "id": "long_document",
+          "bytes": 2924,
+          "chunks": 4,
+          "spans": [
+            {
+              "start": 3,
+              "end": 11,
+              "label": "location",
+              "score": 0.9755375
+            },
+            {
+              "start": 13,
+              "end": 30,
+              "label": "person",
+              "score": 0.99956053
+            },
+            {
+              "start": 1433,
+              "end": 1449,
+              "label": "person",
+              "score": 0.99929273
+            },
+            {
+              "start": 1469,
+              "end": 1484,
+              "label": "location",
+              "score": 0.82764536
+            },
+            {
+              "start": 1490,
+              "end": 1497,
+              "label": "person",
+              "score": 0.60466707
+            },
+            {
+              "start": 2896,
+              "end": 2913,
+              "label": "person",
+              "score": 0.9993104
+            },
+            {
+              "start": 2917,
+              "end": 2923,
+              "label": "location",
+              "score": 0.95999223
+            }
+          ],
+          "samples_ms": [
+            575.189537,
+            586.762669,
+            589.281242,
+            600.876859,
+            638.658328,
+            581.147775,
+            583.062312
+          ]
+        },
+        {
+          "id": "long_unbroken",
+          "bytes": 930,
+          "chunks": 1,
+          "spans": [
+            {
+              "start": 912,
+              "end": 929,
+              "label": "person",
+              "score": 0.9987128
+            }
+          ],
+          "samples_ms": [
+            246.948134,
+            250.54036299999999,
+            247.73111,
+            241.015716,
+            240.114497,
+            239.4816,
+            265.77423799999997
+          ]
+        }
+      ],
+      "model_quality": {
+        "tp": 25,
+        "fp": 9,
+        "fn": 8,
+        "precision": 0.7352941176470589,
+        "recall": 0.7575757575757576,
+        "f1": 0.746268656716418
+      },
+      "by_label": {
+        "address": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "email": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        "location": {
+          "tp": 8,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8888888888888888,
+          "recall": 1.0,
+          "f1": 0.9411764705882353
+        },
+        "organization": {
+          "tp": 4,
+          "fp": 5,
+          "fn": 5,
+          "precision": 0.4444444444444444,
+          "recall": 0.4444444444444444,
+          "f1": 0.4444444444444444
+        },
+        "person": {
+          "tp": 10,
+          "fp": 3,
+          "fn": 3,
+          "precision": 0.7692307692307693,
+          "recall": 0.7692307692307693,
+          "f1": 0.7692307692307693
+        },
+        "phone_number": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        }
+      },
+      "false_positives": [
+        {
+          "case": "adresse",
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "text": "Le siège d’Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "long_document",
+          "start": 1490,
+          "end": 1497,
+          "label": "person",
+          "text": "parties"
+        },
+        {
+          "case": "medium",
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "text": "Le cabinet Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "text": "cabinet Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "text": "L’association Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "text": "Mme Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "text": "Me Élise d’Aubrecourt"
+        }
+      ],
+      "false_negatives": [
+        {
+          "case": "adresse",
+          "start": 14,
+          "end": 28,
+          "label": "organization",
+          "text": "Éclat Boréal"
+        },
+        {
+          "case": "ambiguous",
+          "start": 0,
+          "end": 17,
+          "label": "person",
+          "text": "Marine Chanterive"
+        },
+        {
+          "case": "long_document",
+          "start": 1469,
+          "end": 1484,
+          "label": "organization",
+          "text": "Nacre Sylvestre"
+        },
+        {
+          "case": "medium",
+          "start": 11,
+          "end": 27,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "medium",
+          "start": 398,
+          "end": 414,
+          "label": "organization",
+          "text": "Voûte Argentée"
+        },
+        {
+          "case": "multiline",
+          "start": 29,
+          "end": 43,
+          "label": "organization",
+          "text": "Monts d’Azur"
+        },
+        {
+          "case": "multiline",
+          "start": 57,
+          "end": 68,
+          "label": "person",
+          "text": "Zoé Vandel"
+        },
+        {
+          "case": "signature",
+          "start": 3,
+          "end": 24,
+          "label": "person",
+          "text": "Élise d’Aubrecourt"
+        }
+      ],
+      "timings": {
+        "all": {
+          "samples": 84,
+          "median_ms": 46.100741,
+          "p95_ms": 583.062312,
+          "documents_per_second": 8.938942233907868,
+          "bytes_per_second": 3869.817075429281
+        },
+        "short": {
+          "samples": 56,
+          "median_ms": 44.250363500000006,
+          "p95_ms": 51.158607,
+          "documents_per_second": 22.35232751022392,
+          "bytes_per_second": 2224.05658726728
+        },
+        "medium": {
+          "samples": 14,
+          "median_ms": 70.06380949999999,
+          "p95_ms": 102.236072,
+          "documents_per_second": 13.928010514899805,
+          "bytes_per_second": 3795.3828653101973
+        },
+        "long": {
+          "samples": 14,
+          "median_ms": 420.48188749999997,
+          "p95_ms": 638.658328,
+          "documents_per_second": 2.3782891905135655,
+          "bytes_per_second": 4582.963270119641
+        }
+      }
+    }
+  },
+  "agreement": {
+    "python-torch_vs_python-onnx": {
+      "reference_spans": 34,
+      "candidate_spans": 34,
+      "exact_offset_and_label": 34,
+      "exact_offsets": 34,
+      "exact_entity_text": 34,
+      "exact_entity_text_and_label": 34,
+      "mean_abs_score_delta": 1.0062666500315947e-06,
+      "max_abs_score_delta": 1.7940998077392578e-05,
+      "reference_only": [],
+      "candidate_only": []
+    },
+    "python-torch_vs_gline": {
+      "reference_spans": 34,
+      "candidate_spans": 34,
+      "exact_offset_and_label": 34,
+      "exact_offsets": 34,
+      "exact_entity_text": 34,
+      "exact_entity_text_and_label": 34,
+      "mean_abs_score_delta": 0.004349371169797112,
+      "max_abs_score_delta": 0.1440507805505371,
+      "reference_only": [],
+      "candidate_only": []
+    },
+    "python-torch_vs_direct": {
+      "reference_spans": 34,
+      "candidate_spans": 34,
+      "exact_offset_and_label": 34,
+      "exact_offsets": 34,
+      "exact_entity_text": 34,
+      "exact_entity_text_and_label": 34,
+      "mean_abs_score_delta": 1.014049175485741e-06,
+      "max_abs_score_delta": 1.796752471927565e-05,
+      "reference_only": [],
+      "candidate_only": []
+    },
+    "python-onnx_vs_gline": {
+      "reference_spans": 34,
+      "candidate_spans": 34,
+      "exact_offset_and_label": 34,
+      "exact_offsets": 34,
+      "exact_entity_text": 34,
+      "exact_entity_text_and_label": 34,
+      "mean_abs_score_delta": 0.004348561117405607,
+      "max_abs_score_delta": 0.14405364157348632,
+      "reference_only": [],
+      "candidate_only": []
+    },
+    "python-onnx_vs_direct": {
+      "reference_spans": 34,
+      "candidate_spans": 34,
+      "exact_offset_and_label": 34,
+      "exact_offsets": 34,
+      "exact_entity_text": 34,
+      "exact_entity_text_and_label": 34,
+      "mean_abs_score_delta": 1.1516764019572095e-08,
+      "max_abs_score_delta": 2.652664188307341e-08,
+      "reference_only": [],
+      "candidate_only": []
+    }
+  }
+}
