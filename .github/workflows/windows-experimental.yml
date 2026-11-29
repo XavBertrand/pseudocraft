@@ -11,9 +11,15 @@ on:
       - 'crates/anonym-core/**'
       - 'crates/gliner-bench/Cargo.toml'
       - 'tests/fixtures/**'
+      - 'tools/m2/*.json'
       - 'tools/m2/local-model.sha256'
-      - 'tools/m2/runtime-assets.json'
+      - 'tools/m3b/**'
   workflow_dispatch:
+    inputs:
+      standalone:
+        description: Assemble the complete offline Windows package
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -52,35 +58,63 @@ jobs:
       - name: Build and link experimental Windows x64 release
         working-directory: apps/desktop
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
-      - name: Stage experimental executable and verified CPU runtime
+      - name: Stage lightweight development executable
+        if: github.event_name != 'workflow_dispatch' || !inputs.standalone
         run: |
-          $ErrorActionPreference = 'Stop'
-          $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
-          $zip = Join-Path $env:RUNNER_TEMP 'pseudocraft-m3b-ort.zip'
-          $expanded = Join-Path $env:RUNNER_TEMP 'pseudocraft-m3b-ort'
-          Invoke-WebRequest -Uri $runtime.url -OutFile $zip
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtime.archive_sha256) {
-            throw 'ONNX Runtime archive checksum mismatch'
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath $expanded
-          $stage = New-Item -ItemType Directory -Path 'experimental-artifact'
-          $assets = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'assets')
-          foreach ($entry in $runtime.files.GetEnumerator()) {
-            $source = Join-Path $expanded $entry.Key
-            if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) {
-              throw "ONNX Runtime file checksum mismatch: $($entry.Key)"
-            }
-            Copy-Item -LiteralPath $source -Destination $assets.FullName
-          }
-          $binary = Get-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe"
-          if ($binary.VersionInfo.ProductName -notlike 'PseudoCraft TXT*') {
-            throw "Unexpected experimental product name: $($binary.VersionInfo.ProductName)"
-          }
-          Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $stage.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe')
-          Copy-Item docs/milestones/M3B-tasks.md -Destination $stage.FullName
-      - name: Upload experimental executable and runtime
+          New-Item -ItemType Directory -Path experimental-build | Out-Null
+          Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" -Destination 'experimental-build/PseudoCraft-TXT-EXPERIMENTAL.exe'
+      - name: Upload lightweight development build
+        if: github.event_name != 'workflow_dispatch' || !inputs.standalone
         uses: actions/upload-artifact@v7
         with:
-          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL
-          path: experimental-artifact
+          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-BUILD-ONLY
+          path: experimental-build
+          if-no-files-found: error
+      - name: Fetch and validate pinned standalone resources
+        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content tools/m3b/model-release.json -Raw | ConvertFrom-Json
+          $modelZip = Join-Path $env:RUNNER_TEMP $pin.file
+          gh release download $pin.tag --repo $env:GITHUB_REPOSITORY --pattern $pin.file --output $modelZip
+          if ($LASTEXITCODE -ne 0) { throw "Publish the required model archive on release $($pin.tag) before packaging." }
+          if ((Get-Item -LiteralPath $modelZip).Length -ne $pin.bytes -or
+              (Get-FileHash -LiteralPath $modelZip -Algorithm SHA256).Hash -ne $pin.sha256) {
+            throw 'Pinned model archive checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $modelZip -DestinationPath (Join-Path $env:RUNNER_TEMP 'm3b-model')
+
+          $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
+          $ortZip = Join-Path $env:RUNNER_TEMP 'm3b-ort.zip'
+          $expanded = Join-Path $env:RUNNER_TEMP 'm3b-ort-expanded'
+          $runtimeDir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'm3b-ort')
+          Invoke-WebRequest -Uri $runtime.url -OutFile $ortZip
+          if ((Get-FileHash -LiteralPath $ortZip -Algorithm SHA256).Hash -ne $runtime.archive_sha256) {
+            throw 'ONNX Runtime archive checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $ortZip -DestinationPath $expanded
+          foreach ($file in $runtime.files.Keys) {
+            Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
+          }
+      - name: Assemble and validate complete runtime layout
+        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+        run: |
+          ./tools/m3b/assemble-experimental.ps1 `
+            -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
+            -ModelDirectory (Join-Path $env:RUNNER_TEMP 'm3b-model') `
+            -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
+            -Destination standalone-package
+      - name: Verify pinned model initialization from the assembled package
+        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+        run: |
+          $env:PSEUDOCRAFT_ASSETS_TEST = (Resolve-Path standalone-package/assets).Path
+          cargo test --locked --release -p anonymapp --features experimental --target x86_64-pc-windows-msvc pinned_model_detects_reviews_exports_and_restores_a_real_txt -- --ignored
+      - name: Upload complete standalone package
+        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-STANDALONE
+          path: standalone-package
           if-no-files-found: error

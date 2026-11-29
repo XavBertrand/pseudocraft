@@ -10,20 +10,33 @@
 
 ## Obtenir et lancer
 
-Le workflow **PseudoCraft Windows TXT experimental** contient le job `windows-experimental`. Récupérez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** pour le commit voulu. Ce téléchargement contient l’exécutable, les DLL CPU épinglées et leurs notices. Le graphe et le tokenizer restent des ressources séparées à provisionner depuis les fichiers M2 vérifiés. Ceci évite de redistribuer le graphe de 1,16 Go sans validation de sa provenance de redistribution. [Workflow](../../.github/workflows/windows-experimental.yml) · [Manifeste du modèle](../../tools/m2/measured-graph.json) · [Manifeste ORT](../../tools/m2/runtime-assets.json)
+Le workflow **PseudoCraft Windows TXT experimental** produit deux artefacts distincts. Les pushes et les lancements manuels avec `standalone` désactivé produisent **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-BUILD-ONLY**, destiné au développement. L’ancien ZIP de 10 519 327 octets contenait l’exécutable et les DLL ONNX Runtime, tandis que l’assemblage local recopiait aussi le modèle et le tokenizer. [Ancienne exécution CI](https://github.com/XavBertrand/pseudocraft/actions/runs/46307910239) · [Workflow](../../.github/workflows/windows-experimental.yml)
 
-Sur une machine d’assemblage, exécutez le script depuis le dépôt avec le répertoire des ressources M2 et l’archive CI extraite. Le script vérifie les tailles attendues et SHA-256 du modèle et du tokenizer, puis les empreintes des DLL et notices. Il crée un nouveau dossier autonome. [Script d’assemblage](../../tools/m3b/assemble-experimental.ps1)
+### Publier une fois les ressources M2
 
-```powershell
-.\tools\m3b\assemble-experimental.ps1 `
-  -Executable .\telechargement\PseudoCraft-TXT-EXPERIMENTAL.exe `
-  -RuntimeDirectory .\telechargement\assets `
-  -ModelDirectory .\ressources-M2 `
-  -Destination .\PseudoCraft-TXT
-.\PseudoCraft-TXT\PseudoCraft-TXT-EXPERIMENTAL.exe
+Les révisions épinglées autorisent la redistribution sous Apache 2.0 pour GLiNER et MIT pour mDeBERTa. L’archive conserve les licences, l’attribution, les modifications apportées pour l’export et les manifestes de provenance. Elle contient les cinq fichiers de la provision M2, dont les deux configurations exportées. Créez l’archive depuis le répertoire permanent avec Python 3.11 ou ultérieur sur la machine de préparation. Le script vérifie chaque fichier et reproduit l’empreinte de l’archive enregistrée. [GLiNER épinglé](https://huggingface.co/urchade/gliner_multi_pii-v1/tree/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d) · [mDeBERTa épinglé](https://huggingface.co/microsoft/mdeberta-v3-base/tree/a0484667b22365f84929a935b5e50a51f71f159d) · [Manifeste de l’archive](../../tools/m3b/model-release.json)
+
+```bash
+python3 tools/m3b/prepare-model-release.py \
+  "$HOME/.local/share/pseudocraft/models/gliner_multi_pii-v1/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d" \
+  target/model-release
 ```
 
-Le moteur vérifie `assets\model.onnx`, `assets\tokenizer.json`, `assets\onnxruntime.dll` et `assets\onnxruntime_providers_shared.dll` à côté de l’exécutable. Une ressource absente ou altérée bloque la détection. Le PC cible utilise Windows 11 x64, WebView2 et le redistribuable Visual C++ x64 compatible avec les DLL. L’application démarre sans Python, Node.js, Rust ni WSL. Conservez les notices ORT fournies. Le paquet expérimental est réservé aux données synthétiques.
+Sur le dépôt PseudoCraft, activez l’immutabilité des releases GitHub. Créez un brouillon avec le tag `model-m2-1fcf13e-aaa003a`, joignez `pseudocraft-gliner-m2-1fcf13e-aaa003a.zip` (1 173 164 465 octets), puis publiez la release. Le workflow lit ce tag et vérifie l’empreinte de l’archive avant extraction. Le modèle reste hors de l’historique Git. [Releases immuables](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+
+### Produire et lancer le paquet autonome
+
+1. Ouvrez **Actions → PseudoCraft Windows TXT experimental → Run workflow** sur la branche qui contient ce workflow. Laissez `standalone` activé.
+2. Dans l’exécution réussie, téléchargez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-STANDALONE**. Le pipeline vérifie les archives et les ressources individuelles, valide l’arborescence, puis initialise le modèle à partir du paquet avant l’envoi. `SHA256SUMS` inventorie les fichiers livrés.
+3. Extrayez tout le ZIP dans un dossier local. Depuis ce dossier, lancez :
+
+```powershell
+.\PseudoCraft-TXT-EXPERIMENTAL.exe
+```
+
+`assets` contient le modèle ONNX, le tokenizer, leurs configurations, les manifestes, les DLL ONNX Runtime et leurs notices. Les DLL Visual C++ x64 signées et redistribuables se trouvent à côté de l’exécutable. Les licences et l’attribution du modèle figurent dans `licenses`. Le paquet cible Windows 11 x64 avec son WebView2 Evergreen système. Il ne télécharge aucun fichier au démarrage. Une ressource obligatoire manquante ou altérée bloque la détection. Le paquet expérimental est réservé aux données synthétiques. [Redistribution Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution) · [WebView2 sur Windows 11](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/evergreen-vs-fixed-version)
+
+L’assemblage local peut utiliser le même [script PowerShell](../../tools/m3b/assemble-experimental.ps1) avec l’exécutable compilé, le dossier M2, un répertoire des DLL et notices ORT vérifiées et une nouvelle destination. Le script trouve les redistribuables de Visual Studio 2022 ou accepte leur dossier explicite via `-CrtDirectory`.
 
 Pour une compilation native Windows avec les outils de développement du projet, utilisez le profil expérimental depuis `apps/desktop`.
 
@@ -69,4 +82,6 @@ L’acceptation interactive sur Windows et la qualification de confidentialité 
 
 WSL2 a produit les deux exécutables PE x64 ciblant MSVC. Les vérifications locales ont couvert le formatage Rust, Clippy avec avertissements bloquants, les 23 tests frontend, la compilation Vite et la validation du workflow YAML. Les 26 tests Rust ont été exécutés sur Windows, avec les ressources réelles, dont cinq tests d’intégration du service expérimental et les tests TXT de M3A.
 
-Sur Windows 11 build 26300, un lancement du paquet assemblé a affiché une fenêtre à 369 ms et le statut moteur prêt à 3 931 ms. Un échantillon pris après le chargement a mesuré 1 718 Mio de working set et 1 554 Mio de mémoire privée pour sept processus, dont six WebView2. C’est un échantillon au repos, avec résolution de sondage et frais d’interrogation UI Automation. Le maximum sous charge et les latences interactives restent à relever par la procédure ci-dessus. La fermeture de l’espace vide a réussi. L’exécution du nouveau job GitHub Actions et l’acceptation interactive complète restent ouvertes.
+Sur Windows 11 build 26300, un lancement du paquet assemblé a affiché une fenêtre à 369 ms et le statut moteur prêt à 3 931 ms. Un échantillon pris après le chargement a mesuré 1 718 Mio de working set et 1 554 Mio de mémoire privée pour sept processus, dont six WebView2. C’est un échantillon au repos, avec résolution de sondage et frais d’interrogation UI Automation. Le maximum sous charge et les latences interactives restent à relever par la procédure ci-dessus. La fermeture de l’espace vide a réussi. L’acceptation interactive complète reste ouverte.
+
+La correction d’assemblage a reproduit l’archive M2 à l’identique depuis la provision existante. Sous Windows, les fichiers manquants ou corrompus ont bloqué la publication du paquet. Le build téléchargé a affiché l’erreur de ressource manquante. Le même exécutable, dans le nouveau dossier complet, a affiché « Moteur local prêt ». L’envoi de l’archive de ressources sur la release et le premier lancement manuel du paquet autonome dans GitHub Actions restent à effectuer.

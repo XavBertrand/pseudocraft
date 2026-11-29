@@ -1,0 +1,15 @@
+PseudoCraft M2 GLiNER ONNX export
+
+GLiNER checkpoint by urchade, Apache License 2.0.
+https://huggingface.co/urchade/gliner_multi_pii-v1/tree/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d
+
+mDeBERTa-v3-base by Microsoft Corporation, MIT License.
+https://huggingface.co/microsoft/mdeberta-v3-base/tree/a0484667b22365f84929a935b5e50a51f71f159d
+
+PseudoCraft converted the pinned PyTorch checkpoint into a CPU FP32 ONNX
+graph (opset 19), materialized the tokenizer with GLiNER prompt markers, and
+generated the configuration files during export. The recorded local source
+paths in those configurations are export metadata. PseudoCraft's runtime
+loads the bundled ONNX graph and tokenizer directly.
+
+See GLiNER-Apache-2.0.txt and DeBERTa-MIT.txt for the license terms.

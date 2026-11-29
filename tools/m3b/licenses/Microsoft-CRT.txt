@@ -1,0 +1,5 @@
+Microsoft Visual C++ x64 app-local runtime
+Copyright Microsoft Corporation. The DLLs retain their original Microsoft
+signatures and are redistributed as Visual Studio 2022 Distributable Code.
+The Visual Studio license terms govern redistribution.
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
