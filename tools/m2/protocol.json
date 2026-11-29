@@ -1,0 +1,7 @@
+{
+  "labels": ["person", "organization", "location", "email", "phone_number", "iban", "credit_card", "bank_account", "address", "license_plate", "passport", "username", "url"],
+  "threshold": 0.55,
+  "chunk_characters": 800,
+  "max_words": 384,
+  "max_span_width": 12
+}

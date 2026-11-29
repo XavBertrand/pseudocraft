@@ -1,0 +1,325 @@
+[
+  {
+    "id": "signature",
+    "text": "Me Élise d’Aubrecourt a signé à Lyon pour la société Verrière Astrale.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 24,
+        "label": "person",
+        "text": "Élise d’Aubrecourt",
+        "track": "model"
+      },
+      {
+        "start": 37,
+        "end": 41,
+        "label": "location",
+        "text": "Lyon",
+        "track": "model"
+      },
+      {
+        "start": 60,
+        "end": 77,
+        "label": "organization",
+        "text": "Verrière Astrale",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "courriel",
+    "text": "📎 Écrivez à Anne-Lou Bréval (anne-lou@verriere-astrale.invalid) ou appelez le 01 99 00 00 00.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 33,
+        "label": "person",
+        "text": "Anne-Lou Bréval",
+        "track": "model"
+      },
+      {
+        "start": 35,
+        "end": 68,
+        "label": "email",
+        "text": "anne-lou@verriere-astrale.invalid",
+        "track": "both"
+      },
+      {
+        "start": 84,
+        "end": 98,
+        "label": "phone_number",
+        "text": "01 99 00 00 00",
+        "track": "both"
+      }
+    ]
+  },
+  {
+    "id": "adresse",
+    "text": "Le siège d’Éclat Boréal est sis au 42 rue des Éphémères, 00000 Clairmont-des-Brumes.",
+    "annotations": [
+      {
+        "start": 14,
+        "end": 28,
+        "label": "organization",
+        "text": "Éclat Boréal",
+        "track": "model"
+      },
+      {
+        "start": 40,
+        "end": 91,
+        "label": "address",
+        "text": "42 rue des Éphémères, 00000 Clairmont-des-Brumes",
+        "track": "model"
+      },
+      {
+        "start": 71,
+        "end": 91,
+        "label": "location",
+        "text": "Clairmont-des-Brumes",
+        "track": "nested"
+      }
+    ]
+  },
+  {
+    "id": "repetitions",
+    "text": "Loïc Dervieux représente Sillage Opalin. Loïc Dervieux assistera la directrice de Sillage Opalin à Nantes.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 14,
+        "label": "person",
+        "text": "Loïc Dervieux",
+        "track": "model"
+      },
+      {
+        "start": 27,
+        "end": 41,
+        "label": "organization",
+        "text": "Sillage Opalin",
+        "track": "model"
+      },
+      {
+        "start": 43,
+        "end": 57,
+        "label": "person",
+        "text": "Loïc Dervieux",
+        "track": "model"
+      },
+      {
+        "start": 85,
+        "end": 99,
+        "label": "organization",
+        "text": "Sillage Opalin",
+        "track": "model"
+      },
+      {
+        "start": 103,
+        "end": 109,
+        "label": "location",
+        "text": "Nantes",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "convention",
+    "text": "La convention du 14 avril 2025 est annexée. Le SIREN fictif 000000000 figure sur le modèle.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 30,
+        "label": "date",
+        "text": "14 avril 2025",
+        "track": "preserved"
+      },
+      {
+        "start": 61,
+        "end": 70,
+        "label": "siren",
+        "text": "000000000",
+        "track": "deterministic"
+      }
+    ]
+  },
+  {
+    "id": "ambiguous",
+    "text": "Marine Chanterive étudie la faune marine. À Paris, la société Accord de Verre valide la note.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 17,
+        "label": "person",
+        "text": "Marine Chanterive",
+        "track": "model"
+      },
+      {
+        "start": 46,
+        "end": 51,
+        "label": "location",
+        "text": "Paris",
+        "track": "model"
+      },
+      {
+        "start": 66,
+        "end": 81,
+        "label": "organization",
+        "text": "Accord de Verre",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "nfd",
+    "text": "L’avocate Élodie Brisval rencontrera Jean-Noël d’Escambre à Besançon.\r\nLe procès-verbal est joint.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 28,
+        "label": "person",
+        "text": "Élodie Brisval",
+        "track": "model"
+      },
+      {
+        "start": 41,
+        "end": 64,
+        "label": "person",
+        "text": "Jean-Noël d’Escambre",
+        "track": "model"
+      },
+      {
+        "start": 68,
+        "end": 77,
+        "label": "location",
+        "text": "Besançon",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "negative",
+    "text": "Le document reprend les clauses générales. Toute modification devra faire l’objet d’un accord écrit préalable des parties.",
+    "annotations": []
+  },
+  {
+    "id": "multiline",
+    "text": "SPEAKER_00 : L’association Monts d’Azur consulte Mme Zoé Vandel.\nSPEAKER_01 : Le rendez-vous se tiendra à Rennes.",
+    "annotations": [
+      {
+        "start": 29,
+        "end": 43,
+        "label": "organization",
+        "text": "Monts d’Azur",
+        "track": "model"
+      },
+      {
+        "start": 57,
+        "end": 68,
+        "label": "person",
+        "text": "Zoé Vandel",
+        "track": "model"
+      },
+      {
+        "start": 112,
+        "end": 118,
+        "label": "location",
+        "text": "Rennes",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "medium",
+    "text": "Le cabinet Voûte Argentée conserve les pièces scellées. À Clermont-Ferrand, Pierre-Émile Cendrel a reçu les originaux par voie de remise contre récépissé. Les signatures sont attendues en double exemplaire avant la clôture de la consultation. L’un des originaux est joint à la demande transmise à l’équipe administrative. Le second exemplaire restera dans les archives du cabinet Voûte Argentée.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 27,
+        "label": "organization",
+        "text": "Voûte Argentée",
+        "track": "model"
+      },
+      {
+        "start": 63,
+        "end": 79,
+        "label": "location",
+        "text": "Clermont-Ferrand",
+        "track": "model"
+      },
+      {
+        "start": 81,
+        "end": 102,
+        "label": "person",
+        "text": "Pierre-Émile Cendrel",
+        "track": "model"
+      },
+      {
+        "start": 398,
+        "end": 414,
+        "label": "organization",
+        "text": "Voûte Argentée",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "long_document",
+    "text": "À Toulouse, Amélie Vauxbrume prépare le dossier. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. \nBernard Rivelune demande un avis à Nacre Sylvestre. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. Les parties conviennent que les pièces annexes seront classées et conservées selon la procédure prévue par le règlement intérieur. \nLa clôture sera signée par Amélie Vauxbrume à Nantes.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 11,
+        "label": "location",
+        "text": "Toulouse",
+        "track": "model"
+      },
+      {
+        "start": 13,
+        "end": 30,
+        "label": "person",
+        "text": "Amélie Vauxbrume",
+        "track": "model"
+      },
+      {
+        "start": 1433,
+        "end": 1449,
+        "label": "person",
+        "text": "Bernard Rivelune",
+        "track": "model"
+      },
+      {
+        "start": 1469,
+        "end": 1484,
+        "label": "organization",
+        "text": "Nacre Sylvestre",
+        "track": "model"
+      },
+      {
+        "start": 2896,
+        "end": 2913,
+        "label": "person",
+        "text": "Amélie Vauxbrume",
+        "track": "model"
+      },
+      {
+        "start": 2917,
+        "end": 2923,
+        "label": "location",
+        "text": "Nantes",
+        "track": "model"
+      }
+    ]
+  },
+  {
+    "id": "long_unbroken",
+    "text": "Le rapport contient une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe une annexe et se termine par la signature de Maëlle Ventelune.",
+    "annotations": [
+      {
+        "start": 912,
+        "end": 929,
+        "label": "person",
+        "text": "Maëlle Ventelune",
+        "track": "model"
+      }
+    ]
+  }
+]

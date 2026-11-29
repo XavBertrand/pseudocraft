@@ -1,0 +1,10 @@
+{
+  "model.onnx": {
+    "bytes": 1157108162,
+    "sha256": "aaa003afb6e272691c58f8ca2e22d0d19de35d073bf903af9efebf1d340f9256"
+  },
+  "tokenizer.json": {
+    "bytes": 16034824,
+    "sha256": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1"
+  }
+}

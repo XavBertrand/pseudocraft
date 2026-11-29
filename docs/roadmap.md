@@ -14,13 +14,14 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 
 - **Scope and dependencies.** M0 and Windows build tooling. Create the workspace, platform-independent Rust core boundary and Tauri v2 shell with React, TypeScript, Vite and TailwindCSS v4. Support sidebar/session selection, document selection and progress, active dictionary and live restoration using synthetic states. Use the inspected [UI reference](design/reference-ui.png) as the primary visual guide and include clear active dictionary selection.
 - **Deliverables.** WSL browser preview and a Windows-native Tauri smoke build with explicit mock status, realistic synthetic scenarios, errors and empty states.
-- **Acceptance and automated tests.** Frontend interaction tests cover selection, file flow, clipboard UI, rapid edits/session switching, keyboard navigation and stale response suppression. Native smoke opens the window and exercises typed IPC on Windows. Mock uses synthetic-only inputs and separate state.
+- **Acceptance and automated tests.** Frontend interaction tests cover selection, file flow, clipboard UI, rapid edits/session switching, keyboard navigation and stale response suppression. Native smoke verifies window startup and rendering on Windows. The manual checklist records the native IPC and desktop integration checks separately. Mock uses synthetic-only inputs and separate state.
 - **Risks.** Browser/native capability drift, inaccessible interactions and loss of visual fidelity.
 - **Gate.** Demonstrate both previews and successful native startup, with production closed to mock fallback.
-
-- **M1 status.** See [implementation and verification evidence](milestones/M1-tasks.md). A native Windows smoke test is required for full acceptance.
+- **M1 status.** The developer confirmed the native GitHub Actions x64 release, startup of the downloaded demonstration on Windows 11 and visual approval. The M1 startup and visual gate is complete. Record the remaining individual native checks separately. See [M1 evidence and build configuration](milestones/M1-tasks.md).
 
 ## M2 — Native PII inference feasibility and Python parity
+
+M2 has WSL evidence for both Rust candidates and selects direct ort plus Hugging Face tokenizers for the production adapter design. Native Windows build and runtime qualification remain open. Keep M3 gated on Windows verification. See the [M2 benchmark evaluation](benchmarks/M2-gliner-evaluation.md).
 
 - **Scope and dependencies.** M1 workspace, lawful model assets, isolated Python environment, representative Windows CPU hardware and labeled synthetic legal examples.
 - **Deliverables.** Pinned model/graph/tokenizer manifest, reproducible export and native probes comparing gline-rs against direct ort with Hugging Face tokenizers on the exact Python checkpoint. Record preprocessing, tokenization, span offsets, threshold decisions and output parity for both paths before selecting one. Use real benchmarks to refine the [provisional performance objectives](development.md#provisional-performance-objectives).

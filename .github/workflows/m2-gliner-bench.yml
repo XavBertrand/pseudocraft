@@ -1,0 +1,56 @@
+name: M2 GLiNER benchmark executable
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/m2-gliner-bench.yml'
+      - 'crates/gliner-bench/**'
+      - 'crates/anonym-core/src/inference.rs'
+      - 'tools/m2/**'
+      - 'tests/fixtures/gliner/**'
+      - 'Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the native Windows toolchain
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+      - name: Test headless inference contracts
+        run: cargo test --locked --release --target x86_64-pc-windows-msvc -p anonym-core -p gliner-bench --features gliner-bench/candidate-a
+      - name: Link the Windows x64 benchmark
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p gliner-bench --features candidate-a
+      - name: Stage the executable and verified CPU runtime
+        run: |
+          $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
+          $zip = Join-Path $env:RUNNER_TEMP 'pseudocraft-m2-ort.zip'
+          $expanded = Join-Path $env:RUNNER_TEMP 'pseudocraft-m2-ort'
+          Invoke-WebRequest -Uri $runtime.url -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtime.archive_sha256) {
+            throw 'ONNX Runtime archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $expanded
+          New-Item -ItemType Directory -Path 'benchmark-artifact' | Out-Null
+          foreach ($entry in $runtime.files.GetEnumerator()) {
+            $source = Join-Path $expanded $entry.Key
+            if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) {
+              throw "ONNX Runtime file checksum mismatch: $($entry.Key)"
+            }
+            Copy-Item -LiteralPath $source -Destination 'benchmark-artifact'
+          }
+          Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/gliner-bench.exe' -Destination 'benchmark-artifact'
+          Copy-Item -LiteralPath 'tools/m2/runtime-assets.json','tools/m2/measured-graph.json' -Destination 'benchmark-artifact'
+      - name: Upload the headless M2 benchmark
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-M2-GLiNER-Windows-x64
+          path: benchmark-artifact
+          if-no-files-found: error

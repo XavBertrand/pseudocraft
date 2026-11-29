@@ -23,7 +23,11 @@ Keep the inference boundary callable with fixture detections. Begin with a concr
 
 `crates/anonym-core` owns the typed contracts and in-memory synthetic workspace. The Tauri app uses managed Rust state, session-scoped commands and Rust-side native file selection and drop events. Its Windows file actions materialize a labelled synthetic TXT artifact in an app-owned temporary directory and use Explorer or `CF_HDROP`. The source file is never opened and only its leaf name is held in session memory.
 
-The Vite preview explicitly selects a TypeScript mock in development. Both mocks share fixtures and the restoration contract under `tests/fixtures`. The bundled frontend requires native IPC. Native invocation errors stay visible, and the reserved production mode is unavailable. See [M1 verification](milestones/M1-tasks.md) for the browser checks and pending native acceptance.
+The Vite preview explicitly selects a TypeScript mock in development. Both mocks share fixtures and the restoration contract under `tests/fixtures`. The bundled frontend requires native IPC. Native invocation errors stay visible, and the reserved production mode is unavailable. See [M1 verification](milestones/M1-tasks.md) for the browser checks, successful Windows startup and remaining individual Windows checks.
+
+## M2 inference decision
+
+The benchmark uses a headless workspace member alongside the desktop. Direct CPU ONNX Runtime through `ort` and Hugging Face `tokenizers` is the selected adapter design based on confidence parity and explicit control of Unicode alignment. The inference trait and checked byte spans live in `anonym-core`, and the adapter and runtime dependencies are outside it. The desktop keeps its mock wiring. Qualify the adapter on native Windows before integrating production document inference. [Quantitative evaluation](benchmarks/M2-gliner-evaluation.md)
 
 ## Session and operation flow
 

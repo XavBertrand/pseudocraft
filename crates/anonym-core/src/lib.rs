@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod inference;
+
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 
 use regex::Regex;
