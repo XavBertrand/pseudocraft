@@ -1,0 +1,17 @@
+{
+  "identifier": "main",
+  "description": "Allow the local main window to run the scoped workspace commands and receive native drop status.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-backend-info",
+    "allow-list-sessions",
+    "allow-anonymize-file",
+    "allow-deanonymize-text",
+    "allow-delete-session",
+    "allow-reveal-in-folder",
+    "allow-copy-file-to-clipboard",
+    "allow-copy-text-to-clipboard"
+  ]
+}

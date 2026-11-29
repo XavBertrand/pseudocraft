@@ -1,0 +1,33 @@
+name: Windows build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install Rust MSVC
+        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Test frontend
+        working-directory: apps/desktop
+        run: npm run test
+      - name: Build native executable
+        working-directory: apps/desktop
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked
+      - name: Test Rust workspace
+        run: cargo test --workspace --locked

@@ -19,6 +19,12 @@
 
 Keep the inference boundary callable with fixture detections. Begin with a concrete TXT path and add the Office adapters in M4A–M4C. A common document representation should only carry the text, validated positions and structural context that the implemented adapters need. Use immutable UTF-8 source slices and half-open byte offsets inside the core. Convert Python code points, tokenizer offsets and UI UTF-16 indices explicitly at their boundaries.
 
+## M1 implementation
+
+`crates/anonym-core` owns the typed contracts and in-memory synthetic workspace. The Tauri app uses managed Rust state, session-scoped commands and Rust-side native file selection and drop events. Its Windows file actions materialize a labelled synthetic TXT artifact in an app-owned temporary directory and use Explorer or `CF_HDROP`. The source file is never opened and only its leaf name is held in session memory.
+
+The Vite preview explicitly selects a TypeScript mock in development. Both mocks share fixtures and the restoration contract under `tests/fixtures`. The bundled frontend requires native IPC. Native invocation errors stay visible, and the reserved production mode is unavailable. See [M1 verification](milestones/M1-tasks.md) for the browser checks and pending native acceptance.
+
 ## Session and operation flow
 
 1. Select or create a document session and show the active dictionary. Propose a case-like session that can hold multiple documents so repeated entities retain the same pseudonym. An unrelated document can begin a separate session.

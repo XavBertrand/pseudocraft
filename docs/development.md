@@ -2,12 +2,43 @@
 
 ## Development environments
 
-M0 contains documents only. The pre-existing Rust starter files were left in place. Proposed M1 layout is a Cargo workspace with `crates/anonym-core`, `src-tauri` and a React/TypeScript/Vite/TailwindCSS v4 frontend. Keep toolchain and frontend dependencies pinned with Cargo and package-manager lockfiles.
+M1 provides a Cargo workspace with `crates/anonym-core` as the default member and the native app at `apps/desktop/src-tauri`. The frontend uses React, TypeScript, Vite, TailwindCSS v4 and lucide-react. Keep toolchain and frontend dependencies pinned with Cargo and package-manager lockfiles.
 
-- Develop core and frontend in the WSL Ubuntu filesystem using RustRover and Codex. Once M1 exists, run Cargo format, lint and workspace tests plus frontend type checks/tests and production asset build. Run native-only tests separately on Windows. Keep development caches and later model dumps out of source control.
+- Develop core and frontend in the WSL Ubuntu filesystem using RustRover and Codex. Run Cargo format, lint and headless tests plus frontend type checks, tests and production asset build. Run native-only tests separately on Windows. Keep development caches and later model dumps out of source control.
 - Run Vite's local development server with synthetic mock data only. Open the forwarded loopback URL in a Windows browser, using WSL localhost forwarding where enabled. Keep HMR and browser-preview packages out of the release. The browser preview displays mock mode prominently.
 - Build native Tauri on Windows using the `x86_64-pc-windows-msvc` Rust target, Microsoft C++ Build Tools/Windows SDK, Node and the Tauri CLI. Use a Windows checkout or CI runner so build paths and artifacts can be reproduced without WSL. M1 tests native IPC and window startup with synthetic data. Linux frontend preview does not validate Windows packaging. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 - For Python parity, use an isolated copy outside the reference repo with its own environment, synthetic fixtures, pinned local models, working/cache directories outside the reference tree and disabled egress. Inspect tests for runtime writes before executing. Store only synthetic baselines, metadata and hashes in the Rust repo. Python may support development export and comparison; Windows end users need no Python.
+
+## Milestone 1 commands
+
+Use Rust 1.88+ and Node.js 22.12+ (22.x) or 24.x. Use the checked-in Cargo and npm lockfiles.
+
+From the repository root in WSL Ubuntu:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy -p anonym-core --all-targets -- -D warnings
+cargo test -p anonym-core
+cd apps/desktop
+npm ci
+npm run test
+npm run build
+npm run dev
+```
+
+Open `http://localhost:1420` from Windows. If WSL localhost forwarding is disabled, bind only to the WSL IPv4 address using `npm run dev -- --host <WSL-IP>` and open `http://<WSL-IP>:1420` from Windows. Use synthetic data only. Browser clipboard access may be unavailable on a plain HTTP IP origin. The Windows native dev URL remains localhost.
+
+From a Windows-native checkout with MSVC C++ Build Tools, Windows SDK, WebView2 Runtime and Node.js installed:
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+cd apps/desktop
+npm ci
+npm run test
+npm run tauri -- dev
+```
+
+After closing the dev window, run `npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked` from `apps/desktop`, then `cargo test --workspace --locked` from the root. From the repository root, run `target/x86_64-pc-windows-msvc/release/anonymapp.exe` with networking disconnected for the Windows smoke test. This verifies the bundled UI without a Vite dev server. The [Windows CI workflow](../.github/workflows/windows.yml) builds and tests. Use the [manual checklist](milestones/M1-tasks.md#manual-ui-acceptance) for actual Windows interactions.
 
 ## Deployment choices
 

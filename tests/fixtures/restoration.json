@@ -1,0 +1,8 @@
+[
+  {"session_id":"contrat","input":"  Camille Laurent et Camille.\r\nAtlas Conseil, Atlas Conseil.\nXCamille éCamille Camillé","plain_text":"  Maëlle Delaunay et Zoé.\r\nÉquinoxe Juridique, Équinoxe Juridique.\nXCamille éCamille Camillé","restored_count":4},
+  {"session_id":"budget","input":"Atlas Conseil et Camille Laurent.","plain_text":"Cèdre Gestion et Camille Laurent.","restored_count":1},
+  {"session_id":"comex","input":"🛡️ Alice Moreau\nCabinet Prisme","plain_text":"🛡️ Anaïs Lefèvre\nCabinet Lécuyer","restored_count":2},
+  {"session_id":"contrat","input":"","plain_text":"","restored_count":0},
+  {"session_id":"contrat","input":"Camille et Zoé","plain_text":"Zoé et Soline Marchal","restored_count":2},
+  {"session_id":"contrat","input":"Camille Laurent","plain_text":"Maëlle Delaunay","restored_count":1}
+]

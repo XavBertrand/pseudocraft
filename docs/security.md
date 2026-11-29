@@ -22,3 +22,7 @@ Reversible pseudonymization substitutes identifiers and retains a dictionary tha
 | Clipboard and exports | User-initiated only. Prefer text copy for restored content and file copy for a finished explicitly exported local file. Windows clipboard history, sync and other applications can expose clipboard data. Use native exclusion formats where applicable and verify behavior. An exported file is governed by its destination permissions and may be in a synchronized folder selected by the user. Never publish dictionary files through the clipboard. [Windows clipboard formats](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats) |
 
 Release verification includes egress observation with networking available and disconnected, redaction checks across logs and app storage, failed model initialization, malformed Office input, denied output permissions, corrupt session storage, concurrent writes and cross-session isolation. See [the roadmap](roadmap.md) for gates.
+
+## M1 demo boundary
+
+The native mock ignores input file content. Synthetic files are generated from built-in templates only, with a demonstration warning in the TXT body and filename. Explorer and the file clipboard receive only that temporary artifact. The browser can copy restored text where permitted and reports folder reveal and file clipboard as unavailable. Sessions reset when the app closes or the preview reloads. The WebView exposes only scoped workspace commands and the event subscription needed for native drop status. Production processing and storage remain outside M1.

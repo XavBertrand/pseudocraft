@@ -18,6 +18,8 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 - **Risks.** Browser/native capability drift, inaccessible interactions and loss of visual fidelity.
 - **Gate.** Demonstrate both previews and successful native startup, with production closed to mock fallback.
 
+- **M1 status.** See [implementation and verification evidence](milestones/M1-tasks.md). A native Windows smoke test is required for full acceptance.
+
 ## M2 — Native PII inference feasibility and Python parity
 
 - **Scope and dependencies.** M1 workspace, lawful model assets, isolated Python environment, representative Windows CPU hardware and labeled synthetic legal examples.

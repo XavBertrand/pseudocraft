@@ -1,6 +1,8 @@
-[package]
-name = "pseudocraft"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["crates/anonym-core", "apps/desktop/src-tauri"]
+default-members = ["crates/anonym-core"]
+resolver = "3"
 
-[dependencies]
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
