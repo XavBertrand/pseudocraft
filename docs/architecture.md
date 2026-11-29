@@ -1,4 +1,4 @@
-# AnonymApp architecture
+# PseudoCraft architecture
 
 ## Status and scope
 
@@ -6,7 +6,7 @@
 
 **Initial release.** TXT, DOCX, XLSX and PPTX are required. Python supports only TXT. Qualify Office formats independently in M4A–M4C, starting with DOCX after TXT. Production-ready claims require the applicable formatting, hidden-content and confidentiality checks to pass. The supported feature profile inside each Office format remains open. Release exclusions include PDF/OCR, binary Office formats, macro-enabled or encrypted Office files, classic and Ollama engines, GPU inference, web/CLI compatibility, plaintext dictionary exchange and automatic migration of Python storage. Cross-device workflows and full case-management history remain deferred.
 
-**UI reference.** [reference-ui.png](design/reference-ui.png) is present and was inspected during the M0 decision update. Use its light single-window layout, left recent-document sidebar, upper drop area and result actions, and paired paste/restoration fields below. Keep the active dictionary visible in that layout. Use no extra dashboard, navigation or settings. Adapt result copy to distinguish completed processing from detection completeness, and apply each format’s production-readiness gate to the selection copy.
+**UI reference.** [reference-ui.png](design/reference-ui.png) is present and was inspected during the M0 decision update. The reference image retains the original mockup title. The current app title is PseudoCraft. Use its light single-window layout, left recent-document sidebar, upper drop area and result actions, and paired paste/restoration fields below. Keep the active dictionary visible in that layout. Use no extra dashboard, navigation or settings. Adapt result copy to distinguish completed processing from detection completeness, and apply each format’s production-readiness gate to the selection copy.
 
 ## Component boundaries
 

@@ -1,4 +1,4 @@
-# M1 implementation checklist
+# PseudoCraft M1 implementation checklist
 
 Execute in order. The Python reference stays read-only.
 
@@ -7,7 +7,9 @@ Execute in order. The Python reference stays read-only.
 - [x] M1.3 Wire typed native commands and explicit browser preview. Share synthetic fixtures and verify wire shapes, mock isolation, scoped native file selection and fail-closed backend selection.
 - [x] M1.4 Match the reference layout. Exercise file selection/drop, unsupported input, progress, deletion confirmation, active dictionary, debounced restoration, and factual clipboard feedback.
 - [x] M1.5 Run Rust formatting, Clippy and tests, and npm clean install, tests and build. Inspect the browser at 1280 × 720 where available. Verify mock safety and document limitations.
-- [x] M1.6 Add Windows CI and reproducible Windows commands. Attempt native validation where supported. Implementation completion requires core and frontend checks and an interactive mock UI. Full acceptance additionally requires a running native Windows smoke test.
+- [x] M1.6 Configure the native Windows release workflow, manual dispatch, demonstration executable upload, and optional offline NSIS installer. Document setup and manual acceptance.
+- [ ] Run the published Windows workflow and record the release, workspace tests and uploaded artifact.
+- [ ] Run the downloaded demonstration on Windows 11 x64 and complete the manual checklist.
 
 ## Verification evidence
 
@@ -19,9 +21,10 @@ Execute in order. The Python reference stays read-only.
 | `cargo test -p anonym-core` | Passed three headless tests including the six shared restoration cases. |
 | `npm ci`, `npm run test`, `npm run build` | Passed with the locked npm dependencies. Vitest passed 18 tests. Vite built the bundled frontend without the browser mock dictionary. |
 | Browser smoke | Playwright Chromium on WSL at 1280 × 720. Inspected the single-window layout and restoration highlights against the reference, checked synthetic file drop, progress, keyboard deletion, session switching and actual clipboard text. No horizontal overflow at 1280, 640 or 480 px. |
-| `cargo test --workspace --locked` on WSL | Native build blocked by missing D-Bus development files. GTK 3 and WebKitGTK 4.1 were also absent. |
+| `cargo test --workspace --locked` on WSL | Native WSL build was blocked by missing Linux desktop development libraries, including GTK dependencies and JavaScriptCoreGTK 4.1. The Windows workflow runs the workspace tests on MSVC. |
 | Windows-target compile-only check | `cargo check --locked -p anonymapp --target x86_64-pc-windows-msvc` passed from WSL with an LLVM resource compiler extracted to `/tmp`. Also passed with `--features tauri/custom-protocol` to check the embedded frontend path. No Windows executable was linked or run. |
-| Native Windows smoke | Interop check did not find Cargo, Rustup, Node.js or `cl` on Windows PATH. Windows CI configuration was added. Native WebView2, file picker and drop, Explorer, actual file clipboard and offline launch await Windows validation. |
+| Windows release workflow | Workflow syntax passed `actionlint` locally. Native linking, workspace tests, artifact upload and optional NSIS packaging await the first run of the updated workflow on GitHub. |
+| Native Windows smoke | Pending. Use the downloaded artifact on Windows 11 x64. Browser and cross-target compile checks do not exercise native interactions. |
 
 The Windows checkout would reject the tracked `image.png:Zone.Identifier` metadata sidecar because its filename contains a colon. The sidecar was removed from version control. The reference PNG is unchanged. The Python reference received no changes.
 
@@ -33,8 +36,13 @@ The three initial sessions use individual synthetic dictionaries. New sessions c
 
 ## Manual UI acceptance
 
-- Launch the native dev build, then launch the bundled mock with the network disconnected. Confirm one decorated window and a visible demonstration warning.
-- Select a synthetic file with the chooser and cancel a second selection. Test dropping one supported file and rejecting a PDF or a multi-file drop. Check progress, result naming and active dictionary selection. Verify the original remains unchanged.
-- Open the artifact folder in Explorer. Copy the synthetic file and paste into a separate Explorer folder. Verify that it is a TXT file marked as a demonstration and contains only synthetic content.
-- Paste a multi-line example and confirm highlights, original-pseudonym tooltips and occurrence count. Switch sessions with text present and check that copy stays disabled until the new result arrives. Paste the copied result into Notepad to confirm plain text.
-- Navigate with the keyboard, cancel deletion once, then confirm it. Confirm that a deleted session's dictionary is unavailable and restart to verify the mock resets.
+Use the [GitHub Actions download procedure](../development.md#obtain-the-m1-windows-demonstration-build) and record the run URL, commit, Windows build and WebView2 version. Use a standard Windows account and synthetic content.
+
+- [ ] Launch `PseudoCraft-DEMONSTRATION.exe`. Confirm the native window opens, WebView2 renders the complete workspace, and **PseudoCraft** appears in the title bar and sidebar. Confirm **Mode démonstration — aucune anonymisation réelle** is visible.
+- [ ] Open the native file picker, cancel it once, then select a synthetic TXT file. Confirm a mock session and a demonstration result appear. Confirm the input file remains unchanged.
+- [ ] Drop a second synthetic supported file from Explorer into the app. Confirm the new mock session becomes active. Confirm a PDF or a multi-file drop reports a controlled error.
+- [ ] Select **Ouvrir le dossier** and confirm Explorer shows the synthetic TXT output. Select **Copier le fichier**, then paste into a separate Explorer folder while the app is open. Open the pasted file to confirm it is an actual TXT containing only demonstration content.
+- [ ] Paste the synthetic example in the response field. Confirm live restoration, highlights and occurrence counts. Switch sessions with text present and check that the copy action waits for the new result.
+- [ ] Select **Copier le résultat** and paste into Notepad. Confirm the clipboard contains the restored plain text with the expected whitespace and line breaks.
+- [ ] Close the app, stop any WSL Vite preview, disconnect networking, and relaunch with WebView2 installed. Confirm startup, rendering and a synthetic restoration with no Vite server. Record any failed prerequisite.
+- [ ] If testing the optional installer, run it with networking disconnected, then launch PseudoCraft from the Start menu and repeat the checks. Record installer results separately.

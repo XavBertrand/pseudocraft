@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "AnonymApp",
+  "productName": "PseudoCraft",
   "version": "0.1.0",
   "identifier": "fr.anonymapp.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AnonymApp",
+        "title": "PseudoCraft",
         "width": 1280,
         "height": 720,
         "minWidth": 640,

@@ -37,7 +37,7 @@ impl DesktopState {
         if directory.is_none() {
             *directory = Some(
                 tempfile::Builder::new()
-                    .prefix("AnonymApp-DEMONSTRATION-")
+                    .prefix("PseudoCraft-DEMONSTRATION-")
                     .tempdir()
                     .map_err(|_| ServiceError::ProcessingFailed)?,
             );
@@ -272,5 +272,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("AnonymApp ne peut pas démarrer");
+        .expect("PseudoCraft ne peut pas démarrer");
 }

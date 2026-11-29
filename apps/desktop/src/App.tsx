@@ -71,7 +71,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
         setBackend(connection);
       } catch (error) {
         if (mounted) setFileNotice({
-          text: messageFor(error, "Impossible de connecter le moteur local. Relancez AnonymApp."),
+          text: messageFor(error, "Impossible de connecter le moteur local. Relancez PseudoCraft."),
           error: true,
         });
       }

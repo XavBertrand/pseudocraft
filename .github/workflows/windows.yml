@@ -1,9 +1,14 @@
-name: Windows build
+name: PseudoCraft Windows demonstration
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      installer:
+        description: Also build the NSIS demo installer with offline WebView2 setup
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,6 +16,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,16 +25,53 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - name: Install Rust MSVC
-        run: rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
-      - name: Install frontend dependencies
+      - name: Select native Rust MSVC toolchain
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-msvc
+      - name: Install locked frontend dependencies
         working-directory: apps/desktop
         run: npm ci
       - name: Test frontend
         working-directory: apps/desktop
         run: npm run test
-      - name: Build native executable
+      - name: Build frontend and link native Windows x64 release
         working-directory: apps/desktop
+        # Tauri's beforeBuildCommand runs npm run build and embeds the result.
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked
-      - name: Test Rust workspace
-        run: cargo test --workspace --locked
+      - name: Test Rust workspace, including anonym-core
+        run: cargo test --workspace --locked --target x86_64-pc-windows-msvc
+      - name: Stage the demonstration executable
+        run: |
+          $binary = Get-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe"
+          if ($binary.VersionInfo.ProductName -ne 'PseudoCraft') {
+            throw "Unexpected executable product name: $($binary.VersionInfo.ProductName)"
+          }
+          New-Item -ItemType Directory -Path 'artifacts' -Force | Out-Null
+          Copy-Item -LiteralPath $binary.FullName -Destination 'artifacts/PseudoCraft-DEMONSTRATION.exe'
+      - name: Upload the demonstration executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-x64-DEMONSTRATION
+          path: artifacts/PseudoCraft-DEMONSTRATION.exe
+          if-no-files-found: error
+      - name: Bundle the optional offline NSIS installer
+        if: github.event_name == 'workflow_dispatch' && inputs.installer
+        working-directory: apps/desktop
+        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.m1-demo.conf.json --ci
+      - name: Stage the demonstration installer
+        if: github.event_name == 'workflow_dispatch' && inputs.installer
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) {
+            throw "Expected one NSIS setup executable, found $($installers.Count)"
+          }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination 'artifacts/PseudoCraft-DEMONSTRATION-setup.exe'
+      - name: Upload the demonstration installer
+        if: github.event_name == 'workflow_dispatch' && inputs.installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-x64-DEMONSTRATION-installer
+          path: artifacts/PseudoCraft-DEMONSTRATION-setup.exe
+          if-no-files-found: error

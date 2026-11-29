@@ -15,7 +15,7 @@ interface Props {
 export function Sidebar({ sessions, selectedId, info, onSelect, onDelete }: Props) {
   return (
     <aside className="sidebar">
-      <div className="brand"><Shield aria-hidden="true" size={21} fill="#dbe5ef" /> AnonymApp</div>
+      <div className="brand"><Shield aria-hidden="true" size={21} fill="#dbe5ef" /> PseudoCraft</div>
       <section className="recent" aria-labelledby="recents">
         <h2 id="recents">Dossiers récents</h2>
         {sessions.length === 0 && <p className="empty-recent">Aucun dossier récent</p>}

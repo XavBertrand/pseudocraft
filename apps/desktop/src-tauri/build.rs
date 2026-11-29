@@ -11,5 +11,5 @@ fn main() {
             "copy_text_to_clipboard",
         ]),
     ))
-    .expect("valid AnonymApp Tauri configuration");
+    .expect("valid PseudoCraft Tauri configuration");
 }

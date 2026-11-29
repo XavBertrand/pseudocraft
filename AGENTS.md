@@ -1,6 +1,6 @@
-# AnonymApp development instructions
+# PseudoCraft development instructions
 
-AnonymApp is a Windows 11 x64 standalone desktop application for reversible pseudonymization of French legal documents and local restoration of pasted text. Follow the current gate in [the roadmap](docs/roadmap.md). M0 is accepted. M1 covers the interactive synthetic workspace and Windows smoke test. See [M1 verification](docs/milestones/M1-tasks.md) for implementation status and the remaining acceptance gate.
+PseudoCraft is a Windows 11 x64 standalone desktop application for reversible pseudonymization of French legal documents and local restoration of pasted text. Follow the current gate in [the roadmap](docs/roadmap.md). M0 is accepted. M1 covers the interactive synthetic workspace and Windows smoke test. See [M1 verification](docs/milestones/M1-tasks.md) for implementation status and the remaining acceptance gate.
 
 - Keep `/home/xavier/PycharmProjects/AnonymApp` strictly read-only. Use synthetic data and an isolated copy for any later Python baseline execution. Preserve verified behavior and record deliberate deviations in [the migration audit](docs/migration-from-python.md).
 - Keep business logic in the Rust workspace, with `anonym-core` independent of Tauri and Windows. Use Tauri v2 and React, TypeScript, Vite and TailwindCSS v4 for the desktop shell. Keep browser preview synthetic and explicitly marked as mock.

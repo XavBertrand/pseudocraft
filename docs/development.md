@@ -6,7 +6,7 @@ M1 provides a Cargo workspace with `crates/anonym-core` as the default member an
 
 - Develop core and frontend in the WSL Ubuntu filesystem using RustRover and Codex. Run Cargo format, lint and headless tests plus frontend type checks, tests and production asset build. Run native-only tests separately on Windows. Keep development caches and later model dumps out of source control.
 - Run Vite's local development server with synthetic mock data only. Open the forwarded loopback URL in a Windows browser, using WSL localhost forwarding where enabled. Keep HMR and browser-preview packages out of the release. The browser preview displays mock mode prominently.
-- Build native Tauri on Windows using the `x86_64-pc-windows-msvc` Rust target, Microsoft C++ Build Tools/Windows SDK, Node and the Tauri CLI. Use a Windows checkout or CI runner so build paths and artifacts can be reproduced without WSL. M1 tests native IPC and window startup with synthetic data. Linux frontend preview does not validate Windows packaging. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- Build native Tauri on Windows using the `x86_64-pc-windows-msvc` Rust target, Microsoft C++ Build Tools/Windows SDK, Node and the Tauri CLI. Develop in WSL and let the Windows GitHub Actions runner build the native executable. M1 tests native IPC and window startup with synthetic data. Linux frontend preview does not validate Windows packaging. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 - For Python parity, use an isolated copy outside the reference repo with its own environment, synthetic fixtures, pinned local models, working/cache directories outside the reference tree and disabled egress. Inspect tests for runtime writes before executing. Store only synthetic baselines, metadata and hashes in the Rust repo. Python may support development export and comparison; Windows end users need no Python.
 
 ## Milestone 1 commands
@@ -26,19 +26,22 @@ npm run build
 npm run dev
 ```
 
-Open `http://localhost:1420` from Windows. If WSL localhost forwarding is disabled, bind only to the WSL IPv4 address using `npm run dev -- --host <WSL-IP>` and open `http://<WSL-IP>:1420` from Windows. Use synthetic data only. Browser clipboard access may be unavailable on a plain HTTP IP origin. The Windows native dev URL remains localhost.
+Open `http://localhost:1420` from Windows using WSL NAT networking and localhost forwarding. Use synthetic data in preview.
 
-From a Windows-native checkout with MSVC C++ Build Tools, Windows SDK, WebView2 Runtime and Node.js installed:
+## Obtain the M1 Windows demonstration build
 
-```powershell
-rustup default stable-x86_64-pc-windows-msvc
-cd apps/desktop
-npm ci
-npm run test
-npm run tauri -- dev
-```
+1. From WSL, publish the committed branch with `git push -u origin HEAD`. Ensure the repository’s default branch contains the workflow. If you published a separate branch, merge the workflow onto the default branch before using manual dispatch. Manual dispatch requires repository write access. [GitHub manual workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+2. Open the repository’s [Actions tab](https://github.com/XavBertrand/pseudocraft/actions), select **PseudoCraft Windows demonstration**, then **Run workflow**. Select the branch containing the changes. Leave **installer** off for the executable only, or enable it to request the optional NSIS installer.
+3. Open the run for that commit and wait for the native release and workspace test steps to pass. Under **Artifacts**, download **PseudoCraft-Windows-x64-DEMONSTRATION**. If requested, the installer is in **PseudoCraft-Windows-x64-DEMONSTRATION-installer**. If the optional installer step fails, the executable artifact is already uploaded once the release and tests have passed. [Download workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+4. On Windows 11 x64, extract the ZIP to a local folder. With WebView2 available, double-click `PseudoCraft-DEMONSTRATION.exe`, or run `.\PseudoCraft-DEMONSTRATION.exe` from a PowerShell window in the extracted folder. To test installation, extract the optional ZIP, run `PseudoCraft-DEMONSTRATION-setup.exe`, and then launch PseudoCraft from the Start menu.
+5. Complete the [manual Windows acceptance checklist](milestones/M1-tasks.md#manual-ui-acceptance) with synthetic files and text. Record the run URL, commit, Windows and WebView2 versions, and any failures. Repeat startup with networking disconnected.
 
-After closing the dev window, run `npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked` from `apps/desktop`, then `cargo test --workspace --locked` from the root. From the repository root, run `target/x86_64-pc-windows-msvc/release/anonymapp.exe` with networking disconnected for the Windows smoke test. This verifies the bundled UI without a Vite dev server. The [Windows CI workflow](../.github/workflows/windows.yml) builds and tests. Use the [manual checklist](milestones/M1-tasks.md#manual-ui-acceptance) for actual Windows interactions.
+The [workflow](../.github/workflows/windows.yml) builds on a Windows runner using MSVC. Tauri runs the production frontend build, embeds the assets and links `pseudocraft.exe` in release mode. The uploaded filename and the in-app warning identify the M1 demonstration. These CI builds are unsigned and subject to local Windows execution policy.
+
+### Windows runtime prerequisites
+
+- **Microsoft Edge WebView2 Evergreen Runtime, x64.** The standalone executable uses the installed Windows runtime. Check **Settings → Apps → Installed apps** for Microsoft Edge WebView2 Runtime. If it is absent, use Microsoft's x64 **Evergreen Standalone Installer** before testing offline. The optional NSIS package includes the offline WebView2 installer and can install the runtime if needed. [Microsoft WebView2 downloads](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section) · [Tauri offline installer mode](https://v2.tauri.app/distribute/windows-installer/)
+- **Windows system runtimes.** If Windows reports a missing `VCRUNTIME140*.dll` or `MSVCP140*.dll`, install the Microsoft Visual C++ x64 Redistributable before retrying. Record the missing dependency in the acceptance run. The M1 download needs no Node.js, Rust, Python, model files, or local Vite server. [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
 
 ## Deployment choices
 
