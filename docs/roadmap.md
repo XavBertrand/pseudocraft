@@ -21,7 +21,7 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 
 ## M2 — Native PII inference feasibility and Python parity
 
-M2 has WSL evidence for both Rust candidates and selects direct ort plus Hugging Face tokenizers for the production adapter design. Native Windows build and runtime qualification remain open. Keep M3 gated on Windows verification. See the [M2 benchmark evaluation](benchmarks/M2-gliner-evaluation.md).
+Both Rust candidates ran on native Windows x64 and WSL. Direct `ort` plus Hugging Face `tokenizers` is the selected production inference backend. M2 stays open pending disconnected Windows evidence, reference-hardware confirmation and the remaining parity, quality and performance checks. M3 remains gated. See the [M2 evaluation](benchmarks/M2-gliner-evaluation.md) and [acceptance checklist](milestones/M2-tasks.md).
 
 - **Scope and dependencies.** M1 workspace, lawful model assets, isolated Python environment, representative Windows CPU hardware and labeled synthetic legal examples.
 - **Deliverables.** Pinned model/graph/tokenizer manifest, reproducible export and native probes comparing gline-rs against direct ort with Hugging Face tokenizers on the exact Python checkpoint. Record preprocessing, tokenization, span offsets, threshold decisions and output parity for both paths before selecting one. Use real benchmarks to refine the [provisional performance objectives](development.md#provisional-performance-objectives).

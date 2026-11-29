@@ -1,6 +1,6 @@
 # M2 GLiNER inference evaluation
 
-**Select direct `ort` plus Hugging Face `tokenizers` for the production adapter design.** Both native Rust candidates ran the recovered checkpoint on WSL CPU. Direct `ort` preserved the Python ONNX Runtime scores to floating-point rounding on the measured detections. The gline-rs default splitter changed the score of a decomposed-accent person span by 0.144. Direct `ort` also lets the production dependency graph omit gline-rs and its Hub client. Windows runtime qualification and broader quality evaluation remain open. This proof of concept has no desktop integration or document export.
+**Direct `ort` plus Hugging Face `tokenizers` is the selected production inference backend.** Both candidates ran the recovered checkpoint on Windows x64 and WSL CPU. Direct `ort` had the lower median on every Windows case and preserved Python ONNX scores within the precision of the recorded values. It also lets the production dependency graph omit gline-rs and its Hub client. See the [acceptance checklist](../milestones/M2-tasks.md) for the remaining M2 evidence.
 
 ## Reference and provenance
 
@@ -35,7 +35,7 @@ See [machine-readable results](M2-gliner-results.json) for individual latencies,
 
 All four engines emitted 34 spans and agreed on the exact text, offsets and categories. They scored 25 true positives, 9 false positives and 8 false negatives. Some annotation misses are paired with longer predictions including titles or descriptive nouns, such as `Me Élise d’Aubrecourt` and `Le cabinet Voûte Argentée`. There are also category confusions such as `Marine Chanterive` as an organization and `Nacre Sylvestre` as a location, and one false person detection on `parties`. The negative sample produced no entities. The four-chunk document and over-800-character paragraph had matching spans and chunk counts. These tests establish agreement on this corpus. Production recall, especially on unfamiliar inputs, remains open.
 
-Python ONNX versus PyTorch changes confidence by at most 0.00001794 with no changed span decisions. Direct ort differs from Python ONNX by at most 0.000000027 in the reported confidences. The maximum gline-rs discrepancy lies on `Élodie Brisval` with confidence 0.98339 versus 0.83934 in Python ONNX. Rust regex `\w` in the gline-rs splitter retains the combining mark within a word, while Python separates it. A regression test checks this split and the original UTF-8 offsets. The other two scores in that input also shift. None of the measured changes crossed 0.55. Threshold behavior may differ on other documents.
+Python ONNX versus PyTorch changes confidence by at most 0.00001794 with no changed span decisions. The reported direct `ort` confidences differ from Python ONNX by at most 0.000000027. The same decomposed-accent score difference appears on both platforms. See [Unicode NFD](#unicode-nfd).
 
 | Path | Init (ms) | First (ms) | Warm median (ms) | Warm p95 (ms) | Documents/s | Peak RSS (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -86,7 +86,7 @@ done
 python3 tools/m2/evaluate.py "$B/"{torch,onnx,gline,direct}.json --output "$B/comparison.json"
 ```
 
-WSL `strace -f -e trace=network` recorded zero network syscalls for both Rust candidates over the corpus. The host denied creation of an isolated network namespace, so physical offline execution remains part of the Windows gate.
+WSL `strace -f -e trace=network` recorded zero network syscalls for both Rust candidates over the corpus. The host denied creation of an isolated network namespace. The Windows reports supply no network-state evidence.
 
 The ORT library above was sourced from a wheel in the isolated development environment. Rust opens the native shared library directly. A Python installation is unnecessary to execute the binary with provisioned assets. Use the [source model](https://huggingface.co/urchade/gliner_multi_pii-v1), [backbone](https://huggingface.co/microsoft/mdeberta-v3-base) and [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) license and attribution files in a redistributable release. The source model card declares Apache-2.0 and the tokenizer card MIT. Record changes, retain notices, and confirm the exact release bundle obligations before redistribution of the model. M2 distributes only benchmark code and permits a CI artifact with Microsoft's runtime and notices. [Runtime manifest](../../tools/m2/runtime-assets.json)
 
@@ -115,8 +115,33 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumbe
 .\gliner-bench.exe direct $graph .\onnxruntime.dll $sha windows-direct.json 4 2 7
 ```
 
-The script checks the graph hashes against the downloaded `measured-graph.json`. The Windows binary measures peak working set through Win32. The M2 benchmark has no WebView2 dependency. If Windows reports a missing MSVC runtime DLL, install the official x64 Visual C++ Redistributable. The WSL cross-check reached the MSVC C dependency builds and stopped at the unavailable Windows compiler tools, including `lib.exe`. Native Windows latency and memory are pending.
+The script checks the graph hashes against the downloaded `measured-graph.json`. The Windows binary measures its own peak working set through Win32. The WSL cross-check stopped at unavailable MSVC tools, including `lib.exe`. The native MSVC CI build and desktop-independent benchmark artifact succeeded in [Actions run 46288880795](https://github.com/XavBertrand/pseudocraft/actions/runs/46288880795).
 
-## Production direction and remaining gates
+## Native Windows results
 
-Keep the small [core inference contract](../../crates/anonym-core/src/inference.rs) independent of ONNX Runtime. Use direct CPU ORT with verified pinned assets, one long-lived session and explicit UTF-8 offset validation. Preserve the separate raw model and final rule-merged metrics. For production, detect or safely subdivide chunks beyond supported limits without dropping text or creating boundary leaks. Recheck threshold-sensitive cases on a larger holdout. Keep failure propagation mandatory. The observed standalone peak sits close to the provisional 2 GB application budget once a desktop shell is included. Qualify native Windows runtime, dependency footprint and resource usage before M3 integration.
+The [direct report](results/direct-windows.json) and [gline-rs report](results/gline-windows.json) record four threads, two warmups and seven timed calls per case. The global median and nearest-rank p95 use all 84 timed calls per engine.
+
+| Path | Verify assets (ms) | Init (ms) | First (ms) | Warm median (ms) | Warm p95 (ms) | Peak working set (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust direct ort | 899.36 | 1974.05 | 42.79 | 44.6233 | 597.71 | 1885.55 |
+| Rust gline-rs | 899.03 | 2117.12 | 46.83 | 48.8688 | 602.34 | 1885.55 |
+
+Direct `ort` had an 8.7% lower global median and a lower median on all 12 cases. Timed inference throughput was 9.00 documents/s for direct `ort` and 8.27 for gline-rs. Both reports record the same model, tokenizer and primary ONNX Runtime DLL fingerprints, matching the [graph](../../tools/m2/measured-graph.json) and [runtime](../../tools/m2/runtime-assets.json) manifests. The engines agreed on all 34 labels and half-open UTF-8 spans and reproduced their respective WSL scores. The Windows medians and p95s are within 3.4% of WSL, and peak working sets are about 6 MiB higher than WSL peak RSS. The Windows reports identify an Intel processor by family/model/stepping and omit the OS version, CPU SKU and installed RAM. A controlled same-PC comparison and qualification on the reference 8 GB class still need hardware and OS evidence.
+
+### Unicode NFD
+
+| Span in `nfd` | UTF-8 bytes | Direct ort | gline-rs | Absolute difference |
+| --- | --- | ---: | ---: | ---: |
+| Élodie Brisval | `[12, 28)` | 0.8393359 | 0.98338956 | 0.14405366 |
+| Jean-Noël d’Escambre | `[41, 64)` | 0.9937262 | 0.9967566 | 0.00303040 |
+| Besançon | `[68, 77)` | 0.98533183 | 0.9860985 | 0.00076667 |
+
+Python `\w` and the direct adapter split the original decomposed first name into `E`, U+0301 and `lodie`. The gline-rs default Rust regex treats the combining mark as a word character and passes one word to the tokenizer. That changes the pretokenized input, word alignment and word-indexed span tensors. In an isolated WSL run of the real-graph Unicode test, substituting just the gline-rs regex into the direct adapter reproduced all three gline-rs scores at the displayed precision. Both paths recover the original byte ranges, and all three scores stay above the benchmark cutoff of 0.55. The other 31 scores are identical across the Windows engines.
+
+The shift is expected from the gline-rs splitter. Using gline-rs for Python parity would require a splitter correction because such shifts can affect threshold or overlap decisions. Direct `ort` already reproduces the Python ONNX confidence to recorded precision, so the selected backend requires no correctness fix for this case.
+
+## Remaining limits
+
+The synthetic corpus measures 75.76% model recall (8 misses among 33 targets). A larger independent holdout, full tensor and near-threshold decision coverage, and encoder-limit and chunk-boundary stress cases remain open. Final rule-merged detection and document pseudonymization are outside the benchmark. Use the pinned local assets and a long-lived CPU session with strict UTF-8 validation and typed failure propagation.
+
+The roughly 1.84 GiB peak is for the headless process, including inference. It leaves little headroom against the provisional 2 GB application objective. M2 still needs disconnected Windows evidence, cold/warm memory, shell startup and synthetic restoration latency on representative hardware. Once inference is integrated, measure the full desktop process tree including WebView2.
