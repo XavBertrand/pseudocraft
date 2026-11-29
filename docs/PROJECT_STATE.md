@@ -1,6 +1,6 @@
 # PseudoCraft project state
 
-Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and backend selection.** M2B is planned and awaits implementation. M3 stays gated on M2B review. [Roadmap](roadmap.md) · [M2 checklist](milestones/M2-tasks.md)
+Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and backend selection.** M2B implementation and synthetic evaluation are complete. M3 stays gated on M2B review. [Roadmap](roadmap.md) · [M2 checklist](milestones/M2-tasks.md)
 
 ## Verified M2 baseline
 
@@ -8,8 +8,9 @@ Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and ba
 - The developer confirmed disconnected Windows execution on the same PC as WSL2 Ubuntu. Developer-reported hardware is an Intel Core i5-14600K, 64 GB RAM and Windows 11 x64, with CPU-only inference. The raw WSL report identifies the CPU as i5-14600KF.
 - Offline direct `ort` recorded 12 cases, 84 timings, a 49.5997 ms warm median, 2162.6856 ms initialization and 1885.51 MiB peak headless working set. JSON verification matched the earlier asset hashes and all 34 detections and scores. The original synthetic corpus measured 75.76% recall, with eight misses among 33 targets. [Benchmark evaluation](benchmarks/M2-gliner-evaluation.md) · [Offline report](benchmarks/results/direct-windows-offline.json)
 
-## M2B handoff
+## M2B results and review gate
 
-- Reuse the five SHA-256-verified assets at `~/.local/share/pseudocraft/models/gliner_multi_pii-v1/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d/`. Keep the Python reference at `/home/xavier/PycharmProjects/AnonymApp` read-only. [Asset verification](benchmarks/M2-gliner-evaluation.md#local-model-assets)
-- Begin with the M2B checklist. Define metrics and separate tuning and independent holdout data before changing thresholds or labels. Report sensitive-character coverage, exact spans and per-category errors, then recommend deterministic rules for M3. [M2B checklist](milestones/M2B-tasks.md)
-- Deferred checks remain open. M2B covers broader model parity and quality, M3 covers full application memory including WebView2, and M6 covers reference office PC performance. Quantization and further inference performance optimization remain optional. [Traceability matrix](requirements-traceability.md)
+- The 120-document corpus contains 700 manually marked synthetic occurrences with a frozen, family-disjoint holdout. M2B evaluated four joint prompts, threshold sweeps, category overrides, structured rules and conservative propagation using the provisioned model on four CPU threads. [M2B report](benchmarks/M2B-detection-quality.md) · [M2B checklist](milestones/M2B-tasks.md)
+- The development-selected 0.60 cutoff with organization at 0.55 and location at 0.20 matched the M2 reference at 75.90% model-scope exact holdout recall. Character coverage was 84.82% versus 85.12% for the reference. Keep the M2 labels and uniform 0.55 as the initial integration setting and prioritize structured rules.
+- The isolated combined probe reached 86.96% holdout exact recall and 94.39% sensitive character coverage on the full sensitive scope. GLiNER-only, hybrid recall and coverage objectives remain open. M3 priorities include structured rules, address and login detection, token-aware overlapping chunks, and corroborated document-wide propagation. [Holdout results](benchmarks/m2b/holdout.json)
+- Eleven chunks matched isolated Python decisions across 95 comparisons. Rust rejected a 385-word fragment that Python truncated, and a stress address crossed a disjoint chunk seam. Production encoder limits, chunk recovery, integrated detection, reversible rewriting and the application memory check including WebView2 remain M3 work after review. Office PC performance remains M6. [Parity evidence](benchmarks/m2b/parity.json) · [Traceability matrix](requirements-traceability.md)

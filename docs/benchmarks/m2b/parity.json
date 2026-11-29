@@ -1,0 +1,934 @@
+{
+  "python_gliner": "0.2.25",
+  "python_ort": "1.24.3",
+  "cases": {
+    "rh-identite-2": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 299,
+          "words": 46,
+          "subtokens": 121,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.6061781048774719,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6061680912971497,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6061881184577942,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 3,
+              "python": 3,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "signature-support-2": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 248,
+          "words": 60,
+          "subtokens": 140,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.4575701653957367,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 7,
+              "python": 7,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 7,
+              "python": 7,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.45756015181541443,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.45758017897605896,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 3,
+              "python": 3,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "pv-long-3": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 745,
+          "words": 123,
+          "subtokens": 242,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.3893463909626007,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 3,
+              "python": 3,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 3,
+              "python": 3,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.38933637738227844,
+              "native": 3,
+              "python": 3,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.389356404542923,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        },
+        {
+          "offsets_match": true,
+          "start": 745,
+          "end": 1567,
+          "words": 146,
+          "subtokens": 287,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.6647637486457825,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6647537350654602,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6647737622261047,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "nfd-visa-2": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 246,
+          "words": 56,
+          "subtokens": 140,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.45385119318962097,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 9,
+              "python": 9,
+              "differing_spans": 0,
+              "max_score_delta": 2.9802322387695312e-08
+            },
+            {
+              "threshold": 0.2,
+              "native": 9,
+              "python": 9,
+              "differing_spans": 0,
+              "max_score_delta": 2.9802322387695312e-08
+            },
+            {
+              "threshold": 0.4538411796092987,
+              "native": 7,
+              "python": 7,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.45386120676994324,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "adresse-multiligne-1": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 207,
+          "words": 39,
+          "subtokens": 103,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.45172104239463806,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.4517110288143158,
+              "native": 5,
+              "python": 5,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.4517310559749603,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 4,
+              "python": 4,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    "word-limit-384": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 1535,
+          "words": 384,
+          "subtokens": 425,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.12071090191602707,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.120700903236866,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.12072090059518814,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.2,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.54999,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55001,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.6,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.8,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            }
+          ]
+        }
+      ]
+    },
+    "subtoken-near-512": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 575,
+          "words": 115,
+          "subtokens": 501,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": null,
+          "nearest_emitted_span_changes_decision": false,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.2,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.54999,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55001,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.6,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.8,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            }
+          ]
+        }
+      ]
+    },
+    "subtoken-over-512": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 730,
+          "words": 146,
+          "subtokens": 625,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": null,
+          "nearest_emitted_span_changes_decision": false,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.2,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.54999,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.55001,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.6,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            },
+            {
+              "threshold": 0.8,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            }
+          ]
+        }
+      ]
+    },
+    "internal-address-punctuation": {
+      "chunks": [
+        {
+          "offsets_match": true,
+          "start": 0,
+          "end": 830,
+          "words": 152,
+          "subtokens": 263,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.14252565801143646,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 6,
+              "python": 6,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.1425156593322754,
+              "native": 2,
+              "python": 2,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.14253565669059753,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            }
+          ]
+        },
+        {
+          "offsets_match": true,
+          "start": 830,
+          "end": 844,
+          "words": 5,
+          "subtokens": 49,
+          "tensor_digests_match": {
+            "input_ids": true,
+            "attention_mask": true,
+            "words_mask": true,
+            "text_lengths": true,
+            "span_idx": false,
+            "span_mask": true
+          },
+          "span_indices_match_after_zeroing_masked_slots": true,
+          "nearest_emitted_score": 0.8097166419029236,
+          "nearest_emitted_span_changes_decision": true,
+          "decisions": [
+            {
+              "threshold": 0.1,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.2,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.54999,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.55001,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.6,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8097066283226013,
+              "native": 1,
+              "python": 1,
+              "differing_spans": 0,
+              "max_score_delta": 0.0
+            },
+            {
+              "threshold": 0.8097266554832458,
+              "native": 0,
+              "python": 0,
+              "differing_spans": 0,
+              "max_score_delta": null
+            }
+          ]
+        }
+      ],
+      "example_address_words": 10,
+      "example_address_crosses_chunk_cut": true
+    }
+  },
+  "word_limit_385": {
+    "native_rejected": true,
+    "native_report_written": false,
+    "python_input_text_length": 384
+  }
+}

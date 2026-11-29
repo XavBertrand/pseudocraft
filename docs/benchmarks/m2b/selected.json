@@ -1,0 +1,14 @@
+{
+  "config": {
+    "prompt": "m2",
+    "threshold": 0.6,
+    "overrides": {
+      "organization": 0.55,
+      "location": 0.2
+    }
+  },
+  "development_sha256": "8fbd5e7ccb815c164e90e0f6cc0e895751733af89d6f6f5b1bf5b73b05b2df58",
+  "holdout_sha256": "01427b3967aaf4bf662fdac5b98e3b9d62c67d37acd8e53d606a6ed5f35fda99",
+  "protocol_sha256": "a26ed7c1df2c4b1243649c38af11e1e18519e18a6986da6b11ffc528e8c6fb23",
+  "probes_sha256": "25545a9a83a3899fc4b972437cdee03b598c2cb5da051b361332b0e1eca5a1a9"
+}

@@ -1,0 +1,483 @@
+{
+  "tp": 25,
+  "fp": 9,
+  "fn": 8,
+  "exact_boundary_recall_count": 27,
+  "boundary_or_category_misses": 8,
+  "complete_misses": 0,
+  "partial_misses": 0,
+  "fully_covered_occurrences": 33,
+  "no_overlap_false_positives": 1,
+  "non_sensitive_substituted_characters": 58,
+  "sensitive_characters": 485,
+  "covered_characters": 485,
+  "support": 33,
+  "precision": 0.7352941176470589,
+  "recall": 0.7575757575757576,
+  "f1": 0.746268656716418,
+  "coverage": 1.0,
+  "documents": 12,
+  "strict_fp_per_document": 0.75,
+  "no_overlap_fp_per_document": 0.08333333333333333,
+  "per_category": {
+    "address": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "exact_boundary_recall_count": 1,
+      "boundary_or_category_misses": 0,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 1,
+      "no_overlap_false_positives": 0,
+      "non_sensitive_substituted_characters": 0,
+      "sensitive_characters": 48,
+      "covered_characters": 48,
+      "support": 1,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "coverage": 1.0
+    },
+    "email": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "exact_boundary_recall_count": 1,
+      "boundary_or_category_misses": 0,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 1,
+      "no_overlap_false_positives": 0,
+      "non_sensitive_substituted_characters": 0,
+      "sensitive_characters": 33,
+      "covered_characters": 33,
+      "support": 1,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "coverage": 1.0
+    },
+    "location": {
+      "tp": 8,
+      "fp": 1,
+      "fn": 0,
+      "exact_boundary_recall_count": 8,
+      "boundary_or_category_misses": 0,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 8,
+      "no_overlap_false_positives": 0,
+      "non_sensitive_substituted_characters": 0,
+      "sensitive_characters": 59,
+      "covered_characters": 59,
+      "support": 8,
+      "precision": 0.8888888888888888,
+      "recall": 1.0,
+      "f1": 0.9411764705882353,
+      "coverage": 1.0
+    },
+    "organization": {
+      "tp": 4,
+      "fp": 5,
+      "fn": 5,
+      "exact_boundary_recall_count": 5,
+      "boundary_or_category_misses": 5,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 9,
+      "no_overlap_false_positives": 0,
+      "non_sensitive_substituted_characters": 44,
+      "sensitive_characters": 126,
+      "covered_characters": 126,
+      "support": 9,
+      "precision": 0.4444444444444444,
+      "recall": 0.4444444444444444,
+      "f1": 0.4444444444444444,
+      "coverage": 1.0
+    },
+    "person": {
+      "tp": 10,
+      "fp": 3,
+      "fn": 3,
+      "exact_boundary_recall_count": 11,
+      "boundary_or_category_misses": 3,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 13,
+      "no_overlap_false_positives": 1,
+      "non_sensitive_substituted_characters": 14,
+      "sensitive_characters": 205,
+      "covered_characters": 205,
+      "support": 13,
+      "precision": 0.7692307692307693,
+      "recall": 0.7692307692307693,
+      "f1": 0.7692307692307693,
+      "coverage": 1.0
+    },
+    "phone_number": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "exact_boundary_recall_count": 1,
+      "boundary_or_category_misses": 0,
+      "complete_misses": 0,
+      "partial_misses": 0,
+      "fully_covered_occurrences": 1,
+      "no_overlap_false_positives": 0,
+      "non_sensitive_substituted_characters": 0,
+      "sensitive_characters": 14,
+      "covered_characters": 14,
+      "support": 1,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "coverage": 1.0
+    }
+  },
+  "false_negatives": [
+    {
+      "case": "signature",
+      "start": 3,
+      "end": 24,
+      "label": "person",
+      "text": "Élise d’Aubrecourt",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "score": 0.9986829,
+          "text": "Me Élise d’Aubrecourt"
+        }
+      ]
+    },
+    {
+      "case": "adresse",
+      "start": 14,
+      "end": 28,
+      "label": "organization",
+      "text": "Éclat Boréal",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "score": 0.9281816,
+          "text": "Le siège d’Éclat Boréal"
+        }
+      ]
+    },
+    {
+      "case": "ambiguous",
+      "start": 0,
+      "end": 17,
+      "label": "person",
+      "text": "Marine Chanterive",
+      "track": "model",
+      "kind": "wrong_category",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "score": 0.5768998,
+          "text": "Marine Chanterive"
+        }
+      ]
+    },
+    {
+      "case": "multiline",
+      "start": 29,
+      "end": 43,
+      "label": "organization",
+      "text": "Monts d’Azur",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "score": 0.9558727,
+          "text": "L’association Monts d’Azur"
+        }
+      ]
+    },
+    {
+      "case": "multiline",
+      "start": 57,
+      "end": 68,
+      "label": "person",
+      "text": "Zoé Vandel",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "score": 0.9881441,
+          "text": "Mme Zoé Vandel"
+        }
+      ]
+    },
+    {
+      "case": "medium",
+      "start": 11,
+      "end": 27,
+      "label": "organization",
+      "text": "Voûte Argentée",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "score": 0.86861056,
+          "text": "Le cabinet Voûte Argentée"
+        }
+      ]
+    },
+    {
+      "case": "medium",
+      "start": 398,
+      "end": 414,
+      "label": "organization",
+      "text": "Voûte Argentée",
+      "track": "model",
+      "kind": "full_coverage_boundary_error",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "score": 0.95352006,
+          "text": "cabinet Voûte Argentée"
+        }
+      ]
+    },
+    {
+      "case": "long_document",
+      "start": 1469,
+      "end": 1484,
+      "label": "organization",
+      "text": "Nacre Sylvestre",
+      "track": "model",
+      "kind": "wrong_category",
+      "uncovered_characters": 0,
+      "overlaps": [
+        {
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "score": 0.82764536,
+          "text": "Nacre Sylvestre"
+        }
+      ]
+    }
+  ],
+  "false_positives": [
+    {
+      "case": "signature",
+      "start": 0,
+      "end": 24,
+      "label": "person",
+      "score": 0.9986829,
+      "text": "Me Élise d’Aubrecourt",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 3,
+      "overlaps": [
+        {
+          "start": 3,
+          "end": 24,
+          "label": "person",
+          "text": "Élise d’Aubrecourt",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "adresse",
+      "start": 0,
+      "end": 28,
+      "label": "organization",
+      "score": 0.9281816,
+      "text": "Le siège d’Éclat Boréal",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 11,
+      "overlaps": [
+        {
+          "start": 14,
+          "end": 28,
+          "label": "organization",
+          "text": "Éclat Boréal",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "ambiguous",
+      "start": 0,
+      "end": 17,
+      "label": "organization",
+      "score": 0.5768998,
+      "text": "Marine Chanterive",
+      "kind": "wrong_category",
+      "non_sensitive_characters": 0,
+      "overlaps": [
+        {
+          "start": 0,
+          "end": 17,
+          "label": "person",
+          "text": "Marine Chanterive",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "multiline",
+      "start": 13,
+      "end": 43,
+      "label": "organization",
+      "score": 0.9558727,
+      "text": "L’association Monts d’Azur",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 14,
+      "overlaps": [
+        {
+          "start": 29,
+          "end": 43,
+          "label": "organization",
+          "text": "Monts d’Azur",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "multiline",
+      "start": 53,
+      "end": 68,
+      "label": "person",
+      "score": 0.9881441,
+      "text": "Mme Zoé Vandel",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 4,
+      "overlaps": [
+        {
+          "start": 57,
+          "end": 68,
+          "label": "person",
+          "text": "Zoé Vandel",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "medium",
+      "start": 0,
+      "end": 27,
+      "label": "organization",
+      "score": 0.86861056,
+      "text": "Le cabinet Voûte Argentée",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 11,
+      "overlaps": [
+        {
+          "start": 11,
+          "end": 27,
+          "label": "organization",
+          "text": "Voûte Argentée",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "medium",
+      "start": 390,
+      "end": 414,
+      "label": "organization",
+      "score": 0.95352006,
+      "text": "cabinet Voûte Argentée",
+      "kind": "incorrect_boundary",
+      "non_sensitive_characters": 8,
+      "overlaps": [
+        {
+          "start": 398,
+          "end": 414,
+          "label": "organization",
+          "text": "Voûte Argentée",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "long_document",
+      "start": 1469,
+      "end": 1484,
+      "label": "location",
+      "score": 0.82764536,
+      "text": "Nacre Sylvestre",
+      "kind": "wrong_category",
+      "non_sensitive_characters": 0,
+      "overlaps": [
+        {
+          "start": 1469,
+          "end": 1484,
+          "label": "organization",
+          "text": "Nacre Sylvestre",
+          "track": "model"
+        }
+      ]
+    },
+    {
+      "case": "long_document",
+      "start": 1490,
+      "end": 1497,
+      "label": "person",
+      "score": 0.60466707,
+      "text": "parties",
+      "kind": "no_sensitive_overlap",
+      "non_sensitive_characters": 7,
+      "overlaps": []
+    }
+  ],
+  "excluded_annotations": [
+    {
+      "case": "adresse",
+      "start": 71,
+      "end": 91,
+      "label": "location",
+      "text": "Clairmont-des-Brumes",
+      "track": "nested"
+    },
+    {
+      "case": "convention",
+      "start": 17,
+      "end": 30,
+      "label": "date",
+      "text": "14 avril 2025",
+      "track": "preserved"
+    },
+    {
+      "case": "convention",
+      "start": 61,
+      "end": 70,
+      "label": "siren",
+      "text": "000000000",
+      "track": "deterministic"
+    }
+  ]
+}

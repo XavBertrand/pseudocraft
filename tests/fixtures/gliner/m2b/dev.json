@@ -1,0 +1,3407 @@
+[
+  {
+    "id": "contrat-cdi-1",
+    "family": "contrat-cdi",
+    "text": "Contrat de travail à durée indéterminée\nEntre Méridienne de Verre, dont le siège est 11 rue du Cristal Lent, 00000 Lyon, et Mme Élisa Brumécaille, domiciliée 11 bis rue du Cristal Lent, 00000 Lyon. La salariée, née le 11/02/1990, remet à Lila Dorlierre son justificatif d’affiliation (NIR 2 90 01 75 000 100 74). Adresse de correspondance : liaison+0100@bureau-01.invalid.",
+    "annotations": [
+      {
+        "start": 50,
+        "end": 70,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 91,
+        "end": 125,
+        "label": "address",
+        "text": "11 rue du Cristal Lent, 00000 Lyon"
+      },
+      {
+        "start": 134,
+        "end": 153,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 167,
+        "end": 205,
+        "label": "address",
+        "text": "11 bis rue du Cristal Lent, 00000 Lyon"
+      },
+      {
+        "start": 229,
+        "end": 239,
+        "label": "date",
+        "text": "11/02/1990"
+      },
+      {
+        "start": 250,
+        "end": 264,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      },
+      {
+        "start": 303,
+        "end": 324,
+        "label": "nir",
+        "text": "2 90 01 75 000 100 74"
+      },
+      {
+        "start": 355,
+        "end": 385,
+        "label": "email",
+        "text": "liaison+0100@bureau-01.invalid"
+      }
+    ]
+  },
+  {
+    "id": "contrat-cdi-2",
+    "family": "contrat-cdi",
+    "text": "Contrat de travail à durée indéterminée\nEntre Ateliers du Pin Bleu, dont le siège est 12 allée des Lanternes Bleues, 00000 Rouen, et Mme Maël d’Ormeflot, domiciliée 12 bis allée des Lanternes Bleues, 00000 Rouen. La salariée, née le 12/02/1990, remet à Noé Vastron son justificatif d’affiliation (NIR 2 90 01 75 000 101 73). Adresse de correspondance : liaison+0101@bureau-01.invalid.",
+    "annotations": [
+      {
+        "start": 50,
+        "end": 70,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 91,
+        "end": 134,
+        "label": "address",
+        "text": "12 allée des Lanternes Bleues, 00000 Rouen"
+      },
+      {
+        "start": 143,
+        "end": 161,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 175,
+        "end": 222,
+        "label": "address",
+        "text": "12 bis allée des Lanternes Bleues, 00000 Rouen"
+      },
+      {
+        "start": 246,
+        "end": 256,
+        "label": "date",
+        "text": "12/02/1990"
+      },
+      {
+        "start": 267,
+        "end": 279,
+        "label": "person",
+        "text": "Noé Vastron"
+      },
+      {
+        "start": 318,
+        "end": 339,
+        "label": "nir",
+        "text": "2 90 01 75 000 101 73"
+      },
+      {
+        "start": 370,
+        "end": 400,
+        "label": "email",
+        "text": "liaison+0101@bureau-01.invalid"
+      }
+    ]
+  },
+  {
+    "id": "contrat-cdi-3",
+    "family": "contrat-cdi",
+    "text": "Contrat de travail à durée indéterminée\nEntre Ardoise Delta, dont le siège est 13 impasse des Chardons Clairs, 00000 Besançon, et Mme Anne-Lise Virelune, domiciliée 13 bis impasse des Chardons Clairs, 00000 Besançon. La salariée, née le 13/02/1990, remet à Yanis Feuilledor son justificatif d’affiliation (NIR 2 90 01 75 000 102 72). Adresse de correspondance : liaison+0102@bureau-01.invalid.",
+    "annotations": [
+      {
+        "start": 50,
+        "end": 63,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 84,
+        "end": 131,
+        "label": "address",
+        "text": "13 impasse des Chardons Clairs, 00000 Besançon"
+      },
+      {
+        "start": 140,
+        "end": 158,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 172,
+        "end": 223,
+        "label": "address",
+        "text": "13 bis impasse des Chardons Clairs, 00000 Besançon"
+      },
+      {
+        "start": 247,
+        "end": 257,
+        "label": "date",
+        "text": "13/02/1990"
+      },
+      {
+        "start": 268,
+        "end": 284,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      },
+      {
+        "start": 323,
+        "end": 344,
+        "label": "nir",
+        "text": "2 90 01 75 000 102 72"
+      },
+      {
+        "start": 375,
+        "end": 405,
+        "label": "email",
+        "text": "liaison+0102@bureau-01.invalid"
+      }
+    ]
+  },
+  {
+    "id": "contrat-cdi-4",
+    "family": "contrat-cdi",
+    "text": "Contrat de travail à durée indéterminée\nEntre Lanterne Opale, dont le siège est 14 quai du Cygne Pourpre, 00000 Nantes, et Mme Nadir Clairépine, domiciliée 14 bis quai du Cygne Pourpre, 00000 Nantes. La salariée, née le 14/02/1990, remet à Ève Rocheplume son justificatif d’affiliation (NIR 2 90 01 75 000 103 71). Adresse de correspondance : liaison+0103@bureau-01.invalid.",
+    "annotations": [
+      {
+        "start": 50,
+        "end": 64,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 85,
+        "end": 123,
+        "label": "address",
+        "text": "14 quai du Cygne Pourpre, 00000 Nantes"
+      },
+      {
+        "start": 132,
+        "end": 149,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 163,
+        "end": 205,
+        "label": "address",
+        "text": "14 bis quai du Cygne Pourpre, 00000 Nantes"
+      },
+      {
+        "start": 229,
+        "end": 239,
+        "label": "date",
+        "text": "14/02/1990"
+      },
+      {
+        "start": 250,
+        "end": 265,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      },
+      {
+        "start": 304,
+        "end": 325,
+        "label": "nir",
+        "text": "2 90 01 75 000 103 71"
+      },
+      {
+        "start": 356,
+        "end": 386,
+        "label": "email",
+        "text": "liaison+0103@bureau-01.invalid"
+      }
+    ]
+  },
+  {
+    "id": "contrat-cdi-5",
+    "family": "contrat-cdi",
+    "text": "Contrat de travail à durée indéterminée\nEntre Corde d’Ambre, dont le siège est 15 avenue des Trois Comètes, 00000 Épinal, et Mme Zoé Solebrune, domiciliée 15 bis avenue des Trois Comètes, 00000 Épinal. La salariée, née le 15/02/1990, remet à Inès Pluievent son justificatif d’affiliation (NIR 2 90 01 75 000 104 70). Adresse de correspondance : liaison+0104@bureau-01.invalid.",
+    "annotations": [
+      {
+        "start": 50,
+        "end": 65,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 86,
+        "end": 129,
+        "label": "address",
+        "text": "15 avenue des Trois Comètes, 00000 Épinal"
+      },
+      {
+        "start": 138,
+        "end": 152,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 166,
+        "end": 213,
+        "label": "address",
+        "text": "15 bis avenue des Trois Comètes, 00000 Épinal"
+      },
+      {
+        "start": 237,
+        "end": 247,
+        "label": "date",
+        "text": "15/02/1990"
+      },
+      {
+        "start": 258,
+        "end": 273,
+        "label": "person",
+        "text": "Inès Pluievent"
+      },
+      {
+        "start": 312,
+        "end": 333,
+        "label": "nir",
+        "text": "2 90 01 75 000 104 70"
+      },
+      {
+        "start": 364,
+        "end": 394,
+        "label": "email",
+        "text": "liaison+0104@bureau-01.invalid"
+      }
+    ]
+  },
+  {
+    "id": "lettre-mise-en-demeure-1",
+    "family": "lettre-mise-en-demeure",
+    "text": "Maître,\nNous intervenons pour la société Méridienne de Verre. Je vous prie de transmettre le présent courrier à Me Élisa Brumécaille, au 11 rue du Cristal Lent, Lyon. Votre réponse devra rappeler le dossier n° Z-0200-AB. Nous restons joignables au +33 (0)1 99 00 00 00 ou à liaison+0200@bureau-02.invalid.\nBien confraternellement, Lila Dorlierre.",
+    "annotations": [
+      {
+        "start": 44,
+        "end": 64,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 121,
+        "end": 140,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 145,
+        "end": 173,
+        "label": "address",
+        "text": "11 rue du Cristal Lent, Lyon"
+      },
+      {
+        "start": 220,
+        "end": 229,
+        "label": "case_id",
+        "text": "Z-0200-AB"
+      },
+      {
+        "start": 258,
+        "end": 278,
+        "label": "phone_number",
+        "text": "+33 (0)1 99 00 00 00"
+      },
+      {
+        "start": 285,
+        "end": 315,
+        "label": "email",
+        "text": "liaison+0200@bureau-02.invalid"
+      },
+      {
+        "start": 342,
+        "end": 356,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "lettre-mise-en-demeure-2",
+    "family": "lettre-mise-en-demeure",
+    "text": "Maître,\nNous intervenons pour la société Ateliers du Pin Bleu. Je vous prie de transmettre le présent courrier à Me Maël d’Ormeflot, au 12 allée des Lanternes Bleues, Rouen. Votre réponse devra rappeler le dossier n° Z-0201-AB. Nous restons joignables au +33 (0)1 99 00 00 01 ou à liaison+0201@bureau-02.invalid.\nBien confraternellement, Noé Vastron.",
+    "annotations": [
+      {
+        "start": 44,
+        "end": 64,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 121,
+        "end": 139,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 144,
+        "end": 181,
+        "label": "address",
+        "text": "12 allée des Lanternes Bleues, Rouen"
+      },
+      {
+        "start": 228,
+        "end": 237,
+        "label": "case_id",
+        "text": "Z-0201-AB"
+      },
+      {
+        "start": 266,
+        "end": 286,
+        "label": "phone_number",
+        "text": "+33 (0)1 99 00 00 01"
+      },
+      {
+        "start": 293,
+        "end": 323,
+        "label": "email",
+        "text": "liaison+0201@bureau-02.invalid"
+      },
+      {
+        "start": 350,
+        "end": 362,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "lettre-mise-en-demeure-3",
+    "family": "lettre-mise-en-demeure",
+    "text": "Maître,\nNous intervenons pour la société Ardoise Delta. Je vous prie de transmettre le présent courrier à Me Anne-Lise Virelune, au 13 impasse des Chardons Clairs, Besançon. Votre réponse devra rappeler le dossier n° Z-0202-AB. Nous restons joignables au +33 (0)1 99 00 00 02 ou à liaison+0202@bureau-02.invalid.\nBien confraternellement, Yanis Feuilledor.",
+    "annotations": [
+      {
+        "start": 44,
+        "end": 57,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 114,
+        "end": 132,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 137,
+        "end": 178,
+        "label": "address",
+        "text": "13 impasse des Chardons Clairs, Besançon"
+      },
+      {
+        "start": 225,
+        "end": 234,
+        "label": "case_id",
+        "text": "Z-0202-AB"
+      },
+      {
+        "start": 263,
+        "end": 283,
+        "label": "phone_number",
+        "text": "+33 (0)1 99 00 00 02"
+      },
+      {
+        "start": 290,
+        "end": 320,
+        "label": "email",
+        "text": "liaison+0202@bureau-02.invalid"
+      },
+      {
+        "start": 347,
+        "end": 363,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "lettre-mise-en-demeure-4",
+    "family": "lettre-mise-en-demeure",
+    "text": "Maître,\nNous intervenons pour la société Lanterne Opale. Je vous prie de transmettre le présent courrier à Me Nadir Clairépine, au 14 quai du Cygne Pourpre, Nantes. Votre réponse devra rappeler le dossier n° Z-0203-AB. Nous restons joignables au +33 (0)1 99 00 00 03 ou à liaison+0203@bureau-02.invalid.\nBien confraternellement, Ève Rocheplume.",
+    "annotations": [
+      {
+        "start": 44,
+        "end": 58,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 115,
+        "end": 132,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 137,
+        "end": 169,
+        "label": "address",
+        "text": "14 quai du Cygne Pourpre, Nantes"
+      },
+      {
+        "start": 216,
+        "end": 225,
+        "label": "case_id",
+        "text": "Z-0203-AB"
+      },
+      {
+        "start": 254,
+        "end": 274,
+        "label": "phone_number",
+        "text": "+33 (0)1 99 00 00 03"
+      },
+      {
+        "start": 281,
+        "end": 311,
+        "label": "email",
+        "text": "liaison+0203@bureau-02.invalid"
+      },
+      {
+        "start": 338,
+        "end": 353,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "lettre-mise-en-demeure-5",
+    "family": "lettre-mise-en-demeure",
+    "text": "Maître,\nNous intervenons pour la société Corde d’Ambre. Je vous prie de transmettre le présent courrier à Me Zoé Solebrune, au 15 avenue des Trois Comètes, Épinal. Votre réponse devra rappeler le dossier n° Z-0204-AB. Nous restons joignables au +33 (0)1 99 00 00 04 ou à liaison+0204@bureau-02.invalid.\nBien confraternellement, Inès Pluievent.",
+    "annotations": [
+      {
+        "start": 44,
+        "end": 59,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 116,
+        "end": 130,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 135,
+        "end": 172,
+        "label": "address",
+        "text": "15 avenue des Trois Comètes, Épinal"
+      },
+      {
+        "start": 219,
+        "end": 228,
+        "label": "case_id",
+        "text": "Z-0204-AB"
+      },
+      {
+        "start": 257,
+        "end": 277,
+        "label": "phone_number",
+        "text": "+33 (0)1 99 00 00 04"
+      },
+      {
+        "start": 284,
+        "end": 314,
+        "label": "email",
+        "text": "liaison+0204@bureau-02.invalid"
+      },
+      {
+        "start": 341,
+        "end": 356,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "conclusions-prudhomales-1",
+    "family": "conclusions-prudhomales",
+    "text": "CONSEIL DE PRUD’HOMMES — SECTION ENCADREMENT\nN° RG 20/00300\nPOUR : ÉLISA BRUMÉCAILLE, assisté de Me Lila Dorlierre.\nCONTRE : SAS Méridienne de Verre, SIREN 000 003 004.\nSur la recevabilité. Le terme de préavis est une question de droit. M. Brumécaille sollicite la remise d’un certificat. Le conseil siège à Lyon.",
+    "annotations": [
+      {
+        "start": 56,
+        "end": 64,
+        "label": "case_id",
+        "text": "20/00300"
+      },
+      {
+        "start": 72,
+        "end": 91,
+        "label": "person",
+        "text": "ÉLISA BRUMÉCAILLE"
+      },
+      {
+        "start": 108,
+        "end": 122,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      },
+      {
+        "start": 137,
+        "end": 157,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 165,
+        "end": 176,
+        "label": "siren",
+        "text": "000 003 004"
+      },
+      {
+        "start": 251,
+        "end": 263,
+        "label": "person",
+        "text": "Brumécaille"
+      },
+      {
+        "start": 324,
+        "end": 328,
+        "label": "location",
+        "text": "Lyon"
+      }
+    ]
+  },
+  {
+    "id": "conclusions-prudhomales-2",
+    "family": "conclusions-prudhomales",
+    "text": "CONSEIL DE PRUD’HOMMES — SECTION ENCADREMENT\nN° RG 21/00301\nPOUR : MAËL D’ORMEFLOT, assisté de Me Noé Vastron.\nCONTRE : SAS Ateliers du Pin Bleu, SIREN 000 003 012.\nSur la recevabilité. Le terme de préavis est une question de droit. M. d’Ormeflot sollicite la remise d’un certificat. Le conseil siège à Rouen.",
+    "annotations": [
+      {
+        "start": 56,
+        "end": 64,
+        "label": "case_id",
+        "text": "21/00301"
+      },
+      {
+        "start": 72,
+        "end": 90,
+        "label": "person",
+        "text": "MAËL D’ORMEFLOT"
+      },
+      {
+        "start": 107,
+        "end": 119,
+        "label": "person",
+        "text": "Noé Vastron"
+      },
+      {
+        "start": 134,
+        "end": 154,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 162,
+        "end": 173,
+        "label": "siren",
+        "text": "000 003 012"
+      },
+      {
+        "start": 248,
+        "end": 260,
+        "label": "person",
+        "text": "d’Ormeflot"
+      },
+      {
+        "start": 321,
+        "end": 326,
+        "label": "location",
+        "text": "Rouen"
+      }
+    ]
+  },
+  {
+    "id": "conclusions-prudhomales-3",
+    "family": "conclusions-prudhomales",
+    "text": "CONSEIL DE PRUD’HOMMES — SECTION ENCADREMENT\nN° RG 22/00302\nPOUR : ANNE-LISE VIRELUNE, assisté de Me Yanis Feuilledor.\nCONTRE : SAS Ardoise Delta, SIREN 000 003 020.\nSur la recevabilité. Le terme de préavis est une question de droit. M. Virelune sollicite la remise d’un certificat. Le conseil siège à Besançon.",
+    "annotations": [
+      {
+        "start": 56,
+        "end": 64,
+        "label": "case_id",
+        "text": "22/00302"
+      },
+      {
+        "start": 72,
+        "end": 90,
+        "label": "person",
+        "text": "ANNE-LISE VIRELUNE"
+      },
+      {
+        "start": 107,
+        "end": 123,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      },
+      {
+        "start": 138,
+        "end": 151,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 159,
+        "end": 170,
+        "label": "siren",
+        "text": "000 003 020"
+      },
+      {
+        "start": 245,
+        "end": 253,
+        "label": "person",
+        "text": "Virelune"
+      },
+      {
+        "start": 314,
+        "end": 323,
+        "label": "location",
+        "text": "Besançon"
+      }
+    ]
+  },
+  {
+    "id": "conclusions-prudhomales-4",
+    "family": "conclusions-prudhomales",
+    "text": "CONSEIL DE PRUD’HOMMES — SECTION ENCADREMENT\nN° RG 23/00303\nPOUR : NADIR CLAIRÉPINE, assisté de Me Ève Rocheplume.\nCONTRE : SAS Lanterne Opale, SIREN 000 003 038.\nSur la recevabilité. Le terme de préavis est une question de droit. M. Clairépine sollicite la remise d’un certificat. Le conseil siège à Nantes.",
+    "annotations": [
+      {
+        "start": 56,
+        "end": 64,
+        "label": "case_id",
+        "text": "23/00303"
+      },
+      {
+        "start": 72,
+        "end": 89,
+        "label": "person",
+        "text": "NADIR CLAIRÉPINE"
+      },
+      {
+        "start": 106,
+        "end": 121,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      },
+      {
+        "start": 136,
+        "end": 150,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 158,
+        "end": 169,
+        "label": "siren",
+        "text": "000 003 038"
+      },
+      {
+        "start": 244,
+        "end": 255,
+        "label": "person",
+        "text": "Clairépine"
+      },
+      {
+        "start": 316,
+        "end": 322,
+        "label": "location",
+        "text": "Nantes"
+      }
+    ]
+  },
+  {
+    "id": "conclusions-prudhomales-5",
+    "family": "conclusions-prudhomales",
+    "text": "CONSEIL DE PRUD’HOMMES — SECTION ENCADREMENT\nN° RG 24/00304\nPOUR : ZOÉ SOLEBRUNE, assisté de Me Inès Pluievent.\nCONTRE : SAS Corde d’Ambre, SIREN 000 003 046.\nSur la recevabilité. Le terme de préavis est une question de droit. M. Solebrune sollicite la remise d’un certificat. Le conseil siège à Épinal.",
+    "annotations": [
+      {
+        "start": 56,
+        "end": 64,
+        "label": "case_id",
+        "text": "24/00304"
+      },
+      {
+        "start": 72,
+        "end": 86,
+        "label": "person",
+        "text": "ZOÉ SOLEBRUNE"
+      },
+      {
+        "start": 103,
+        "end": 118,
+        "label": "person",
+        "text": "Inès Pluievent"
+      },
+      {
+        "start": 133,
+        "end": 148,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 156,
+        "end": 167,
+        "label": "siren",
+        "text": "000 003 046"
+      },
+      {
+        "start": 242,
+        "end": 251,
+        "label": "person",
+        "text": "Solebrune"
+      },
+      {
+        "start": 312,
+        "end": 319,
+        "label": "location",
+        "text": "Épinal"
+      }
+    ]
+  },
+  {
+    "id": "protocole-indemnite-1",
+    "family": "protocole-indemnite",
+    "text": "Protocole transactionnel\nMéridienne de Verre (ci-après « MDV ») s’engage à verser à Élisa Brumécaille une indemnité forfaitaire. Le virement sera effectué sur l’IBAN FR21 0000 0000 0004 0000 0000 000. Quitus sera donné à MDV après encaissement. Pour la remise du reçu, la bénéficiaire désigne Lila Dorlierre.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 45,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 60,
+        "end": 63,
+        "label": "organization",
+        "text": "MDV"
+      },
+      {
+        "start": 92,
+        "end": 111,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 180,
+        "end": 219,
+        "label": "iban",
+        "text": "FR21 0000 0000 0004 0000 0000 000"
+      },
+      {
+        "start": 243,
+        "end": 246,
+        "label": "organization",
+        "text": "MDV"
+      },
+      {
+        "start": 320,
+        "end": 334,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "protocole-indemnite-2",
+    "family": "protocole-indemnite",
+    "text": "Protocole transactionnel\nAteliers du Pin Bleu (ci-après « APB ») s’engage à verser à Maël d’Ormeflot une indemnité forfaitaire. Le virement sera effectué sur l’IBAN FR73 0000 0000 0004 0100 0000 000. Quitus sera donné à APB après encaissement. Pour la remise du reçu, la bénéficiaire désigne Noé Vastron.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 45,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 60,
+        "end": 63,
+        "label": "organization",
+        "text": "APB"
+      },
+      {
+        "start": 92,
+        "end": 110,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 179,
+        "end": 218,
+        "label": "iban",
+        "text": "FR73 0000 0000 0004 0100 0000 000"
+      },
+      {
+        "start": 242,
+        "end": 245,
+        "label": "organization",
+        "text": "APB"
+      },
+      {
+        "start": 319,
+        "end": 331,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "protocole-indemnite-3",
+    "family": "protocole-indemnite",
+    "text": "Protocole transactionnel\nArdoise Delta (ci-après « ADL ») s’engage à verser à Anne-Lise Virelune une indemnité forfaitaire. Le virement sera effectué sur l’IBAN FR28 0000 0000 0004 0200 0000 000. Quitus sera donné à ADL après encaissement. Pour la remise du reçu, la bénéficiaire désigne Yanis Feuilledor.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 38,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 53,
+        "end": 56,
+        "label": "organization",
+        "text": "ADL"
+      },
+      {
+        "start": 85,
+        "end": 103,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 172,
+        "end": 211,
+        "label": "iban",
+        "text": "FR28 0000 0000 0004 0200 0000 000"
+      },
+      {
+        "start": 235,
+        "end": 238,
+        "label": "organization",
+        "text": "ADL"
+      },
+      {
+        "start": 312,
+        "end": 328,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "protocole-indemnite-4",
+    "family": "protocole-indemnite",
+    "text": "Protocole transactionnel\nLanterne Opale (ci-après « LOP ») s’engage à verser à Nadir Clairépine une indemnité forfaitaire. Le virement sera effectué sur l’IBAN FR80 0000 0000 0004 0300 0000 000. Quitus sera donné à LOP après encaissement. Pour la remise du reçu, la bénéficiaire désigne Ève Rocheplume.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 39,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 54,
+        "end": 57,
+        "label": "organization",
+        "text": "LOP"
+      },
+      {
+        "start": 86,
+        "end": 103,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 172,
+        "end": 211,
+        "label": "iban",
+        "text": "FR80 0000 0000 0004 0300 0000 000"
+      },
+      {
+        "start": 235,
+        "end": 238,
+        "label": "organization",
+        "text": "LOP"
+      },
+      {
+        "start": 312,
+        "end": 327,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "protocole-indemnite-5",
+    "family": "protocole-indemnite",
+    "text": "Protocole transactionnel\nCorde d’Ambre (ci-après « CDA ») s’engage à verser à Zoé Solebrune une indemnité forfaitaire. Le virement sera effectué sur l’IBAN FR35 0000 0000 0004 0400 0000 000. Quitus sera donné à CDA après encaissement. Pour la remise du reçu, la bénéficiaire désigne Inès Pluievent.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 40,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 55,
+        "end": 58,
+        "label": "organization",
+        "text": "CDA"
+      },
+      {
+        "start": 87,
+        "end": 101,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 170,
+        "end": 209,
+        "label": "iban",
+        "text": "FR35 0000 0000 0004 0400 0000 000"
+      },
+      {
+        "start": 233,
+        "end": 236,
+        "label": "organization",
+        "text": "CDA"
+      },
+      {
+        "start": 310,
+        "end": 325,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "rh-identite-1",
+    "family": "rh-identite",
+    "text": "Fiche d’entrée — accès réservé\nNom et prénom\tÉlisa Brumécaille\nIdentifiant applicatif\tacces_0500\nPasseport\t00ZZ05001\nN° sécurité sociale\t2 90 01 75 000 100 74\nTéléphone personnel\t01 99 00 00 00\nCompte de paiement\tFR8000000000000500000000000\nÉtablissement\tMéridienne de Verre",
+    "annotations": [
+      {
+        "start": 54,
+        "end": 73,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 97,
+        "end": 107,
+        "label": "username",
+        "text": "acces_0500"
+      },
+      {
+        "start": 118,
+        "end": 127,
+        "label": "passport",
+        "text": "00ZZ05001"
+      },
+      {
+        "start": 151,
+        "end": 172,
+        "label": "nir",
+        "text": "2 90 01 75 000 100 74"
+      },
+      {
+        "start": 195,
+        "end": 217,
+        "label": "phone_number",
+        "text": "01 99 00 00 00"
+      },
+      {
+        "start": 237,
+        "end": 264,
+        "label": "iban",
+        "text": "FR8000000000000500000000000"
+      },
+      {
+        "start": 280,
+        "end": 300,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      }
+    ]
+  },
+  {
+    "id": "rh-identite-2",
+    "family": "rh-identite",
+    "text": "Fiche d’entrée — accès réservé\nNom et prénom\tMaël d’Ormeflot\nIdentifiant applicatif\tacces_0501\nPasseport\t00ZZ05011\nN° sécurité sociale\t2 90 01 75 000 101 73\nTéléphone personnel\t01 99 00 00 01\nCompte de paiement\tFR3500000000000501000000000\nÉtablissement\tAteliers du Pin Bleu",
+    "annotations": [
+      {
+        "start": 54,
+        "end": 72,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 96,
+        "end": 106,
+        "label": "username",
+        "text": "acces_0501"
+      },
+      {
+        "start": 117,
+        "end": 126,
+        "label": "passport",
+        "text": "00ZZ05011"
+      },
+      {
+        "start": 150,
+        "end": 171,
+        "label": "nir",
+        "text": "2 90 01 75 000 101 73"
+      },
+      {
+        "start": 194,
+        "end": 216,
+        "label": "phone_number",
+        "text": "01 99 00 00 01"
+      },
+      {
+        "start": 236,
+        "end": 263,
+        "label": "iban",
+        "text": "FR3500000000000501000000000"
+      },
+      {
+        "start": 279,
+        "end": 299,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      }
+    ]
+  },
+  {
+    "id": "rh-identite-3",
+    "family": "rh-identite",
+    "text": "Fiche d’entrée — accès réservé\nNom et prénom\tAnne-Lise Virelune\nIdentifiant applicatif\tacces_0502\nPasseport\t00ZZ05021\nN° sécurité sociale\t2 90 01 75 000 102 72\nTéléphone personnel\t01 99 00 00 02\nCompte de paiement\tFR8700000000000502000000000\nÉtablissement\tArdoise Delta",
+    "annotations": [
+      {
+        "start": 54,
+        "end": 72,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 96,
+        "end": 106,
+        "label": "username",
+        "text": "acces_0502"
+      },
+      {
+        "start": 117,
+        "end": 126,
+        "label": "passport",
+        "text": "00ZZ05021"
+      },
+      {
+        "start": 150,
+        "end": 171,
+        "label": "nir",
+        "text": "2 90 01 75 000 102 72"
+      },
+      {
+        "start": 194,
+        "end": 216,
+        "label": "phone_number",
+        "text": "01 99 00 00 02"
+      },
+      {
+        "start": 236,
+        "end": 263,
+        "label": "iban",
+        "text": "FR8700000000000502000000000"
+      },
+      {
+        "start": 279,
+        "end": 292,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      }
+    ]
+  },
+  {
+    "id": "rh-identite-4",
+    "family": "rh-identite",
+    "text": "Fiche d’entrée — accès réservé\nNom et prénom\tNadir Clairépine\nIdentifiant applicatif\tacces_0503\nPasseport\t00ZZ05031\nN° sécurité sociale\t2 90 01 75 000 103 71\nTéléphone personnel\t01 99 00 00 03\nCompte de paiement\tFR4200000000000503000000000\nÉtablissement\tLanterne Opale",
+    "annotations": [
+      {
+        "start": 54,
+        "end": 71,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 95,
+        "end": 105,
+        "label": "username",
+        "text": "acces_0503"
+      },
+      {
+        "start": 116,
+        "end": 125,
+        "label": "passport",
+        "text": "00ZZ05031"
+      },
+      {
+        "start": 149,
+        "end": 170,
+        "label": "nir",
+        "text": "2 90 01 75 000 103 71"
+      },
+      {
+        "start": 193,
+        "end": 215,
+        "label": "phone_number",
+        "text": "01 99 00 00 03"
+      },
+      {
+        "start": 235,
+        "end": 262,
+        "label": "iban",
+        "text": "FR4200000000000503000000000"
+      },
+      {
+        "start": 278,
+        "end": 292,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      }
+    ]
+  },
+  {
+    "id": "rh-identite-5",
+    "family": "rh-identite",
+    "text": "Fiche d’entrée — accès réservé\nNom et prénom\tZoé Solebrune\nIdentifiant applicatif\tacces_0504\nPasseport\t00ZZ05041\nN° sécurité sociale\t2 90 01 75 000 104 70\nTéléphone personnel\t01 99 00 00 04\nCompte de paiement\tFR9400000000000504000000000\nÉtablissement\tCorde d’Ambre",
+    "annotations": [
+      {
+        "start": 54,
+        "end": 68,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 92,
+        "end": 102,
+        "label": "username",
+        "text": "acces_0504"
+      },
+      {
+        "start": 113,
+        "end": 122,
+        "label": "passport",
+        "text": "00ZZ05041"
+      },
+      {
+        "start": 146,
+        "end": 167,
+        "label": "nir",
+        "text": "2 90 01 75 000 104 70"
+      },
+      {
+        "start": 190,
+        "end": 212,
+        "label": "phone_number",
+        "text": "01 99 00 00 04"
+      },
+      {
+        "start": 232,
+        "end": 259,
+        "label": "iban",
+        "text": "FR9400000000000504000000000"
+      },
+      {
+        "start": 275,
+        "end": 290,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      }
+    ]
+  },
+  {
+    "id": "reunion-arbitrage-1",
+    "family": "reunion-arbitrage",
+    "text": "SPEAKER_01 : Élisa Brumécaille à l’appareil. Je laisse la parole à Lila Dorlierre.\nSPEAKER_02 : pour Méridienne de Verre, le point bloquant concerne la salle de Lyon.\nSPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 00.\nSPEAKER_03 : je note le contact, Élisa Brumécaille, avant de clore la séance.",
+    "annotations": [
+      {
+        "start": 13,
+        "end": 32,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 73,
+        "end": 87,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      },
+      {
+        "start": 107,
+        "end": 127,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 168,
+        "end": 172,
+        "label": "location",
+        "text": "Lyon"
+      },
+      {
+        "start": 214,
+        "end": 228,
+        "label": "phone_number",
+        "text": "01 99 00 00 00"
+      },
+      {
+        "start": 263,
+        "end": 282,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      }
+    ]
+  },
+  {
+    "id": "reunion-arbitrage-2",
+    "family": "reunion-arbitrage",
+    "text": "SPEAKER_01 : Maël d’Ormeflot à l’appareil. Je laisse la parole à Noé Vastron.\nSPEAKER_02 : pour Ateliers du Pin Bleu, le point bloquant concerne la salle de Rouen.\nSPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 01.\nSPEAKER_03 : je note le contact, Maël d’Ormeflot, avant de clore la séance.",
+    "annotations": [
+      {
+        "start": 13,
+        "end": 31,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 72,
+        "end": 84,
+        "label": "person",
+        "text": "Noé Vastron"
+      },
+      {
+        "start": 104,
+        "end": 124,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 165,
+        "end": 170,
+        "label": "location",
+        "text": "Rouen"
+      },
+      {
+        "start": 212,
+        "end": 226,
+        "label": "phone_number",
+        "text": "01 99 00 00 01"
+      },
+      {
+        "start": 261,
+        "end": 279,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      }
+    ]
+  },
+  {
+    "id": "reunion-arbitrage-3",
+    "family": "reunion-arbitrage",
+    "text": "SPEAKER_01 : Anne-Lise Virelune à l’appareil. Je laisse la parole à Yanis Feuilledor.\nSPEAKER_02 : pour Ardoise Delta, le point bloquant concerne la salle de Besançon.\nSPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 02.\nSPEAKER_03 : je note le contact, Anne-Lise Virelune, avant de clore la séance.",
+    "annotations": [
+      {
+        "start": 13,
+        "end": 31,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 72,
+        "end": 88,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      },
+      {
+        "start": 108,
+        "end": 121,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 162,
+        "end": 171,
+        "label": "location",
+        "text": "Besançon"
+      },
+      {
+        "start": 213,
+        "end": 227,
+        "label": "phone_number",
+        "text": "01 99 00 00 02"
+      },
+      {
+        "start": 262,
+        "end": 280,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      }
+    ]
+  },
+  {
+    "id": "reunion-arbitrage-4",
+    "family": "reunion-arbitrage",
+    "text": "SPEAKER_01 : Nadir Clairépine à l’appareil. Je laisse la parole à Ève Rocheplume.\nSPEAKER_02 : pour Lanterne Opale, le point bloquant concerne la salle de Nantes.\nSPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 03.\nSPEAKER_03 : je note le contact, Nadir Clairépine, avant de clore la séance.",
+    "annotations": [
+      {
+        "start": 13,
+        "end": 30,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 71,
+        "end": 86,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      },
+      {
+        "start": 106,
+        "end": 120,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 161,
+        "end": 167,
+        "label": "location",
+        "text": "Nantes"
+      },
+      {
+        "start": 209,
+        "end": 223,
+        "label": "phone_number",
+        "text": "01 99 00 00 03"
+      },
+      {
+        "start": 258,
+        "end": 275,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      }
+    ]
+  },
+  {
+    "id": "reunion-arbitrage-5",
+    "family": "reunion-arbitrage",
+    "text": "SPEAKER_01 : Zoé Solebrune à l’appareil. Je laisse la parole à Inès Pluievent.\nSPEAKER_02 : pour Corde d’Ambre, le point bloquant concerne la salle de Épinal.\nSPEAKER_01 : vous pouvez m’appeler au 01 99 00 00 04.\nSPEAKER_03 : je note le contact, Zoé Solebrune, avant de clore la séance.",
+    "annotations": [
+      {
+        "start": 13,
+        "end": 27,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 68,
+        "end": 83,
+        "label": "person",
+        "text": "Inès Pluievent"
+      },
+      {
+        "start": 103,
+        "end": 118,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 159,
+        "end": 166,
+        "label": "location",
+        "text": "Épinal"
+      },
+      {
+        "start": 208,
+        "end": 222,
+        "label": "phone_number",
+        "text": "01 99 00 00 04"
+      },
+      {
+        "start": 257,
+        "end": 271,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      }
+    ]
+  },
+  {
+    "id": "signature-support-1",
+    "family": "signature-support",
+    "text": "Bonne journée,\r\nÉlisa Brumécaille — pôle conformité\r\nMéridienne de Verre | bureau Lyon\r\nT. 01.99.00.00.00 · liaison+0700@bureau-07.invalid\r\nEspace nominatif : https://espace-07.invalid/u/0700\r\nMerci de limiter l’impression de ce message.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 36,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 60,
+        "end": 80,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 90,
+        "end": 94,
+        "label": "location",
+        "text": "Lyon"
+      },
+      {
+        "start": 99,
+        "end": 113,
+        "label": "phone_number",
+        "text": "01.99.00.00.00"
+      },
+      {
+        "start": 117,
+        "end": 147,
+        "label": "email",
+        "text": "liaison+0700@bureau-07.invalid"
+      },
+      {
+        "start": 168,
+        "end": 200,
+        "label": "url",
+        "text": "https://espace-07.invalid/u/0700"
+      }
+    ]
+  },
+  {
+    "id": "signature-support-2",
+    "family": "signature-support",
+    "text": "Bonne journée,\r\nMaël d’Ormeflot — pôle conformité\r\nAteliers du Pin Bleu | bureau Rouen\r\nT. 01.99.00.00.01 · liaison+0701@bureau-07.invalid\r\nEspace nominatif : https://espace-07.invalid/u/0701\r\nMerci de limiter l’impression de ce message.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 35,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 59,
+        "end": 79,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 89,
+        "end": 94,
+        "label": "location",
+        "text": "Rouen"
+      },
+      {
+        "start": 99,
+        "end": 113,
+        "label": "phone_number",
+        "text": "01.99.00.00.01"
+      },
+      {
+        "start": 117,
+        "end": 147,
+        "label": "email",
+        "text": "liaison+0701@bureau-07.invalid"
+      },
+      {
+        "start": 168,
+        "end": 200,
+        "label": "url",
+        "text": "https://espace-07.invalid/u/0701"
+      }
+    ]
+  },
+  {
+    "id": "signature-support-3",
+    "family": "signature-support",
+    "text": "Bonne journée,\r\nAnne-Lise Virelune — pôle conformité\r\nArdoise Delta | bureau Besançon\r\nT. 01.99.00.00.02 · liaison+0702@bureau-07.invalid\r\nEspace nominatif : https://espace-07.invalid/u/0702\r\nMerci de limiter l’impression de ce message.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 35,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 59,
+        "end": 72,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 82,
+        "end": 91,
+        "label": "location",
+        "text": "Besançon"
+      },
+      {
+        "start": 96,
+        "end": 110,
+        "label": "phone_number",
+        "text": "01.99.00.00.02"
+      },
+      {
+        "start": 114,
+        "end": 144,
+        "label": "email",
+        "text": "liaison+0702@bureau-07.invalid"
+      },
+      {
+        "start": 165,
+        "end": 197,
+        "label": "url",
+        "text": "https://espace-07.invalid/u/0702"
+      }
+    ]
+  },
+  {
+    "id": "signature-support-4",
+    "family": "signature-support",
+    "text": "Bonne journée,\r\nNadir Clairépine — pôle conformité\r\nLanterne Opale | bureau Nantes\r\nT. 01.99.00.00.03 · liaison+0703@bureau-07.invalid\r\nEspace nominatif : https://espace-07.invalid/u/0703\r\nMerci de limiter l’impression de ce message.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 34,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 58,
+        "end": 72,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 82,
+        "end": 88,
+        "label": "location",
+        "text": "Nantes"
+      },
+      {
+        "start": 93,
+        "end": 107,
+        "label": "phone_number",
+        "text": "01.99.00.00.03"
+      },
+      {
+        "start": 111,
+        "end": 141,
+        "label": "email",
+        "text": "liaison+0703@bureau-07.invalid"
+      },
+      {
+        "start": 162,
+        "end": 194,
+        "label": "url",
+        "text": "https://espace-07.invalid/u/0703"
+      }
+    ]
+  },
+  {
+    "id": "signature-support-5",
+    "family": "signature-support",
+    "text": "Bonne journée,\r\nZoé Solebrune — pôle conformité\r\nCorde d’Ambre | bureau Épinal\r\nT. 01.99.00.00.04 · liaison+0704@bureau-07.invalid\r\nEspace nominatif : https://espace-07.invalid/u/0704\r\nMerci de limiter l’impression de ce message.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 31,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 55,
+        "end": 70,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 80,
+        "end": 87,
+        "label": "location",
+        "text": "Épinal"
+      },
+      {
+        "start": 92,
+        "end": 106,
+        "label": "phone_number",
+        "text": "01.99.00.00.04"
+      },
+      {
+        "start": 110,
+        "end": 140,
+        "label": "email",
+        "text": "liaison+0704@bureau-07.invalid"
+      },
+      {
+        "start": 161,
+        "end": 193,
+        "label": "url",
+        "text": "https://espace-07.invalid/u/0704"
+      }
+    ]
+  },
+  {
+    "id": "table-parc-1",
+    "family": "table-parc",
+    "text": "| salarié | site | plaque | téléphone d’astreinte | gestionnaire |\n|---|---|---|---|---|\n| Élisa Brumécaille | Lyon | XX-101-ZZ | 0199000000 | Méridienne de Verre |\n| Lila Dorlierre | même site | à attribuer | indisponible | même gestionnaire |",
+    "annotations": [
+      {
+        "start": 96,
+        "end": 115,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 118,
+        "end": 122,
+        "label": "location",
+        "text": "Lyon"
+      },
+      {
+        "start": 125,
+        "end": 134,
+        "label": "license_plate",
+        "text": "XX-101-ZZ"
+      },
+      {
+        "start": 137,
+        "end": 147,
+        "label": "phone_number",
+        "text": "0199000000"
+      },
+      {
+        "start": 150,
+        "end": 170,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 175,
+        "end": 189,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "table-parc-2",
+    "family": "table-parc",
+    "text": "| salarié | site | plaque | téléphone d’astreinte | gestionnaire |\n|---|---|---|---|---|\n| Maël d’Ormeflot | Rouen | XX-102-ZZ | 0199000001 | Ateliers du Pin Bleu |\n| Noé Vastron | même site | à attribuer | indisponible | même gestionnaire |",
+    "annotations": [
+      {
+        "start": 96,
+        "end": 114,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 117,
+        "end": 122,
+        "label": "location",
+        "text": "Rouen"
+      },
+      {
+        "start": 125,
+        "end": 134,
+        "label": "license_plate",
+        "text": "XX-102-ZZ"
+      },
+      {
+        "start": 137,
+        "end": 147,
+        "label": "phone_number",
+        "text": "0199000001"
+      },
+      {
+        "start": 150,
+        "end": 170,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 175,
+        "end": 187,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "table-parc-3",
+    "family": "table-parc",
+    "text": "| salarié | site | plaque | téléphone d’astreinte | gestionnaire |\n|---|---|---|---|---|\n| Anne-Lise Virelune | Besançon | XX-103-ZZ | 0199000002 | Ardoise Delta |\n| Yanis Feuilledor | même site | à attribuer | indisponible | même gestionnaire |",
+    "annotations": [
+      {
+        "start": 96,
+        "end": 114,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 117,
+        "end": 126,
+        "label": "location",
+        "text": "Besançon"
+      },
+      {
+        "start": 129,
+        "end": 138,
+        "label": "license_plate",
+        "text": "XX-103-ZZ"
+      },
+      {
+        "start": 141,
+        "end": 151,
+        "label": "phone_number",
+        "text": "0199000002"
+      },
+      {
+        "start": 154,
+        "end": 167,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 172,
+        "end": 188,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "table-parc-4",
+    "family": "table-parc",
+    "text": "| salarié | site | plaque | téléphone d’astreinte | gestionnaire |\n|---|---|---|---|---|\n| Nadir Clairépine | Nantes | XX-104-ZZ | 0199000003 | Lanterne Opale |\n| Ève Rocheplume | même site | à attribuer | indisponible | même gestionnaire |",
+    "annotations": [
+      {
+        "start": 96,
+        "end": 113,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 116,
+        "end": 122,
+        "label": "location",
+        "text": "Nantes"
+      },
+      {
+        "start": 125,
+        "end": 134,
+        "label": "license_plate",
+        "text": "XX-104-ZZ"
+      },
+      {
+        "start": 137,
+        "end": 147,
+        "label": "phone_number",
+        "text": "0199000003"
+      },
+      {
+        "start": 150,
+        "end": 164,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 169,
+        "end": 184,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "table-parc-5",
+    "family": "table-parc",
+    "text": "| salarié | site | plaque | téléphone d’astreinte | gestionnaire |\n|---|---|---|---|---|\n| Zoé Solebrune | Épinal | XX-105-ZZ | 0199000004 | Corde d’Ambre |\n| Inès Pluievent | même site | à attribuer | indisponible | même gestionnaire |",
+    "annotations": [
+      {
+        "start": 96,
+        "end": 110,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 113,
+        "end": 120,
+        "label": "location",
+        "text": "Épinal"
+      },
+      {
+        "start": 123,
+        "end": 132,
+        "label": "license_plate",
+        "text": "XX-105-ZZ"
+      },
+      {
+        "start": 135,
+        "end": 145,
+        "label": "phone_number",
+        "text": "0199000004"
+      },
+      {
+        "start": 148,
+        "end": 163,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 168,
+        "end": 183,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "pv-long-1",
+    "family": "pv-long",
+    "text": "PROCÈS-VERBAL DU GROUPE DE TRAVAIL. La séance s’ouvre sous la présidence de Élisa Brumécaille. Les membres constatent que les pièces annoncées sont disponibles pour consultation. Le point suivant porte sur la mise en œuvre du circuit de vérification et sur le calendrier d’instruction. Le secrétariat demande que la version antérieure soit conservée avec les observations de forme, pour faciliter le suivi du vote et le rapprochement des versions de travail. Chacun confirme avoir reçu le texte consolidé. Les observations de rédaction pourront être transmises selon le circuit habituel, en précisant le numéro de la section concernée. Une pause est observée pour permettre aux membres de prendre connaissance du tableau. La commission examine ensuite la demande de Méridienne de Verre en présence de Lila Dorlierre. Le dossier n° Z-0900-AB sera présenté à la séance suivante. Une note de méthode rappelle que les avis provisoires demeurent soumis au vote collectif. Les membres s’accordent sur la structure du document, le rôle du secrétariat, la durée de conservation des brouillons et le principe d’une validation à deux niveaux. La version adoptée indiquera seulement les décisions qui figurent à l’ordre du jour. Aucun renseignement supplémentaire n’est requis pour instruire les autres points. Un état d’avancement sera établi selon les modalités qui viennent d’être rappelées. Pour finir, ÉLISA BRUMÉCAILLE demande une copie au service de Lyon. Le contact communiqué est liaison+0900@bureau-09.invalid.",
+    "annotations": [
+      {
+        "start": 81,
+        "end": 100,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 790,
+        "end": 810,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 827,
+        "end": 841,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      },
+      {
+        "start": 858,
+        "end": 867,
+        "label": "case_id",
+        "text": "Z-0900-AB"
+      },
+      {
+        "start": 1453,
+        "end": 1472,
+        "label": "person",
+        "text": "ÉLISA BRUMÉCAILLE"
+      },
+      {
+        "start": 1505,
+        "end": 1509,
+        "label": "location",
+        "text": "Lyon"
+      },
+      {
+        "start": 1538,
+        "end": 1568,
+        "label": "email",
+        "text": "liaison+0900@bureau-09.invalid"
+      }
+    ]
+  },
+  {
+    "id": "pv-long-2",
+    "family": "pv-long",
+    "text": "PROCÈS-VERBAL DU GROUPE DE TRAVAIL. La séance s’ouvre sous la présidence de Maël d’Ormeflot. Les membres constatent que les pièces annoncées sont disponibles pour consultation. Le point suivant porte sur la mise en œuvre du circuit de vérification et sur le calendrier d’instruction. Le secrétariat demande que la version antérieure soit conservée avec les observations de forme, pour faciliter le suivi du vote et le rapprochement des versions de travail. Chacun confirme avoir reçu le texte consolidé. Les observations de rédaction pourront être transmises selon le circuit habituel, en précisant le numéro de la section concernée. Une pause est observée pour permettre aux membres de prendre connaissance du tableau. La commission examine ensuite la demande de Ateliers du Pin Bleu en présence de Noé Vastron. Le dossier n° Z-0901-AB sera présenté à la séance suivante. Une note de méthode rappelle que les avis provisoires demeurent soumis au vote collectif. Les membres s’accordent sur la structure du document, le rôle du secrétariat, la durée de conservation des brouillons et le principe d’une validation à deux niveaux. La version adoptée indiquera seulement les décisions qui figurent à l’ordre du jour. Aucun renseignement supplémentaire n’est requis pour instruire les autres points. Un état d’avancement sera établi selon les modalités qui viennent d’être rappelées. Pour finir, MAËL D’ORMEFLOT demande une copie au service de Rouen. Le contact communiqué est liaison+0901@bureau-09.invalid.",
+    "annotations": [
+      {
+        "start": 81,
+        "end": 99,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 789,
+        "end": 809,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 826,
+        "end": 838,
+        "label": "person",
+        "text": "Noé Vastron"
+      },
+      {
+        "start": 855,
+        "end": 864,
+        "label": "case_id",
+        "text": "Z-0901-AB"
+      },
+      {
+        "start": 1450,
+        "end": 1468,
+        "label": "person",
+        "text": "MAËL D’ORMEFLOT"
+      },
+      {
+        "start": 1501,
+        "end": 1506,
+        "label": "location",
+        "text": "Rouen"
+      },
+      {
+        "start": 1535,
+        "end": 1565,
+        "label": "email",
+        "text": "liaison+0901@bureau-09.invalid"
+      }
+    ]
+  },
+  {
+    "id": "pv-long-3",
+    "family": "pv-long",
+    "text": "PROCÈS-VERBAL DU GROUPE DE TRAVAIL. La séance s’ouvre sous la présidence de Anne-Lise Virelune. Les membres constatent que les pièces annoncées sont disponibles pour consultation. Le point suivant porte sur la mise en œuvre du circuit de vérification et sur le calendrier d’instruction. Le secrétariat demande que la version antérieure soit conservée avec les observations de forme, pour faciliter le suivi du vote et le rapprochement des versions de travail. Chacun confirme avoir reçu le texte consolidé. Les observations de rédaction pourront être transmises selon le circuit habituel, en précisant le numéro de la section concernée. Une pause est observée pour permettre aux membres de prendre connaissance du tableau. La commission examine ensuite la demande de Ardoise Delta en présence de Yanis Feuilledor. Le dossier n° Z-0902-AB sera présenté à la séance suivante. Une note de méthode rappelle que les avis provisoires demeurent soumis au vote collectif. Les membres s’accordent sur la structure du document, le rôle du secrétariat, la durée de conservation des brouillons et le principe d’une validation à deux niveaux. La version adoptée indiquera seulement les décisions qui figurent à l’ordre du jour. Aucun renseignement supplémentaire n’est requis pour instruire les autres points. Un état d’avancement sera établi selon les modalités qui viennent d’être rappelées. Pour finir, ANNE-LISE VIRELUNE demande une copie au service de Besançon. Le contact communiqué est liaison+0902@bureau-09.invalid.",
+    "annotations": [
+      {
+        "start": 81,
+        "end": 99,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 789,
+        "end": 802,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 819,
+        "end": 835,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      },
+      {
+        "start": 852,
+        "end": 861,
+        "label": "case_id",
+        "text": "Z-0902-AB"
+      },
+      {
+        "start": 1447,
+        "end": 1465,
+        "label": "person",
+        "text": "ANNE-LISE VIRELUNE"
+      },
+      {
+        "start": 1498,
+        "end": 1507,
+        "label": "location",
+        "text": "Besançon"
+      },
+      {
+        "start": 1536,
+        "end": 1566,
+        "label": "email",
+        "text": "liaison+0902@bureau-09.invalid"
+      }
+    ]
+  },
+  {
+    "id": "pv-long-4",
+    "family": "pv-long",
+    "text": "PROCÈS-VERBAL DU GROUPE DE TRAVAIL. La séance s’ouvre sous la présidence de Nadir Clairépine. Les membres constatent que les pièces annoncées sont disponibles pour consultation. Le point suivant porte sur la mise en œuvre du circuit de vérification et sur le calendrier d’instruction. Le secrétariat demande que la version antérieure soit conservée avec les observations de forme, pour faciliter le suivi du vote et le rapprochement des versions de travail. Chacun confirme avoir reçu le texte consolidé. Les observations de rédaction pourront être transmises selon le circuit habituel, en précisant le numéro de la section concernée. Une pause est observée pour permettre aux membres de prendre connaissance du tableau. La commission examine ensuite la demande de Lanterne Opale en présence de Ève Rocheplume. Le dossier n° Z-0903-AB sera présenté à la séance suivante. Une note de méthode rappelle que les avis provisoires demeurent soumis au vote collectif. Les membres s’accordent sur la structure du document, le rôle du secrétariat, la durée de conservation des brouillons et le principe d’une validation à deux niveaux. La version adoptée indiquera seulement les décisions qui figurent à l’ordre du jour. Aucun renseignement supplémentaire n’est requis pour instruire les autres points. Un état d’avancement sera établi selon les modalités qui viennent d’être rappelées. Pour finir, NADIR CLAIRÉPINE demande une copie au service de Nantes. Le contact communiqué est liaison+0903@bureau-09.invalid.",
+    "annotations": [
+      {
+        "start": 81,
+        "end": 98,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 788,
+        "end": 802,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 819,
+        "end": 834,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      },
+      {
+        "start": 851,
+        "end": 860,
+        "label": "case_id",
+        "text": "Z-0903-AB"
+      },
+      {
+        "start": 1446,
+        "end": 1463,
+        "label": "person",
+        "text": "NADIR CLAIRÉPINE"
+      },
+      {
+        "start": 1496,
+        "end": 1502,
+        "label": "location",
+        "text": "Nantes"
+      },
+      {
+        "start": 1531,
+        "end": 1561,
+        "label": "email",
+        "text": "liaison+0903@bureau-09.invalid"
+      }
+    ]
+  },
+  {
+    "id": "pv-long-5",
+    "family": "pv-long",
+    "text": "PROCÈS-VERBAL DU GROUPE DE TRAVAIL. La séance s’ouvre sous la présidence de Zoé Solebrune. Les membres constatent que les pièces annoncées sont disponibles pour consultation. Le point suivant porte sur la mise en œuvre du circuit de vérification et sur le calendrier d’instruction. Le secrétariat demande que la version antérieure soit conservée avec les observations de forme, pour faciliter le suivi du vote et le rapprochement des versions de travail. Chacun confirme avoir reçu le texte consolidé. Les observations de rédaction pourront être transmises selon le circuit habituel, en précisant le numéro de la section concernée. Une pause est observée pour permettre aux membres de prendre connaissance du tableau. La commission examine ensuite la demande de Corde d’Ambre en présence de Inès Pluievent. Le dossier n° Z-0904-AB sera présenté à la séance suivante. Une note de méthode rappelle que les avis provisoires demeurent soumis au vote collectif. Les membres s’accordent sur la structure du document, le rôle du secrétariat, la durée de conservation des brouillons et le principe d’une validation à deux niveaux. La version adoptée indiquera seulement les décisions qui figurent à l’ordre du jour. Aucun renseignement supplémentaire n’est requis pour instruire les autres points. Un état d’avancement sera établi selon les modalités qui viennent d’être rappelées. Pour finir, ZOÉ SOLEBRUNE demande une copie au service de Épinal. Le contact communiqué est liaison+0904@bureau-09.invalid.",
+    "annotations": [
+      {
+        "start": 81,
+        "end": 95,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 785,
+        "end": 800,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 817,
+        "end": 832,
+        "label": "person",
+        "text": "Inès Pluievent"
+      },
+      {
+        "start": 849,
+        "end": 858,
+        "label": "case_id",
+        "text": "Z-0904-AB"
+      },
+      {
+        "start": 1444,
+        "end": 1458,
+        "label": "person",
+        "text": "ZOÉ SOLEBRUNE"
+      },
+      {
+        "start": 1491,
+        "end": 1498,
+        "label": "location",
+        "text": "Épinal"
+      },
+      {
+        "start": 1527,
+        "end": 1557,
+        "label": "email",
+        "text": "liaison+0904@bureau-09.invalid"
+      }
+    ]
+  },
+  {
+    "id": "nfd-visa-1",
+    "family": "nfd-visa",
+    "text": "Visa des pièces : Élisa Brumécaille a reçu la notification de Méridienne de Verre. Le badge est remis à Élisa Brumécaille contre émargement. M. É. Brumécaille conserve le récépissé. L’entretien a eu lieu à Lyon, avec Lila Dorlierre.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 40,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 68,
+        "end": 88,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 112,
+        "end": 131,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 155,
+        "end": 171,
+        "label": "person",
+        "text": "É. Brumécaille"
+      },
+      {
+        "start": 225,
+        "end": 229,
+        "label": "location",
+        "text": "Lyon"
+      },
+      {
+        "start": 236,
+        "end": 250,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "nfd-visa-2",
+    "family": "nfd-visa",
+    "text": "Visa des pièces : Maël d’Ormeflot a reçu la notification de Ateliers du Pin Bleu. Le badge est remis à Maël d’Ormeflot contre émargement. M. M. d’Ormeflot conserve le récépissé. L’entretien a eu lieu à Rouen, avec Noé Vastron.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 38,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 66,
+        "end": 86,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 110,
+        "end": 128,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 152,
+        "end": 167,
+        "label": "person",
+        "text": "M. d’Ormeflot"
+      },
+      {
+        "start": 221,
+        "end": 226,
+        "label": "location",
+        "text": "Rouen"
+      },
+      {
+        "start": 233,
+        "end": 245,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "nfd-visa-3",
+    "family": "nfd-visa",
+    "text": "Visa des pièces : Anne-Lise Virelune a reçu la notification de Ardoise Delta. Le badge est remis à Anne-Lise Virelune contre émargement. M. A. Virelune conserve le récépissé. L’entretien a eu lieu à Besançon, avec Yanis Feuilledor.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 37,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 65,
+        "end": 78,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 102,
+        "end": 120,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 144,
+        "end": 155,
+        "label": "person",
+        "text": "A. Virelune"
+      },
+      {
+        "start": 209,
+        "end": 218,
+        "label": "location",
+        "text": "Besançon"
+      },
+      {
+        "start": 225,
+        "end": 241,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "nfd-visa-4",
+    "family": "nfd-visa",
+    "text": "Visa des pièces : Nadir Clairépine a reçu la notification de Lanterne Opale. Le badge est remis à Nadir Clairépine contre émargement. M. N. Clairépine conserve le récépissé. L’entretien a eu lieu à Nantes, avec Ève Rocheplume.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 37,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 65,
+        "end": 79,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 103,
+        "end": 120,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 144,
+        "end": 158,
+        "label": "person",
+        "text": "N. Clairépine"
+      },
+      {
+        "start": 212,
+        "end": 218,
+        "label": "location",
+        "text": "Nantes"
+      },
+      {
+        "start": 225,
+        "end": 240,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "nfd-visa-5",
+    "family": "nfd-visa",
+    "text": "Visa des pièces : Zoé Solebrune a reçu la notification de Corde d’Ambre. Le badge est remis à Zoé Solebrune contre émargement. M. Z. Solebrune conserve le récépissé. L’entretien a eu lieu à Épinal, avec Inès Pluievent.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 34,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 62,
+        "end": 77,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 101,
+        "end": 115,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 139,
+        "end": 151,
+        "label": "person",
+        "text": "Z. Solebrune"
+      },
+      {
+        "start": 205,
+        "end": 212,
+        "label": "location",
+        "text": "Épinal"
+      },
+      {
+        "start": 219,
+        "end": 234,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "mandat-registrations-1",
+    "family": "mandat-registrations",
+    "text": "Immatriculation et délégation\nDénomination : Méridienne de Verre\nSIRET : 000 011 007 00002\nSIREN : 000011007\nMandataire : Élisa Brumécaille\nDomiciliation : 11 rue du Cristal Lent, 00000 Lyon\nContact du mandat : liaison+1100@bureau-11.invalid. L’identifiant de version 1100 désigne le formulaire.",
+    "annotations": [
+      {
+        "start": 48,
+        "end": 68,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 77,
+        "end": 94,
+        "label": "siret",
+        "text": "000 011 007 00002"
+      },
+      {
+        "start": 103,
+        "end": 112,
+        "label": "siren",
+        "text": "000011007"
+      },
+      {
+        "start": 126,
+        "end": 145,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 162,
+        "end": 196,
+        "label": "address",
+        "text": "11 rue du Cristal Lent, 00000 Lyon"
+      },
+      {
+        "start": 217,
+        "end": 247,
+        "label": "email",
+        "text": "liaison+1100@bureau-11.invalid"
+      }
+    ]
+  },
+  {
+    "id": "mandat-registrations-2",
+    "family": "mandat-registrations",
+    "text": "Immatriculation et délégation\nDénomination : Ateliers du Pin Bleu\nSIRET : 000 011 015 00005\nSIREN : 000011015\nMandataire : Maël d’Ormeflot\nDomiciliation : 12 allée des Lanternes Bleues, 00000 Rouen\nContact du mandat : liaison+1101@bureau-11.invalid. L’identifiant de version 1101 désigne le formulaire.",
+    "annotations": [
+      {
+        "start": 48,
+        "end": 68,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 77,
+        "end": 94,
+        "label": "siret",
+        "text": "000 011 015 00005"
+      },
+      {
+        "start": 103,
+        "end": 112,
+        "label": "siren",
+        "text": "000011015"
+      },
+      {
+        "start": 126,
+        "end": 144,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 161,
+        "end": 204,
+        "label": "address",
+        "text": "12 allée des Lanternes Bleues, 00000 Rouen"
+      },
+      {
+        "start": 225,
+        "end": 255,
+        "label": "email",
+        "text": "liaison+1101@bureau-11.invalid"
+      }
+    ]
+  },
+  {
+    "id": "mandat-registrations-3",
+    "family": "mandat-registrations",
+    "text": "Immatriculation et délégation\nDénomination : Ardoise Delta\nSIRET : 000 011 023 00009\nSIREN : 000011023\nMandataire : Anne-Lise Virelune\nDomiciliation : 13 impasse des Chardons Clairs, 00000 Besançon\nContact du mandat : liaison+1102@bureau-11.invalid. L’identifiant de version 1102 désigne le formulaire.",
+    "annotations": [
+      {
+        "start": 48,
+        "end": 61,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 70,
+        "end": 87,
+        "label": "siret",
+        "text": "000 011 023 00009"
+      },
+      {
+        "start": 96,
+        "end": 105,
+        "label": "siren",
+        "text": "000011023"
+      },
+      {
+        "start": 119,
+        "end": 137,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 154,
+        "end": 201,
+        "label": "address",
+        "text": "13 impasse des Chardons Clairs, 00000 Besançon"
+      },
+      {
+        "start": 222,
+        "end": 252,
+        "label": "email",
+        "text": "liaison+1102@bureau-11.invalid"
+      }
+    ]
+  },
+  {
+    "id": "mandat-registrations-4",
+    "family": "mandat-registrations",
+    "text": "Immatriculation et délégation\nDénomination : Lanterne Opale\nSIRET : 000 011 031 00002\nSIREN : 000011031\nMandataire : Nadir Clairépine\nDomiciliation : 14 quai du Cygne Pourpre, 00000 Nantes\nContact du mandat : liaison+1103@bureau-11.invalid. L’identifiant de version 1103 désigne le formulaire.",
+    "annotations": [
+      {
+        "start": 48,
+        "end": 62,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 71,
+        "end": 88,
+        "label": "siret",
+        "text": "000 011 031 00002"
+      },
+      {
+        "start": 97,
+        "end": 106,
+        "label": "siren",
+        "text": "000011031"
+      },
+      {
+        "start": 120,
+        "end": 137,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 154,
+        "end": 192,
+        "label": "address",
+        "text": "14 quai du Cygne Pourpre, 00000 Nantes"
+      },
+      {
+        "start": 213,
+        "end": 243,
+        "label": "email",
+        "text": "liaison+1103@bureau-11.invalid"
+      }
+    ]
+  },
+  {
+    "id": "mandat-registrations-5",
+    "family": "mandat-registrations",
+    "text": "Immatriculation et délégation\nDénomination : Corde d’Ambre\nSIRET : 000 011 049 00004\nSIREN : 000011049\nMandataire : Zoé Solebrune\nDomiciliation : 15 avenue des Trois Comètes, 00000 Épinal\nContact du mandat : liaison+1104@bureau-11.invalid. L’identifiant de version 1104 désigne le formulaire.",
+    "annotations": [
+      {
+        "start": 48,
+        "end": 63,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 72,
+        "end": 89,
+        "label": "siret",
+        "text": "000 011 049 00004"
+      },
+      {
+        "start": 98,
+        "end": 107,
+        "label": "siren",
+        "text": "000011049"
+      },
+      {
+        "start": 121,
+        "end": 135,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 152,
+        "end": 195,
+        "label": "address",
+        "text": "15 avenue des Trois Comètes, 00000 Épinal"
+      },
+      {
+        "start": 216,
+        "end": 246,
+        "label": "email",
+        "text": "liaison+1104@bureau-11.invalid"
+      }
+    ]
+  },
+  {
+    "id": "echeancier-1",
+    "family": "echeancier",
+    "text": "Échéancier interne. Créancier Méridienne de Verre ; débiteur Élisa Brumécaille. La clause type indique 01/01/2000 comme exemple de saisie. L’échéance publique du formulaire est le 31/12/2030. Evidence client : date de naissance 11 février 1990, réf. dossier Z-1200-AB, IBAN FR0800000000001200000000000. Pour le rapprochement, voir Lila Dorlierre.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 53,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 66,
+        "end": 85,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 239,
+        "end": 255,
+        "label": "date",
+        "text": "11 février 1990"
+      },
+      {
+        "start": 271,
+        "end": 280,
+        "label": "case_id",
+        "text": "Z-1200-AB"
+      },
+      {
+        "start": 287,
+        "end": 314,
+        "label": "iban",
+        "text": "FR0800000000001200000000000"
+      },
+      {
+        "start": 344,
+        "end": 358,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "echeancier-2",
+    "family": "echeancier",
+    "text": "Échéancier interne. Créancier Ateliers du Pin Bleu ; débiteur Maël d’Ormeflot. La clause type indique 01/01/2000 comme exemple de saisie. L’échéance publique du formulaire est le 31/12/2030. Evidence client : date de naissance 12 février 1990, réf. dossier Z-1201-AB, IBAN FR6000000000001201000000000. Pour le rapprochement, voir Noé Vastron.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 53,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 66,
+        "end": 84,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 238,
+        "end": 254,
+        "label": "date",
+        "text": "12 février 1990"
+      },
+      {
+        "start": 270,
+        "end": 279,
+        "label": "case_id",
+        "text": "Z-1201-AB"
+      },
+      {
+        "start": 286,
+        "end": 313,
+        "label": "iban",
+        "text": "FR6000000000001201000000000"
+      },
+      {
+        "start": 343,
+        "end": 355,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "echeancier-3",
+    "family": "echeancier",
+    "text": "Échéancier interne. Créancier Ardoise Delta ; débiteur Anne-Lise Virelune. La clause type indique 01/01/2000 comme exemple de saisie. L’échéance publique du formulaire est le 31/12/2030. Evidence client : date de naissance 13 février 1990, réf. dossier Z-1202-AB, IBAN FR1500000000001202000000000. Pour le rapprochement, voir Yanis Feuilledor.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 46,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 59,
+        "end": 77,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 231,
+        "end": 247,
+        "label": "date",
+        "text": "13 février 1990"
+      },
+      {
+        "start": 263,
+        "end": 272,
+        "label": "case_id",
+        "text": "Z-1202-AB"
+      },
+      {
+        "start": 279,
+        "end": 306,
+        "label": "iban",
+        "text": "FR1500000000001202000000000"
+      },
+      {
+        "start": 336,
+        "end": 352,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "echeancier-4",
+    "family": "echeancier",
+    "text": "Échéancier interne. Créancier Lanterne Opale ; débiteur Nadir Clairépine. La clause type indique 01/01/2000 comme exemple de saisie. L’échéance publique du formulaire est le 31/12/2030. Evidence client : date de naissance 14 février 1990, réf. dossier Z-1203-AB, IBAN FR6700000000001203000000000. Pour le rapprochement, voir Ève Rocheplume.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 47,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 60,
+        "end": 77,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 231,
+        "end": 247,
+        "label": "date",
+        "text": "14 février 1990"
+      },
+      {
+        "start": 263,
+        "end": 272,
+        "label": "case_id",
+        "text": "Z-1203-AB"
+      },
+      {
+        "start": 279,
+        "end": 306,
+        "label": "iban",
+        "text": "FR6700000000001203000000000"
+      },
+      {
+        "start": 336,
+        "end": 351,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "echeancier-5",
+    "family": "echeancier",
+    "text": "Échéancier interne. Créancier Corde d’Ambre ; débiteur Zoé Solebrune. La clause type indique 01/01/2000 comme exemple de saisie. L’échéance publique du formulaire est le 31/12/2030. Evidence client : date de naissance 15 février 1990, réf. dossier Z-1204-AB, IBAN FR2200000000001204000000000. Pour le rapprochement, voir Inès Pluievent.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 48,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 61,
+        "end": 75,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 229,
+        "end": 245,
+        "label": "date",
+        "text": "15 février 1990"
+      },
+      {
+        "start": 261,
+        "end": 270,
+        "label": "case_id",
+        "text": "Z-1204-AB"
+      },
+      {
+        "start": 277,
+        "end": 304,
+        "label": "iban",
+        "text": "FR2200000000001204000000000"
+      },
+      {
+        "start": 334,
+        "end": 349,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "adresse-multiligne-1",
+    "family": "adresse-multiligne",
+    "text": "RETOUR À L’EXPÉDITEUR\nÀ l’attention de Élisa Brumécaille\nMéridienne de Verre\nBâtiment C\n11 rue du Cristal Lent\n00000 Lyon\nAdresse de secours : 11 rue du Cristal Lent\nService de traitement à Lyon.",
+    "annotations": [
+      {
+        "start": 46,
+        "end": 65,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 66,
+        "end": 86,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 87,
+        "end": 132,
+        "label": "address",
+        "text": "Bâtiment C\n11 rue du Cristal Lent\n00000 Lyon"
+      },
+      {
+        "start": 154,
+        "end": 176,
+        "label": "address",
+        "text": "11 rue du Cristal Lent"
+      },
+      {
+        "start": 202,
+        "end": 206,
+        "label": "location",
+        "text": "Lyon"
+      }
+    ]
+  },
+  {
+    "id": "adresse-multiligne-2",
+    "family": "adresse-multiligne",
+    "text": "RETOUR À L’EXPÉDITEUR\nÀ l’attention de Maël d’Ormeflot\nAteliers du Pin Bleu\nBâtiment C\n12 allée des Lanternes Bleues\n00000 Rouen\nAdresse de secours : 12 allée des Lanternes Bleues\nService de traitement à Rouen.",
+    "annotations": [
+      {
+        "start": 46,
+        "end": 64,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 65,
+        "end": 85,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 86,
+        "end": 140,
+        "label": "address",
+        "text": "Bâtiment C\n12 allée des Lanternes Bleues\n00000 Rouen"
+      },
+      {
+        "start": 162,
+        "end": 192,
+        "label": "address",
+        "text": "12 allée des Lanternes Bleues"
+      },
+      {
+        "start": 218,
+        "end": 223,
+        "label": "location",
+        "text": "Rouen"
+      }
+    ]
+  },
+  {
+    "id": "adresse-multiligne-3",
+    "family": "adresse-multiligne",
+    "text": "RETOUR À L’EXPÉDITEUR\nÀ l’attention de Anne-Lise Virelune\nArdoise Delta\nBâtiment C\n13 impasse des Chardons Clairs\n00000 Besançon\nAdresse de secours : 13 impasse des Chardons Clairs\nService de traitement à Besançon.",
+    "annotations": [
+      {
+        "start": 46,
+        "end": 64,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 65,
+        "end": 78,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 79,
+        "end": 137,
+        "label": "address",
+        "text": "Bâtiment C\n13 impasse des Chardons Clairs\n00000 Besançon"
+      },
+      {
+        "start": 159,
+        "end": 189,
+        "label": "address",
+        "text": "13 impasse des Chardons Clairs"
+      },
+      {
+        "start": 215,
+        "end": 224,
+        "label": "location",
+        "text": "Besançon"
+      }
+    ]
+  },
+  {
+    "id": "adresse-multiligne-4",
+    "family": "adresse-multiligne",
+    "text": "RETOUR À L’EXPÉDITEUR\nÀ l’attention de Nadir Clairépine\nLanterne Opale\nBâtiment C\n14 quai du Cygne Pourpre\n00000 Nantes\nAdresse de secours : 14 quai du Cygne Pourpre\nService de traitement à Nantes.",
+    "annotations": [
+      {
+        "start": 46,
+        "end": 63,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 64,
+        "end": 78,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 79,
+        "end": 128,
+        "label": "address",
+        "text": "Bâtiment C\n14 quai du Cygne Pourpre\n00000 Nantes"
+      },
+      {
+        "start": 150,
+        "end": 174,
+        "label": "address",
+        "text": "14 quai du Cygne Pourpre"
+      },
+      {
+        "start": 200,
+        "end": 206,
+        "label": "location",
+        "text": "Nantes"
+      }
+    ]
+  },
+  {
+    "id": "adresse-multiligne-5",
+    "family": "adresse-multiligne",
+    "text": "RETOUR À L’EXPÉDITEUR\nÀ l’attention de Zoé Solebrune\nCorde d’Ambre\nBâtiment C\n15 avenue des Trois Comètes\n00000 Épinal\nAdresse de secours : 15 avenue des Trois Comètes\nService de traitement à Épinal.",
+    "annotations": [
+      {
+        "start": 46,
+        "end": 60,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 61,
+        "end": 76,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 77,
+        "end": 131,
+        "label": "address",
+        "text": "Bâtiment C\n15 avenue des Trois Comètes\n00000 Épinal"
+      },
+      {
+        "start": 153,
+        "end": 181,
+        "label": "address",
+        "text": "15 avenue des Trois Comètes"
+      },
+      {
+        "start": 207,
+        "end": 214,
+        "label": "location",
+        "text": "Épinal"
+      }
+    ]
+  },
+  {
+    "id": "homonymie-lexicale-1",
+    "family": "homonymie-lexicale",
+    "text": "Le modèle de compte rendu ouvre une fenêtre sur le suivi des rendez-vous. La société Méridienne de Verre est représentée par Camille Fenêtre. La personne a signé « C. Fenêtre ». Le contrôle de la fenêtre principale a été effectué. Le témoin Élisa Brumécaille a transmis la référence dossier Z-1400-AB à Lila Dorlierre.",
+    "annotations": [
+      {
+        "start": 89,
+        "end": 109,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 132,
+        "end": 148,
+        "label": "person",
+        "text": "Camille Fenêtre"
+      },
+      {
+        "start": 174,
+        "end": 185,
+        "label": "person",
+        "text": "C. Fenêtre"
+      },
+      {
+        "start": 259,
+        "end": 278,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 313,
+        "end": 322,
+        "label": "case_id",
+        "text": "Z-1400-AB"
+      },
+      {
+        "start": 326,
+        "end": 340,
+        "label": "person",
+        "text": "Lila Dorlierre"
+      }
+    ]
+  },
+  {
+    "id": "homonymie-lexicale-2",
+    "family": "homonymie-lexicale",
+    "text": "Le modèle de compte rendu ouvre une fenêtre sur le suivi des rendez-vous. La société Ateliers du Pin Bleu est représentée par Camille Fenêtre. La personne a signé « C. Fenêtre ». Le contrôle de la fenêtre principale a été effectué. Le témoin Maël d’Ormeflot a transmis la référence dossier Z-1401-AB à Noé Vastron.",
+    "annotations": [
+      {
+        "start": 89,
+        "end": 109,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 132,
+        "end": 148,
+        "label": "person",
+        "text": "Camille Fenêtre"
+      },
+      {
+        "start": 174,
+        "end": 185,
+        "label": "person",
+        "text": "C. Fenêtre"
+      },
+      {
+        "start": 259,
+        "end": 277,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 312,
+        "end": 321,
+        "label": "case_id",
+        "text": "Z-1401-AB"
+      },
+      {
+        "start": 325,
+        "end": 337,
+        "label": "person",
+        "text": "Noé Vastron"
+      }
+    ]
+  },
+  {
+    "id": "homonymie-lexicale-3",
+    "family": "homonymie-lexicale",
+    "text": "Le modèle de compte rendu ouvre une fenêtre sur le suivi des rendez-vous. La société Ardoise Delta est représentée par Camille Fenêtre. La personne a signé « C. Fenêtre ». Le contrôle de la fenêtre principale a été effectué. Le témoin Anne-Lise Virelune a transmis la référence dossier Z-1402-AB à Yanis Feuilledor.",
+    "annotations": [
+      {
+        "start": 89,
+        "end": 102,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 125,
+        "end": 141,
+        "label": "person",
+        "text": "Camille Fenêtre"
+      },
+      {
+        "start": 167,
+        "end": 178,
+        "label": "person",
+        "text": "C. Fenêtre"
+      },
+      {
+        "start": 252,
+        "end": 270,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 305,
+        "end": 314,
+        "label": "case_id",
+        "text": "Z-1402-AB"
+      },
+      {
+        "start": 318,
+        "end": 334,
+        "label": "person",
+        "text": "Yanis Feuilledor"
+      }
+    ]
+  },
+  {
+    "id": "homonymie-lexicale-4",
+    "family": "homonymie-lexicale",
+    "text": "Le modèle de compte rendu ouvre une fenêtre sur le suivi des rendez-vous. La société Lanterne Opale est représentée par Camille Fenêtre. La personne a signé « C. Fenêtre ». Le contrôle de la fenêtre principale a été effectué. Le témoin Nadir Clairépine a transmis la référence dossier Z-1403-AB à Ève Rocheplume.",
+    "annotations": [
+      {
+        "start": 89,
+        "end": 103,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 126,
+        "end": 142,
+        "label": "person",
+        "text": "Camille Fenêtre"
+      },
+      {
+        "start": 168,
+        "end": 179,
+        "label": "person",
+        "text": "C. Fenêtre"
+      },
+      {
+        "start": 253,
+        "end": 270,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 305,
+        "end": 314,
+        "label": "case_id",
+        "text": "Z-1403-AB"
+      },
+      {
+        "start": 318,
+        "end": 333,
+        "label": "person",
+        "text": "Ève Rocheplume"
+      }
+    ]
+  },
+  {
+    "id": "homonymie-lexicale-5",
+    "family": "homonymie-lexicale",
+    "text": "Le modèle de compte rendu ouvre une fenêtre sur le suivi des rendez-vous. La société Corde d’Ambre est représentée par Camille Fenêtre. La personne a signé « C. Fenêtre ». Le contrôle de la fenêtre principale a été effectué. Le témoin Zoé Solebrune a transmis la référence dossier Z-1404-AB à Inès Pluievent.",
+    "annotations": [
+      {
+        "start": 89,
+        "end": 104,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 127,
+        "end": 143,
+        "label": "person",
+        "text": "Camille Fenêtre"
+      },
+      {
+        "start": 169,
+        "end": 180,
+        "label": "person",
+        "text": "C. Fenêtre"
+      },
+      {
+        "start": 254,
+        "end": 268,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 303,
+        "end": 312,
+        "label": "case_id",
+        "text": "Z-1404-AB"
+      },
+      {
+        "start": 316,
+        "end": 331,
+        "label": "person",
+        "text": "Inès Pluievent"
+      }
+    ]
+  },
+  {
+    "id": "bons-commandes-1",
+    "family": "bons-commandes",
+    "text": "Bordereau d’envoi fournisseur : Méridienne de Verre\nLigne 1500 / quantité 12 / lot 123456789 / tarif 80,00 EUR\nContact : Élisa Brumécaille (liaison+1500@bureau-15.invalid)\nSIRET 00001500800006 ; pour le règlement saisir FR88 0000 0000 0015 0000 0000 000.\nLa ligne 0199001500 est une référence de stock.",
+    "annotations": [
+      {
+        "start": 34,
+        "end": 54,
+        "label": "organization",
+        "text": "Méridienne de Verre"
+      },
+      {
+        "start": 125,
+        "end": 144,
+        "label": "person",
+        "text": "Élisa Brumécaille"
+      },
+      {
+        "start": 146,
+        "end": 176,
+        "label": "email",
+        "text": "liaison+1500@bureau-15.invalid"
+      },
+      {
+        "start": 184,
+        "end": 198,
+        "label": "siret",
+        "text": "00001500800006"
+      },
+      {
+        "start": 227,
+        "end": 266,
+        "label": "iban",
+        "text": "FR88 0000 0000 0015 0000 0000 000"
+      }
+    ]
+  },
+  {
+    "id": "bons-commandes-2",
+    "family": "bons-commandes",
+    "text": "Bordereau d’envoi fournisseur : Ateliers du Pin Bleu\nLigne 1501 / quantité 12 / lot 123456789 / tarif 80,00 EUR\nContact : Maël d’Ormeflot (liaison+1501@bureau-15.invalid)\nSIRET 00001501600009 ; pour le règlement saisir FR43 0000 0000 0015 0100 0000 000.\nLa ligne 0199001501 est une référence de stock.",
+    "annotations": [
+      {
+        "start": 34,
+        "end": 54,
+        "label": "organization",
+        "text": "Ateliers du Pin Bleu"
+      },
+      {
+        "start": 125,
+        "end": 143,
+        "label": "person",
+        "text": "Maël d’Ormeflot"
+      },
+      {
+        "start": 145,
+        "end": 175,
+        "label": "email",
+        "text": "liaison+1501@bureau-15.invalid"
+      },
+      {
+        "start": 183,
+        "end": 197,
+        "label": "siret",
+        "text": "00001501600009"
+      },
+      {
+        "start": 226,
+        "end": 265,
+        "label": "iban",
+        "text": "FR43 0000 0000 0015 0100 0000 000"
+      }
+    ]
+  },
+  {
+    "id": "bons-commandes-3",
+    "family": "bons-commandes",
+    "text": "Bordereau d’envoi fournisseur : Ardoise Delta\nLigne 1502 / quantité 12 / lot 123456789 / tarif 80,00 EUR\nContact : Anne-Lise Virelune (liaison+1502@bureau-15.invalid)\nSIRET 00001502400003 ; pour le règlement saisir FR95 0000 0000 0015 0200 0000 000.\nLa ligne 0199001502 est une référence de stock.",
+    "annotations": [
+      {
+        "start": 34,
+        "end": 47,
+        "label": "organization",
+        "text": "Ardoise Delta"
+      },
+      {
+        "start": 118,
+        "end": 136,
+        "label": "person",
+        "text": "Anne-Lise Virelune"
+      },
+      {
+        "start": 138,
+        "end": 168,
+        "label": "email",
+        "text": "liaison+1502@bureau-15.invalid"
+      },
+      {
+        "start": 176,
+        "end": 190,
+        "label": "siret",
+        "text": "00001502400003"
+      },
+      {
+        "start": 219,
+        "end": 258,
+        "label": "iban",
+        "text": "FR95 0000 0000 0015 0200 0000 000"
+      }
+    ]
+  },
+  {
+    "id": "bons-commandes-4",
+    "family": "bons-commandes",
+    "text": "Bordereau d’envoi fournisseur : Lanterne Opale\nLigne 1503 / quantité 12 / lot 123456789 / tarif 80,00 EUR\nContact : Nadir Clairépine (liaison+1503@bureau-15.invalid)\nSIRET 00001503200006 ; pour le règlement saisir FR50 0000 0000 0015 0300 0000 000.\nLa ligne 0199001503 est une référence de stock.",
+    "annotations": [
+      {
+        "start": 34,
+        "end": 48,
+        "label": "organization",
+        "text": "Lanterne Opale"
+      },
+      {
+        "start": 119,
+        "end": 136,
+        "label": "person",
+        "text": "Nadir Clairépine"
+      },
+      {
+        "start": 138,
+        "end": 168,
+        "label": "email",
+        "text": "liaison+1503@bureau-15.invalid"
+      },
+      {
+        "start": 176,
+        "end": 190,
+        "label": "siret",
+        "text": "00001503200006"
+      },
+      {
+        "start": 219,
+        "end": 258,
+        "label": "iban",
+        "text": "FR50 0000 0000 0015 0300 0000 000"
+      }
+    ]
+  },
+  {
+    "id": "bons-commandes-5",
+    "family": "bons-commandes",
+    "text": "Bordereau d’envoi fournisseur : Corde d’Ambre\nLigne 1504 / quantité 12 / lot 123456789 / tarif 80,00 EUR\nContact : Zoé Solebrune (liaison+1504@bureau-15.invalid)\nSIRET 00001504000009 ; pour le règlement saisir FR05 0000 0000 0015 0400 0000 000.\nLa ligne 0199001504 est une référence de stock.",
+    "annotations": [
+      {
+        "start": 34,
+        "end": 49,
+        "label": "organization",
+        "text": "Corde d’Ambre"
+      },
+      {
+        "start": 120,
+        "end": 134,
+        "label": "person",
+        "text": "Zoé Solebrune"
+      },
+      {
+        "start": 136,
+        "end": 166,
+        "label": "email",
+        "text": "liaison+1504@bureau-15.invalid"
+      },
+      {
+        "start": 174,
+        "end": 188,
+        "label": "siret",
+        "text": "00001504000009"
+      },
+      {
+        "start": 217,
+        "end": 256,
+        "label": "iban",
+        "text": "FR05 0000 0000 0015 0400 0000 000"
+      }
+    ]
+  },
+  {
+    "id": "notice-generique-1",
+    "family": "notice-generique",
+    "text": "Notice technique, révision 1600. Objet : délai d’examen, procédure de remise et dates indicatives. Le formulaire type du 12/01/2030 ne contient aucune donnée nominative. Le tableau compte 720000000 unités de calcul. La section « Parties » désigne des rôles génériques dans le modèle.",
+    "annotations": []
+  },
+  {
+    "id": "notice-generique-2",
+    "family": "notice-generique",
+    "text": "Notice technique, révision 1601. Objet : délai d’examen, procédure de remise et dates indicatives. Le formulaire type du 12/01/2030 ne contient aucune donnée nominative. Le tableau compte 720000000 unités de calcul. La section « Parties » désigne des rôles génériques dans le modèle.",
+    "annotations": []
+  },
+  {
+    "id": "notice-generique-3",
+    "family": "notice-generique",
+    "text": "Notice technique, révision 1602. Objet : délai d’examen, procédure de remise et dates indicatives. Le formulaire type du 12/01/2030 ne contient aucune donnée nominative. Le tableau compte 720000000 unités de calcul. La section « Parties » désigne des rôles génériques dans le modèle.",
+    "annotations": []
+  },
+  {
+    "id": "notice-generique-4",
+    "family": "notice-generique",
+    "text": "Notice technique, révision 1603. Objet : délai d’examen, procédure de remise et dates indicatives. Le formulaire type du 12/01/2030 ne contient aucune donnée nominative. Le tableau compte 720000000 unités de calcul. La section « Parties » désigne des rôles génériques dans le modèle.",
+    "annotations": []
+  },
+  {
+    "id": "notice-generique-5",
+    "family": "notice-generique",
+    "text": "Notice technique, révision 1604. Objet : délai d’examen, procédure de remise et dates indicatives. Le formulaire type du 12/01/2030 ne contient aucune donnée nominative. Le tableau compte 720000000 unités de calcul. La section « Parties » désigne des rôles génériques dans le modèle.",
+    "annotations": []
+  },
+  {
+    "id": "guide-anonyme-1",
+    "family": "guide-anonyme",
+    "text": "Exercice 1700 : saisir le code de test AB-123-CD pour déclencher le scénario d’essai. Ne jamais saisir de numéro de téléphone réel dans cet espace. Les sujets : droits et obligations, pièces à joindre, notification et rappel. Fin du gabarit.",
+    "annotations": []
+  },
+  {
+    "id": "guide-anonyme-2",
+    "family": "guide-anonyme",
+    "text": "Exercice 1701 : saisir le code de test AB-123-CD pour déclencher le scénario d’essai. Ne jamais saisir de numéro de téléphone réel dans cet espace. Les sujets : droits et obligations, pièces à joindre, notification et rappel. Fin du gabarit.",
+    "annotations": []
+  },
+  {
+    "id": "guide-anonyme-3",
+    "family": "guide-anonyme",
+    "text": "Exercice 1702 : saisir le code de test AB-123-CD pour déclencher le scénario d’essai. Ne jamais saisir de numéro de téléphone réel dans cet espace. Les sujets : droits et obligations, pièces à joindre, notification et rappel. Fin du gabarit.",
+    "annotations": []
+  },
+  {
+    "id": "guide-anonyme-4",
+    "family": "guide-anonyme",
+    "text": "Exercice 1703 : saisir le code de test AB-123-CD pour déclencher le scénario d’essai. Ne jamais saisir de numéro de téléphone réel dans cet espace. Les sujets : droits et obligations, pièces à joindre, notification et rappel. Fin du gabarit.",
+    "annotations": []
+  },
+  {
+    "id": "guide-anonyme-5",
+    "family": "guide-anonyme",
+    "text": "Exercice 1704 : saisir le code de test AB-123-CD pour déclencher le scénario d’essai. Ne jamais saisir de numéro de téléphone réel dans cet espace. Les sujets : droits et obligations, pièces à joindre, notification et rappel. Fin du gabarit.",
+    "annotations": []
+  }
+]

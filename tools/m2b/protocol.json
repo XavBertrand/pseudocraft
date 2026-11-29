@@ -1,0 +1,58 @@
+{
+  "thresholds": [0.10, 0.20, 0.30, 0.40, 0.50, 0.55, 0.60, 0.70, 0.80],
+  "curve_step": 0.025,
+  "selection": {
+    "min_model_precision": 0.75,
+    "max_strict_false_positives_per_document": 1.0,
+    "min_dev_support_for_category_override": 10,
+    "min_dev_covered_character_gain_for_overrides": 0.005
+  },
+  "alternatives": [
+    {
+      "id": "english_descriptive",
+      "models": {
+        "full name of a person": "person",
+        "name of a company or organization": "organization",
+        "city or geographic place name": "location",
+        "email address": "email",
+        "telephone number": "phone_number",
+        "international bank account number": "iban",
+        "credit card number": "credit_card",
+        "bank account number": "bank_account",
+        "full postal street address": "address",
+        "vehicle registration plate": "license_plate",
+        "passport number": "passport",
+        "user login name": "username",
+        "web URL": "url"
+      }
+    },
+    {
+      "id": "french_descriptive",
+      "models": {
+        "nom et prénom d’une personne": "person",
+        "nom d’une entreprise ou organisation": "organization",
+        "nom de ville ou lieu géographique": "location",
+        "adresse électronique": "email",
+        "numéro de téléphone": "phone_number",
+        "numéro IBAN": "iban",
+        "numéro de carte bancaire": "credit_card",
+        "numéro de compte bancaire": "bank_account",
+        "adresse postale complète": "address",
+        "plaque d’immatriculation": "license_plate",
+        "numéro de passeport": "passport",
+        "identifiant de connexion": "username",
+        "adresse web URL": "url"
+      }
+    },
+    {
+      "id": "name_place_only",
+      "models": {
+        "person": "person",
+        "organization": "organization",
+        "location": "location",
+        "address": "address"
+      }
+    }
+  ],
+  "rule_only": ["nir", "siren", "siret", "date", "case_id"]
+}

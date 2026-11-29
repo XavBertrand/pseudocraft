@@ -1,0 +1,4 @@
+8fbd5e7ccb815c164e90e0f6cc0e895751733af89d6f6f5b1bf5b73b05b2df58  tests/fixtures/gliner/m2b/dev.json
+01427b3967aaf4bf662fdac5b98e3b9d62c67d37acd8e53d606a6ed5f35fda99  tests/fixtures/gliner/m2b/holdout.json
+ed4c2fd2867d988e3a06aa7ef4da8b2382b28121221da525d616d681ad1f2791  tests/fixtures/gliner/m2b/templates.json
+a26ed7c1df2c4b1243649c38af11e1e18519e18a6986da6b11ffc528e8c6fb23  tools/m2b/protocol.json

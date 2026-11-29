@@ -1,10 +1,10 @@
 # M2B PII detection quality assessment and optimization
 
-Planned. Start from the M2 direct `ort` baseline, pinned GLiNER checkpoint and four CPU threads. Use the [M2 evaluation and local assets](../benchmarks/M2-gliner-evaluation.md#local-model-assets) and keep the Python reference read-only.
+Implementation and synthetic evaluation are complete. M3 stays gated on review of the [M2B report](../benchmarks/M2B-detection-quality.md). The experiments reused the M2 direct ORT backend, pinned GLiNER checkpoint, permanent local model assets and four CPU threads.
 
-- [ ] Build a larger annotated synthetic French legal corpus with a tuning set and an independent holdout. Define sensitive-character and exact-span scoring, category support and acceptance tolerances before tuning.
-- [ ] Verify broader Python parity for tensors, decisions near thresholds, and encoder and chunk limits.
-- [ ] Measure exact-span precision and recall per category and sensitive-character coverage. Analyze false negatives, false positives, boundary errors and category errors.
-- [ ] Tune confidence thresholds and GLiNER labels on the tuning set. Freeze the configuration before evaluating the holdout. Compare it with the M2 baseline and record remaining gaps.
-- [ ] Recommend deterministic rules for M3 based on recurring misses, including where rules could add false positives.
-- [ ] Review holdout results, configuration and rule recommendations before opening M3.
+- [x] Build an independently annotated synthetic French corpus. Freeze 85 development documents and 35 held-out documents at the family level, with 700 marked occurrences. Define exact-span and character coverage metrics and record the development selection tolerances before inference. [Fixtures](../../tests/fixtures/gliner/m2b) · [Freeze manifest](../../tools/m2b/frozen.sha256)
+- [x] Check broader Python parity in the isolated M2 environment. Compare tensors and near-cutoff decisions, and characterize the 384-word cap, prompted encoder lengths and an address crossing a disjoint chunk cut. Define and validate production bounds in M3. [Parity evidence](../benchmarks/m2b/parity.json)
+- [x] Score exact spans, sensitive character coverage, false-positive substitution burden and per-category errors. Classify every original M2 error and record every strict error for the expanded corpus baseline and candidate. [Original M2 errors](../benchmarks/m2b/m2-errors.json) · [Development](../benchmarks/m2b/development.json) · [Holdout](../benchmarks/m2b/holdout.json)
+- [x] Sweep thresholds and four label prompts using development data. Freeze the winner before scoring the separate holdout. Compare it with the M2 reference and record the lack of a holdout coverage gain. [Frozen settings](../benchmarks/m2b/selected.json) · [Precision–recall curves](../benchmarks/m2b/precision-recall.svg)
+- [x] Inspect the read-only Python rules and measure isolated deterministic and propagation probes. Recommend M3 priorities, including bounded matching, safe merge behavior and explicit alias evidence. [M3 priorities](../benchmarks/M2B-detection-quality.md#m3-implementation-priorities)
+- [ ] Review holdout evidence, configuration and recommendations before opening M3. Integrated detection, TXT rewriting and end-user leakage validation remain future gates.

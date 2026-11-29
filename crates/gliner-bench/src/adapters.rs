@@ -6,7 +6,8 @@ use ort::{
     value::Tensor,
 };
 use regex::Regex;
-use std::{path::Path, sync::LazyLock};
+use sha2::{Digest, Sha256};
+use std::{ops::Range, path::Path, sync::LazyLock};
 use tokenizers::Tokenizer;
 
 static WORDS: LazyLock<Regex> =
@@ -124,14 +125,48 @@ impl Direct {
     }
 }
 
-impl InferenceEngine for Direct {
-    fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+pub struct Scan {
+    words: Vec<Range<usize>>,
+    candidates: Vec<(usize, usize, usize, f32)>,
+    pub subtokens: usize,
+    pub input_sha256: Option<[String; 6]>,
+}
+
+impl Scan {
+    pub fn candidates<'a>(&'a self, labels: &'a [String]) -> impl Iterator<Item = EntitySpan> + 'a {
+        self.candidates
+            .iter()
+            .map(move |&(a, b, label, score)| EntitySpan {
+                start: self.words[a].start,
+                end: self.words[b].end,
+                label: labels[label].clone(),
+                score,
+            })
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.words.len()
+    }
+}
+
+impl Direct {
+    /// Score all valid candidates above the requested floor, before overlap resolution.
+    pub fn scan(
+        &mut self,
+        request: InferenceInput<'_>,
+        fingerprint_inputs: bool,
+    ) -> Result<Scan, InferenceError> {
         if request.labels.is_empty() || !(0.0..=1.0).contains(&request.threshold) {
             return Err(InferenceError::InvalidInput);
         }
         let words: Vec<_> = WORDS.find_iter(request.text).collect();
         if words.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Scan {
+                words: Vec::new(),
+                candidates: Vec::new(),
+                subtokens: 0,
+                input_sha256: None,
+            });
         }
         if words.len() > self.max_words {
             return Err(InferenceError::InvalidInput);
@@ -165,6 +200,7 @@ impl InferenceEngine for Direct {
             return Err(InferenceError::InvalidInput);
         }
         let ids = encode_ints(encoded.get_ids());
+        let ids_len = ids.len();
         let mask = encode_ints(encoded.get_attention_mask());
         let count = words.len();
         let mut span_mask = Vec::with_capacity(count * self.width);
@@ -180,6 +216,16 @@ impl InferenceEngine for Direct {
                 }
             }
         }
+        let input_sha256 = fingerprint_inputs.then(|| {
+            [
+                digest_ints(ids.iter().copied()),
+                digest_ints(mask.iter().copied()),
+                digest_ints(words_mask.iter().copied()),
+                digest_ints(std::iter::once(count as i64)),
+                digest_ints(indices.iter().copied()),
+                digest_ints(span_mask.iter().copied().map(i64::from)),
+            ]
+        });
         let input = ort::inputs! {
             "input_ids" => Tensor::from_array(([1, ids.len()], ids))?,
             "attention_mask" => Tensor::from_array(([1, mask.len()], mask))?,
@@ -217,22 +263,42 @@ impl InferenceEngine for Direct {
             }
         }
         candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
-        let mut occupied = vec![false; count];
-        let mut spans = Vec::new();
-        for (a, b, label, score) in candidates {
+        Ok(Scan {
+            words: words.into_iter().map(|word| word.range()).collect(),
+            candidates,
+            subtokens: ids_len,
+            input_sha256,
+        })
+    }
+}
+
+impl InferenceEngine for Direct {
+    fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        let labels = request.labels;
+        let scan = self.scan(request, false)?;
+        let mut occupied = vec![false; scan.words.len()];
+        let spans = scan.candidates.iter().filter_map(|&(a, b, label, score)| {
             if occupied[a..=b].contains(&true) {
-                continue;
+                return None;
             }
             occupied[a..=b].fill(true);
-            spans.push(EntitySpan {
-                start: words[a].start(),
-                end: words[b].end(),
-                label: request.labels[label].clone(),
+            Some(EntitySpan {
+                start: scan.words[a].start,
+                end: scan.words[b].end,
+                label: labels[label].clone(),
                 score,
-            });
-        }
-        Ok(spans)
+            })
+        });
+        Ok(spans.collect())
     }
+}
+
+fn digest_ints(values: impl Iterator<Item = i64>) -> String {
+    let mut digest = Sha256::new();
+    for value in values {
+        digest.update(value.to_le_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 fn encode_ints(values: &[u32]) -> Vec<i64> {

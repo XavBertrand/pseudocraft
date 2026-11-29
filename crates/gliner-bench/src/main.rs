@@ -1,6 +1,7 @@
 mod adapters;
 mod assets;
 mod chunks;
+mod quality;
 
 use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
 use assets::Fingerprint;
@@ -69,6 +70,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(debug_assertions) {
         return Err("benchmark requires a release build".into());
     }
+    if args.first().is_some_and(|value| value == "quality") {
+        return quality::run(&args[1..]);
+    }
     if !(5..=8).contains(&args.len()) {
         return Err(USAGE.into());
     }
@@ -102,18 +106,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let runtime_path = runtime_path
         .canonicalize()
         .map_err(|_| InferenceError::InvalidAsset)?;
-
     let protocol: Protocol = serde_json::from_str(PROTOCOL)?;
     let cases: Vec<Case> = serde_json::from_str(DATASET)?;
     let init = Instant::now();
-    // The path has already been verified; ort's loader may panic on an ABI error.
-    std::panic::catch_unwind(|| {
-        ort::init_from(runtime_path.to_str().ok_or(InferenceError::InvalidAsset)?)
-            .with_telemetry(false)
-            .commit()
-            .map_err(|_| InferenceError::Initialization)
-    })
-    .map_err(|_| InferenceError::Initialization)??;
+    init_runtime(&runtime_path)?;
     let mut detector: Box<dyn InferenceEngine> = match engine {
         #[cfg(feature = "candidate-a")]
         "gline" => Box::new(adapters::Gline::load(
@@ -177,6 +173,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let output = fs::File::create(&args[4])?;
     serde_json::to_writer_pretty(output, &report)?;
+    Ok(())
+}
+
+fn init_runtime(path: &std::path::Path) -> Result<(), InferenceError> {
+    // The path has already been verified; ort's loader may panic on an ABI error.
+    std::panic::catch_unwind(|| {
+        ort::init_from(path.to_str().ok_or(InferenceError::InvalidAsset)?)
+            .with_telemetry(false)
+            .commit()
+            .map_err(|_| InferenceError::Initialization)
+    })
+    .map_err(|_| InferenceError::Initialization)??;
     Ok(())
 }
 
