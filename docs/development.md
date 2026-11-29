@@ -59,9 +59,9 @@ Track distribution license notices for bundled Microsoft and model assets separa
 
 ## Provisional performance objectives
 
-Use an ordinary Windows 11 x64 office PC with 8 GB RAM and no dedicated GPU as the reference class. Aim for shell startup in approximately 2 seconds, excluding model initialization, live restoration in approximately 100 ms for typical LLM responses, and peak application memory below 2 GB where practical. These are engineering objectives pending M2 measurements.
+Use an ordinary Windows 11 x64 office PC with 8 GB RAM and no dedicated GPU for M6 performance acceptance. Aim for shell startup in approximately 2 seconds, excluding model initialization, live restoration in approximately 100 ms for typical LLM responses, and peak application memory below 2 GB where practical.
 
-Measure time to an interactive window separately from model-ready time. Measure restoration from input change to visible result, recording debounce and Rust processing separately. Record latency and peak process-tree memory including WebView2 and ONNX Runtime under representative workload. Use synthetic inputs, document text and dictionary sizes alongside hardware and model details, and refine the objectives with M2 results.
+Measure time to an interactive window separately from model-ready time. Measure restoration from input change to visible result, recording debounce and Rust processing separately. In M3, record peak process-tree memory including WebView2 and ONNX Runtime under representative workload. In M6, record latency and memory on the reference configuration. Document synthetic input and dictionary sizes alongside hardware and model details.
 
 ## Clean-machine acceptance
 

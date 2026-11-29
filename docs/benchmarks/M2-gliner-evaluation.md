@@ -1,6 +1,6 @@
 # M2 GLiNER inference evaluation
 
-**Direct `ort` plus Hugging Face `tokenizers` is the selected production inference backend.** Both candidates ran the recovered checkpoint on Windows x64 and WSL CPU. Direct `ort` had the lower median on every Windows case and preserved Python ONNX scores within the precision of the recorded values. It also lets the production dependency graph omit gline-rs and its Hub client. See the [acceptance checklist](../milestones/M2-tasks.md) for the remaining M2 evidence.
+**M2 accepted for native inference feasibility.** Direct `ort` plus Hugging Face `tokenizers` is the selected production backend, with the pinned GLiNER checkpoint and four CPU threads initially. Both candidates ran on Windows x64 and WSL CPU. Direct `ort` had the lower median on every case in the paired Windows runs and preserved Python ONNX scores within the precision of the recorded values. The developer confirmed successful disconnected Windows execution. [M2 checklist](../milestones/M2-tasks.md)
 
 ## Reference and provenance
 
@@ -59,6 +59,18 @@ The model is 1,157,108,162 bytes, the tokenizer 16,034,824 bytes and the measure
 
 Store model files outside the repository. The source manifest pins revisions and SHA-256 digests. The exporter verifies source bytes before loading, adds no model download path and runs with Hugging Face offline flags. It writes a generated `integrity.json` alongside the graph and tokenizer. The [measured graph manifest](../../tools/m2/measured-graph.json) records the hashes from this evaluation. The Rust benchmark validates both asset fingerprints before loading the model, verifies the explicitly supplied ONNX Runtime library SHA-256, and disables ORT telemetry. A corrupt or missing asset fails before inference. Treat the expected manifest and DLL digest as trusted provisioning inputs. For packaging, ship a manifest from the reviewed release process and verify it against the release record.
 
+### Local model assets
+
+The verified files were copied from `/tmp/pseudocraft-m2/reproduced/` to `/home/xavier/.local/share/pseudocraft/models/gliner_multi_pii-v1/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d/`. Reuse this directory as the benchmark graph input. The SHA-256 hashes of all five files matched before and after copying. The model and tokenizer also match the pinned graph manifest. Verify the local copy from the repository root.
+
+```bash
+manifest="$PWD/tools/m2/local-model.sha256"
+graph_dir="$HOME/.local/share/pseudocraft/models/gliner_multi_pii-v1/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d"
+(cd "$graph_dir" && sha256sum -c "$manifest")
+```
+
+### Reproduce from source if needed
+
 The benchmark used a disposable copy of the reference venv and two inspected Python source files. Use the reference cache or provision the same public snapshots into a private cache before disconnecting. For example, run these from the Rust repo root:
 
 ```bash
@@ -86,7 +98,7 @@ done
 python3 tools/m2/evaluate.py "$B/"{torch,onnx,gline,direct}.json --output "$B/comparison.json"
 ```
 
-WSL `strace -f -e trace=network` recorded zero network syscalls for both Rust candidates over the corpus. The host denied creation of an isolated network namespace. The Windows reports supply no network-state evidence.
+WSL `strace -f -e trace=network` recorded zero network syscalls for both Rust candidates over the corpus. The developer separately confirmed the disconnected Windows run.
 
 The ORT library above was sourced from a wheel in the isolated development environment. Rust opens the native shared library directly. A Python installation is unnecessary to execute the binary with provisioned assets. Use the [source model](https://huggingface.co/urchade/gliner_multi_pii-v1), [backbone](https://huggingface.co/microsoft/mdeberta-v3-base) and [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) license and attribution files in a redistributable release. The source model card declares Apache-2.0 and the tokenizer card MIT. Record changes, retain notices, and confirm the exact release bundle obligations before redistribution of the model. M2 distributes only benchmark code and permits a CI artifact with Microsoft's runtime and notices. [Runtime manifest](../../tools/m2/runtime-assets.json)
 
@@ -126,7 +138,11 @@ The [direct report](results/direct-windows.json) and [gline-rs report](results/g
 | Rust direct ort | 899.36 | 1974.05 | 42.79 | 44.6233 | 597.71 | 1885.55 |
 | Rust gline-rs | 899.03 | 2117.12 | 46.83 | 48.8688 | 602.34 | 1885.55 |
 
-Direct `ort` had an 8.7% lower global median and a lower median on all 12 cases. Timed inference throughput was 9.00 documents/s for direct `ort` and 8.27 for gline-rs. Both reports record the same model, tokenizer and primary ONNX Runtime DLL fingerprints, matching the [graph](../../tools/m2/measured-graph.json) and [runtime](../../tools/m2/runtime-assets.json) manifests. The engines agreed on all 34 labels and half-open UTF-8 spans and reproduced their respective WSL scores. The Windows medians and p95s are within 3.4% of WSL, and peak working sets are about 6 MiB higher than WSL peak RSS. The Windows reports identify an Intel processor by family/model/stepping and omit the OS version, CPU SKU and installed RAM. A controlled same-PC comparison and qualification on the reference 8 GB class still need hardware and OS evidence.
+Direct `ort` had an 8.7% lower global median and a lower median on all 12 cases. Timed inference throughput was 9.00 documents/s for direct `ort` and 8.27 for gline-rs. Both reports record the same model, tokenizer and primary ONNX Runtime DLL fingerprints, matching the [graph](../../tools/m2/measured-graph.json) and [runtime](../../tools/m2/runtime-assets.json) manifests. The engines agreed on all 34 labels and half-open UTF-8 spans and reproduced their respective WSL scores. The paired Windows medians and p95s are within 3.4% of WSL, and peak working sets are about 6 MiB higher than WSL peak RSS.
+
+The developer confirmed that Windows and WSL ran on the same physical development PC and reported an Intel Core i5-14600K, 64 GB RAM, Windows 11 x64 and Ubuntu under WSL2, with CPU-only inference. The raw WSL report identifies the CPU as i5-14600KF. The Windows JSON records family/model/stepping and omits the OS build and RAM.
+
+In the [offline Windows run](results/direct-windows-offline.json), direct `ort` recorded 12 cases and 84 timed calls, a 49.5997 ms global warm median, 2162.6856 ms initialization, and 1885.51 MiB peak working set. All asset fingerprints and 34 detections, including scores, matched the earlier direct Windows run. The developer confirmed that the machine was disconnected from the internet during this run.
 
 ### Unicode NFD
 
@@ -142,6 +158,6 @@ The shift is expected from the gline-rs splitter. Using gline-rs for Python pari
 
 ## Remaining limits
 
-The synthetic corpus measures 75.76% model recall (8 misses among 33 targets). A larger independent holdout, full tensor and near-threshold decision coverage, and encoder-limit and chunk-boundary stress cases remain open. Final rule-merged detection and document pseudonymization are outside the benchmark. Use the pinned local assets and a long-lived CPU session with strict UTF-8 validation and typed failure propagation.
+The synthetic corpus measures 75.76% model recall (8 misses among 33 targets). [M2B](../milestones/M2B-tasks.md) covers a larger independent holdout, tensor and near-threshold decision coverage, encoder and chunk limits, and detection quality. Production detection quality remains unqualified.
 
-The roughly 1.84 GiB peak is for the headless process, including inference. It leaves little headroom against the provisional 2 GB application objective. M2 still needs disconnected Windows evidence, cold/warm memory, shell startup and synthetic restoration latency on representative hardware. Once inference is integrated, measure the full desktop process tree including WebView2.
+The roughly 1.84 GiB peak covers the headless process. M3 will measure the full desktop process tree with Tauri, WebView2 and inference active. M6 will qualify performance on a reference 8 GB office PC. Quantization and further inference performance optimization are optional future work.

@@ -10,8 +10,16 @@
 - [x] Confirm a successful native Windows CI build and downloadable benchmark artifact. Run 46288880795 passed on windows-2022 and uploaded artifact 15321720035, `PseudoCraft-M2-GLiNER-Windows-x64`.
 - [x] Verify native Windows x64 startup and inference for both adapters, asset fingerprints, and the 34 matching detections. Record initialization, warm latency and peak working set.
 - [x] Compare the Windows and WSL reports using the same corpus and settings. Verify the NFD score difference and Python parity of direct `ort` for that case.
-- [ ] Confirm the Windows run with networking disconnected. Record the CPU SKU, RAM, Windows version/build and whether the Windows and WSL runs used the same PC. Qualify the reference 8 GB office configuration.
-- [ ] Agree on holdout cases and parity tolerances for qualification. Verify full tensor parity, decisions around the cutoff, encoder and chunk limits, and holdout precision/recall. The existing corpus covers a four-chunk document, an over-target unbroken paragraph and the NFD span.
-- [ ] Record cold/warm memory and available Windows shell startup and synthetic restoration timings.
+- [x] Verify the direct Windows report for the developer-confirmed disconnected run. Asset hashes and all 34 detections, including scores, match the earlier direct Windows run. [Offline report](../benchmarks/results/direct-windows-offline.json)
+- [x] Keep the pinned GLiNER checkpoint and four CPU threads as the initial default. Copy and verify the five files in the permanent [local asset directory](../benchmarks/M2-gliner-evaluation.md#local-model-assets).
 
-Native Windows inference is verified. Full M2 acceptance remains open and M3 stays gated. The application-wide 2 GB objective requires a later process-tree measurement with inference and WebView2 running together. See the [evaluation](../benchmarks/M2-gliner-evaluation.md), [Windows direct](../benchmarks/results/direct-windows.json), [Windows gline-rs](../benchmarks/results/gline-windows.json) and [WSL results](../benchmarks/M2-gliner-results.json).
+**M2 accepted for native CPU inference feasibility and backend selection.** The [evaluation](../benchmarks/M2-gliner-evaluation.md) records the developer-reported same-PC hardware and benchmark results. Production detection quality is still unqualified.
+
+## Deferred checks
+
+- [ ] M2B broader parity, including tensors, cutoff decisions and input limits, plus independent held-out detection quality.
+- [ ] M3 full application memory including Tauri, WebView2 and inference.
+- [ ] M6 performance on the reference 8 GB office PC.
+- [ ] Optional future quantization and inference performance optimization.
+
+M3 stays gated on [M2B review](M2B-tasks.md).

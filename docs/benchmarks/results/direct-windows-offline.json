@@ -1,0 +1,425 @@
+{
+  "engine": "direct",
+  "target": "windows-x86_64",
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "os_version": null,
+  "ort_build": "ORT Build Info: git-branch=HEAD, git-commit-id=3a728b7506, build type=Release",
+  "threads": 4,
+  "warmups": 2,
+  "repeats": 7,
+  "asset_verification_ms": 923.6675,
+  "init_ms": 2162.6856000000002,
+  "first_ms": 47.403099999999995,
+  "peak_rss_bytes": 1977098240,
+  "executable_bytes": 5516800,
+  "assets": {
+    "model.onnx": {
+      "bytes": 1157108162,
+      "sha256": "aaa003afb6e272691c58f8ca2e22d0d19de35d073bf903af9efebf1d340f9256"
+    },
+    "onnxruntime": {
+      "bytes": 16120344,
+      "sha256": "913887ea21284567cb3d72e16d003e2c8bb180aeb3045db1cdf9dea8a22d9803"
+    },
+    "tokenizer.json": {
+      "bytes": 16034824,
+      "sha256": "c5b8041501fcdee792b9b112dd592861f04391a24633a73fd9f05aaaf6e8eff1"
+    }
+  },
+  "cases": [
+    {
+      "id": "signature",
+      "bytes": 78,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 0,
+          "end": 24,
+          "label": "person",
+          "score": 0.9986829
+        },
+        {
+          "start": 37,
+          "end": 41,
+          "label": "location",
+          "score": 0.98338324
+        },
+        {
+          "start": 60,
+          "end": 77,
+          "label": "organization",
+          "score": 0.99729
+        }
+      ],
+      "samples_ms": [
+        42.2417,
+        42.7025,
+        42.136100000000006,
+        44.2105,
+        42.6527,
+        42.1061,
+        44.9559
+      ]
+    },
+    {
+      "id": "courriel",
+      "bytes": 99,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 17,
+          "end": 33,
+          "label": "person",
+          "score": 0.99842775
+        },
+        {
+          "start": 35,
+          "end": 68,
+          "label": "email",
+          "score": 0.99355006
+        },
+        {
+          "start": 84,
+          "end": 98,
+          "label": "phone_number",
+          "score": 0.9985794
+        }
+      ],
+      "samples_ms": [
+        56.8308,
+        49.8217,
+        49.7969,
+        50.119299999999996,
+        49.6613,
+        49.545,
+        49.785500000000006
+      ]
+    },
+    {
+      "id": "adresse",
+      "bytes": 92,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 0,
+          "end": 28,
+          "label": "organization",
+          "score": 0.9281816
+        },
+        {
+          "start": 40,
+          "end": 91,
+          "label": "address",
+          "score": 0.9915673
+        }
+      ],
+      "samples_ms": [
+        45.8866,
+        45.7241,
+        46.3861,
+        47.112,
+        47.5514,
+        46.3197,
+        46.1024
+      ]
+    },
+    {
+      "id": "repetitions",
+      "bytes": 110,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 0,
+          "end": 14,
+          "label": "person",
+          "score": 0.99974304
+        },
+        {
+          "start": 27,
+          "end": 41,
+          "label": "organization",
+          "score": 0.9990538
+        },
+        {
+          "start": 43,
+          "end": 57,
+          "label": "person",
+          "score": 0.99977916
+        },
+        {
+          "start": 85,
+          "end": 99,
+          "label": "organization",
+          "score": 0.9994143
+        },
+        {
+          "start": 103,
+          "end": 109,
+          "label": "location",
+          "score": 0.9811879
+        }
+      ],
+      "samples_ms": [
+        46.644,
+        46.7974,
+        46.7585,
+        46.9058,
+        47.0682,
+        49.9844,
+        50.7014
+      ]
+    },
+    {
+      "id": "convention",
+      "bytes": 93,
+      "chunks": 1,
+      "spans": [],
+      "samples_ms": [
+        42.8729,
+        45.525299999999994,
+        42.5057,
+        46.4213,
+        42.9925,
+        44.420300000000005,
+        46.1851
+      ]
+    },
+    {
+      "id": "ambiguous",
+      "bytes": 97,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 0,
+          "end": 17,
+          "label": "organization",
+          "score": 0.5768998
+        },
+        {
+          "start": 46,
+          "end": 51,
+          "label": "location",
+          "score": 0.979143
+        },
+        {
+          "start": 66,
+          "end": 81,
+          "label": "organization",
+          "score": 0.9685689
+        }
+      ],
+      "samples_ms": [
+        45.7131,
+        49.2616,
+        45.186,
+        45.4469,
+        45.1134,
+        45.267500000000005,
+        43.9349
+      ]
+    },
+    {
+      "id": "nfd",
+      "bytes": 108,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 12,
+          "end": 28,
+          "label": "person",
+          "score": 0.8393359
+        },
+        {
+          "start": 41,
+          "end": 64,
+          "label": "person",
+          "score": 0.9937262
+        },
+        {
+          "start": 68,
+          "end": 77,
+          "label": "location",
+          "score": 0.98533183
+        }
+      ],
+      "samples_ms": [
+        49.0636,
+        49.1938,
+        49.1385,
+        49.476,
+        50.1379,
+        49.1867,
+        49.3848
+      ]
+    },
+    {
+      "id": "negative",
+      "bytes": 130,
+      "chunks": 1,
+      "spans": [],
+      "samples_ms": [
+        48.9551,
+        49.0183,
+        49.6544,
+        50.336,
+        50.0062,
+        49.781400000000005,
+        50.268100000000004
+      ]
+    },
+    {
+      "id": "multiline",
+      "bytes": 119,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 13,
+          "end": 43,
+          "label": "organization",
+          "score": 0.9558727
+        },
+        {
+          "start": 53,
+          "end": 68,
+          "label": "person",
+          "score": 0.9881441
+        },
+        {
+          "start": 112,
+          "end": 118,
+          "label": "location",
+          "score": 0.9839625
+        }
+      ],
+      "samples_ms": [
+        52.5554,
+        51.4685,
+        51.4823,
+        51.860299999999995,
+        52.1789,
+        51.5726,
+        51.6355
+      ]
+    },
+    {
+      "id": "medium",
+      "bytes": 415,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 0,
+          "end": 27,
+          "label": "organization",
+          "score": 0.86861056
+        },
+        {
+          "start": 63,
+          "end": 79,
+          "label": "location",
+          "score": 0.99388015
+        },
+        {
+          "start": 81,
+          "end": 102,
+          "label": "person",
+          "score": 0.9994203
+        },
+        {
+          "start": 390,
+          "end": 414,
+          "label": "organization",
+          "score": 0.95352006
+        }
+      ],
+      "samples_ms": [
+        99.7757,
+        99.0334,
+        97.5865,
+        97.0872,
+        98.3391,
+        97.00309999999999,
+        97.293
+      ]
+    },
+    {
+      "id": "long_document",
+      "bytes": 2924,
+      "chunks": 4,
+      "spans": [
+        {
+          "start": 3,
+          "end": 11,
+          "label": "location",
+          "score": 0.9755375
+        },
+        {
+          "start": 13,
+          "end": 30,
+          "label": "person",
+          "score": 0.99956053
+        },
+        {
+          "start": 1433,
+          "end": 1449,
+          "label": "person",
+          "score": 0.99929273
+        },
+        {
+          "start": 1469,
+          "end": 1484,
+          "label": "location",
+          "score": 0.82764536
+        },
+        {
+          "start": 1490,
+          "end": 1497,
+          "label": "person",
+          "score": 0.60466707
+        },
+        {
+          "start": 2896,
+          "end": 2913,
+          "label": "person",
+          "score": 0.9993104
+        },
+        {
+          "start": 2917,
+          "end": 2923,
+          "label": "location",
+          "score": 0.95999223
+        }
+      ],
+      "samples_ms": [
+        614.8548999999999,
+        609.8312999999999,
+        623.2542,
+        665.9525,
+        818.7141999999999,
+        761.1376,
+        709.4349
+      ]
+    },
+    {
+      "id": "long_unbroken",
+      "bytes": 930,
+      "chunks": 1,
+      "spans": [
+        {
+          "start": 912,
+          "end": 929,
+          "label": "person",
+          "score": 0.9987128
+        }
+      ],
+      "samples_ms": [
+        241.5539,
+        255.3029,
+        262.03549999999996,
+        248.86939999999998,
+        238.6111,
+        283.5496,
+        256.2874
+      ]
+    }
+  ]
+}

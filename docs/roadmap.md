@@ -19,21 +19,24 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 - **Gate.** Demonstrate both previews and successful native startup, with production closed to mock fallback.
 - **M1 status.** The developer confirmed the native GitHub Actions x64 release, startup of the downloaded demonstration on Windows 11 and visual approval. The M1 startup and visual gate is complete. Record the remaining individual native checks separately. See [M1 evidence and build configuration](milestones/M1-tasks.md).
 
-## M2 — Native PII inference feasibility and Python parity
+## M2 — Native PII inference feasibility
 
-Both Rust candidates ran on native Windows x64 and WSL. Direct `ort` plus Hugging Face `tokenizers` is the selected production inference backend. M2 stays open pending disconnected Windows evidence, reference-hardware confirmation and the remaining parity, quality and performance checks. M3 remains gated. See the [M2 evaluation](benchmarks/M2-gliner-evaluation.md) and [acceptance checklist](milestones/M2-tasks.md).
+**Accepted.** Both candidates ran on native Windows x64 and WSL. The developer confirmed a disconnected Windows run of direct `ort`. The selected production backend is direct `ort` plus Hugging Face `tokenizers`, using the pinned GLiNER checkpoint and four CPU threads initially. See the [M2 evaluation](benchmarks/M2-gliner-evaluation.md) and [checklist](milestones/M2-tasks.md).
 
-- **Scope and dependencies.** M1 workspace, lawful model assets, isolated Python environment, representative Windows CPU hardware and labeled synthetic legal examples.
-- **Deliverables.** Pinned model/graph/tokenizer manifest, reproducible export and native probes comparing gline-rs against direct ort with Hugging Face tokenizers on the exact Python checkpoint. Record preprocessing, tokenization, span offsets, threshold decisions and output parity for both paths before selecting one. Use real benchmarks to refine the [provisional performance objectives](development.md#provisional-performance-objectives).
-- **Acceptance and automated tests.** Verify file digests, tensor parity, exact must-pass labels and offsets, near-threshold and long-input cases, held-out precision/recall and no-network CPU load. Agree on the dataset and parity tolerances before comparing. Record CPU throughput, cold/warm memory, model-load time and available shell/restoration timing on representative office hardware. Use a synthetic dictionary probe for restoration until M3 integrates it. Initialization or inference failures produce typed errors.
-- **Risks.** Export/operator mismatch, byte offset drift, high RSS and undocumented historical revisions.
-- **Gate.** Same checkpoint succeeds on Windows with agreed parity and measured bounds. If it fails, record the blocker and obtain explicit approval for a revised model baseline before production integration.
+- **Gate.** Verify pinned assets, native disconnected CPU inference, labels and UTF-8 offsets on the benchmark corpus, and typed failure propagation. Record observed latency and headless memory. This gate establishes backend feasibility.
+- **Deferred.** Broader parity and detection quality move to M2B, full application memory to M3, and office PC performance to M6. Quantization and further inference performance optimization are optional.
+
+## M2B — PII detection quality assessment and optimization
+
+- **Scope.** Extend synthetic French legal coverage and compare exact spans with sensitive-character coverage. Analyze false negatives and false positives and measure per-category precision and recall.
+- **Deliverables.** Broader parity checks, threshold and label configuration tuned on a separate dataset, independent holdout results, and evidence-based recommendations for deterministic rules in M3.
+- **Gate.** Review the holdout metrics, remaining gaps and proposed configuration and rules before M3. See the [M2B checklist](milestones/M2B-tasks.md).
 
 ## M3 — TXT engine
 
-- **Scope and dependencies.** M2 native path and qualified corpus. Integrate regex, overlap resolution, generator, session dictionary and restoration using TXT.
+- **Scope and dependencies.** M2 native backend and completed M2B review. Integrate regex, overlap resolution, generator, session dictionary and restoration using TXT.
 - **Deliverables.** Production TXT workflow with active dictionary selection, robust reverse lookup and explicit export. Keep session state transient until M5.
-- **Acceptance and automated tests.** UTF-8 and invalid-input cases, CRLF/BOM decisions, span/order stability, collisions and exhausted pools, repeated/overlapping entities, exact text segments outside spans, occurrence and canonical restore, no cascading, no regex-only export on inference failure and input file identity unchanged.
+- **Acceptance and automated tests.** UTF-8 and invalid-input cases, CRLF/BOM decisions, span/order stability, collisions and exhausted pools, repeated/overlapping entities, exact text segments outside spans, occurrence and canonical restore, no cascading, no regex-only export on inference failure and input file identity unchanged. Measure peak process-tree memory with Tauri, WebView2 and inference active.
 - **Risks.** Contextual false negatives, misleading structured values and parity trade-offs around normalizing aliases.
 - **Gate.** Before export, every emitted pseudonym resolves uniquely through the session dictionary and the staged output passes integrity checks. Failure cases expose neither the original nor partial output as a successful result. Success copy describes processing status and leaves detection completeness unclaimed.
 
@@ -75,6 +78,6 @@ For all three Office milestones, test malformed and oversized packages, original
 
 - **Scope and dependencies.** M2, M3, all three Office gates and M5, plus pinned resource inventory, Windows signing and clean test machines.
 - **Deliverables.** Signed offline installer, candidate portable package if qualified, notices/SBOM and acceptance evidence.
-- **Acceptance and automated tests.** CI builds on native Windows, verifies imports/hashes and runs disconnected end-to-end workflows. Network-enabled monitoring confirms no app egress/listener. Standard-user installation, startup, real-model processing, export, reboot/restart, update, uninstall and model/DLL failure all have verifiable outcomes. Use separate Office test VM for structure and rendering.
+- **Acceptance and automated tests.** CI builds on native Windows, verifies imports/hashes and runs disconnected end-to-end workflows. Network-enabled monitoring confirms no app egress/listener. Standard-user installation, startup, real-model processing, export, reboot/restart, update, uninstall and model/DLL failure all have verifiable outcomes. Qualify shell, restoration, inference and memory performance on the [reference 8 GB office PC](development.md#provisional-performance-objectives). Use a separate Office test VM for structure and rendering.
 - **Risks.** WebView2 servicing, native dependency omissions, model/installer size and degraded CPU performance.
 - **Gate.** Every advertised package passes [clean-machine acceptance](development.md#clean-machine-acceptance), including first use offline without manual prerequisites. The initial release requires TXT, DOCX, XLSX and PPTX with all format gates passed. Publish only independently passing distribution packages.
