@@ -1,8 +1,6 @@
 name: PseudoCraft Windows demonstration
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
     inputs:
       installer:
@@ -77,70 +75,4 @@ jobs:
         with:
           name: PseudoCraft-Windows-x64-DEMONSTRATION-installer
           path: artifacts/PseudoCraft-DEMONSTRATION-setup.exe
-          if-no-files-found: error
-
-  windows-experimental:
-    runs-on: windows-2022
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - name: Select native Rust MSVC toolchain
-        run: |
-          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component clippy
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable-x86_64-pc-windows-msvc
-      - name: Install locked frontend dependencies
-        working-directory: apps/desktop
-        run: npm ci
-      - name: Check Tauri versions and frontend contracts
-        working-directory: apps/desktop
-        run: |
-          npm run check:tauri
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run test
-      - name: Check and test experimental Rust commands on Windows
-        run: |
-          cargo clippy --locked -p anonymapp --features experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p anonymapp -p anonym-core --features anonymapp/experimental --target x86_64-pc-windows-msvc
-      - name: Build and link experimental Windows x64 release
-        working-directory: apps/desktop
-        run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
-      - name: Stage experimental executable and verified CPU runtime
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
-          $zip = Join-Path $env:RUNNER_TEMP 'pseudocraft-m3b-ort.zip'
-          $expanded = Join-Path $env:RUNNER_TEMP 'pseudocraft-m3b-ort'
-          Invoke-WebRequest -Uri $runtime.url -OutFile $zip
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtime.archive_sha256) {
-            throw 'ONNX Runtime archive checksum mismatch'
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath $expanded
-          $stage = New-Item -ItemType Directory -Path 'experimental-artifact'
-          $assets = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'assets')
-          foreach ($entry in $runtime.files.GetEnumerator()) {
-            $source = Join-Path $expanded $entry.Key
-            if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) {
-              throw "ONNX Runtime file checksum mismatch: $($entry.Key)"
-            }
-            Copy-Item -LiteralPath $source -Destination $assets.FullName
-          }
-          $binary = Get-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe"
-          if ($binary.VersionInfo.ProductName -notlike 'PseudoCraft TXT*') {
-            throw "Unexpected experimental product name: $($binary.VersionInfo.ProductName)"
-          }
-          Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $stage.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe')
-          Copy-Item docs/milestones/M3B-tasks.md -Destination $stage.FullName
-      - name: Upload experimental executable and runtime
-        uses: actions/upload-artifact@v7
-        with:
-          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL
-          path: experimental-artifact
           if-no-files-found: error

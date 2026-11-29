@@ -69,4 +69,4 @@ Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office
 
 ## Experimental Windows TXT build
 
-The Windows workflow also builds the explicit TXT experimental variant. Its artifact includes the executable and verified CPU runtime. Assemble it with the pinned M2 model and tokenizer before starting the Windows acceptance checklist. [M3B build, provisioning and acceptance](milestones/M3B-tasks.md)
+A separate Windows workflow builds the TXT experimental variant on relevant pushes and manual dispatch. Its artifact includes the executable and verified CPU runtime. Assemble it with the pinned M2 model and tokenizer before starting the Windows acceptance checklist. [M3B build, provisioning and acceptance](milestones/M3B-tasks.md)

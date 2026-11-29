@@ -10,7 +10,7 @@
 
 ## Obtenir et lancer
 
-Le workflow **PseudoCraft Windows demonstration** contient le job `windows-experimental`. Récupérez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** pour le commit voulu. Ce téléchargement contient l’exécutable, les DLL CPU épinglées et leurs notices. Le graphe et le tokenizer restent des ressources séparées à provisionner depuis les fichiers M2 vérifiés. Ceci évite de redistribuer le graphe de 1,16 Go sans validation de sa provenance de redistribution. [Workflow](../../.github/workflows/windows.yml) · [Manifeste du modèle](../../tools/m2/measured-graph.json) · [Manifeste ORT](../../tools/m2/runtime-assets.json)
+Le workflow **PseudoCraft Windows TXT experimental** contient le job `windows-experimental`. Récupérez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** pour le commit voulu. Ce téléchargement contient l’exécutable, les DLL CPU épinglées et leurs notices. Le graphe et le tokenizer restent des ressources séparées à provisionner depuis les fichiers M2 vérifiés. Ceci évite de redistribuer le graphe de 1,16 Go sans validation de sa provenance de redistribution. [Workflow](../../.github/workflows/windows-experimental.yml) · [Manifeste du modèle](../../tools/m2/measured-graph.json) · [Manifeste ORT](../../tools/m2/runtime-assets.json)
 
 Sur une machine d’assemblage, exécutez le script depuis le dépôt avec le répertoire des ressources M2 et l’archive CI extraite. Le script vérifie les tailles attendues et SHA-256 du modèle et du tokenizer, puis les empreintes des DLL et notices. Il crée un nouveau dossier autonome. [Script d’assemblage](../../tools/m3b/assemble-experimental.ps1)
 

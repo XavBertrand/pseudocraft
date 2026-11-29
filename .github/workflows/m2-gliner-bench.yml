@@ -2,14 +2,6 @@ name: M2 GLiNER benchmark executable
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/m2-gliner-bench.yml'
-      - 'crates/gliner-bench/**'
-      - 'crates/anonym-core/src/inference.rs'
-      - 'tools/m2/**'
-      - 'tests/fixtures/gliner/**'
-      - 'Cargo.lock'
 
 permissions:
   contents: read
