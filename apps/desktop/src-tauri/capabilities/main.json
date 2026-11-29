@@ -12,6 +12,13 @@
     "allow-delete-session",
     "allow-reveal-in-folder",
     "allow-copy-file-to-clipboard",
-    "allow-copy-text-to-clipboard"
+    "allow-copy-text-to-clipboard",
+    "allow-get-model-status",
+    "allow-pick-txt-review",
+    "allow-get-txt-review",
+    "allow-approve-txt-review",
+    "allow-cancel-txt-review",
+    "allow-select-txt-session",
+    "allow-export-txt"
   ]
 }

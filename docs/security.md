@@ -26,3 +26,7 @@ Release verification includes egress observation with networking available and d
 ## M1 demo boundary
 
 The native mock ignores input file content. Synthetic files are generated from built-in templates only, with a demonstration warning in the TXT body and filename. Explorer and the file clipboard receive only that temporary artifact. The browser can copy restored text where permitted and reports folder reveal and file clipboard as unavailable. Sessions reset when the app closes or the preview reloads. The WebView exposes only scoped workspace commands and the event subscription needed for native drop status. Production processing and storage remain outside M1.
+
+## M3B experimental TXT boundary
+
+The desktop commands accept paths only from the native picker, Save As or drop event. TXT input is bounded and opened read-only. The Windows path checks reject remote drives, redirections, reparse points and device paths. Save As verifies staged bytes and uses a no-replace publish operation in the selected directory. The application checks the published file identity and bytes again before revealing or copying it. The transient review DTO exposes text and ranges only to the authorized local window. Native close confirmation covers active dictionaries and pending review. Windows interaction, clipboard behavior, egress and planted-marker checks are recorded through the experimental acceptance procedure. [M3B verification](milestones/M3B-tasks.md)

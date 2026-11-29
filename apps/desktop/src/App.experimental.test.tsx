@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App";
+import type { ExperimentalBackend, NativeDropEvent, ReviewDraft, SessionSummary, WorkspaceBackend } from "./types/workspace";
+
+const session: SessionSummary = {
+  id: "txt-00000001", original_filename: "synthetique.txt", anonymized_filename: "PseudoCraft-txt-00000001.txt",
+  created_at: "2026-11-29T18:00:00Z", masked_count: 1, file_kind: "txt", exported: false,
+};
+const text = "📎 Éloïse\r\nValeur";
+const draft: ReviewDraft = {
+  token: session.id, filename: session.original_filename, text,
+  entities: [{ index: 0, start: 5, end: 13, category: "person", source: "model" }],
+};
+let drop: (payload: NativeDropEvent<string>) => void;
+
+function backend(): WorkspaceBackend & { experimental: ExperimentalBackend } {
+  return {
+    info: {
+      mode: "native_experimental", local_only: true, real_document_processing: true,
+      reveal_mock_file: false, copy_mock_file: false, copy_text: true,
+    },
+    async listSessions() { return []; },
+    experimental: {
+      modelStatus: vi.fn().mockResolvedValue({ state: "ready" }),
+      pickReview: vi.fn().mockResolvedValue(draft.token),
+      review: vi.fn(async (token) => token ? draft : null),
+      approve: vi.fn().mockResolvedValue(session),
+      cancel: vi.fn().mockResolvedValue(undefined),
+      select: vi.fn().mockResolvedValue(1),
+      exportFile: vi.fn().mockResolvedValue({ ...session, exported: true }),
+      async onDrop(handler) { drop = handler; return () => {}; },
+    },
+    deanonymize: vi.fn(async (_, input) => ({
+      plain_text: input, segments: [{ text: input, is_restored: true, original_pseudonym: "Léo" }], restored_count: 1,
+    })),
+    deleteSession: vi.fn().mockResolvedValue(undefined),
+    reveal: vi.fn().mockResolvedValue(undefined),
+    copyFile: vi.fn().mockResolvedValue(undefined),
+    copyText: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+function button(name: string | RegExp) {
+  return screen.getByRole<HTMLButtonElement>("button", { name });
+}
+
+beforeEach(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute("open"); } },
+  });
+});
+afterEach(cleanup);
+
+describe("experimental TXT workspace", () => {
+  it("surfaces model failure and leaves the empty real workspace blocked", async () => {
+    const service = backend();
+    vi.mocked(service.experimental.modelStatus).mockResolvedValue({ state: "failed", error: "model_invalid" });
+    render(<App connect={async () => service} />);
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Réassemblez le dossier assets"));
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
+    expect(screen.getByText("Aucun dossier récent")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Tester un exemple" })).toBeNull();
+    expect(service.experimental.pickReview).not.toHaveBeenCalled();
+  });
+
+  it("reviews a native drop, converts emoji and CRLF offsets, and gates export and clipboard", async () => {
+    const service = backend();
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    act(() => {
+      drop({ status: "started" });
+      drop({ status: "finished", result: { Ok: draft.token } });
+    });
+    const dialog = await screen.findByRole("dialog");
+    const preview = within(dialog).getByLabelText("Texte original");
+    expect(preview.textContent).toBe(text);
+    expect(preview.querySelector("mark")?.textContent).toBe("Éloïse");
+    expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    expect(button("Confirmer les substitutions").disabled).toBe(true);
+    const range = document.createRange();
+    const node = preview.lastChild!;
+    const value = node.textContent!;
+    range.setStart(node, value.indexOf("Valeur"));
+    range.setEnd(node, value.length);
+    window.getSelection()!.addRange(range);
+    fireEvent.click(button("Ajouter la sélection"));
+    expect(button("Confirmer les substitutions").disabled).toBe(false);
+    fireEvent.click(button("Confirmer les substitutions"));
+    await waitFor(() => expect(button("Exporter le TXT").disabled).toBe(false));
+    expect(service.experimental.approve).toHaveBeenCalledWith(draft.token, {
+      excluded: [0], added: [{ start: 15, end: 21, category: "person" }],
+    });
+    expect(button("Copier le fichier").disabled).toBe(true);
+    expect(button("Ouvrir le dossier").disabled).toBe(true);
+    fireEvent.click(button("Exporter le TXT"));
+    await screen.findByText("Fichier TXT exporté.");
+    expect(service.experimental.exportFile).toHaveBeenCalledWith(session.id, 1);
+    fireEvent.click(button("Copier le fichier"));
+    await screen.findByText("Fichier TXT copié dans le presse-papiers.");
+    expect(service.copyFile).toHaveBeenCalledWith(session.id, 1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
+    await within(screen.getByRole("region", { name: "Texte restauré" })).findByText("Léo");
+    fireEvent.click(button("Copier le résultat"));
+    await screen.findByText("Résultat copié.");
+    expect(service.copyText).toHaveBeenCalledWith(session.id, "Léo", 1);
+  });
+
+  it("keeps the dialog open after review failure and releases the draft on cancellation", async () => {
+    const service = backend();
+    vi.mocked(service.experimental.approve).mockRejectedValue("invalid_review");
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("dialog");
+    fireEvent.click(button("Confirmer les substitutions"));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("sans espace"));
+    expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
+    fireEvent.click(button("Annuler la revue"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(service.experimental.cancel).toHaveBeenCalledWith(draft.token);
+  });
+
+  it("rejects an Office drop without opening a review", async () => {
+    const service = backend();
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    act(() => drop({ status: "finished", result: { Err: "unsupported_file" } }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Seuls les fichiers TXT"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(service.experimental.approve).not.toHaveBeenCalled();
+  });
+});

@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { messageFor } from "../lib/backend";
 import type { DeanonymizeResult, WorkspaceBackend } from "../types/workspace";
 
-export function useRestoration(backend: WorkspaceBackend | null, sessionId: string, input: string) {
+export function useRestoration(backend: WorkspaceBackend | null, sessionId: string, input: string, selection?: number) {
   const request = useMemo(
-    () => backend && sessionId && input ? { backend, sessionId, input } : null,
-    [backend, sessionId, input],
+    () => backend && sessionId && input && (!backend.experimental || selection !== undefined) ? { backend, sessionId, input, selection } : null,
+    [backend, sessionId, input, selection],
   );
   const [response, setResponse] = useState<{
     request: typeof request;
@@ -18,7 +18,7 @@ export function useRestoration(backend: WorkspaceBackend | null, sessionId: stri
     let active = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await request.backend.deanonymize(request.sessionId, request.input);
+        const result = await request.backend.deanonymize(request.sessionId, request.input, request.selection);
         if (active) setResponse({ request, result });
       } catch (error) {
         if (active) setResponse({ request, error: messageFor(error, "La restauration locale a échoué.") });

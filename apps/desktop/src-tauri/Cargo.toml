@@ -8,6 +8,9 @@ rust-version.workspace = true
 name = "pseudocraft"
 path = "src/main.rs"
 
+[features]
+experimental = ["anonym-core/native", "dep:time"]
+
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
 
@@ -16,8 +19,10 @@ anonym-core = { path = "../../../crates/anonym-core" }
 tauri = { version = "=2.11.6", features = [] }
 tauri-plugin-dialog = "=2.7.3"
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+time = { version = "0.3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-tempfile = "3"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Globalization"] }
 clipboard-win = "5"
 tauri-plugin-opener = "=2.5.5"

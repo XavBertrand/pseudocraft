@@ -66,3 +66,7 @@ Measure time to an interactive window separately from model-ready time. Measure 
 ## Clean-machine acceptance
 
 Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office or model caches for the core run. Test each shipped distribution both with networking blocked and under observation with networking available. Audit application process-tree traffic and listening sockets, including child runtimes. Exercise fixed runtime startup without relying on a machine-wide WebView2 install where feasible. Test restart, package upgrade, uninstall behavior, Unicode paths, clipboard, model/DLL removal, reopening protected sessions and original-file integrity. Use a separate licensed Office VM for open/repair and visual-format checks. Capture only synthetic evidence and record package size, model hash, cold/warm latency and peak memory. Gate every advertised format and distribution independently.
+
+## Experimental Windows TXT build
+
+The Windows workflow also builds the explicit TXT experimental variant. Its artifact includes the executable and verified CPU runtime. Assemble it with the pinned M2 model and tokenizer before starting the Windows acceptance checklist. [M3B build, provisioning and acceptance](milestones/M3B-tasks.md)

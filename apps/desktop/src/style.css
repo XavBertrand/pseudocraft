@@ -204,3 +204,31 @@ dialog p { margin: 7px 0 17px; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) {
   .spinner { animation: spin 1s linear infinite; }
 }
+
+.review-dialog {
+  width: min(760px, calc(100% - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+}
+.review-filename { overflow-wrap: anywhere; font-weight: 600; }
+.review-preview {
+  color: var(--ink, #23324a);
+  padding: .75rem;
+  background: #f7fafc;
+  border: 1px solid #dbe4ed;
+  border-radius: .5rem;
+  max-height: 32vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.review-preview mark { background: #fce0a4; color: inherit; border-radius: .15rem; }
+.review-add, .review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.review-add select { border: 1px solid #cad6e4; padding: .35rem; border-radius: .35rem; }
+.review-list { max-height: 24vh; overflow: auto; padding: .25rem; }
+.review-list li, .review-list label { display: flex; align-items: start; gap: .45rem; overflow-wrap: anywhere; }
+.review-list li { padding: .25rem 0; }
+.review-list input { margin-top: .25rem; }
+.review-actions { justify-content: flex-end; margin-top: .75rem; }

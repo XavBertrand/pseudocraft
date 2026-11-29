@@ -9,6 +9,13 @@ fn main() {
             "reveal_in_folder",
             "copy_file_to_clipboard",
             "copy_text_to_clipboard",
+            "get_model_status",
+            "pick_txt_review",
+            "get_txt_review",
+            "approve_txt_review",
+            "cancel_txt_review",
+            "select_txt_session",
+            "export_txt",
         ]),
     ))
     .expect("valid PseudoCraft Tauri configuration");

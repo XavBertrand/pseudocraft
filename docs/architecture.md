@@ -27,7 +27,7 @@ The Vite preview explicitly selects a TypeScript mock in development. Both mocks
 
 ## M2 inference decision
 
-The benchmark uses a headless workspace member alongside the desktop. Direct CPU ONNX Runtime through `ort` and Hugging Face `tokenizers` is the selected adapter design based on confidence parity and explicit control of Unicode alignment. The inference trait and checked byte spans live in `anonym-core`, and the adapter and runtime dependencies are outside it. The desktop keeps its mock wiring. Qualify the adapter on native Windows before integrating production document inference. [Quantitative evaluation](benchmarks/M2-gliner-evaluation.md)
+The benchmark uses a headless workspace member alongside the desktop. Direct CPU ONNX Runtime through `ort` and Hugging Face `tokenizers` is the selected adapter design based on confidence parity and explicit control of Unicode alignment. The inference trait and checked byte spans live in `anonym-core`, and the adapter and runtime dependencies are outside it. M3A moved direct inference into the optional native feature of `anonym-core`. M3B uses that feature only in the experimental desktop build. [Quantitative evaluation](benchmarks/M2-gliner-evaluation.md)
 
 ## Session and operation flow
 
@@ -51,3 +51,7 @@ Use targeted OOXML ZIP/XML edits. Inventory all ZIP entries, OPC part types, nam
 Office acceptance requires package-level leakage inspection with planted synthetic markers, structural comparisons and real Windows Office open checks. OOXML parsing alone certifies neither confidentiality nor rendering fidelity. [ECMA-376](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
 
 See [security](security.md) for trust boundaries and [development](development.md) for Windows packaging.
+
+## M3B experimental desktop workflow
+
+The build flag selects the Rust command registry at compile time. The experimental registry owns one asynchronously loaded CPU model. An exclusive native operation guard serializes imports and native file actions. The app retains the original TXT snapshot and source identity through a single pending review token. Approval validates the edited ranges, generates an output and commits one in-memory document session with the immutable M3A dictionary revision. Save As only publishes the approved bytes. A changing native selection lease scopes restoration, exports and clipboard actions to the active session. [M3B lifecycle and acceptance](milestones/M3B-tasks.md)

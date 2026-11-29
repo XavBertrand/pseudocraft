@@ -35,6 +35,25 @@ describe("backend bridge", () => {
     await expect(connectBackend()).rejects.toBe("IPC failed");
   });
 
+  it("connects the real mode and binds native operations to the selected revision", async () => {
+    const info: BackendInfo = {
+      mode: "native_experimental", local_only: true, real_document_processing: true,
+      reveal_mock_file: false, copy_mock_file: false, copy_text: true,
+    };
+    vi.mocked(isTauri).mockReturnValue(true);
+    vi.mocked(invoke).mockResolvedValueOnce(info).mockResolvedValueOnce(42);
+    const backend = await connectBackend();
+    const selection = await backend.experimental!.select("txt-1");
+    await backend.deanonymize("txt-1", "Réponse", selection);
+    await backend.experimental!.exportFile("txt-1", selection);
+    await backend.copyText("txt-1", "Réponse", selection);
+    expect(invoke).toHaveBeenCalledWith("select_txt_session", { sessionId: "txt-1" });
+    expect(invoke).toHaveBeenCalledWith("deanonymize_text", { sessionId: "txt-1", selection: 42, text: "Réponse" });
+    expect(invoke).toHaveBeenCalledWith("export_txt", { sessionId: "txt-1", selection: 42 });
+    expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { sessionId: "txt-1", selection: 42, text: "Réponse" });
+    expect(backend.pickFile).toBeUndefined();
+  });
+
   it("passes explicit session IDs through the native bridge", async () => {
     const info: BackendInfo = {
       mode: "native_mock", local_only: true, real_document_processing: false,

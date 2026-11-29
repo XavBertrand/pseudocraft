@@ -1,6 +1,6 @@
 # PseudoCraft project state
 
-Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and backend selection.** M2B is reviewed and M3A is implemented and verified on WSL2. M3B owns native Windows TXT integration and acceptance. [Roadmap](roadmap.md) · [M2 checklist](milestones/M2-tasks.md)
+Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and backend selection.** M2B is reviewed and M3A is implemented and verified on WSL2. M3B integrates the experimental native Windows TXT workflow. Interactive Windows acceptance and TXT confidentiality qualification remain open. [Roadmap](roadmap.md) · [M2 checklist](milestones/M2-tasks.md)
 
 ## Verified M2 baseline
 
@@ -17,6 +17,12 @@ Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and ba
 
 ## M3A headless TXT engine
 
-- The Rust core performs pinned offline inference, deterministic rules, conflict-aware propagation, checked pseudonym assignment, UTF-8 rewriting and exact restoration. It returns a verified artifact linked to an in-memory dictionary revision. The existing desktop demo and Windows workflow continue to use the mock. [M3A checklist](milestones/M3A-tasks.md)
+- The Rust core performs pinned offline inference, deterministic rules, conflict-aware propagation, checked pseudonym assignment, UTF-8 rewriting and exact restoration. It returns a verified artifact linked to an in-memory dictionary revision. The M3A milestone exercised the engine headlessly. [M3A checklist](milestones/M3A-tasks.md)
 - On the 35-document frozen M2B holdout, M3A measured 96.14% precision, 97.39% exact recall, 96.76% F1 and 99.23% sensitive-character coverage. Two complete misses remain. All 120 synthetic documents across both splits round-tripped exactly. The holdout met the character coverage objective and fell short of the exact recall objective. [Evaluation](benchmarks/M3A-hybrid-evaluation.md)
-- M3B can proceed with native review, file/export safeguards, revision-scoped restoration and memory measurement with WebView2. TXT production readiness still requires native Windows workflow acceptance and confidentiality evidence on fresh independently marked samples. Office formats, protected persistence and reference office PC qualification retain their later gates. [Roadmap](roadmap.md) · [Traceability](requirements-traceability.md)
+- TXT production readiness requires native Windows workflow acceptance and confidentiality evidence on fresh independently marked samples. Office formats, protected persistence and reference office PC qualification retain their later gates. [Roadmap](roadmap.md) · [Traceability](requirements-traceability.md)
+
+## M3B Windows TXT experimental
+
+- The separate experimental build asynchronously loads the pinned CPU model, reviews UTF-8 TXT before rewrite, exports only verified results to new files, and restores responses using each artifact’s in-memory dictionary revision. The Windows demo build and development browser preview remain available as explicit mocks. [M3B checklist and provisioning](milestones/M3B-tasks.md)
+- Both Windows x64 release variants were linked from WSL with the MSVC target. Twenty-six Rust tests passed natively, including the real model and Windows export identity checks. The assembled experimental app reached model-ready status on Windows with WebView2, then closed normally with an empty workspace. [Verification and performance procedure](milestones/M3B-tasks.md#statut-de-vérification)
+- The full interactive Windows checklist still covers drag-and-drop, native picker and Save As, Explorer and clipboard, close with active sessions, disconnected operation and workload timing. The GitHub Actions experimental job publishes the executable and verified CPU runtime. The separate assembly script combines them with the pinned M2 graph and tokenizer. [Windows CI](../.github/workflows/windows.yml)

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import type { SessionSummary } from "../types/workspace";
 
-export function ConfirmDelete({ session, onClose, onConfirm }: {
+export function ConfirmDelete({ session, experimental, onClose, onConfirm }: {
   session: SessionSummary;
+  experimental: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -18,7 +19,7 @@ export function ConfirmDelete({ session, onClose, onConfirm }: {
   return (
     <dialog ref={dialog} aria-labelledby="delete-title" onCancel={(event) => { event.preventDefault(); onClose(); }}>
       <h2 id="delete-title">Supprimer ce dossier ?</h2>
-      <p>{session.original_filename} sera retiré de la démonstration.</p>
+      <p>{experimental ? "La suppression retire définitivement le dictionnaire de ce dossier. Les fichiers déjà exportés sont conservés." : `${session.original_filename} sera retiré de la démonstration.`}</p>
       <div className="flex flex-wrap justify-end gap-2">
         <button ref={cancel} type="button" className="button" onClick={onClose}>Annuler</button>
         <button type="button" className="button danger" onClick={onConfirm}>Supprimer</button>

@@ -1,0 +1,72 @@
+# M3B — TXT expérimental sur Windows
+
+## Livré
+
+- Deux exécutables Windows distincts. Le build par défaut reste la démonstration. Le Cargo feature `experimental` sélectionne le moteur Rust TXT et ouvre un espace vide. L’aperçu Vite reste simulé.
+- Chargement asynchrone du modèle CPU épinglé avec quatre threads. Un seul moteur est conservé par instance. Les ressources locales sont vérifiées au démarrage, avec les états chargement, prêt et échec. La sélection et le glisser-déposer utilisent la même analyse native sérialisée.
+- Revue obligatoire du TXT UTF-8 avant réécriture. Le texte intégral reste transitoire. Les passages surlignés peuvent être exclus. Un passage sélectionné peut être ajouté avec une catégorie. Le backend revalide les plages UTF-8 et les chevauchements.
+- Export explicite après revue et vérification inverse. Le moteur exige au moins une substitution. Une session correspond à un seul TXT approuvé et à sa révision de dictionnaire. L’application conserve les octets émis et la révision en mémoire.
+- Restauration exacte par dossier sélectionné, surlignage et comptage. Les opérations utilisent la génération de sélection renvoyée par Rust. L’ouverture du dossier et la copie du fichier requièrent un export dont l’identité et les octets sont encore valides. Le dialogue natif de fermeture confirme la perte des dictionnaires.
+
+## Obtenir et lancer
+
+Le workflow **PseudoCraft Windows demonstration** contient le job `windows-experimental`. Récupérez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** pour le commit voulu. Ce téléchargement contient l’exécutable, les DLL CPU épinglées et leurs notices. Le graphe et le tokenizer restent des ressources séparées à provisionner depuis les fichiers M2 vérifiés. Ceci évite de redistribuer le graphe de 1,16 Go sans validation de sa provenance de redistribution. [Workflow](../../.github/workflows/windows.yml) · [Manifeste du modèle](../../tools/m2/measured-graph.json) · [Manifeste ORT](../../tools/m2/runtime-assets.json)
+
+Sur une machine d’assemblage, exécutez le script depuis le dépôt avec le répertoire des ressources M2 et l’archive CI extraite. Le script vérifie les tailles attendues et SHA-256 du modèle et du tokenizer, puis les empreintes des DLL et notices. Il crée un nouveau dossier autonome. [Script d’assemblage](../../tools/m3b/assemble-experimental.ps1)
+
+```powershell
+.\tools\m3b\assemble-experimental.ps1 `
+  -Executable .\telechargement\PseudoCraft-TXT-EXPERIMENTAL.exe `
+  -RuntimeDirectory .\telechargement\assets `
+  -ModelDirectory .\ressources-M2 `
+  -Destination .\PseudoCraft-TXT
+.\PseudoCraft-TXT\PseudoCraft-TXT-EXPERIMENTAL.exe
+```
+
+Le moteur vérifie `assets\model.onnx`, `assets\tokenizer.json`, `assets\onnxruntime.dll` et `assets\onnxruntime_providers_shared.dll` à côté de l’exécutable. Une ressource absente ou altérée bloque la détection. Le PC cible utilise Windows 11 x64, WebView2 et le redistribuable Visual C++ x64 compatible avec les DLL. L’application démarre sans Python, Node.js, Rust ni WSL. Conservez les notices ORT fournies. Le paquet expérimental est réservé aux données synthétiques.
+
+Pour une compilation native Windows avec les outils de développement du projet, utilisez le profil expérimental depuis `apps/desktop`.
+
+```powershell
+npm ci
+npm run check:tauri
+npm run test
+npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
+```
+
+## Garanties et limites
+
+Un fichier doit être un TXT UTF-8 d’au plus 1 Mio sur un disque local. Les lecteurs réseau, chemins de périphériques, liens et jonctions sont refusés. Les formats Office restent indisponibles. Les fichiers UTF-8 BOM et CRLF sont préservés. Le dialogue de revue utilise des sélections de texte, ajustables en excluant une détection puis en ajoutant une plage. Le contrôle natif refuse une plage périmée, invalide ou chevauchante. Une revue sans substitution reste ouverte jusqu’à correction ou annulation.
+
+L’export ouvre la source en lecture seule, crée et vérifie un fichier temporaire dans le dossier de destination choisi, puis publie avec un déplacement sans remplacement. Un fichier existant est toujours refusé, y compris un lien physique vers l’original. Les fichiers déjà exportés restent à leur emplacement après suppression d’un dossier ou fermeture. Un arrêt brutal au cours de l’export peut laisser le fichier intermédiaire pseudonymisé dans le dossier choisi. Les clics de copie et d’ouverture contrôlent l’identité et le contenu du fichier avant d’appeler Windows. Les formats d’exclusion de l’historique et de la synchronisation sont ajoutés aux opérations de copie par l’application.
+
+Le résultat est une pseudonymisation réversible à contrôler. Les deux omissions complètes de M3A restent des limites connues. Une substitution vérifiée et une revue humaine ne garantissent pas la détection exhaustive. Les réponses modifiées par un LLM ne peuvent être restaurées que pour les clés exactes reconnues. [Résultats M3A](../benchmarks/M3A-hybrid-evaluation.md) · [Exigences de sécurité](../security.md)
+
+## Acceptation Windows 11 x64 à exécuter sur l’exécutable livré
+
+Utilisez un compte standard et des textes inventés. Notez la version de Windows, WebView2, la référence du build, la configuration matérielle et les résultats. Exemple de texte UTF-8 avec BOM et CRLF pour la sélection et le glisser-déposer.
+
+```text
+Mme Élise d’Aubrecourt a écrit à Mme Zoé Vandel.
+Contact : essai@bureau.invalid.
+Code privé synthétique : LUMIÈRE-27. 📎
+```
+
+1. **Modes et état.** Lancez la démonstration et vérifiez ses sessions et le marquage historique. Lancez l’exécutable expérimental depuis un dossier séparé et vérifiez son espace vide, son avertissement et le passage à « Moteur local prêt ». Dans des copies de test des ressources, essayez une DLL absente, un tokenizer modifié et un modèle absent. Le mode reste expérimental, le message est en français et aucun import n’ouvre la revue.
+2. **Import et revue.** Sélectionnez le TXT dans le dialogue Windows, puis essayez un deuxième TXT par glisser-déposer. Le surlignage et les catégories correspondent aux plages visibles. Sélectionnez `LUMIÈRE-27` et ajoutez-le comme identifiant de connexion. Tentez un chevauchement, excluez puis réintégrez une détection, et annulez une revue. Vérifiez l’absence d’export avant confirmation. Essayez un PDF, DOCX, XLSX, PPTX, UTF-16, TXT vide, un dépôt multiple et un lien vers la source. Après un échec, vérifiez que l’ancien dossier reste accessible avec son propre dictionnaire.
+3. **Export.** Confirmez la revue et annulez une première boîte de sauvegarde. Exportez ensuite vers un nouveau TXT local. Comparez l’empreinte de l’original avant et après, et contrôlez BOM, CRLF, caractères non substitués et résultat restauré. Tentez le chemin original, un alias de casse, un lien physique vers l’original, une destination existante et un dossier en lecture seule. Vérifiez que la collision ne remplace aucun fichier. Ouvrez le dossier, collez le fichier copié dans Explorer et comparez au résultat exporté. Modifiez ou remplacez la copie exportée et vérifiez que ces actions échouent jusqu’à un nouvel export valide.
+4. **Restaurer et fermer.** Copiez les pseudonymes émis et collez-les dans le panneau de réponse. Vérifiez le surlignage, les occurrences et la copie du texte restauré. Traitez deux dossiers, changez de sélection pendant une restauration puis supprimez le premier. Vérifiez qu’un résultat tardif ne peut être affiché ou copié sous le dossier suivant. Fermez par la croix et par Alt+F4, annulez puis confirmez. Relancez et constatez l’espace vide et la présence des exports existants. Vérifiez aussi la fermeture pendant une revue.
+5. **Hors ligne.** Déconnectez le PC avant le lancement avec les ressources déjà en place. Répétez démarrage, import, revue, export et restauration. Sur un essai séparé avec connexion, inspectez les connexions du programme et de WebView2 avec les outils Windows disponibles. Le test déconnecté vérifie l’autonomie fonctionnelle. L’observation connectée sert à rechercher des tentatives de connexion. Recherchez des marqueurs synthétiques dans les journaux et données locales du WebView.
+6. **Mesures.** Lancez le script ci-dessous dans PowerShell. Relevez le premier échantillon de fenêtre, puis utilisez une capture d’écran horodatée ou une vidéo à 60 images/s pour marquer le premier affichage et le statut « Moteur local prêt ». Faites une première analyse et cinq répétitions du même TXT sans redémarrer. Mesurez entre la validation du sélecteur et l’ouverture de la revue, puis entre confirmation et résultat. Pour la restauration, collez une réponse identique à chaque essai et relevez le délai jusqu’au surlignage. La mesure interactive inclut le délai de 140 ms avant le démarrage de la restauration. Consignez la taille des entrées, la médiane des répétitions et le maximum échantillonné. La somme du working set de l’arbre peut compter des pages partagées plusieurs fois. Indiquez la présence des processus WebView2 dans le CSV. [Script de mesure](../../tools/m3b/measure-experimental.ps1)
+
+```powershell
+.\tools\m3b\measure-experimental.ps1 -Executable .\PseudoCraft-TXT\PseudoCraft-TXT-EXPERIMENTAL.exe -Csv .\mesure-m3b.csv
+```
+
+## Statut de vérification
+
+L’acceptation interactive sur Windows et la qualification de confidentialité restent des étapes distinctes. Une mesure de mémoire du moteur seul ne représente pas l’arbre de l’application. La validation de données fraîches et des cas absents des familles synthétiques reste ouverte.
+
+WSL2 a produit les deux exécutables PE x64 ciblant MSVC. Les vérifications locales ont couvert le formatage Rust, Clippy avec avertissements bloquants, les 23 tests frontend, la compilation Vite et la validation du workflow YAML. Les 26 tests Rust ont été exécutés sur Windows, avec les ressources réelles, dont cinq tests d’intégration du service expérimental et les tests TXT de M3A.
+
+Sur Windows 11 build 26300, un lancement du paquet assemblé a affiché une fenêtre à 369 ms et le statut moteur prêt à 3 931 ms. Un échantillon pris après le chargement a mesuré 1 718 Mio de working set et 1 554 Mio de mémoire privée pour sept processus, dont six WebView2. C’est un échantillon au repos, avec résolution de sondage et frais d’interrogation UI Automation. Le maximum sous charge et les latences interactives restent à relever par la procédure ci-dessus. La fermeture de l’espace vide a réussi. L’exécution du nouveau job GitHub Actions et l’acceptation interactive complète restent ouvertes.
