@@ -1,0 +1,783 @@
+use super::{
+    Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping, TxtError, decode,
+    detection::Form,
+    rules::{MONTHS, luhn, parse_date},
+    surface::{canonical, restoration_boundary},
+};
+use crate::{DeanonymizeResult, DeanonymizeSegment, push_literal};
+use aho_corasick::AhoCorasick;
+use regex::Regex;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, LazyLock},
+};
+use time::Duration;
+
+type Key = (Category, String);
+
+#[derive(Clone, Default)]
+struct Dictionary {
+    forward: BTreeMap<Key, String>,
+    reverse: BTreeMap<String, Key>,
+    names: BTreeMap<Key, String>,
+    reserved_names: BTreeSet<String>,
+    person_surnames: BTreeSet<String>,
+    date_shift: Option<i64>,
+}
+
+#[derive(Default)]
+pub(super) struct Revision {
+    dictionary: Dictionary,
+    matcher: Option<AhoCorasick>,
+}
+
+impl ProcessingResult {
+    /// Restore a response with the dictionary revision that produced this result.
+    pub fn restore(&self, input: &str) -> DeanonymizeResult {
+        self.revision.restore(input)
+    }
+}
+
+impl Revision {
+    fn restore(&self, input: &str) -> DeanonymizeResult {
+        restore(input, &self.dictionary, self.matcher.as_ref())
+    }
+}
+
+/// A memory-only dictionary. Passing a different session selects a different reverse lookup.
+pub struct TxtSession {
+    seed: [u8; 32],
+    revision: Arc<Revision>,
+}
+
+impl TxtSession {
+    pub fn new() -> Result<Self, TxtError> {
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).map_err(|_| TxtError::RandomnessUnavailable)?;
+        Ok(Self::with_seed(seed))
+    }
+
+    /// Deterministic seed injection for synthetic tests and benchmarks.
+    pub fn with_seed(seed: [u8; 32]) -> Self {
+        Self {
+            seed,
+            revision: Arc::default(),
+        }
+    }
+
+    pub fn mappings(&self) -> impl Iterator<Item = PseudonymMapping> + '_ {
+        self.revision
+            .dictionary
+            .reverse
+            .iter()
+            .map(|(pseudonym, (category, original))| PseudonymMapping {
+                category: *category,
+                original: original.clone(),
+                pseudonym: pseudonym.clone(),
+            })
+    }
+
+    /// Apply an inspected or edited report to the exact input that produced it.
+    /// Session changes become visible only after successful inverse verification.
+    pub fn rewrite(
+        &mut self,
+        input: &[u8],
+        mut report: DetectionReport,
+    ) -> Result<ProcessingResult, TxtError> {
+        let (text, bom) = decode(input)?;
+        let digest: [u8; 32] = Sha256::digest(input).into();
+        if report.source_digest != digest {
+            return Err(TxtError::StaleReport);
+        }
+        report.entities.sort_by_key(|detection| detection.span);
+        let mut end = 0;
+        for detection in &report.entities {
+            let surface = detection.span.slice(text)?;
+            if detection.span.start < end || surface.trim() != surface {
+                return Err(TxtError::InvalidSpan);
+            }
+            end = detection.span.end;
+        }
+
+        let original = canonical(text);
+        let dictionary = &self.revision.dictionary;
+        let reserved: BTreeSet<_> = dictionary
+            .reverse
+            .keys()
+            .map(|key| canonical(key))
+            .collect();
+        if reserved.iter().any(|key| original.contains(key)) {
+            return Err(TxtError::PseudonymCollision);
+        }
+        let has_dates = report
+            .entities
+            .iter()
+            .any(|entity| entity.category == Category::Date);
+        // Choose one session-wide offset. Retry it only before the first date is committed.
+        let choices = if has_dates && dictionary.date_shift.is_none() {
+            128
+        } else {
+            1
+        };
+        for attempt in 0..choices {
+            let mut staged = dictionary.clone();
+            if has_dates && staged.date_shift.is_none() {
+                let random = random(&self.seed, Category::Date, "", attempt);
+                let magnitude = 366 + (random % 3287) as i64;
+                staged.date_shift = Some(if random & 1 == 0 {
+                    magnitude
+                } else {
+                    -magnitude
+                });
+            }
+            match assign(&self.seed, &mut staged, text, &original, &report.entities) {
+                Ok(replacements) => {
+                    let mut output = String::with_capacity(text.len());
+                    let mut start = 0;
+                    for (entity, replacement) in report.entities.iter().zip(&replacements) {
+                        output.push_str(&text[start..entity.span.start]);
+                        output.push_str(replacement);
+                        start = entity.span.end;
+                    }
+                    output.push_str(&text[start..]);
+                    let matcher = if staged.reverse.is_empty() {
+                        None
+                    } else {
+                        Some(
+                            AhoCorasick::new(staged.reverse.keys())
+                                .map_err(|_| TxtError::Integrity)?,
+                        )
+                    };
+                    let revision = Arc::new(Revision {
+                        dictionary: staged,
+                        matcher,
+                    });
+                    let restored = revision.restore(&output);
+                    if restored.plain_text != text
+                        || !restored
+                            .segments
+                            .iter()
+                            .filter_map(|segment| segment.original_pseudonym.as_deref())
+                            .eq(replacements.iter().map(String::as_str))
+                    {
+                        return Err(TxtError::Integrity);
+                    }
+                    let mut bytes = Vec::with_capacity(output.len() + usize::from(bom) * 3);
+                    if bom {
+                        bytes.extend_from_slice(b"\xef\xbb\xbf");
+                    }
+                    bytes.extend_from_slice(output.as_bytes());
+                    let substitution_count = replacements.len();
+                    self.revision = Arc::clone(&revision);
+                    return Ok(ProcessingResult {
+                        bytes,
+                        detections: report,
+                        substitution_count,
+                        revision,
+                    });
+                }
+                Err(TxtError::PseudonymExhausted) if choices > 1 => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(TxtError::PseudonymExhausted)
+    }
+
+    /// Exact, longest-first matches in the supplied text, without rescanning restored material.
+    pub fn restore(&self, input: &str) -> DeanonymizeResult {
+        self.revision.restore(input)
+    }
+}
+
+fn assign(
+    seed: &[u8; 32],
+    dictionary: &mut Dictionary,
+    text: &str,
+    original: &str,
+    detections: &[Detection],
+) -> Result<Vec<String>, TxtError> {
+    let mut emitted: BTreeMap<_, _> = dictionary
+        .reverse
+        .iter()
+        .map(|(pseudonym, (category, original))| {
+            (canonical(pseudonym), (*category, canonical(original)))
+        })
+        .collect();
+    let needs_surname: BTreeSet<_> = detections
+        .iter()
+        .filter_map(|item| item.identity.as_ref())
+        .filter(|identity| matches!(identity.form, Form::Surname | Form::Initial))
+        .map(|identity| identity.canonical.as_str())
+        .collect();
+    let mut replacements = Vec::with_capacity(detections.len());
+    for detection in detections {
+        let surface = detection.span.slice(text)?;
+        let key = (detection.category, surface.to_owned());
+        if let Some(existing) = dictionary.forward.get(&key) {
+            replacements.push(existing.clone());
+            continue;
+        }
+        let identity = detection.identity.as_ref();
+        let form = identity.map_or(Form::Full, |item| item.form);
+        let identity_key = (
+            detection.category,
+            identity.map_or_else(|| canonical(surface), |item| item.canonical.clone()),
+        );
+        let mut accepted = None;
+        for attempt in 0..512 {
+            let number = random(seed, detection.category, &identity_key.1, attempt);
+            let mut new_base = None;
+            let candidate = match detection.category {
+                Category::Person | Category::Organization | Category::Location => {
+                    let existing = dictionary.names.get(&identity_key);
+                    let base = existing
+                        .cloned()
+                        .unwrap_or_else(|| name(detection.category, number));
+                    if existing.is_none() {
+                        let folded = canonical(&base);
+                        if original.contains(&folded) || dictionary.reserved_names.contains(&folded)
+                        {
+                            continue;
+                        }
+                        if detection.category == Category::Person {
+                            let surname = surname(&base);
+                            if dictionary.person_surnames.contains(&canonical(surname))
+                                || (needs_surname.contains(identity_key.1.as_str())
+                                    && original.contains(&canonical(surname)))
+                            {
+                                continue;
+                            }
+                        }
+                        new_base = Some(base.clone());
+                    }
+                    let styled = name_variant(&base, form, surface, attempt, existing.is_some());
+                    layout(surface, &styled)
+                }
+                Category::Date => {
+                    let shifted = parse_date(surface)
+                        .and_then(|date| {
+                            date.checked_add(Duration::days(
+                                dictionary.date_shift.expect("date shift"),
+                            ))
+                        })
+                        .filter(|date| (1..=9999).contains(&date.year()))
+                        .ok_or(TxtError::PseudonymExhausted)?;
+                    date_surface(surface, shifted)
+                }
+                _ => generate(detection.category, surface, number),
+            };
+            let candidate = preserve_whitespace(surface, candidate);
+            let folded = canonical(&candidate);
+            let owner = (detection.category, canonical(surface));
+            if !candidate.is_empty()
+                && !original.contains(&folded)
+                && !dictionary.reverse.contains_key(&candidate)
+                && emitted.get(&folded).is_none_or(|claimed| *claimed == owner)
+            {
+                accepted = Some((candidate, folded, new_base));
+                break;
+            }
+            if detection.category == Category::Date {
+                break;
+            }
+        }
+        let (candidate, folded, new_base) = accepted.ok_or(TxtError::PseudonymExhausted)?;
+        if let Some(base) = new_base {
+            dictionary.reserved_names.insert(canonical(&base));
+            if detection.category == Category::Person {
+                dictionary.person_surnames.insert(canonical(surname(&base)));
+            }
+            dictionary.names.insert(identity_key, base);
+        }
+        emitted.insert(folded, (detection.category, canonical(surface)));
+        dictionary.forward.insert(key.clone(), candidate.clone());
+        dictionary.reverse.insert(candidate.clone(), key);
+        replacements.push(candidate);
+    }
+    Ok(replacements)
+}
+
+fn random(seed: &[u8; 32], category: Category, key: &str, attempt: u32) -> u64 {
+    let mut digest = Sha256::new();
+    digest.update(seed);
+    digest.update([category as u8]);
+    digest.update(attempt.to_le_bytes());
+    digest.update(key.as_bytes());
+    u64::from_le_bytes(digest.finalize()[..8].try_into().expect("eight bytes"))
+}
+
+fn name(category: Category, number: u64) -> String {
+    const FIRST: &[&str] = &[
+        "Alice",
+        "Camille",
+        "Chloé",
+        "Élise",
+        "Emma",
+        "Juliette",
+        "Léa",
+        "Lucie",
+        "Manon",
+        "Nora",
+        "Pauline",
+        "Zoé",
+        "Arthur",
+        "Bastien",
+        "Florian",
+        "François",
+        "Hugo",
+        "Lucas",
+        "Martin",
+        "Noé",
+        "Romain",
+        "Claude",
+        "André",
+        "Diane",
+    ];
+    const LAST: &[&str] = &[
+        "Bertrand", "Blanc", "Dupont", "Durand", "Fournier", "Gauthier", "Lefebvre", "Lemoine",
+        "Moreau", "Morin", "Perrin", "Petit", "Renard", "Roux", "Simon", "Vasseur", "Mercier",
+        "Rivière", "Lacroix", "Bérard", "Vallin", "Delmas", "Caron", "Leroux",
+    ];
+    const ROOT: &[&str] = &[
+        "Aurore",
+        "Brunelle",
+        "Cime",
+        "Équinoxe",
+        "Galène",
+        "Iris",
+        "Montfleury",
+        "Nacrelle",
+        "Odyssée",
+        "Orion",
+        "Prisme",
+        "Rive",
+        "Soline",
+        "Valrose",
+        "Véga",
+        "Violette",
+    ];
+    const ORG: &[&str] = &[
+        "Conseil",
+        "Services",
+        "Industries",
+        "Groupe",
+        "Solutions",
+        "Collectif",
+        "Studio",
+        "Expertise",
+        "Partenaires",
+        "Ateliers",
+        "Distribution",
+        "Ingénierie",
+    ];
+    const PLACE: &[&str] = &[
+        "Aubeterre",
+        "Bellecombe",
+        "Bellerive",
+        "Boisjoli",
+        "Chanteciel",
+        "Clairbois",
+        "Clairval",
+        "Fontelune",
+        "Grandpré",
+        "Montbrune",
+        "Montfauve",
+        "Rochebrune",
+        "Rocherive",
+        "Valbrume",
+        "Valclaire",
+        "Villeneuve",
+    ];
+    const QUALIFIER: &[&str] = &[
+        "sur-Aulne",
+        "aux-Ormes",
+        "les-Prés",
+        "du-Lys",
+        "en-Vallée",
+        "sous-Bois",
+        "des-Dunes",
+        "sur-Rive",
+        "les-Tilleuls",
+        "du-Ponant",
+        "des-Sources",
+        "sur-Lande",
+    ];
+    let pick = |items: &[&'static str], index: u64| items[(index % items.len() as u64) as usize];
+    if category == Category::Person {
+        let first = pick(FIRST, number);
+        let last = pick(LAST, number >> 24);
+        let second = pick(LAST, number >> 41);
+        return if (number >> 60) < 4 || second == last {
+            format!("{first} {last}")
+        } else {
+            format!("{first} {last}-{second}")
+        };
+    }
+    let (left, right, separator) = match category {
+        Category::Organization => (ROOT, ORG, " "),
+        _ => (PLACE, QUALIFIER, "-"),
+    };
+    format!(
+        "{}{separator}{}",
+        pick(left, number),
+        pick(right, number >> 24)
+    )
+}
+
+fn surname(full_name: &str) -> &str {
+    full_name
+        .split_whitespace()
+        .last()
+        .expect("generated surname")
+}
+
+fn name_variant(
+    base: &str,
+    form: Form,
+    original: &str,
+    attempt: u32,
+    already_allocated: bool,
+) -> String {
+    let first = base.split_whitespace().next().expect("name");
+    let last = surname(base);
+    let mut value = match form {
+        Form::Full => base.to_owned(),
+        Form::Surname => last.to_owned(),
+        Form::Initial => format!("{}. {last}", first.chars().next().expect("first letter")),
+        Form::Acronym => base
+            .split_whitespace()
+            .filter_map(|word| word.chars().next())
+            .collect(),
+    };
+    match attempt {
+        0 if already_allocated => style(original, &value),
+        1 if already_allocated => value.to_uppercase(),
+        2 if already_allocated => value.to_lowercase(),
+        3 if already_allocated => value.clone(),
+        4.. if already_allocated => {
+            let index = ((attempt - 4) % 26) as u8;
+            value.push('-');
+            value.push(char::from(b'A' + index));
+            if attempt >= 30 {
+                value.push_str(&((attempt - 4) / 26).to_string());
+            }
+            style(original, &value)
+        }
+        _ => style(original, &value),
+    }
+}
+
+fn style(original: &str, value: &str) -> String {
+    if original.chars().any(char::is_uppercase) && !original.chars().any(char::is_lowercase) {
+        value.to_uppercase()
+    } else if original.chars().any(char::is_lowercase) && !original.chars().any(char::is_uppercase)
+    {
+        value.to_lowercase()
+    } else {
+        value.to_owned()
+    }
+}
+
+// Preserve all whitespace runs, including inside multiline spans. Where the replacement has a
+// different number of words, join surplus words with hyphens and reuse the last word as needed.
+fn layout(original: &str, value: &str) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\S+").unwrap());
+    let slots: Vec<_> = WORD.find_iter(original).collect();
+    let words: Vec<_> = value.split_whitespace().collect();
+    let mut output = String::new();
+    let mut cursor = 0;
+    for (index, slot) in slots.iter().enumerate() {
+        output.push_str(&original[cursor..slot.start()]);
+        if index + 1 == slots.len() && index < words.len() {
+            output.push_str(&words[index..].join("-"));
+        } else if !words.is_empty() {
+            output.push_str(words[index.min(words.len() - 1)]);
+        }
+        cursor = slot.end();
+    }
+    output.push_str(&original[cursor..]);
+    output
+}
+
+fn preserve_whitespace(original: &str, value: String) -> String {
+    if original
+        .chars()
+        .filter(|c| c.is_whitespace())
+        .eq(value.chars().filter(|c| c.is_whitespace()))
+    {
+        value
+    } else {
+        layout(original, &value)
+    }
+}
+
+fn date_surface(surface: &str, date: time::Date) -> String {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{M}]+|[0-9]+").unwrap());
+    let mut index = 0;
+    FIELD
+        .replace_all(surface, |captures: &regex::Captures<'_>| {
+            let field = &captures[0];
+            index += 1;
+            match index {
+                1 => format!("{:0width$}", date.day(), width = field.len()),
+                2 if field.bytes().all(|b| b.is_ascii_digit()) => {
+                    format!("{:0width$}", u8::from(date.month()), width = field.len())
+                }
+                2 => style(field, MONTHS[u8::from(date.month()) as usize - 1]),
+                _ => format!("{:04}", date.year()),
+            }
+        })
+        .into_owned()
+}
+
+fn generate(category: Category, original: &str, number: u64) -> String {
+    use Category::*;
+    match category {
+        Email => format!("contact.{:010}@courrier.invalid", number % 10_000_000_000),
+        Url => format!(
+            "https://espace.invalid/dossier/{:010}",
+            number % 10_000_000_000
+        ),
+        Address => address(original, number),
+        Username => shape(original, number),
+        PhoneNumber => {
+            let compact: String = original
+                .bytes()
+                .filter(u8::is_ascii_digit)
+                .map(char::from)
+                .collect();
+            let mut digits = format!("{number:020}")[12..].to_owned();
+            let prefix = if original.starts_with('+') && compact.starts_with("33") {
+                if original.contains("(0)") {
+                    "3300"
+                } else {
+                    "330"
+                }
+            } else if compact.starts_with("0033") && compact.len() >= 13 {
+                if original.contains("(0)") {
+                    "003300"
+                } else {
+                    "00330"
+                }
+            } else {
+                "000"
+            };
+            digits.insert_str(0, prefix);
+            digits_surface(original, &digits)
+        }
+        Iban => {
+            // FR00 is an invalid IBAN check-digit pair.
+            let token = format!("FR00{:023}", number);
+            alphanumeric_surface(original, &token)
+        }
+        Siren | Siret | CreditCard => {
+            let width = original.bytes().filter(u8::is_ascii_digit).count();
+            let token: String = random_digits(number).take(width).collect();
+            let mut digits = token.into_bytes();
+            if luhn(digits.iter().copied())
+                && let Some(last) = digits.last_mut()
+            {
+                *last = if *last == b'9' { b'0' } else { *last + 1 };
+            }
+            digits_surface(
+                original,
+                std::str::from_utf8(&digits).expect("ASCII digits"),
+            )
+        }
+        Nir => {
+            // Use unusable check digits, with a synthetic body and DD separator layout intact.
+            let token = format!("1{:012}00", number % 1_000_000_000_000);
+            alphanumeric_surface(original, &token)
+        }
+        BankAccount => format!("RIB-FICTIF-{:010}", number % 10_000_000_000),
+        Passport | LicensePlate => {
+            let mut value = shape(original, number);
+            // Replace a required numeric position with X. The resulting value cannot be issued.
+            if let Some(index) = value.find(|c: char| c.is_ascii_digit()) {
+                value.replace_range(index..index + 1, "X");
+            }
+            value
+        }
+        CaseId => {
+            let mut value = shape(original, number);
+            if let Some(index) = value.find(|c: char| c.is_ascii_digit()) {
+                value.replace_range(index..index + 1, "X");
+            }
+            value
+        }
+        _ => unreachable!("categories handled by assign"),
+    }
+}
+
+fn address(original: &str, number: u64) -> String {
+    static PART: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{L}\p{M}]+(?:[-’'][\p{L}\p{M}]+)*|[0-9]+").unwrap());
+    const WORDS: &[&str] = &[
+        "Aulnes",
+        "Brumes",
+        "Cèdres",
+        "Dunes",
+        "Érables",
+        "Fougères",
+        "Genêts",
+        "Hêtres",
+        "Iris",
+        "Jardins",
+        "Lierres",
+        "Mésanges",
+        "Noyers",
+        "Ormes",
+        "Peupliers",
+        "Saules",
+        "Tilleuls",
+    ];
+    let mut locality = false;
+    let mut index = 0u32;
+    let value = PART
+        .replace_all(original, |captures: &regex::Captures<'_>| {
+            let token = &captures[0];
+            let pick = number.rotate_right(index % 64);
+            index += 7;
+            if token.bytes().all(|b| b.is_ascii_digit()) {
+                if token.len() == 5 {
+                    locality = true;
+                    return "00000".into();
+                }
+                return (1 + pick % 999).to_string();
+            }
+            let normalized = token.to_lowercase();
+            if matches!(
+                normalized.as_str(),
+                "rue"
+                    | "avenue"
+                    | "boulevard"
+                    | "impasse"
+                    | "allée"
+                    | "chemin"
+                    | "route"
+                    | "place"
+                    | "quai"
+                    | "passage"
+                    | "cours"
+                    | "bis"
+                    | "ter"
+                    | "bâtiment"
+            ) {
+                return token.to_owned();
+            }
+            if locality {
+                return style(token, &name(Category::Location, pick));
+            }
+            style(token, WORDS[(pick % WORDS.len() as u64) as usize])
+        })
+        .into_owned();
+    if locality {
+        value
+    } else {
+        format!("{value}-Fictif")
+    }
+}
+
+fn random_digits(number: u64) -> impl Iterator<Item = char> {
+    format!("{number:020}")
+        .into_bytes()
+        .into_iter()
+        .rev()
+        .cycle()
+        .map(char::from)
+}
+
+fn shape(original: &str, number: u64) -> String {
+    let mut digits = random_digits(number);
+    let letters = number.to_le_bytes();
+    let mut index = 0;
+    original
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                return digits.next().expect("digit");
+            }
+            if c.is_alphabetic() {
+                let offset = letters[index % letters.len()] % 26;
+                index += 1;
+                return char::from(if c.is_uppercase() { b'A' } else { b'a' } + offset);
+            }
+            c
+        })
+        .collect()
+}
+
+fn digits_surface(original: &str, digits: &str) -> String {
+    let mut replacement = digits.chars();
+    original
+        .chars()
+        .map(|c| {
+            if c.is_ascii_digit() {
+                replacement.next().unwrap_or('0')
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn alphanumeric_surface(original: &str, token: &str) -> String {
+    let mut replacement = token.chars();
+    original
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                let next = replacement.next().unwrap_or('0');
+                if c.is_lowercase() {
+                    next.to_ascii_lowercase()
+                } else {
+                    next
+                }
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn restore(
+    input: &str,
+    dictionary: &Dictionary,
+    matcher: Option<&AhoCorasick>,
+) -> DeanonymizeResult {
+    let mut segments = Vec::new();
+    let mut cursor = 0;
+    let mut restored_count = 0;
+    if let Some(matcher) = matcher {
+        let patterns: Vec<_> = dictionary.reverse.iter().collect();
+        let mut matches: Vec<_> = matcher
+            .find_overlapping_iter(input)
+            .filter(|found| restoration_boundary(input, found.start(), found.end()))
+            .collect();
+        matches.sort_unstable_by_key(|found| (found.start(), std::cmp::Reverse(found.end())));
+        for found in matches {
+            if found.start() < cursor {
+                continue;
+            }
+            let (pseudonym, (_, original)) = patterns[found.pattern().as_usize()];
+            push_literal(&mut segments, &input[cursor..found.start()]);
+            segments.push(DeanonymizeSegment {
+                text: original.clone(),
+                is_restored: true,
+                original_pseudonym: Some(pseudonym.clone()),
+            });
+            restored_count += 1;
+            cursor = found.end();
+        }
+    }
+    push_literal(&mut segments, &input[cursor..]);
+    DeanonymizeResult {
+        plain_text: segments
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .collect(),
+        segments,
+        restored_count,
+    }
+}

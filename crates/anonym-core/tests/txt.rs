@@ -1,0 +1,491 @@
+use anonym_core::{
+    inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+    txt::{ByteSpan, Category, Detection, DetectionSource, TxtError, TxtSession, detect, process},
+};
+
+struct Fixture<'a>(&'a [(&'a str, &'a str, f32)]);
+
+impl InferenceEngine for Fixture<'_> {
+    fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        assert_eq!(request.labels.len(), 13);
+        assert_eq!(request.threshold, 0.55);
+        Ok(self
+            .0
+            .iter()
+            .map(|&(surface, label, score)| {
+                let start = request
+                    .text
+                    .find(surface)
+                    .expect("synthetic surface in fixture");
+                EntitySpan {
+                    start,
+                    end: start + surface.len(),
+                    label: label.into(),
+                    score,
+                }
+            })
+            .collect())
+    }
+}
+
+fn session(seed: u8) -> TxtSession {
+    TxtSession::with_seed([seed; 32])
+}
+
+fn spans(text: &str, report: &anonym_core::txt::DetectionReport) -> Vec<(Category, String)> {
+    report
+        .entities
+        .iter()
+        .map(|item| {
+            let span = item.span();
+            (item.category(), text[span.start..span.end].to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn detects_every_structured_rule_and_preserves_protected_formatting() {
+    let input = concat!(
+        "📎\r\nContact : liaison+30@bureau.invalid\r\n",
+        "Portable : +33 (0)6\u{202f}20.00-00 04\nAppelez au 06.20.00.00.05\n",
+        "IBAN : FR14 2004 1010 0505 0001 3M02 606\n",
+        "NIR : 2 90 01 75 000 100 74\nSIREN : 000 000 000\nSIRET : 000 000 000 00000\n",
+        "date de naissance : 29 février 2000\nNée le 1/3/2000\n",
+        "N° RG : 24/00235 ; dossier n° X-0409-ZZ\n",
+        "Nom d’utilisateur : plaine.26 ; Pour ouvrir votre compte avec espace_72\n",
+        "Immatriculation : AB-619-DE ; passeport 10AB43190\n",
+        "Adresse : Bâtiment C\r\n12 bis rue du Verger Clos\r\n00000 Val-aux-Prés\n",
+        "Échéance publique : 31/12/2030. Stock 0199000001. Code de test CD-197-EF.\n",
+    );
+    let bytes = [b"\xef\xbb\xbf".as_slice(), input.as_bytes()].concat();
+    let mut active = session(1);
+    let result = process(&bytes, &mut Fixture(&[]), &mut active).unwrap();
+    let detected = spans(input, &result.detections);
+    use Category::*;
+    let expected = [
+        (Email, "liaison+30@bureau.invalid"),
+        (PhoneNumber, "+33 (0)6\u{202f}20.00-00 04"),
+        (PhoneNumber, "06.20.00.00.05"),
+        (Iban, "FR14 2004 1010 0505 0001 3M02 606"),
+        (Nir, "2 90 01 75 000 100 74"),
+        (Siren, "000 000 000"),
+        (Siret, "000 000 000 00000"),
+        (Date, "29 février 2000"),
+        (Date, "1/3/2000"),
+        (CaseId, "24/00235"),
+        (CaseId, "X-0409-ZZ"),
+        (Username, "plaine.26"),
+        (Username, "espace_72"),
+        (LicensePlate, "AB-619-DE"),
+        (Passport, "10AB43190"),
+        (
+            Address,
+            "Bâtiment C\r\n12 bis rue du Verger Clos\r\n00000 Val-aux-Prés",
+        ),
+    ];
+    assert_eq!(detected, expected.map(|(c, t)| (c, t.to_owned())));
+    assert!(result.bytes.starts_with(b"\xef\xbb\xbf"));
+    let rewritten = std::str::from_utf8(&result.bytes).unwrap();
+    assert_eq!(active.restore(rewritten).plain_text.as_bytes(), bytes);
+    assert!(
+        rewritten
+            .contains("Échéance publique : 31/12/2030. Stock 0199000001. Code de test CD-197-EF.")
+    );
+    let whitespace = |value: &str| {
+        value
+            .chars()
+            .filter(|c| c.is_whitespace())
+            .collect::<String>()
+    };
+    assert_eq!(whitespace(rewritten), whitespace(input));
+    let dictionary: Vec<_> = active.mappings().collect();
+    assert_eq!(dictionary.len(), expected.len());
+    assert!(
+        dictionary
+            .iter()
+            .all(|m| rewritten.contains(&m.pseudonym) && !input.contains(&m.pseudonym))
+    );
+    assert!(
+        dictionary
+            .iter()
+            .any(|m| m.category == Iban && m.pseudonym.starts_with("FR00 "))
+    );
+    assert!(
+        dictionary
+            .iter()
+            .any(|m| m.category == Email && m.pseudonym.ends_with(".invalid"))
+    );
+    assert!(
+        dictionary
+            .iter()
+            .any(|m| m.category == Nir && m.pseudonym.ends_with(" 00"))
+    );
+}
+
+#[test]
+fn model_categories_threshold_and_rule_conflicts() {
+    let text = "Mme Léonie Valette rencontre Vitrail Argenté à Lumerive. Cartes : 5555 5555 5555 4444, compte 12345678999. Site https://lieu.invalid/x. Adresse : info@bureau.invalid.";
+    let mut model = Fixture(&[
+        ("Mme Léonie Valette", "person", 0.95),
+        ("Vitrail Argenté", "organization", 0.99),
+        ("Vitrail", "location", 0.90),
+        ("Lumerive", "location", 0.93),
+        ("rencontre", "person", 0.55),
+        ("5555 5555 5555 4444", "credit_card", 0.95),
+        ("12345678999", "bank_account", 0.95),
+        ("https://lieu.invalid/x", "url", 0.95),
+        ("bureau", "organization", 0.99),
+    ]);
+    let mut active = session(2);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    use Category::*;
+    assert_eq!(
+        spans(text, &result.detections),
+        [
+            (Person, "Léonie Valette"),
+            (Organization, "Vitrail Argenté"),
+            (Location, "Lumerive"),
+            (CreditCard, "5555 5555 5555 4444"),
+            (BankAccount, "12345678999"),
+            (Url, "https://lieu.invalid/x"),
+            (Email, "info@bureau.invalid"),
+        ]
+        .map(|(c, t)| (c, t.to_owned()))
+    );
+    assert_eq!(
+        result.detections.entities.last().unwrap().source(),
+        DetectionSource::Rule
+    );
+    assert_eq!(
+        active
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        text
+    );
+}
+
+#[test]
+fn propagates_accent_and_case_variants_and_corroborated_aliases_once() {
+    let text = "Élodie Brumelle ; E\u{301}lodie Brumelle ; ÉLODIE BRUMELLE ; xÉlodie Brumelle ; Pré-Élodie Brumelle.\nEn copie : Brumelle ; Mme Brumelle ; É. Brumelle ; la brumelle.\nVitrail Argenté (ci-après « VIA ») ; VIA reçoit le courrier ; VIAUX, via.";
+    let mut model = Fixture(&[
+        ("Élodie Brumelle", "person", 0.98),
+        ("Vitrail Argenté", "organization", 0.98),
+    ]);
+    let mut active = session(15);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    let found: Vec<_> = spans(text, &result.detections)
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "Élodie Brumelle",
+            "E\u{301}lodie Brumelle",
+            "ÉLODIE BRUMELLE",
+            "Brumelle",
+            "Brumelle",
+            "É. Brumelle",
+            "Vitrail Argenté",
+            "VIA",
+            "VIA"
+        ]
+    );
+    let mapping: Vec<_> = active.mappings().collect();
+    let pseudo = |text| {
+        mapping
+            .iter()
+            .find(|m| m.original == text)
+            .unwrap()
+            .pseudonym
+            .as_str()
+    };
+    let base = pseudo("Élodie Brumelle");
+    let surname = base.split_whitespace().last().unwrap();
+    assert_eq!(pseudo("Brumelle"), surname);
+    assert!(pseudo("É. Brumelle").ends_with(surname));
+    assert_eq!(
+        active
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        text
+    );
+}
+
+#[test]
+fn ambiguous_surnames_and_declarations_do_not_propagate() {
+    let text = "Anne Clairbois et Aline Clairbois. Mme Clairbois et A. Clairbois. Vitrail Argenté (ci-après « VIA ») et Verrière Azurée (ci-après « VIA »). VIA.";
+    let mut model = Fixture(&[
+        ("Anne Clairbois", "person", 0.99),
+        ("Aline Clairbois", "person", 0.65),
+        ("Vitrail Argenté", "organization", 0.98),
+        ("Verrière Azurée", "organization", 0.96),
+    ]);
+    assert_eq!(
+        detect(text.as_bytes(), &mut model).unwrap().entities.len(),
+        4
+    );
+}
+
+#[test]
+fn editable_reports_validate_identity_spans_and_output_before_commit() {
+    let input = "Éloïse Vermeil connaît Astrid.".as_bytes();
+    let mut active = session(4);
+    let mut report = detect(input, &mut Fixture(&[])).unwrap();
+    report.entities.push(Detection::manual(
+        ByteSpan {
+            start: 0,
+            end: "Éloïse Vermeil".len(),
+        },
+        Category::Person,
+    ));
+    assert!(matches!(
+        active.rewrite(b"other input", report.clone()),
+        Err(TxtError::StaleReport)
+    ));
+    let mut overlap = report.clone();
+    overlap.entities.push(Detection::manual(
+        ByteSpan { start: 2, end: 7 },
+        Category::Person,
+    ));
+    assert!(matches!(
+        active.rewrite(input, overlap),
+        Err(TxtError::InvalidSpan)
+    ));
+    let mut invalid_utf8_boundary = detect(input, &mut Fixture(&[])).unwrap();
+    invalid_utf8_boundary.entities.push(Detection::manual(
+        ByteSpan { start: 1, end: 7 },
+        Category::Person,
+    ));
+    assert!(matches!(
+        active.rewrite(input, invalid_utf8_boundary),
+        Err(TxtError::InvalidSpan)
+    ));
+    let mut embedded = detect(input, &mut Fixture(&[])).unwrap();
+    embedded.entities.push(Detection::manual(
+        ByteSpan { start: 2, end: 7 },
+        Category::Person,
+    ));
+    assert!(matches!(
+        active.rewrite(input, embedded),
+        Err(TxtError::Integrity)
+    ));
+    assert_eq!(active.mappings().count(), 0);
+    let valid = active.rewrite(input, report).unwrap();
+    assert_eq!(valid.substitution_count, 1);
+    assert_eq!(
+        active
+            .restore(std::str::from_utf8(&valid.bytes).unwrap())
+            .plain_text
+            .as_bytes(),
+        input
+    );
+}
+
+#[test]
+fn repeatable_session_reserves_distinct_values_and_original_collisions() {
+    let input = "Contact : brume@bureau.invalid. Autre : ciel@bureau.invalid. Contact : brume@bureau.invalid.";
+    let mut active = session(5);
+    let first = process(input.as_bytes(), &mut Fixture(&[]), &mut active).unwrap();
+    assert_eq!(first.substitution_count, 3);
+    assert_eq!(active.mappings().count(), 2);
+    assert_eq!(
+        process(input.as_bytes(), &mut Fixture(&[]), &mut active)
+            .unwrap()
+            .bytes,
+        first.bytes
+    );
+    let mut separate = session(6);
+    let second = process(input.as_bytes(), &mut Fixture(&[]), &mut separate).unwrap();
+    assert_ne!(first.bytes, second.bytes);
+    assert_eq!(
+        separate
+            .restore(std::str::from_utf8(&first.bytes).unwrap())
+            .restored_count,
+        0
+    );
+    let collision = active.mappings().next().unwrap().pseudonym;
+    assert!(matches!(
+        process(collision.as_bytes(), &mut Fixture(&[]), &mut active),
+        Err(TxtError::PseudonymCollision)
+    ));
+    assert_eq!(active.mappings().count(), 2);
+    let planted = format!("{input} Valeur littérale : {collision}.");
+    let mut fresh = session(5);
+    let rewritten = process(planted.as_bytes(), &mut Fixture(&[]), &mut fresh).unwrap();
+    assert_eq!(
+        fresh
+            .restore(std::str::from_utf8(&rewritten.bytes).unwrap())
+            .plain_text,
+        planted
+    );
+    assert!(fresh.mappings().all(|m| m.pseudonym != collision));
+}
+
+#[test]
+fn free_form_uses_longest_match_and_preserves_literal_segments() {
+    let text = "Alice Ormière. Mme Ormière.";
+    let mut model = Fixture(&[("Alice Ormière", "person", 0.98)]);
+    let mut active = session(12);
+    process(text.as_bytes(), &mut model, &mut active).unwrap();
+    let mapping: Vec<_> = active.mappings().collect();
+    let full = &mapping
+        .iter()
+        .find(|m| m.original == "Alice Ormière")
+        .unwrap()
+        .pseudonym;
+    let short = &mapping
+        .iter()
+        .find(|m| m.original == "Ormière")
+        .unwrap()
+        .pseudonym;
+    let input = format!("📎 «{full}»\r\n {short}, {full} et x{short}.");
+    let restored = active.restore(&input);
+    assert_eq!(restored.restored_count, 3);
+    assert_eq!(
+        restored.plain_text,
+        format!("📎 «Alice Ormière»\r\n Ormière, Alice Ormière et x{short}.")
+    );
+    assert_eq!(
+        restored.segments[1].original_pseudonym.as_deref(),
+        Some(full.as_str())
+    );
+    assert!(!restored.segments[0].is_restored);
+    assert_eq!(active.restore(&format!("{full}x")).restored_count, 0);
+    assert_eq!(
+        active
+            .restore(&format!("Pré-{short} {short}-annexe"))
+            .restored_count,
+        0
+    );
+    assert_eq!(
+        active.restore(&format!("d’{full}")).plain_text,
+        "d’Alice Ormière"
+    );
+}
+
+#[test]
+fn date_displacement_preserves_day_intervals_and_fails_without_committing() {
+    let mut active = session(3);
+    let src = b"Date de naissance : 28/02/2000 ; date de naissance : 01/03/2000";
+    process(src, &mut Fixture(&[]), &mut active).unwrap();
+    let parse = |text: &str| {
+        let fields: Vec<_> = text.split('/').map(|f| f.parse::<i32>().unwrap()).collect();
+        time::Date::from_calendar_date(
+            fields[2],
+            time::Month::try_from(fields[1] as u8).unwrap(),
+            fields[0] as u8,
+        )
+        .unwrap()
+    };
+    let dictionary: Vec<_> = active.mappings().collect();
+    let a = dictionary
+        .iter()
+        .find(|m| m.original.starts_with("28/"))
+        .unwrap();
+    let b = dictionary
+        .iter()
+        .find(|m| m.original.starts_with("01/"))
+        .unwrap();
+    assert_eq!((parse(&b.pseudonym) - parse(&a.pseudonym)).whole_days(), 2);
+    let mut report = detect(b"date inconnue", &mut Fixture(&[])).unwrap();
+    report.entities.push(Detection::manual(
+        ByteSpan { start: 0, end: 13 },
+        Category::Date,
+    ));
+    assert!(matches!(
+        active.rewrite(b"date inconnue", report),
+        Err(TxtError::PseudonymExhausted)
+    ));
+    assert_eq!(active.mappings().count(), 2);
+}
+
+struct Failure;
+impl InferenceEngine for Failure {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Err(InferenceError::Execution)
+    }
+}
+
+#[test]
+fn invalid_encodings_and_mandatory_model_failure_block_output() {
+    let mut active = session(3);
+    for bytes in [b"\xff\xfeH\0".as_slice(), b"\x80", b"a\0b", b"\xef\xbb"] {
+        assert!(matches!(
+            process(bytes, &mut Failure, &mut active),
+            Err(TxtError::InvalidEncoding)
+        ));
+    }
+    assert!(matches!(
+        process(b"qa@local.invalid", &mut Failure, &mut active),
+        Err(TxtError::Inference(InferenceError::Execution))
+    ));
+    for model in [
+        &[("abc", "unrecognized", 0.9)][..],
+        &[("abc", "person", f32::NAN)][..],
+    ] {
+        assert!(matches!(
+            process(b"abc", &mut Fixture(model), &mut active),
+            Err(TxtError::Inference(InferenceError::InvalidOutput))
+        ));
+    }
+    assert_eq!(active.mappings().count(), 0);
+}
+
+#[test]
+fn reading_a_file_preserves_original_bytes() {
+    let path = std::env::temp_dir().join(format!(
+        "pseudocraft-txt-original-{}.txt",
+        std::process::id()
+    ));
+    let source = b"\xef\xbb\xbfContact : original@exemple.invalid.\r\n";
+    std::fs::write(&path, source).unwrap();
+    let input = std::fs::read(&path).unwrap();
+    let result = process(&input, &mut Fixture(&[]), &mut session(9));
+    let after = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_ne!(result.unwrap().bytes, input);
+    assert_eq!(after, source);
+}
+
+#[test]
+fn artifacts_restore_with_the_revision_that_created_them() {
+    let source = "Mme Aline Brumelle.";
+    let mut control = session(92);
+    process(
+        source.as_bytes(),
+        &mut Fixture(&[("Aline Brumelle", "person", 0.98)]),
+        &mut control,
+    )
+    .unwrap();
+    let later_pseudonym = control.mappings().next().unwrap().pseudonym;
+    let earlier = format!("§ {later_pseudonym} §");
+    let mut active = session(92);
+    let artifact = process(earlier.as_bytes(), &mut Fixture(&[]), &mut active).unwrap();
+    process(
+        source.as_bytes(),
+        &mut Fixture(&[("Aline Brumelle", "person", 0.98)]),
+        &mut active,
+    )
+    .unwrap();
+    assert_eq!(active.restore(&earlier).restored_count, 1);
+    let previous = artifact.restore(std::str::from_utf8(&artifact.bytes).unwrap());
+    assert_eq!(previous.restored_count, 0);
+    assert_eq!(previous.plain_text, earlier);
+}
+
+#[test]
+fn restores_at_most_once_even_when_a_restored_value_is_a_pseudonym() {
+    let second = b"Contact : second@example.invalid.";
+    let mut probe = session(7);
+    process(second, &mut Fixture(&[]), &mut probe).unwrap();
+    let future = probe.mappings().next().unwrap().pseudonym;
+    let first = format!("Contact : {future}.");
+    let mut active = session(7);
+    let artifact = process(first.as_bytes(), &mut Fixture(&[]), &mut active).unwrap();
+    process(second, &mut Fixture(&[]), &mut active).unwrap();
+    assert!(active.mappings().any(|m| m.pseudonym == future));
+    let restored = active.restore(std::str::from_utf8(&artifact.bytes).unwrap());
+    assert_eq!(restored.restored_count, 1);
+    assert_eq!(restored.plain_text, first);
+}

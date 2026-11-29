@@ -1,6 +1,9 @@
 //! Library-independent contract for text-span inference.
 
 use serde::{Deserialize, Serialize};
+pub mod chunks;
+#[cfg(feature = "native")]
+pub mod direct;
 
 pub struct InferenceInput<'a> {
     pub text: &'a str,
@@ -23,6 +26,7 @@ pub enum InferenceError {
     InvalidAsset,
     Initialization,
     InvalidInput,
+    InputLimit,
     Execution,
     InvalidOutput,
 }
@@ -34,6 +38,7 @@ impl std::fmt::Display for InferenceError {
             Self::InvalidAsset => "inference asset integrity or format validation failed",
             Self::Initialization => "CPU inference initialization failed",
             Self::InvalidInput => "invalid inference request",
+            Self::InputLimit => "input exceeds the supported inference window",
             Self::Execution => "mandatory inference failed",
             Self::InvalidOutput => "invalid inference output",
         };

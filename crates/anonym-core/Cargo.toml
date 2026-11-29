@@ -9,3 +9,17 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+aho-corasick = "1"
+getrandom = "0.3"
+unicode-normalization-alignments = "0.1"
+unicode-segmentation = "1"
+sha2 = "0.10"
+ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic", "ndarray"], optional = true }
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"], optional = true }
+
+[features]
+native = ["dep:ort", "dep:tokenizers"]
+
+[[example]]
+name = "m3a_synthetic"
+required-features = ["native"]

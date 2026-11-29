@@ -1,0 +1,198 @@
+//! Headless TXT processing. Sensitive values live in the source, output and active session.
+mod detection;
+mod pseudonyms;
+mod rules;
+mod surface;
+
+pub use detection::detect;
+pub use pseudonyms::TxtSession;
+
+use crate::inference::{InferenceEngine, InferenceError};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Person,
+    Organization,
+    Location,
+    Address,
+    Email,
+    PhoneNumber,
+    Date,
+    Iban,
+    Nir,
+    Siren,
+    Siret,
+    Username,
+    CaseId,
+    CreditCard,
+    BankAccount,
+    LicensePlate,
+    Passport,
+    Url,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectionSource {
+    Model,
+    Propagation,
+    Rule,
+    Manual,
+}
+
+/// Half-open UTF-8 byte offsets in the decoded TXT body, after any UTF-8 BOM.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct ByteSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl ByteSpan {
+    pub(crate) fn slice(self, text: &str) -> Result<&str, TxtError> {
+        if self.start >= self.end {
+            return Err(TxtError::InvalidSpan);
+        }
+        text.get(self.start..self.end).ok_or(TxtError::InvalidSpan)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct Confidence(f32);
+
+impl Confidence {
+    pub fn new(value: f32) -> Option<Self> {
+        (0.0..=1.0).contains(&value).then_some(Self(value))
+    }
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Detection {
+    #[serde(flatten)]
+    span: ByteSpan,
+    #[serde(rename = "label")]
+    category: Category,
+    confidence: Confidence,
+    source: DetectionSource,
+    #[serde(skip)]
+    identity: Option<detection::Identity>,
+}
+
+impl Detection {
+    pub fn span(&self) -> ByteSpan {
+        self.span
+    }
+    pub fn category(&self) -> Category {
+        self.category
+    }
+    pub fn confidence(&self) -> Confidence {
+        self.confidence
+    }
+    pub fn source(&self) -> DetectionSource {
+        self.source
+    }
+
+    /// Insert or replace a reviewed item with a new manually selected range and category.
+    pub fn manual(span: ByteSpan, category: Category) -> Self {
+        Self {
+            span,
+            category,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Manual,
+            identity: None,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct DetectionReport {
+    pub entities: Vec<Detection>,
+    #[serde(skip)]
+    source_digest: [u8; 32],
+}
+
+pub struct PseudonymMapping {
+    pub category: Category,
+    pub original: String,
+    pub pseudonym: String,
+}
+
+pub struct ProcessingResult {
+    pub bytes: Vec<u8>,
+    pub detections: DetectionReport,
+    pub substitution_count: usize,
+    revision: std::sync::Arc<pseudonyms::Revision>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxtError {
+    InvalidEncoding,
+    InvalidSpan,
+    StaleReport,
+    Inference(InferenceError),
+    RandomnessUnavailable,
+    PseudonymExhausted,
+    PseudonymCollision,
+    Integrity,
+}
+
+impl std::fmt::Display for TxtError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidEncoding => {
+                f.write_str("TXT requires UTF-8 with an optional UTF-8 BOM and no NUL bytes")
+            }
+            Self::InvalidSpan => f.write_str("invalid or overlapping TXT detection ranges"),
+            Self::StaleReport => f.write_str("detection report belongs to different TXT input"),
+            Self::Inference(error) => error.fmt(f),
+            Self::RandomnessUnavailable => f.write_str("local randomness unavailable"),
+            Self::PseudonymExhausted => {
+                f.write_str("could not allocate a new reversible pseudonym")
+            }
+            Self::PseudonymCollision => {
+                f.write_str("existing session pseudonym collides with input")
+            }
+            Self::Integrity => f.write_str("TXT round-trip verification failed"),
+        }
+    }
+}
+impl std::error::Error for TxtError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Inference(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+impl From<InferenceError> for TxtError {
+    fn from(error: InferenceError) -> Self {
+        Self::Inference(error)
+    }
+}
+
+fn decode(bytes: &[u8]) -> Result<(&str, bool), TxtError> {
+    let (body, bom) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
+        Some(body) => (body, true),
+        None => (bytes, false),
+    };
+    let text = std::str::from_utf8(body).map_err(|_| TxtError::InvalidEncoding)?;
+    if text.contains('\0') {
+        return Err(TxtError::InvalidEncoding);
+    }
+    Ok((text, bom))
+}
+
+/// Detect, assign, rewrite and verify an in-memory artifact.
+pub fn process(
+    input: &[u8],
+    detector: &mut dyn InferenceEngine,
+    session: &mut TxtSession,
+) -> Result<ProcessingResult, TxtError> {
+    let report = detect(input, detector)?;
+    session.rewrite(input, report)
+}

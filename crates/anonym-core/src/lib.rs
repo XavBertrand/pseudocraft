@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod inference;
+pub mod txt;
 
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};
 

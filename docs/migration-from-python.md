@@ -61,3 +61,9 @@ Compare in three stages: Python PyTorch vs ONNX with identical tensors, Python p
 ## Open questions
 
 Resolve the historical checkpoint and tokenizer revisions and define parity and quality thresholds. Benchmark the provisional performance objectives on a representative Windows 11 x64 office PC in M2. Define supported features within each Office format, date and structured identifier policies, and whether first release needs session-level manual dictionary editing or compatibility import. Validate SQLite and DPAPI in M5. Treat existing permissive PII rules as hypotheses to test against the synthetic French legal corpus.
+
+## M3A TXT behavior
+
+M3A retains the active transformer prompt, UTF-8 input, French-style lexical synthesis and the intent of structured pattern matching. The Rust implementation draws on the reference behavior and M2B probes with independently implemented rules and pools. A single cutoff of 0.55 replaces Python's category-dependent post-filtering. M2 speaker/sentence cuts gain word overlap and token-budget recovery. Rust checks structured values and keeps separate SIREN/SIRET, NIR, address, login and case categories. Explicit birth dates can be displaced by a common day shift. Generic template dates stay literal.
+
+Document-wide matching uses boundary-safe canonical spelling and corroborated aliases. The session allocates its actual emitted values before rewrite, retains exact original spellings, rejects collisions or exhausted formats, and commits only after inverse verification. Outputs retain their originating dictionary revision. Restoration uses complete exact keys in a single pass and preserves unmatched text, including leading and trailing whitespace. These choices replace fuzzy grouping, job-local unkeyed pseudonyms, tag-based restoration and sequential replacement in the Python paths. [M3A algorithms and limitations](milestones/M3A-tasks.md)

@@ -35,6 +35,7 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 ## M3 — TXT engine
 
 - **Scope and dependencies.** M2 native backend and completed M2B review. Integrate regex, overlap resolution, generator, session dictionary and restoration using TXT.
+- **Milestones.** M3A implements and evaluates the headless TXT engine. M3B integrates the engine, review and export into the Windows desktop workflow and owns native acceptance. [M3A checklist](milestones/M3A-tasks.md)
 - **Deliverables.** Production TXT workflow with active dictionary selection, robust reverse lookup and explicit export. Keep session state transient until M5.
 - **Acceptance and automated tests.** UTF-8 and invalid-input cases, CRLF/BOM decisions, span/order stability, collisions and exhausted pools, repeated/overlapping entities, exact text segments outside spans, occurrence and canonical restore, no cascading, no regex-only export on inference failure and input file identity unchanged. Measure peak process-tree memory with Tauri, WebView2 and inference active.
 - **Risks.** Contextual false negatives, misleading structured values and parity trade-offs around normalizing aliases.
