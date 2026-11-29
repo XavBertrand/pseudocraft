@@ -8,12 +8,14 @@ Execute in order. The Python reference stays read-only.
 - [x] M1.4 Match the reference layout. Exercise file selection/drop, unsupported input, progress, deletion confirmation, active dictionary, debounced restoration, and factual clipboard feedback.
 - [x] M1.5 Run Rust formatting, Clippy and tests, and npm clean install, tests and build. Inspect the browser at 1280 × 720 where available. Verify mock safety and document limitations.
 - [x] M1.6 Configure the native Windows release workflow, manual dispatch, demonstration executable upload, and optional offline NSIS installer. Document setup and manual acceptance.
-- [ ] Run the published Windows workflow and record the release, workspace tests and uploaded artifact.
-- [ ] Run the downloaded demonstration on Windows 11 x64 and complete the manual checklist.
+- [x] Build the native Windows x64 release in GitHub Actions and download the demonstration artifact.
+- [x] Launch the downloaded demonstration on the developer’s Windows 11 machine and approve the native UI visually.
+- [ ] Record the CI run URL and per-step test results with the acceptance evidence.
+- [ ] Record results for the remaining individual checks in [Manual UI acceptance](#manual-ui-acceptance).
 
 ## Verification evidence
 
-**Implementation complete. Native Windows acceptance pending.**
+**M1 startup and visual acceptance complete. Individual Windows checks below remain open until confirmed.**
 
 | Check | Result |
 | --- | --- |
@@ -22,11 +24,17 @@ Execute in order. The Python reference stays read-only.
 | `npm ci`, `npm run test`, `npm run build` | Passed with the locked npm dependencies. Vitest passed 18 tests. Vite built the bundled frontend without the browser mock dictionary. |
 | Browser smoke | Playwright Chromium on WSL at 1280 × 720. Inspected the single-window layout and restoration highlights against the reference, checked synthetic file drop, progress, keyboard deletion, session switching and actual clipboard text. No horizontal overflow at 1280, 640 or 480 px. |
 | `cargo test --workspace --locked` on WSL | Native WSL build was blocked by missing Linux desktop development libraries, including GTK dependencies and JavaScriptCoreGTK 4.1. The Windows workflow runs the workspace tests on MSVC. |
-| Windows-target compile-only check | `cargo check --locked -p anonymapp --target x86_64-pc-windows-msvc` passed from WSL with an LLVM resource compiler extracted to `/tmp`. Also passed with `--features tauri/custom-protocol` to check the embedded frontend path. No Windows executable was linked or run. |
-| Windows release workflow | Workflow syntax passed `actionlint` locally. Native linking, workspace tests, artifact upload and optional NSIS packaging await the first run of the updated workflow on GitHub. |
-| Native Windows smoke | Pending. Use the downloaded artifact on Windows 11 x64. Browser and cross-target compile checks do not exercise native interactions. |
+| Windows-target compile-only check | `cargo check --locked -p anonymapp --target x86_64-pc-windows-msvc` passed from WSL with an LLVM resource compiler extracted to `/tmp`. Also passed with `--features tauri/custom-protocol` to check the embedded frontend path. The WSL compile-only check ended before linking. The native Windows run is recorded separately below. |
+| Windows release workflow | The developer confirmed that the native GitHub Actions release succeeded after the Tauri compatibility fix and that `PseudoCraft-DEMONSTRATION.exe` was downloaded. Per-step CI test logs and the optional NSIS result were outside the reported evidence. |
+| Native Windows smoke | The developer confirmed successful startup of the downloaded executable on Windows 11 and visually approved the running UI. This confirms startup and initial WebView rendering. Individual interaction checks and the WebView2 runtime version are tracked separately. |
 
 The Windows checkout would reject the tracked `image.png:Zone.Identifier` metadata sidecar because its filename contains a colon. The sidecar was removed from version control. The reference PNG is unchanged. The Python reference received no changes.
+
+## Working Windows build configuration
+
+The [PseudoCraft Windows demonstration workflow](../../.github/workflows/windows.yml) runs on `windows-2022` with Node.js 24 and the stable `x86_64-pc-windows-msvc` Rust toolchain. It supports push, pull request and manual dispatch. It uses `npm ci`, runs `npm run check:tauri` before compilation, and runs the frontend tests. The command `npm run tauri -- build --target x86_64-pc-windows-msvc --no-bundle --ci -- --locked` builds and embeds the production frontend and links the native release. The workflow schedules `cargo test --workspace --locked --target x86_64-pc-windows-msvc` before staging and uploading `PseudoCraft-DEMONSTRATION.exe` as **PseudoCraft-Windows-x64-DEMONSTRATION**. Manual dispatch can also request an NSIS installer with offline WebView2 setup.
+
+The Rust `tauri` crate is pinned to **2.11.6** and `@tauri-apps/api` to **2.11.1**. Their major and minor versions must match. The independently versioned CLI remains **2.13.0**. The build helper is **2.6.3**, the direct Rust plugins are `tauri-plugin-dialog` **2.7.3** and `tauri-plugin-opener` **2.5.5**, and the resolved transitive `tauri-plugin-fs` is **2.5.2**. The [compatibility preflight](../../apps/desktop/scripts/check-tauri-versions.mjs) and Tauri’s own build-time check both remain enabled. Keep the exact direct dependency constraints and commit any deliberate lockfile changes together. [Cargo lockfile](../../Cargo.lock) · [npm lockfile](../../apps/desktop/package-lock.json)
 
 ## Visual and mock decisions
 
@@ -38,7 +46,8 @@ The three initial sessions use individual synthetic dictionaries. New sessions c
 
 Use the [GitHub Actions download procedure](../development.md#obtain-the-m1-windows-demonstration-build) and record the run URL, commit, Windows build and WebView2 version. Use a standard Windows account and synthetic content.
 
-- [ ] Launch `PseudoCraft-DEMONSTRATION.exe`. Confirm the native window opens, WebView2 renders the complete workspace, and **PseudoCraft** appears in the title bar and sidebar. Confirm **Mode démonstration — aucune anonymisation réelle** is visible.
+- [x] Launch the downloaded `PseudoCraft-DEMONSTRATION.exe` on Windows 11 and visually review the rendered native UI. Confirmed by the developer.
+- [ ] Check the **PseudoCraft** title bar and sidebar text and the exact **Mode démonstration — aucune anonymisation réelle** warning as individual assertions.
 - [ ] Open the native file picker, cancel it once, then select a synthetic TXT file. Confirm a mock session and a demonstration result appear. Confirm the input file remains unchanged.
 - [ ] Drop a second synthetic supported file from Explorer into the app. Confirm the new mock session becomes active. Confirm a PDF or a multi-file drop reports a controlled error.
 - [ ] Select **Ouvrir le dossier** and confirm Explorer shows the synthetic TXT output. Select **Copier le fichier**, then paste into a separate Explorer folder while the app is open. Open the pasted file to confirm it is an actual TXT containing only demonstration content.
