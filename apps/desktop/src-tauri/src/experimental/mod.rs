@@ -281,7 +281,6 @@ async fn export_txt(
         let path = destination
             .into_path()
             .map_err(|_| Error::InvalidSelection)?;
-        let _operation = state.start_exclusive()?;
         state
             .workspace()?
             .export(&session_id, selection, &path)
