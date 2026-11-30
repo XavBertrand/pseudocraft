@@ -25,6 +25,7 @@ function backend(): WorkspaceBackend & { experimental: ExperimentalBackend } {
     async listSessions() { return []; },
     experimental: {
       modelStatus: vi.fn().mockResolvedValue({ state: "ready" }),
+      retryModel: vi.fn().mockResolvedValue(undefined),
       pickReview: vi.fn().mockResolvedValue(draft.token),
       review: vi.fn(async (token) => token ? draft : null),
       approve: vi.fn().mockResolvedValue(session),
@@ -60,11 +61,26 @@ describe("experimental TXT workspace", () => {
     const service = backend();
     vi.mocked(service.experimental.modelStatus).mockResolvedValue({ state: "failed", error: "model_invalid" });
     render(<App connect={async () => service} />);
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Réassemblez le dossier assets"));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Ressources du moteur non conformes"));
     expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
     expect(screen.getByText("Aucun dossier récent")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tester un exemple" })).toBeNull();
     expect(service.experimental.pickReview).not.toHaveBeenCalled();
+  });
+
+  it("shows download progress and retries failed provisioning without enabling import early", async () => {
+    const service = backend();
+    vi.mocked(service.experimental.modelStatus)
+      .mockResolvedValueOnce({ state: "downloading", received: 25, total: 100 })
+      .mockResolvedValueOnce({ state: "failed", error: "model_download" });
+    render(<App connect={async () => service} />);
+    expect(await screen.findByRole("progressbar")).toHaveProperty("value", 25);
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
+    await screen.findByRole("alert");
+    fireEvent.click(button("Réessayer le chargement"));
+    await screen.findByText("Moteur local prêt · CPU");
+    expect(service.experimental.retryModel).toHaveBeenCalledOnce();
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
   });
 
   it("reviews a native drop, converts emoji and CRLF offsets, and gates export and clipboard", async () => {

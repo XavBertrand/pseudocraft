@@ -10,6 +10,7 @@ fn main() {
             "copy_file_to_clipboard",
             "copy_text_to_clipboard",
             "get_model_status",
+            "retry_model",
             "pick_txt_review",
             "get_txt_review",
             "approve_txt_review",

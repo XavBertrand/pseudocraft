@@ -20,7 +20,7 @@ Record Windows and WebView2 versions, package checksum, user privilege level, ne
 
 | Check | Expected outcome |
 | --- | --- |
-| Start from an extracted package with networking disconnected. | The UI opens in experimental mode and the pinned model becomes ready. |
+| Install from an extracted package on a fresh Windows account, then relaunch with networking disconnected. | First launch downloads and verifies the pinned model. The same cache works offline and after replacing the executable with a new package. |
 | Cancel Open, then import with Open. Repeat with native file drop. | Cancellation returns to an idle workspace. A valid TXT opens one review. Unsupported formats and invalid UTF-8 return actionable errors and do not replace the active case. |
 | Exclude a detection, add a corrected span, then confirm. | Review shows the corrected spans. Export becomes available after verified rewriting. Cancelling review leaves the preceding case usable. |
 | Review and export titled and untitled synthetic French names. | The generated given names agree with clear honorifics or supported given names. Unknown or ambiguous names receive unisex substitutions. Exact restoration and alias consistency still hold. |
@@ -29,7 +29,7 @@ Record Windows and WebView2 versions, package checksum, user privilege level, ne
 | Paste an emitted key and restore. Verify text clipboard, Explorer reveal and file clipboard. | The active dictionary restores the exact source value. File actions verify the export's identity and bytes. Repeat after changing the export and check that file actions refuse it. |
 | Cancel reset, then confirm it. Process a second case without restarting. | Cancellation preserves the case. Confirmation removes the active dictionary, clears the text panels and keeps published files. The second case restores its own keys and cannot use the preceding case's mapping. |
 | Close with a pending review or active case, cancel, then confirm. | Cancel leaves the workspace usable. Reopen to an empty workspace with prior exports still on disk. |
-| Remove one mandatory asset and corrupt another in separate disposable package copies. | Readiness fails and import stays unavailable. |
+| Delete or corrupt one file in a disposable model cache. Interrupt the download and retry. Remove a runtime DLL from a disposable package copy. | Missing or corrupt cache files are repaired before import is enabled. A missing runtime DLL blocks import until the full package is restored. |
 | Repeat with networking available while observing PseudoCraft and its WebView2 process tree. Search app-managed files for planted markers. | Record egress, listeners and traces. A disconnected run demonstrates functional autonomy. |
 
 ## Remaining limitations
@@ -38,3 +38,13 @@ Record Windows and WebView2 versions, package checksum, user privilege level, ne
 - Given-name classification uses French honorifics and a curated local list. It supports lexical and grammatical consistency on recognized cases. Unknown names, ambiguous names and conflicting honorifics use the unisex pool.
 - Native dialogs and review can be cancelled. A running ONNX inference completes in the background worker before the next import can proceed.
 - This candidate uses Windows 11 system WebView2. Portable qualification still needs a clean standard-user environment. Fresh, independent confidentiality evidence and adversarial directory replacement tests remain open.
+
+## Persistent model cache
+
+The production Rust loader requires PseudoCraft's SHA-256-pinned `model.onnx` and `tokenizer.json` in `~/.pseudocraft/models/gliner/`. On Windows it separately verifies `onnxruntime.dll` and `onnxruntime_providers_shared.dll` from the package. The model configurations and provenance records remain in the model release archive. [Native loader](../../crates/anonym-core/src/inference/direct.rs) · [Asset manifest](../../tools/m2/local-model.sha256) · [Portable assembler](../../tools/m3b/assemble-experimental.ps1)
+
+The original GLiNER revision `1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d` publishes the PyTorch checkpoint and GLiNER configuration. PseudoCraft generated the validated Rust files in its M2 export using the pinned GLiNER and mDeBERTa sources. The runtime downloads that exact M2 archive from the PseudoCraft repository's pinned release URL without GitHub credentials. A cache hit skips the download. [Original checkpoint files](https://huggingface.co/urchade/gliner_multi_pii-v1/tree/1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d) · [M2 exporter](../../tools/m2/export.py) · [Pinned archive manifest](../../tools/m3b/model-release.json)
+
+Verification covered 32 native Windows Rust tests, including extraction from an archive reproduced byte for byte from the pinned M2 files. Cache reuse skipped the download callback, and fixture tests exercised missing and corrupt files, failure and retry. The 29 frontend tests covered progress and retry. The Windows release build, Clippy, formatting and Tauri version check passed. The assembled application package verified all 14 inventory entries and contained both ONNX Runtime DLLs. The model files were absent from the application package.
+
+The anonymous release URL returned HTTP 404 during verification. The local archive test established installation and offline reuse. The public workflow checks anonymous availability before packaging, and first-launch acceptance against the public URL remains open. [Windows workflow](../../.github/workflows/windows-experimental.yml)

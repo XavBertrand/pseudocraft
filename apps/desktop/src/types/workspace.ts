@@ -41,6 +41,7 @@ export type ServiceError =
   | "folder_unavailable"
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
+  | "model_download" | "model_cache"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
   | "invalid_review" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
@@ -52,6 +53,7 @@ export type NativeDropEvent<T = SessionSummary> =
 
 export type ModelStatus =
   | { state: "loading" | "ready" }
+  | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
 export const categories = {
@@ -82,6 +84,7 @@ export interface ReviewEdits {
 
 export interface ExperimentalBackend {
   modelStatus(): Promise<ModelStatus>;
+  retryModel(): Promise<void>;
   pickReview(): Promise<string | null>;
   review(token: string | null): Promise<ReviewDraft | null>;
   approve(token: string, edits: ReviewEdits): Promise<SessionSummary>;

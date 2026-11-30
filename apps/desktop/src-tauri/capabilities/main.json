@@ -14,6 +14,7 @@
     "allow-copy-file-to-clipboard",
     "allow-copy-text-to-clipboard",
     "allow-get-model-status",
+    "allow-retry-model",
     "allow-pick-txt-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",

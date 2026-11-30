@@ -8,3 +8,5 @@
 - [x] T006 Verify exact corrected Windows portable package inventory, pinned assets and startup.
 - [ ] T007 Record the full disconnected Windows acceptance matrix, remaining limitations and release disposition.
 - [x] T008 Preserve French given-name gender where supported. Regress titled, lexical, accented, compound and ambiguous inputs, alias reuse and exact restoration.
+- [x] T009 Install and repair the pinned GLiNER cache, verify reuse without downloads, and ship the Windows application with its native runtime libraries.
+- [ ] T010 Confirm the pinned model asset is anonymously downloadable and run first-launch acceptance on the public repository.

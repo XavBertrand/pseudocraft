@@ -12,7 +12,7 @@ La stabilisation du flux TXT et son acceptation Windows se poursuivent en [M4](M
 
 ## Obtenir et lancer
 
-Le workflow **PseudoCraft Windows TXT experimental** produit deux artefacts distincts. Les pushes et les lancements manuels avec `standalone` désactivé produisent **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-BUILD-ONLY**, destiné au développement. L’ancien ZIP de 10 519 327 octets contenait l’exécutable et les DLL ONNX Runtime, tandis que l’assemblage local recopiait aussi le modèle et le tokenizer. [Ancienne exécution CI](https://github.com/XavBertrand/pseudocraft/actions/runs/46307910239) · [Workflow](../../.github/workflows/windows-experimental.yml)
+Le workflow **PseudoCraft Windows TXT experimental** produit **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** après un push pertinent ou un lancement manuel. Le ZIP contient l’exécutable, les deux DLL ONNX Runtime vérifiées, les redistribuables Visual C++ x64 et les notices. `SHA256SUMS` inventorie les fichiers livrés. Les fichiers GLiNER sont distribués séparément. [Workflow](../../.github/workflows/windows-experimental.yml)
 
 ### Publier une fois les ressources M2
 
@@ -24,21 +24,19 @@ python3 tools/m3b/prepare-model-release.py \
   target/model-release
 ```
 
-Sur le dépôt PseudoCraft, activez l’immutabilité des releases GitHub. Créez un brouillon avec le tag `model-m2-1fcf13e-aaa003a`, joignez `pseudocraft-gliner-m2-1fcf13e-aaa003a.zip` (1 173 164 465 octets), puis publiez la release. Le workflow lit ce tag et vérifie l’empreinte de l’archive avant extraction. Le modèle reste hors de l’historique Git. [Releases immuables](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+Sur le dépôt PseudoCraft, gardez la release `model-m2-1fcf13e-aaa003a` publiée avec le fichier exact `pseudocraft-gliner-m2-1fcf13e-aaa003a.zip` (1 173 164 465 octets). Si elle reste à publier, activez l’immutabilité, joignez l’archive au brouillon portant ce tag et publiez la release. Conservez le tag et le fichier pour les anciennes versions de l’application. Une fois le dépôt public, le workflow exige que l’URL épinglée soit accessible sans authentification. [Releases immuables](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) · [Lien de téléchargement épinglé](https://github.com/XavBertrand/pseudocraft/releases/download/model-m2-1fcf13e-aaa003a/pseudocraft-gliner-m2-1fcf13e-aaa003a.zip)
 
-### Produire et lancer le paquet autonome
+### Lancer sur Windows
 
-1. Ouvrez **Actions → PseudoCraft Windows TXT experimental → Run workflow** sur la branche qui contient ce workflow. Laissez `standalone` activé.
-2. Dans l’exécution réussie, téléchargez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-STANDALONE**. Le pipeline vérifie les archives et les ressources individuelles, valide l’arborescence, puis initialise le modèle à partir du paquet avant l’envoi. `SHA256SUMS` inventorie les fichiers livrés.
-3. Extrayez tout le ZIP dans un dossier local. Depuis ce dossier, lancez :
+Téléchargez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** depuis une exécution réussie et extrayez le ZIP complet dans un dossier local. Lancez l’exécutable depuis ce dossier.
 
 ```powershell
 .\PseudoCraft-TXT-EXPERIMENTAL.exe
 ```
 
-`assets` contient le modèle ONNX, le tokenizer, leurs configurations, les manifestes, les DLL ONNX Runtime et leurs notices. Les DLL Visual C++ x64 signées et redistribuables se trouvent à côté de l’exécutable. Les licences et l’attribution du modèle figurent dans `licenses`. Le paquet cible Windows 11 x64 avec son WebView2 Evergreen système. Il ne télécharge aucun fichier au démarrage. Une ressource obligatoire manquante ou altérée bloque la détection. Le paquet expérimental est réservé aux données synthétiques. [Redistribution Visual Studio 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution) · [WebView2 sur Windows 11](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/evergreen-vs-fixed-version)
+Au premier lancement, PseudoCraft télécharge l’archive GitHub si `model.onnx` ou `tokenizer.json` est absent ou corrompu dans `%USERPROFILE%\.pseudocraft\models\gliner`. Il vérifie l’empreinte de l’archive et des fichiers extraits avant installation. L’interface affiche la progression et propose **Réessayer le chargement** en cas d’échec. Prévoyez environ 2,4 Go d’espace libre pour le téléchargement et l’extraction. Le cache vérifié est réutilisé après mise à jour et fonctionne hors ligne. Pour préparer un poste hors ligne ou tester avant l’ouverture du dépôt, copiez les deux fichiers vérifiés de l’archive M2 ou d’un ancien paquet autonome vers ce cache. [Empreintes des fichiers](../../tools/m2/local-model.sha256)
 
-L’assemblage local peut utiliser le même [script PowerShell](../../tools/m3b/assemble-experimental.ps1) avec l’exécutable compilé, le dossier M2, un répertoire des DLL et notices ORT vérifiées et une nouvelle destination. Le script trouve les redistribuables de Visual Studio 2022 ou accepte leur dossier explicite via `-CrtDirectory`.
+Le paquet cible Windows 11 x64 avec son WebView2 Evergreen système et reste réservé aux données synthétiques. L’assemblage local prend l’exécutable compilé, les DLL et notices ONNX Runtime vérifiées et une nouvelle destination. Le script trouve les redistribuables de Visual Studio 2022 ou accepte leur dossier via `-CrtDirectory`. [Script PowerShell](../../tools/m3b/assemble-experimental.ps1)
 
 Pour une compilation native Windows avec les outils de développement du projet, utilisez le profil expérimental depuis `apps/desktop`.
 
@@ -67,7 +65,7 @@ Contact : essai@bureau.invalid.
 Code privé synthétique : LUMIÈRE-27. 📎
 ```
 
-1. **Modes et état.** Lancez la démonstration et vérifiez ses sessions et le marquage historique. Lancez l’exécutable expérimental depuis un dossier séparé et vérifiez son espace vide, son avertissement et le passage à « Moteur local prêt ». Dans des copies de test des ressources, essayez une DLL absente, un tokenizer modifié et un modèle absent. Le mode reste expérimental, le message est en français et aucun import n’ouvre la revue.
+1. **Modes et état.** Lancez la démonstration et vérifiez ses sessions et le marquage historique. Lancez l’exécutable expérimental depuis un dossier séparé et vérifiez son espace vide, son avertissement et le passage à « Moteur local prêt ». Sur un compte de test, vérifiez l’installation, la réparation après suppression ou corruption du cache et la reprise après une coupure réseau. Retirez aussi une DLL d’une copie du paquet pour vérifier que l’import reste bloqué.
 2. **Import et revue.** Sélectionnez le TXT dans le dialogue Windows, puis essayez un deuxième TXT par glisser-déposer. Le surlignage et les catégories correspondent aux plages visibles. Sélectionnez `LUMIÈRE-27` et ajoutez-le comme identifiant de connexion. Tentez un chevauchement, excluez puis réintégrez une détection, et annulez une revue. Vérifiez l’absence d’export avant confirmation. Essayez un PDF, DOCX, XLSX, PPTX, UTF-16, TXT vide, un dépôt multiple et un lien vers la source. Après un échec, vérifiez que l’ancien dossier reste accessible avec son propre dictionnaire.
 3. **Export.** Confirmez la revue et annulez une première boîte de sauvegarde. Exportez ensuite vers un nouveau TXT local. Comparez l’empreinte de l’original avant et après, et contrôlez BOM, CRLF, caractères non substitués et résultat restauré. Tentez le chemin original, un alias de casse, un lien physique vers l’original, une destination existante et un dossier en lecture seule. Vérifiez que la collision ne remplace aucun fichier. Ouvrez le dossier, collez le fichier copié dans Explorer et comparez au résultat exporté. Modifiez ou remplacez la copie exportée et vérifiez que ces actions échouent jusqu’à un nouvel export valide.
 4. **Restaurer et fermer.** Copiez les pseudonymes émis et collez-les dans le panneau de réponse. Vérifiez le surlignage, les occurrences et la copie du texte restauré. Traitez deux dossiers, changez de sélection pendant une restauration puis supprimez le premier. Vérifiez qu’un résultat tardif ne peut être affiché ou copié sous le dossier suivant. Fermez par la croix et par Alt+F4, annulez puis confirmez. Relancez et constatez l’espace vide et la présence des exports existants. Vérifiez aussi la fermeture pendant une revue.
@@ -86,4 +84,4 @@ WSL2 a produit les deux exécutables PE x64 ciblant MSVC. Les vérifications loc
 
 Sur Windows 11 build 26300, un lancement du paquet assemblé a affiché une fenêtre à 369 ms et le statut moteur prêt à 3 931 ms. Un échantillon pris après le chargement a mesuré 1 718 Mio de working set et 1 554 Mio de mémoire privée pour sept processus, dont six WebView2. C’est un échantillon au repos, avec résolution de sondage et frais d’interrogation UI Automation. Le maximum sous charge et les latences interactives restent à relever par la procédure ci-dessus. La fermeture de l’espace vide a réussi. L’acceptation interactive complète reste ouverte.
 
-La correction d’assemblage a reproduit l’archive M2 à l’identique depuis la provision existante. Sous Windows, les fichiers manquants ou corrompus ont bloqué la publication du paquet. Le build téléchargé a affiché l’erreur de ressource manquante. Le même exécutable, dans le nouveau dossier complet, a affiché « Moteur local prêt ». L’envoi de l’archive de ressources sur la release et le premier lancement manuel du paquet autonome dans GitHub Actions restent à effectuer.
+Les mesures ci-dessus concernent les anciens paquets contenant le modèle. Les vérifications du cache et du nouveau paquet Windows sont suivies en M4. [Acceptation M4](M4-tasks.md)

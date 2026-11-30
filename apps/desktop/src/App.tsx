@@ -17,6 +17,7 @@ function Feedback({ notice }: { notice: Notice | null }) {
 export function App({ connect = connectBackend }: { connect?: () => Promise<WorkspaceBackend> }) {
   const [backend, setBackend] = useState<WorkspaceBackend | null>(null);
   const [model, setModel] = useState<ModelStatus>({ state: "loading" });
+  const [modelAttempt, setModelAttempt] = useState(0);
   const [review, setReview] = useState<ReviewDraft | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -160,14 +161,25 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
         const status = await experimental!.modelStatus();
         if (!active) return;
         setModel(status);
-        if (status.state === "loading") retry = setTimeout(update, 250);
+        if (status.state === "loading" || status.state === "downloading") retry = setTimeout(update, 250);
       } catch {
         if (active) setModel({ state: "failed", error: "model_initialization" });
       }
     }
     void update();
     return () => { active = false; clearTimeout(retry); };
-  }, [experimental]);
+  }, [experimental, modelAttempt]);
+
+  async function retryModel() {
+    if (!experimental) return;
+    setModel({ state: "loading" });
+    try {
+      await experimental.retryModel();
+      setModelAttempt((attempt) => attempt + 1);
+    } catch {
+      setModel({ state: "failed", error: "model_initialization" });
+    }
+  }
 
   async function fetchReview(token: string | null): Promise<boolean> {
     if (!experimental) return false;
@@ -411,8 +423,11 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
           {experimental && <p className={model.state === "failed" ? "feedback error" : "feedback"}
             role={model.state === "failed" ? "alert" : "status"}>
             {model.state === "failed" ? messageFor(model.error, "Impossible de démarrer le moteur local.", true)
-              : model.state === "ready" ? "Moteur local prêt · CPU" : "Vérification et chargement du moteur local…"}
+              : model.state === "ready" ? "Moteur local prêt · CPU"
+                : model.state === "downloading" ? "Téléchargement de GLiNER…" : "Vérification et chargement du moteur local…"}
           </p>}
+          {experimental && model.state === "downloading" && <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />}
+          {experimental && model.state === "failed" && <button className="button" onClick={() => void retryModel()}>Réessayer le chargement</button>}
           {browserMode && <input ref={picker} type="file" accept=".docx,.xlsx,.pptx,.txt" hidden
             aria-label="Choisir un fichier" onChange={(event) => {
               filesSelected(event.currentTarget.files);

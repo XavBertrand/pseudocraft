@@ -1,4 +1,5 @@
 mod files;
+mod model_cache;
 mod workspace;
 
 use anonym_core::{
@@ -33,6 +34,8 @@ enum Error {
     ModelMissing,
     ModelInvalid,
     ModelInitialization,
+    ModelDownload,
+    ModelCache,
     InferenceFailed,
     InputLimit,
     Busy,
@@ -67,17 +70,25 @@ impl From<TxtError> for Error {
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Default, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum ModelStatus {
+    #[default]
     Loading,
+    Downloading {
+        received: u64,
+        total: u64,
+    },
     Ready,
-    Failed { error: Error },
+    Failed {
+        error: Error,
+    },
 }
 
 #[derive(Default)]
 struct State {
-    model: OnceLock<Result<Mutex<ProductionModel>, Error>>,
+    model: OnceLock<Mutex<ProductionModel>>,
+    model_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     closing: AtomicBool,
@@ -85,40 +96,33 @@ struct State {
 
 impl State {
     fn status(&self) -> ModelStatus {
-        match self.model.get() {
-            None => ModelStatus::Loading,
-            Some(Ok(_)) => ModelStatus::Ready,
-            Some(Err(error)) => ModelStatus::Failed { error: *error },
-        }
+        *self.model_status.lock().expect("model status mutex")
     }
 
-    fn initialize(&self, assets: &Path) {
-        self.model.get_or_init(|| {
-            let runtime = if cfg!(windows) {
-                "onnxruntime.dll"
-            } else {
-                "libonnxruntime.so.1.24.3"
-            };
-            // Reject network and reparse paths before opening any inference resources.
-            let mut files = vec!["model.onnx", "tokenizer.json", runtime];
-            if cfg!(windows) {
-                files.push("onnxruntime_providers_shared.dll");
+    fn set_model_status(&self, status: ModelStatus) {
+        *self.model_status.lock().expect("model status mutex") = status;
+    }
+
+    fn begin_retry(&self) -> bool {
+        let mut status = self.model_status.lock().expect("model status mutex");
+        if !matches!(*status, ModelStatus::Failed { .. }) {
+            return false;
+        }
+        *status = ModelStatus::Loading;
+        true
+    }
+
+    fn initialize(&self, load: impl FnOnce() -> Result<ProductionModel, Error>) {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(load))
+            .map_err(|_| Error::ModelInitialization)
+            .and_then(|result| result);
+        match result {
+            Ok(model) => {
+                let _ = self.model.set(Mutex::new(model));
+                self.set_model_status(ModelStatus::Ready);
             }
-            for name in files {
-                match files::validate_local(&assets.join(name), false) {
-                    Ok(()) | Err(Error::ReadFailed) => {} // the model loader classifies missing files
-                    Err(_) => return Err(Error::ModelInvalid),
-                }
-            }
-            std::panic::catch_unwind(|| ProductionModel::load(assets, &assets.join(runtime)))
-                .map_err(|_| Error::ModelInitialization)?
-                .map(Mutex::new)
-                .map_err(|error| match error {
-                    InferenceError::MissingAsset => Error::ModelMissing,
-                    InferenceError::InvalidAsset => Error::ModelInvalid,
-                    _ => Error::ModelInitialization,
-                })
-        });
+            Err(error) => self.set_model_status(ModelStatus::Failed { error }),
+        }
     }
 
     fn workspace(&self) -> Result<MutexGuard<'_, Workspace>, Error> {
@@ -127,7 +131,9 @@ impl State {
 
     fn start_import(&self) -> Result<Operation<'_>, Error> {
         match self.status() {
-            ModelStatus::Loading => return Err(Error::ModelLoading),
+            ModelStatus::Loading | ModelStatus::Downloading { .. } => {
+                return Err(Error::ModelLoading);
+            }
             ModelStatus::Failed { error } => return Err(error),
             ModelStatus::Ready => {}
         }
@@ -144,7 +150,7 @@ impl State {
     }
 
     fn detect_path(&self, path: &Path) -> Result<String, Error> {
-        let Some(Ok(model)) = self.model.get() else {
+        let Some(model) = self.model.get() else {
             return Err(Error::ModelLoading);
         };
         let draft = {
@@ -202,6 +208,59 @@ fn get_backend_info() -> BackendInfo {
 #[tauri::command]
 fn get_model_status(state: tauri::State<'_, State>) -> ModelStatus {
     state.status()
+}
+
+fn runtime_path(assets: &Path) -> PathBuf {
+    assets.join(if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so.1.24.3"
+    })
+}
+
+fn load_model(cache: &Path, assets: &Path) -> Result<ProductionModel, Error> {
+    ProductionModel::load(cache, &runtime_path(assets)).map_err(|error| match error {
+        InferenceError::MissingAsset => Error::ModelMissing,
+        InferenceError::InvalidAsset => Error::ModelInvalid,
+        _ => Error::ModelInitialization,
+    })
+}
+
+fn start_model(app: AppHandle) {
+    async_runtime::spawn_blocking(move || {
+        let state = app.state::<State>();
+        state.initialize(|| {
+            let assets = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|directory| directory.join("assets")))
+                .ok_or(Error::ModelMissing)?;
+            let mut runtime_files = vec![runtime_path(&assets)];
+            if cfg!(windows) {
+                runtime_files.push(assets.join("onnxruntime_providers_shared.dll"));
+            }
+            for path in runtime_files {
+                files::validate_local(&path, false).map_err(|error| match error {
+                    Error::ReadFailed => Error::ModelMissing,
+                    _ => Error::ModelInvalid,
+                })?;
+                if !path.is_file() {
+                    return Err(Error::ModelInvalid);
+                }
+            }
+            let cache = model_cache::prepare(|received, total| {
+                state.set_model_status(ModelStatus::Downloading { received, total });
+            })?;
+            state.set_model_status(ModelStatus::Loading);
+            load_model(&cache, &assets)
+        });
+    });
+}
+
+#[tauri::command]
+fn retry_model(app: AppHandle) {
+    if app.state::<State>().begin_retry() {
+        start_model(app);
+    }
 }
 
 #[tauri::command]
@@ -474,24 +533,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(State::default())
         .setup(|app| {
-            let app = app.handle().clone();
-            async_runtime::spawn_blocking(move || {
-                let state = app.state::<State>();
-                match std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| exe.parent().map(|dir| dir.join("assets")))
-                {
-                    Some(assets) => state.initialize(&assets),
-                    None => {
-                        let _ = state.model.set(Err(Error::ModelMissing));
-                    }
-                }
-            });
+            start_model(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
+            retry_model,
             list_sessions,
             pick_txt_review,
             get_txt_review,
@@ -643,7 +691,7 @@ mod tests {
     fn pinned_model_detects_reviews_exports_and_restores_a_real_txt() {
         let assets = PathBuf::from(std::env::var_os("PSEUDOCRAFT_ASSETS_TEST").unwrap());
         let state = State::default();
-        state.initialize(&assets);
+        state.initialize(|| load_model(&assets, &assets));
         assert!(matches!(state.status(), ModelStatus::Ready));
         let root = tempfile::tempdir().unwrap();
         let original = root.path().join("synthetic.txt");
@@ -683,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn experimental_startup_is_empty_and_missing_assets_stay_failed() {
+    fn experimental_startup_blocks_import_and_retry_only_starts_after_failure() {
         let state = State::default();
         assert!(matches!(
             get_backend_info().mode,
@@ -692,8 +740,9 @@ mod tests {
         assert!(state.workspace().unwrap().sessions().is_empty());
         assert!(matches!(state.status(), ModelStatus::Loading));
         assert!(matches!(state.start_import(), Err(Error::ModelLoading)));
+        assert!(!state.begin_retry());
         let root = tempfile::tempdir().unwrap();
-        state.initialize(root.path());
+        state.initialize(|| load_model(root.path(), root.path()));
         assert!(matches!(
             state.status(),
             ModelStatus::Failed {
@@ -701,18 +750,18 @@ mod tests {
             }
         ));
         assert!(matches!(state.start_import(), Err(Error::ModelMissing)));
+        assert!(state.begin_retry());
+        assert!(!state.begin_retry());
+        state.set_model_status(ModelStatus::Downloading {
+            received: 10,
+            total: 20,
+        });
+        assert!(matches!(state.start_import(), Err(Error::ModelLoading)));
+        assert!(!state.begin_retry());
         std::fs::write(root.path().join("model.onnx"), b"corrupt").unwrap();
-        state.initialize(root.path());
+        state.initialize(|| load_model(root.path(), root.path()));
         assert!(matches!(
             state.status(),
-            ModelStatus::Failed {
-                error: Error::ModelMissing
-            }
-        ));
-        let fresh = State::default();
-        fresh.initialize(root.path());
-        assert!(matches!(
-            fresh.status(),
             ModelStatus::Failed {
                 error: Error::ModelInvalid
             }

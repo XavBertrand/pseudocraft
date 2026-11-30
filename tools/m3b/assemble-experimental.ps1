@@ -1,6 +1,5 @@
 param(
     [Parameter(Mandatory = $true)][string] $Executable,
-    [Parameter(Mandatory = $true)][string] $ModelDirectory,
     [Parameter(Mandatory = $true)][string] $RuntimeDirectory,
     [Parameter(Mandatory = $true)][string] $Destination,
     [string] $CrtDirectory
@@ -55,15 +54,6 @@ function Test-X64Pe([string] $Path) {
 
 try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'assets'), (Join-Path $stage 'licenses') | Out-Null
-    $modelHashes = @{}
-    foreach ($line in Get-Content -LiteralPath (Join-Path $m2 'local-model.sha256')) {
-        $hash, $name = $line -split '\s+', 2
-        $modelHashes.Add($name.Trim(), $hash)
-    }
-    foreach ($name in 'model.onnx', 'tokenizer.json', 'gliner_config.json', 'tokenizer_config.json', 'integrity.json') {
-        if (!$modelHashes.ContainsKey($name)) { throw "Missing model hash: $name" }
-        Copy-Verified (Join-Path $ModelDirectory $name) "assets/$name" $modelHashes[$name]
-    }
     foreach ($entry in $runtimeManifest.files.PSObject.Properties) {
         $leaf = Split-Path -Leaf $entry.Name
         Copy-Verified (Join-Path $RuntimeDirectory $leaf) "assets/$leaf" $entry.Value
@@ -76,16 +66,12 @@ try {
         }
         Copy-Verified $source $name
     }
-    foreach ($name in 'local-model.sha256', 'measured-graph.json', 'source-assets.json', 'runtime-assets.json') {
-        Copy-Verified (Join-Path $m2 $name) "assets/$name"
-    }
-    Copy-Verified (Join-Path $PSScriptRoot 'model-release.json') 'assets/model-release.json'
     foreach ($name in 'DeBERTa-MIT.txt', 'GLiNER-Apache-2.0.txt', 'MODEL-NOTICE.txt', 'Microsoft-CRT.txt') {
         Copy-Verified (Join-Path $PSScriptRoot "licenses/$name") "licenses/$name"
     }
     Copy-Verified $exe.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe'
     Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/M3B-tasks.md') 'M3B-tasks.md'
-    foreach ($path in @('PseudoCraft-TXT-EXPERIMENTAL.exe', 'assets/model.onnx', 'assets/tokenizer.json',
+    foreach ($path in @('PseudoCraft-TXT-EXPERIMENTAL.exe',
                          'assets/onnxruntime.dll', 'assets/onnxruntime_providers_shared.dll',
                          'assets/LICENSE', 'assets/ThirdPartyNotices.txt')) {
         if (!$inventory.Contains($path)) { throw "Incomplete runtime layout: $path" }
@@ -93,7 +79,7 @@ try {
     $inventory.GetEnumerator() | ForEach-Object { "$($_.Value)  $($_.Key)" } |
         Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS') -Encoding Ascii
     [System.IO.Directory]::Move($stage, $dest)
-    Write-Output "Verified standalone package: $dest"
+    Write-Output "Verified Windows runtime package: $dest"
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 }

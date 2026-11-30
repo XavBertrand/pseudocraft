@@ -15,11 +15,6 @@ on:
       - 'tools/m2/local-model.sha256'
       - 'tools/m3b/**'
   workflow_dispatch:
-    inputs:
-      standalone:
-        description: Assemble the complete offline Windows package
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -58,34 +53,16 @@ jobs:
       - name: Build and link experimental Windows x64 release
         working-directory: apps/desktop
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
-      - name: Stage lightweight development executable
-        if: github.event_name != 'workflow_dispatch' || !inputs.standalone
+      - name: Check anonymous model download on public repositories
+        if: ${{ github.event.repository.private == false }}
         run: |
-          New-Item -ItemType Directory -Path experimental-build | Out-Null
-          Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" -Destination 'experimental-build/PseudoCraft-TXT-EXPERIMENTAL.exe'
-      - name: Upload lightweight development build
-        if: github.event_name != 'workflow_dispatch' || !inputs.standalone
-        uses: actions/upload-artifact@v7
-        with:
-          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-BUILD-ONLY
-          path: experimental-build
-          if-no-files-found: error
-      - name: Fetch and validate pinned standalone resources
-        if: github.event_name == 'workflow_dispatch' && inputs.standalone
-        env:
-          GH_TOKEN: ${{ github.token }}
+          $pin = Get-Content tools/m3b/model-release.json -Raw | ConvertFrom-Json
+          $url = "https://github.com/$($pin.repository)/releases/download/$($pin.tag)/$($pin.file)"
+          curl.exe -q --head --location --fail --silent --show-error --output NUL --retry 2 --max-time 60 --proto '=https' $url
+          if ($LASTEXITCODE -ne 0) { throw 'The pinned GLiNER release asset must be published and downloadable without authentication.' }
+      - name: Fetch and validate the pinned ONNX Runtime
         run: |
           $ErrorActionPreference = 'Stop'
-          $pin = Get-Content tools/m3b/model-release.json -Raw | ConvertFrom-Json
-          $modelZip = Join-Path $env:RUNNER_TEMP $pin.file
-          gh release download $pin.tag --repo $env:GITHUB_REPOSITORY --pattern $pin.file --output $modelZip
-          if ($LASTEXITCODE -ne 0) { throw "Publish the required model archive on release $($pin.tag) before packaging." }
-          if ((Get-Item -LiteralPath $modelZip).Length -ne $pin.bytes -or
-              (Get-FileHash -LiteralPath $modelZip -Algorithm SHA256).Hash -ne $pin.sha256) {
-            throw 'Pinned model archive checksum mismatch.'
-          }
-          Expand-Archive -LiteralPath $modelZip -DestinationPath (Join-Path $env:RUNNER_TEMP 'm3b-model')
-
           $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
           $ortZip = Join-Path $env:RUNNER_TEMP 'm3b-ort.zip'
           $expanded = Join-Path $env:RUNNER_TEMP 'm3b-ort-expanded'
@@ -98,23 +75,15 @@ jobs:
           foreach ($file in $runtime.files.Keys) {
             Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
           }
-      - name: Assemble and validate complete runtime layout
-        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+      - name: Assemble and validate the Windows runtime package
         run: |
           ./tools/m3b/assemble-experimental.ps1 `
             -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
-            -ModelDirectory (Join-Path $env:RUNNER_TEMP 'm3b-model') `
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
-            -Destination standalone-package
-      - name: Verify pinned model initialization from the assembled package
-        if: github.event_name == 'workflow_dispatch' && inputs.standalone
-        run: |
-          $env:PSEUDOCRAFT_ASSETS_TEST = (Resolve-Path standalone-package/assets).Path
-          cargo test --locked --release -p anonymapp --features experimental --target x86_64-pc-windows-msvc pinned_model_detects_reviews_exports_and_restores_a_real_txt -- --ignored
-      - name: Upload complete standalone package
-        if: github.event_name == 'workflow_dispatch' && inputs.standalone
+            -Destination experimental-package
+      - name: Upload the Windows runtime package
         uses: actions/upload-artifact@v7
         with:
-          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL-STANDALONE
-          path: standalone-package
+          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL
+          path: experimental-package
           if-no-files-found: error

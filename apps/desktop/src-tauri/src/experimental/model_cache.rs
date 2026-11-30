@@ -1,0 +1,329 @@
+use super::{Error, files::validate_local};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, BufReader, Read, Seek, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tempfile::NamedTempFile;
+
+const MODEL_FILES: [&str; 2] = ["model.onnx", "tokenizer.json"];
+
+#[derive(Deserialize)]
+struct Release<'a> {
+    repository: &'a str,
+    tag: &'a str,
+    file: &'a str,
+    bytes: u64,
+    sha256: &'a str,
+}
+
+pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+    let mut cache = dirs::home_dir().ok_or(Error::ModelCache)?;
+    validate_local(&cache, false).map_err(|_| Error::ModelCache)?;
+    for part in [".pseudocraft", "models", "gliner"] {
+        cache.push(part);
+        match fs::create_dir(&cache) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(Error::ModelCache),
+        }
+        validate_local(&cache, false).map_err(|_| Error::ModelCache)?;
+        if !cache.is_dir() {
+            return Err(Error::ModelCache);
+        }
+    }
+    let release = pinned_release();
+    ensure_cached(
+        &cache,
+        &pinned_files(),
+        &release,
+        || download(&release),
+        progress,
+    )?;
+    Ok(cache)
+}
+
+fn pinned_release() -> Release<'static> {
+    serde_json::from_str(include_str!("../../../../../tools/m3b/model-release.json"))
+        .expect("embedded GLiNER release manifest")
+}
+
+fn pinned_files() -> [(&'static str, &'static str); 2] {
+    let hashes = include_str!("../../../../../tools/m2/local-model.sha256");
+    MODEL_FILES.map(|name| {
+        let hash = hashes
+            .lines()
+            .filter_map(|line| line.split_once("  "))
+            .find_map(|(hash, file)| (file == name).then_some(hash))
+            .expect("embedded GLiNER file checksums");
+        (name, hash)
+    })
+}
+
+fn download(release: &Release<'_>) -> Result<impl Read, Error> {
+    let url = format!(
+        "https://github.com/{}/releases/download/{}/{}",
+        release.repository, release.tag, release.file
+    );
+    let response = ureq::AgentBuilder::new()
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .build()
+        .get(&url)
+        .set("Accept-Encoding", "identity")
+        .call()
+        .map_err(|_| Error::ModelDownload)?;
+    Ok(response.into_reader())
+}
+
+fn needs_repair(path: &Path, expected: &str) -> Result<bool, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {
+            validate_local(path, false).map_err(|_| Error::ModelCache)?;
+            let file = File::open(path).map_err(|_| Error::ModelCache)?;
+            let mut digest = Sha256::new();
+            io::copy(&mut BufReader::new(file), &mut digest).map_err(|_| Error::ModelCache)?;
+            Ok(format!("{:x}", digest.finalize()) != expected)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        _ => Err(Error::ModelCache),
+    }
+}
+
+fn ensure_cached<R: Read>(
+    cache: &Path,
+    files: &[(&str, &str)],
+    release: &Release<'_>,
+    fetch: impl FnOnce() -> Result<R, Error>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    let mut repair = Vec::new();
+    for &(name, hash) in files {
+        if needs_repair(&cache.join(name), hash)? {
+            repair.push((name, hash));
+        }
+    }
+    if repair.is_empty() {
+        return Ok(());
+    }
+
+    let mut archive = tempfile::tempfile_in(cache).map_err(|_| Error::ModelCache)?;
+    progress(0, release.bytes);
+    let mut reader = fetch()?.take(release.bytes + 1);
+    let mut received = 0;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).map_err(|_| Error::ModelDownload)?;
+        if read == 0 {
+            break;
+        }
+        received += read as u64;
+        if received > release.bytes {
+            return Err(Error::ModelInvalid);
+        }
+        let chunk = &buffer[..read];
+        archive.write_all(chunk).map_err(|_| Error::ModelCache)?;
+        digest.update(chunk);
+        progress(received, release.bytes);
+    }
+    if received != release.bytes || format!("{:x}", digest.finalize()) != release.sha256 {
+        return Err(Error::ModelInvalid);
+    }
+
+    // The pinned archive is checked before parsing. Extract only missing or corrupt fixed entries.
+    archive.rewind().map_err(|_| Error::ModelCache)?;
+    let mut zip = zip::ZipArchive::new(BufReader::new(archive)).map_err(|_| Error::ModelInvalid)?;
+    let mut staged = Vec::new();
+    for (name, hash) in repair {
+        let mut entry = zip.by_name(name).map_err(|_| Error::ModelInvalid)?;
+        let mut file = NamedTempFile::new_in(cache).map_err(|_| Error::ModelCache)?;
+        io::copy(&mut entry, &mut file).map_err(|_| Error::ModelCache)?;
+        file.as_file().sync_all().map_err(|_| Error::ModelCache)?;
+        file.rewind().map_err(|_| Error::ModelCache)?;
+        let mut digest = Sha256::new();
+        io::copy(file.as_file_mut(), &mut digest).map_err(|_| Error::ModelCache)?;
+        if format!("{:x}", digest.finalize()) != hash {
+            return Err(Error::ModelInvalid);
+        }
+        staged.push((cache.join(name), file));
+    }
+    for (path, file) in staged {
+        file.persist(path).map_err(|_| Error::ModelCache)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, io::Cursor};
+    use zip::write::SimpleFileOptions;
+
+    fn archive() -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for name in ["model.onnx", "tokenizer.json", "ignored.json"] {
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            writer.start_file(name, options).unwrap();
+            writer.write_all(name.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn release<'a>(bytes: &[u8], sha256: &'a str) -> Release<'a> {
+        Release {
+            repository: "",
+            tag: "",
+            file: "",
+            bytes: bytes.len() as u64,
+            sha256,
+        }
+    }
+
+    fn hash(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    #[test]
+    #[ignore = "requires the validated GLiNER release ZIP"]
+    fn installs_the_pinned_release_and_reuses_it_offline() {
+        let archive = std::env::var_os("PSEUDOCRAFT_MODEL_ARCHIVE_TEST").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let release = pinned_release();
+        let files = pinned_files();
+        ensure_cached(
+            root.path(),
+            &files,
+            &release,
+            || Ok(File::open(&archive).unwrap()),
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), files.len());
+        ensure_cached::<File>(
+            root.path(),
+            &files,
+            &release,
+            || panic!("a verified cache must not fetch"),
+            |_, _| {},
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn fills_and_repairs_cache_and_skips_fetch_when_both_assets_match() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path();
+        let bytes = archive();
+        let expected = hash(&bytes);
+        let release = release(&bytes, &expected);
+        let hashes = MODEL_FILES.map(|name| hash(name.as_bytes()));
+        let files = [
+            (MODEL_FILES[0], hashes[0].as_str()),
+            (MODEL_FILES[1], hashes[1].as_str()),
+        ];
+        let fetches = Cell::new(0);
+        let fetch = || {
+            fetches.set(fetches.get() + 1);
+            Ok(Cursor::new(&bytes))
+        };
+        let mut progress = Vec::new();
+        ensure_cached(cache, &files, &release, fetch, |received, total| {
+            progress.push((received, total))
+        })
+        .unwrap();
+        assert_eq!(progress.first(), Some(&(0, release.bytes)));
+        assert_eq!(progress.last(), Some(&(release.bytes, release.bytes)));
+        assert!(!cache.join("ignored.json").exists());
+
+        ensure_cached(cache, &files, &release, fetch, |_, _| {
+            panic!("a cache hit must not download")
+        })
+        .unwrap();
+        assert_eq!(fetches.get(), 1);
+        fs::write(cache.join("model.onnx"), b"corrupt").unwrap();
+        ensure_cached(cache, &files, &release, fetch, |_, _| {}).unwrap();
+        fs::remove_file(cache.join("tokenizer.json")).unwrap();
+        ensure_cached(cache, &files, &release, fetch, |_, _| {}).unwrap();
+        assert_eq!(fetches.get(), 3);
+        for name in MODEL_FILES {
+            assert_eq!(fs::read(cache.join(name)).unwrap(), name.as_bytes());
+        }
+    }
+
+    #[test]
+    fn failed_download_or_integrity_check_leaves_cache_retryable() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path();
+        let bytes = archive();
+        let expected = hash(&bytes);
+        let release = release(&bytes, &expected);
+        let model_hash = hash(b"model.onnx");
+        let tokenizer_hash = hash(b"tokenizer.json");
+        let files = [
+            ("model.onnx", model_hash.as_str()),
+            ("tokenizer.json", tokenizer_hash.as_str()),
+        ];
+
+        assert_eq!(
+            ensure_cached::<Cursor<&[u8]>>(
+                cache,
+                &files,
+                &release,
+                || Err(Error::ModelDownload),
+                |_, _| {}
+            ),
+            Err(Error::ModelDownload)
+        );
+        assert_eq!(
+            ensure_cached(
+                cache,
+                &files,
+                &release,
+                || Ok(Cursor::new(&bytes[..bytes.len() - 1])),
+                |_, _| {}
+            ),
+            Err(Error::ModelInvalid)
+        );
+        let mut tampered = bytes.clone();
+        tampered[0] ^= 1;
+        assert_eq!(
+            ensure_cached(
+                cache,
+                &files,
+                &release,
+                || Ok(Cursor::new(tampered)),
+                |_, _| {}
+            ),
+            Err(Error::ModelInvalid)
+        );
+        let wrong_files = [
+            ("model.onnx", model_hash.as_str()),
+            ("tokenizer.json", "wrong hash"),
+        ];
+        assert_eq!(
+            ensure_cached(
+                cache,
+                &wrong_files,
+                &release,
+                || Ok(Cursor::new(&bytes)),
+                |_, _| {}
+            ),
+            Err(Error::ModelInvalid)
+        );
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 0);
+        ensure_cached(
+            cache,
+            &files,
+            &release,
+            || Ok(Cursor::new(&bytes)),
+            |_, _| {},
+        )
+        .unwrap();
+    }
+}
