@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../target/experimental-package/assets/": "assets/",
+      "../../../target/experimental-package/licenses/": "licenses/",
+      "../../../target/experimental-package/msvcp140.dll": "msvcp140.dll",
+      "../../../target/experimental-package/msvcp140_1.dll": "msvcp140_1.dll",
+      "../../../target/experimental-package/vcruntime140.dll": "vcruntime140.dll",
+      "../../../target/experimental-package/vcruntime140_1.dll": "vcruntime140_1.dll"
+    }
+  }
+}

@@ -80,10 +80,26 @@ jobs:
           ./tools/m3b/assemble-experimental.ps1 `
             -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
-            -Destination experimental-package
-      - name: Upload the Windows runtime package
+            -Destination target/experimental-package
+      - name: Create the portable ZIP
+        run: Compress-Archive -Path 'target/experimental-package/*' -DestinationPath 'target/PseudoCraft-Windows-x64-Portable.zip'
+      - name: Build the NSIS installer from the same verified runtime files
+        working-directory: apps/desktop
+        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --config src-tauri/tauri.m1-demo.conf.json --config src-tauri/tauri.m4-runtime.conf.json --no-binary-patching --ci
+      - name: Stage the single Windows setup executable
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected one Windows NSIS setup executable.' }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination 'target/PseudoCraft-Windows-x64-Setup.exe'
+      - name: Upload the portable ZIP
         uses: actions/upload-artifact@v7
         with:
-          name: PseudoCraft-Windows-x64-TXT-EXPERIMENTAL
-          path: experimental-package
+          path: target/PseudoCraft-Windows-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload the setup executable
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/PseudoCraft-Windows-x64-Setup.exe
+          archive: false
           if-no-files-found: error

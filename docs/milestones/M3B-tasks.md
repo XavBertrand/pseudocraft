@@ -12,7 +12,7 @@ La stabilisation du flux TXT et son acceptation Windows se poursuivent en [M4](M
 
 ## Obtenir et lancer
 
-Le workflow **PseudoCraft Windows TXT experimental** produit **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** après un push pertinent ou un lancement manuel. Le ZIP contient l’exécutable, les deux DLL ONNX Runtime vérifiées, les redistribuables Visual C++ x64 et les notices. `SHA256SUMS` inventorie les fichiers livrés. Les fichiers GLiNER sont distribués séparément. [Workflow](../../.github/workflows/windows-experimental.yml)
+Le workflow **PseudoCraft Windows TXT experimental** produit deux fichiers après un push pertinent ou un lancement manuel. `PseudoCraft-Windows-x64-Portable.zip` contient l’application prête à extraire et `PseudoCraft-Windows-x64-Setup.exe` installe l’application avec NSIS. Tous deux utilisent les mêmes DLL ONNX Runtime vérifiées, redistribuables Visual C++ x64 et notices. `SHA256SUMS` inventorie les fichiers du ZIP. Les fichiers GLiNER sont distribués séparément. [Workflow](../../.github/workflows/windows-experimental.yml)
 
 ### Publier une fois les ressources M2
 
@@ -24,11 +24,11 @@ python3 tools/m3b/prepare-model-release.py \
   target/model-release
 ```
 
-Sur le dépôt PseudoCraft, gardez la release `model-m2-1fcf13e-aaa003a` publiée avec le fichier exact `pseudocraft-gliner-m2-1fcf13e-aaa003a.zip` (1 173 164 465 octets). Si elle reste à publier, activez l’immutabilité, joignez l’archive au brouillon portant ce tag et publiez la release. Conservez le tag et le fichier pour les anciennes versions de l’application. Une fois le dépôt public, le workflow exige que l’URL épinglée soit accessible sans authentification. [Releases immuables](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) · [Lien de téléchargement épinglé](https://github.com/XavBertrand/pseudocraft/releases/download/model-m2-1fcf13e-aaa003a/pseudocraft-gliner-m2-1fcf13e-aaa003a.zip)
+Sur le dépôt public PseudoCraft, créez un brouillon avec le tag `model-m2-1fcf13e-aaa003a`, joignez le fichier exact `pseudocraft-gliner-m2-1fcf13e-aaa003a.zip` (1 173 164 465 octets), puis publiez la release. Activez l’immutabilité avant publication si elle est disponible. L’empreinte SHA-256 attendue est `2618396819aecab4f8b9735bb7734455a40539f4e970632ced7634771eb43182`. Vérifiez le lien sans session GitHub et conservez le tag et le fichier pour les versions déjà distribuées. Le workflow exige que l’URL renvoie une réponse de téléchargement sans authentification avant de produire les deux paquets. [Releases immuables](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) · [Lien de téléchargement épinglé](https://github.com/XavBertrand/pseudocraft/releases/download/model-m2-1fcf13e-aaa003a/pseudocraft-gliner-m2-1fcf13e-aaa003a.zip)
 
 ### Lancer sur Windows
 
-Téléchargez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** depuis une exécution réussie et extrayez le ZIP complet dans un dossier local. Lancez l’exécutable depuis ce dossier.
+Téléchargez l’un des deux fichiers depuis une exécution réussie. Lancez `PseudoCraft-Windows-x64-Setup.exe` pour installer l’application. Avec le paquet portable, extrayez le ZIP complet dans un dossier local puis lancez l’exécutable.
 
 ```powershell
 .\PseudoCraft-TXT-EXPERIMENTAL.exe
@@ -36,7 +36,7 @@ Téléchargez **PseudoCraft-Windows-x64-TXT-EXPERIMENTAL** depuis une exécution
 
 Au premier lancement, PseudoCraft télécharge l’archive GitHub si `model.onnx` ou `tokenizer.json` est absent ou corrompu dans `%USERPROFILE%\.pseudocraft\models\gliner`. Il vérifie l’empreinte de l’archive et des fichiers extraits avant installation. L’interface affiche la progression et propose **Réessayer le chargement** en cas d’échec. Prévoyez environ 2,4 Go d’espace libre pour le téléchargement et l’extraction. Le cache vérifié est réutilisé après mise à jour et fonctionne hors ligne. Pour préparer un poste hors ligne ou tester avant l’ouverture du dépôt, copiez les deux fichiers vérifiés de l’archive M2 ou d’un ancien paquet autonome vers ce cache. [Empreintes des fichiers](../../tools/m2/local-model.sha256)
 
-Le paquet cible Windows 11 x64 avec son WebView2 Evergreen système et reste réservé aux données synthétiques. L’assemblage local prend l’exécutable compilé, les DLL et notices ONNX Runtime vérifiées et une nouvelle destination. Le script trouve les redistribuables de Visual Studio 2022 ou accepte leur dossier via `-CrtDirectory`. [Script PowerShell](../../tools/m3b/assemble-experimental.ps1)
+Les paquets ciblent Windows 11 x64 et restent réservés aux données synthétiques. Le portable utilise WebView2 Evergreen système. L’installateur réutilise la configuration NSIS avec installation hors ligne de WebView2 si nécessaire. Pour un assemblage local, le script prend l’exécutable compilé, les DLL et notices ONNX Runtime vérifiées et une nouvelle destination. Il trouve les redistribuables de Visual Studio 2022 ou accepte leur dossier via `-CrtDirectory`. Utilisez `target/experimental-package` comme destination si vous lancez ensuite la commande NSIS du workflow. [Script PowerShell](../../tools/m3b/assemble-experimental.ps1) · [Workflow](../../.github/workflows/windows-experimental.yml)
 
 Pour une compilation native Windows avec les outils de développement du projet, utilisez le profil expérimental depuis `apps/desktop`.
 

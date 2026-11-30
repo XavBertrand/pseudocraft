@@ -213,6 +213,19 @@ mod tests {
             |_, _| {},
         )
         .unwrap();
+        // An update can change the release metadata while pinning the same inference files.
+        let updated_release = Release {
+            tag: "updated-release",
+            ..release
+        };
+        ensure_cached::<File>(
+            root.path(),
+            &files,
+            &updated_release,
+            || panic!("an update with the same model hashes must not fetch"),
+            |_, _| {},
+        )
+        .unwrap();
     }
 
     #[test]
