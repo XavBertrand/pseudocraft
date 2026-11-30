@@ -33,6 +33,9 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
   const [nativeJobs, setNativeJobs] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<SessionSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deletingRef = useRef(false);
   const [fileNotice, setFileNotice] = useState<Notice | null>(null);
   const [copyNotice, setCopyNotice] = useState<Notice | null>(null);
   const [copying, setCopying] = useState(false);
@@ -47,7 +50,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
   const experimental = backend?.experimental;
   const hasSelection = !experimental || selection !== undefined;
   const processing = busy || nativeJobs > 0;
-  const sensitiveAction = Boolean(experimental && (writing || copying || review || processing));
+  const sensitiveAction = Boolean(experimental && (writing || copying || review || processing || pendingDelete));
   const selected = sessions.find((session) => session.id === selectedId);
   const browserMode = backend?.info.mode === "browser_preview";
   const { result, error: restoreError, pending } = useRestoration(backend, selected?.id ?? "", input, selection);
@@ -64,7 +67,11 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
     const revision = ++fileRevision.current;
     setSelectedId(id);
     setSelection(undefined);
-    setDictionaryChanged(Boolean(currentInput.current));
+    setDictionaryChanged(!native && Boolean(currentInput.current));
+    if (native) {
+      currentInput.current = "";
+      setInput("");
+    }
     setFileNotice(null);
     resetCopy();
     if (native) {
@@ -162,14 +169,21 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
     return () => { active = false; clearTimeout(retry); };
   }, [experimental]);
 
-  async function fetchReview(token: string | null) {
-    if (!experimental) return;
+  async function fetchReview(token: string | null): Promise<boolean> {
+    if (!experimental) return false;
     const request = ++reviewRequest.current;
-    const draft = await experimental.review(token);
-    if (reviewRequest.current === request && draft) {
-      setReviewError(null);
-      setReview(draft);
-    }
+    const draft = await experimental.review(token).catch(async (error: unknown) => {
+      if (token && reviewRequest.current === request) {
+        const pending = await experimental.review(null);
+        if (pending) return pending;
+      }
+      throw error;
+    });
+    if (reviewRequest.current !== request || !draft) return false;
+    setReviewError(null);
+    setFileNotice(null);
+    setReview(draft);
+    return true;
   }
 
   function reviewFailure(error: unknown) {
@@ -179,12 +193,17 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
   const onExperimentalDrop = useEffectEvent(async (payload: NativeDropEvent<string>) => {
     if (payload.status === "started") {
       setNativeJobs((jobs) => jobs + 1);
-      setFileNotice(null);
       return;
     }
     try {
-      if ("Err" in payload.result) reviewFailure(payload.result.Err);
-      else await fetchReview(payload.result.Ok);
+      if ("Ok" in payload.result) {
+        await fetchReview(payload.result.Ok);
+      } else {
+        const error = payload.result.Err;
+        if (error === "busy" && (writingRef.current || fileJob.current || deletingRef.current || copying)) return;
+        if (error === "review_pending" && (review || await fetchReview(null))) return;
+        reviewFailure(error);
+      }
     } catch (error) {
       reviewFailure(error);
     } finally {
@@ -213,8 +232,12 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
     setBusy(true);
     setFileNotice(null);
     try {
-      const token = await experimental.pickReview();
+      const token = await experimental.pickReview().catch(async (error: unknown) => {
+        if (error === "review_pending" && await fetchReview(null)) return undefined;
+        throw error;
+      });
       if (token) await fetchReview(token);
+      else if (token === null) setFileNotice({ text: "Import annulé." });
     } catch (error) {
       reviewFailure(error);
     } finally {
@@ -236,6 +259,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
         selectSession(session.id);
       } else {
         await experimental.cancel(review.token);
+        setFileNotice({ text: "Revue annulée." });
       }
       setReview(null);
       requestAnimationFrame(() => dropZone.current?.focus());
@@ -292,18 +316,31 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
     resetCopy();
   }
 
-  async function deleteConfirmed(session: SessionSummary) {
-    if (!backend) return;
+  function closeDelete() {
+    if (deletingRef.current) return;
     setPendingDelete(null);
+    setDeleteError(null);
+  }
+
+  async function deleteConfirmed(session: SessionSummary) {
+    if (!backend || deletingRef.current) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    setDeleteError(null);
     try {
       await backend.deleteSession(session.id);
       setSessions((previous) => previous.filter(({ id }) => id !== session.id));
       if (currentSelection.current === session.id) {
-        selectSession(sessions.find(({ id }) => id !== session.id)?.id ?? "");
+        selectSession(experimental ? "" : sessions.find(({ id }) => id !== session.id)?.id ?? "");
         requestAnimationFrame(() => dropZone.current?.focus());
       }
+      setPendingDelete(null);
+      if (experimental) setFileNotice({ text: "Dossier supprimé. Les fichiers exportés sont conservés." });
     } catch (error) {
-      setFileNotice({ text: messageFor(error, "Impossible de supprimer ce dossier."), error: true });
+      setDeleteError(messageFor(error, "Impossible de supprimer ce dossier.", Boolean(experimental)));
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
     }
   }
 
@@ -316,7 +353,11 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
     try {
       if (action === "exportFile") {
         const exported = await experimental?.exportFile(selected.id, selection!);
-        if (!exported || fileRevision.current !== revision) return;
+        if (fileRevision.current !== revision) return;
+        if (!exported) {
+          setFileNotice({ text: "Export annulé." });
+          return;
+        }
         setSessions((previous) => previous.map((session) => session.id === exported.id ? exported : session));
       } else {
         await backend[action](selected.id, selection);
@@ -348,7 +389,7 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
       if (copyRevision.current === revision) setCopyNotice({ text: "Résultat copié." });
     } catch (error) {
       if (copyRevision.current === revision) setCopyNotice({
-        text: messageFor(error, "Impossible de copier dans le presse-papiers."), error: true,
+        text: messageFor(error, "Impossible de copier dans le presse-papiers.", Boolean(experimental)), error: true,
       });
     } finally {
       if (copyRevision.current === revision) setCopying(false);
@@ -414,6 +455,8 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
                 <button className="button" disabled={experimental ? !selected.exported || !hasSelection || sensitiveAction : !backend?.info.copy_mock_file} onClick={() => void fileAction("copyFile")}>
                   <Clipboard size={16} aria-hidden="true" /> Copier le fichier
                 </button>
+                {experimental && <button className="button" disabled={!hasSelection || sensitiveAction}
+                  onClick={() => setPendingDelete(selected)}>Réinitialiser le dossier</button>}
               </div>
               {experimental && <p className="result-note">Revue terminée. Des informations sensibles peuvent subsister.</p>}
               {!experimental && !backend?.info.copy_mock_file && <p className="result-note">Dossier et copie de fichier indisponibles dans cet aperçu.</p>}
@@ -464,10 +507,10 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Work
           </div>
         </section>
       </main>
-      {review && <ReviewDialog key={review.token} draft={review} busy={reviewBusy} error={reviewError}
+      {review && !pendingDelete && <ReviewDialog key={review.token} draft={review} busy={reviewBusy} error={reviewError}
         onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)} />}
-      {pendingDelete && <ConfirmDelete session={pendingDelete} experimental={Boolean(experimental)}
-        onClose={() => setPendingDelete(null)} onConfirm={() => void deleteConfirmed(pendingDelete)} />}
+      {pendingDelete && <ConfirmDelete session={pendingDelete} experimental={Boolean(experimental)} busy={deleting} error={deleteError}
+        onClose={closeDelete} onConfirm={() => void deleteConfirmed(pendingDelete)} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 # PseudoCraft project state
 
-Updated 2026-11-29. **M2 is accepted for native CPU inference feasibility and backend selection.** M2B is reviewed and M3A is implemented and verified on WSL2. M3B integrates the experimental native Windows TXT workflow. Interactive Windows acceptance and TXT confidentiality qualification remain open. [Roadmap](roadmap.md) · [M2 checklist](milestones/M2-tasks.md)
+Updated 2026-11-30. **M4 is the active release gate for the standalone TXT MVP.** M2 is accepted for native CPU inference feasibility and backend selection. M2B is reviewed, M3A is implemented and verified on WSL2, and M3B integrated the experimental native Windows TXT workflow. [Roadmap](roadmap.md) · [M4 acceptance](milestones/M4-tasks.md)
 
 ## Verified M2 baseline
 

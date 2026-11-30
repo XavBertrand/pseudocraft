@@ -14,6 +14,7 @@ export function useRestoration(backend: WorkspaceBackend | null, sessionId: stri
   } | null>(null);
 
   useEffect(() => {
+    setResponse(null);
     if (!request) return;
     let active = true;
     const timer = setTimeout(async () => {
@@ -21,7 +22,7 @@ export function useRestoration(backend: WorkspaceBackend | null, sessionId: stri
         const result = await request.backend.deanonymize(request.sessionId, request.input, request.selection);
         if (active) setResponse({ request, result });
       } catch (error) {
-        if (active) setResponse({ request, error: messageFor(error, "La restauration locale a échoué.") });
+        if (active) setResponse({ request, error: messageFor(error, "La restauration locale a échoué.", Boolean(request.backend.experimental)) });
       }
     }, 140);
     return () => {

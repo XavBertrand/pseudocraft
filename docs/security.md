@@ -30,3 +30,5 @@ The native mock ignores input file content. Synthetic files are generated from b
 ## M3B experimental TXT boundary
 
 The desktop commands accept paths only from the native picker, Save As or drop event. TXT input is bounded and opened read-only. The Windows path checks reject remote drives, redirections, reparse points and device paths. Save As verifies staged bytes and uses a no-replace publish operation in the selected directory. The application checks the published file identity and bytes again before revealing or copying it. The transient review DTO exposes text and ranges only to the authorized local window. Native close confirmation covers active dictionaries and pending review. Windows interaction, clipboard behavior, egress and planted-marker checks are recorded through the experimental acceptance procedure. [M3B verification](milestones/M3B-tasks.md)
+
+The Save As directory is derived from the canonical source path retained by the native import. Reset removes the active in-memory case after confirmation. Switching and resetting clear the response input and discard stale restoration results. [M4 acceptance](milestones/M4-tasks.md)

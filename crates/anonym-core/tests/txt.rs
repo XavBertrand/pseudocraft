@@ -165,6 +165,66 @@ fn model_categories_threshold_and_rule_conflicts() {
 }
 
 #[test]
+fn person_pseudonyms_preserve_known_given_name_gender_and_use_unisex_names_when_ambiguous() {
+    let text = concat!(
+        "Xanthé Vernière témoigne. Mme Xanthé Vernière confirme. Mme Vernière signe.\n",
+        "M. Camille Fontelac rencontre Camille Clairbourg.\n",
+        "Me E\u{301}lodie Brumelle consulte Jean-Marie Doral. Zoé Savel est présente.\n",
+        "Ildarin Clavel répond auprès de Mme Paul Vandel.",
+    );
+    let names = [
+        ("Xanthé Vernière", "person", 0.98),
+        ("M. Camille Fontelac", "person", 0.98),
+        ("Camille Clairbourg", "person", 0.98),
+        ("Me E\u{301}lodie Brumelle", "person", 0.98),
+        ("Jean-Marie Doral", "person", 0.98),
+        ("Zoé Savel", "person", 0.98),
+        ("Ildarin Clavel", "person", 0.98),
+        ("Mme Paul Vandel", "person", 0.98),
+    ];
+    let feminine = "Alice Amandine Anne Aurélie Catherine Céline Chantal Chloé Christine Claire Delphine Diane Élise Élodie Emma Françoise Hélène Inès Isabelle Jeanne Juliette Laura Léa Léonie Lucie Manon Marguerite Marie Marion Marine Micheline Nathalie Nora Patricia Pauline Sandrine Sarah Sophie Sylvie Zoé";
+    let masculine = "André Antoine Arthur Bastien Bernard Christophe Daniel David Éric Florian François Gustave Hugo Jacques Jean Julien Laurent Louis Lucas Marc Martin Mathieu Michel Nicolas Noé Olivier Paul Philippe Pierre Romain Sébastien Stéphane Thomas Vincent Xavier";
+    let unisex = "Alix Ariel Camille Claude Dominique Morgan Sacha";
+
+    for seed in [2, 15, 97] {
+        let mut active = session(seed);
+        let processed = process(text.as_bytes(), &mut Fixture(&names), &mut active).unwrap();
+        let mappings: Vec<_> = active.mappings().collect();
+        let pseudonym = |original| {
+            &mappings
+                .iter()
+                .find(|item| item.original == original)
+                .unwrap()
+                .pseudonym
+        };
+        for (original, pool) in [
+            ("Xanthé Vernière", feminine),
+            ("Camille Fontelac", masculine),
+            ("Camille Clairbourg", unisex),
+            ("E\u{301}lodie Brumelle", feminine),
+            ("Jean-Marie Doral", masculine),
+            ("Zoé Savel", feminine),
+            ("Ildarin Clavel", unisex),
+            ("Paul Vandel", feminine),
+        ] {
+            let first = pseudonym(original).split_whitespace().next().unwrap();
+            assert!(
+                pool.split_whitespace().any(|entry| entry == first),
+                "{original} -> {first}"
+            );
+            assert_ne!(first, original.split_whitespace().next().unwrap());
+        }
+        assert!(pseudonym("Xanthé Vernière").ends_with(pseudonym("Vernière").as_str()));
+        assert_eq!(
+            processed
+                .restore(std::str::from_utf8(&processed.bytes).unwrap())
+                .plain_text,
+            text
+        );
+    }
+}
+
+#[test]
 fn propagates_accent_and_case_variants_and_corroborated_aliases_once() {
     let text = "Élodie Brumelle ; E\u{301}lodie Brumelle ; ÉLODIE BRUMELLE ; xÉlodie Brumelle ; Pré-Élodie Brumelle.\nEn copie : Brumelle ; Mme Brumelle ; É. Brumelle ; la brumelle.\nVitrail Argenté (ci-après « VIA ») ; VIA reçoit le courrier ; VIAUX, via.";
     let mut model = Fixture(&[

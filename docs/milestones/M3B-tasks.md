@@ -1,5 +1,7 @@
 # M3B — TXT expérimental sur Windows
 
+La stabilisation du flux TXT et son acceptation Windows se poursuivent en [M4](M4-tasks.md).
+
 ## Livré
 
 - Deux exécutables Windows distincts. Le build par défaut reste la démonstration. Le Cargo feature `experimental` sélectionne le moteur Rust TXT et ouvre un espace vide. L’aperçu Vite reste simulé.
@@ -51,7 +53,7 @@ npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental -
 
 Un fichier doit être un TXT UTF-8 d’au plus 1 Mio sur un disque local. Les lecteurs réseau, chemins de périphériques, liens et jonctions sont refusés. Les formats Office restent indisponibles. Les fichiers UTF-8 BOM et CRLF sont préservés. Le dialogue de revue utilise des sélections de texte, ajustables en excluant une détection puis en ajoutant une plage. Le contrôle natif refuse une plage périmée, invalide ou chevauchante. Une revue sans substitution reste ouverte jusqu’à correction ou annulation.
 
-L’export ouvre la source en lecture seule, crée et vérifie un fichier temporaire dans le dossier de destination choisi, puis publie avec un déplacement sans remplacement. Un fichier existant est toujours refusé, y compris un lien physique vers l’original. Les fichiers déjà exportés restent à leur emplacement après suppression d’un dossier ou fermeture. Un arrêt brutal au cours de l’export peut laisser le fichier intermédiaire pseudonymisé dans le dossier choisi. Les clics de copie et d’ouverture contrôlent l’identité et le contenu du fichier avant d’appeler Windows. Les formats d’exclusion de l’historique et de la synchronisation sont ajoutés aux opérations de copie par l’application.
+L’application ouvre la source en lecture seule. La boîte d’export propose `<nom source>.anon.txt` dans son dossier. L’export crée et vérifie un fichier temporaire dans le dossier de destination choisi, puis publie avec un déplacement sans remplacement. Un fichier existant est toujours refusé, y compris un lien physique vers l’original. Les fichiers déjà exportés restent à leur emplacement après réinitialisation d’un dossier ou fermeture. La réinitialisation supprime le dictionnaire actif. Le texte collé et sa restauration sont effacés au changement de dossier. Un arrêt brutal au cours de l’export peut laisser le fichier intermédiaire pseudonymisé dans le dossier choisi. Les clics de copie et d’ouverture contrôlent l’identité et le contenu du fichier avant d’appeler Windows. Les formats d’exclusion de l’historique et de la synchronisation sont ajoutés aux opérations de copie par l’application.
 
 Le résultat est une pseudonymisation réversible à contrôler. Les deux omissions complètes de M3A restent des limites connues. Une substitution vérifiée et une revue humaine ne garantissent pas la détection exhaustive. Les réponses modifiées par un LLM ne peuvent être restaurées que pour les clés exactes reconnues. [Résultats M3A](../benchmarks/M3A-hybrid-evaluation.md) · [Exigences de sécurité](../security.md)
 

@@ -79,7 +79,7 @@ enum ModelStatus {
 struct State {
     model: OnceLock<Result<Mutex<ProductionModel>, Error>>,
     workspace: Mutex<Workspace>,
-    importing: AtomicBool,
+    operating: AtomicBool,
     closing: AtomicBool,
 }
 
@@ -125,7 +125,7 @@ impl State {
         self.workspace.lock().map_err(|_| Error::ProcessingFailed)
     }
 
-    fn start_import(&self) -> Result<Import<'_>, Error> {
+    fn start_import(&self) -> Result<Operation<'_>, Error> {
         match self.status() {
             ModelStatus::Loading => return Err(Error::ModelLoading),
             ModelStatus::Failed { error } => return Err(error),
@@ -134,11 +134,11 @@ impl State {
         self.start_exclusive()
     }
 
-    fn start_exclusive(&self) -> Result<Import<'_>, Error> {
-        if self.importing.swap(true, Ordering::AcqRel) {
+    fn start_exclusive(&self) -> Result<Operation<'_>, Error> {
+        if self.operating.swap(true, Ordering::AcqRel) {
             return Err(Error::Busy);
         }
-        let guard = Import(&self.importing);
+        let guard = Operation(&self.operating);
         self.workspace()?.ensure_available()?;
         Ok(guard)
     }
@@ -153,10 +153,26 @@ impl State {
         };
         self.workspace()?.begin(draft)
     }
+
+    fn export_with_destination(
+        &self,
+        session_id: &str,
+        selection: u32,
+        choose_destination: impl FnOnce(PathBuf, String) -> Result<Option<PathBuf>, Error>,
+    ) -> Result<Option<SessionView>, Error> {
+        let _operation = self.start_exclusive()?;
+        let (directory, filename) = self.workspace()?.export_proposal(session_id, selection)?;
+        let Some(path) = choose_destination(directory, filename)? else {
+            return Ok(None);
+        };
+        self.workspace()?
+            .export(session_id, selection, &path)
+            .map(Some)
+    }
 }
 
-struct Import<'a>(&'a AtomicBool);
-impl Drop for Import<'_> {
+struct Operation<'a>(&'a AtomicBool);
+impl Drop for Operation<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
@@ -242,7 +258,11 @@ async fn select_txt_session(app: AppHandle, session_id: Option<String>) -> Resul
 
 #[tauri::command]
 async fn delete_session(app: AppHandle, session_id: String) -> Result<(), Error> {
-    worker(app, move |state| state.workspace()?.delete(&session_id)).await
+    worker(app, move |state| {
+        let _operation = state.start_exclusive()?;
+        state.workspace()?.delete(&session_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -261,30 +281,25 @@ async fn deanonymize_text(
 #[tauri::command]
 async fn export_txt(
     app: AppHandle,
+    window: Window,
     session_id: String,
     selection: u32,
 ) -> Result<Option<SessionView>, Error> {
     let handle = app.clone();
     worker(app, move |state| {
-        let _operation = state.start_exclusive()?;
-        let filename = state.workspace()?.export_name(&session_id, selection)?;
-        let Some(destination) = handle
-            .dialog()
-            .file()
-            .set_title("Exporter le TXT pseudonymisé")
-            .set_file_name(filename)
-            .add_filter("Texte UTF-8", &["txt"])
-            .blocking_save_file()
-        else {
-            return Ok(None);
-        };
-        let path = destination
-            .into_path()
-            .map_err(|_| Error::InvalidSelection)?;
-        state
-            .workspace()?
-            .export(&session_id, selection, &path)
-            .map(Some)
+        state.export_with_destination(&session_id, selection, |directory, filename| {
+            handle
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .set_title("Exporter le TXT pseudonymisé")
+                .set_directory(directory)
+                .set_file_name(filename)
+                .add_filter("Texte UTF-8", &["txt"])
+                .blocking_save_file()
+                .map(|destination| destination.into_path().map_err(|_| Error::InvalidSelection))
+                .transpose()
+        })
     })
     .await
 }
@@ -430,7 +445,7 @@ fn request_close(window: &Window) {
     }
     async_runtime::spawn(async move {
         let confirm = worker(app.clone(), |state| {
-            Ok(state.importing.load(Ordering::Acquire)
+            Ok(state.operating.load(Ordering::Acquire)
                 || state.workspace()?.needs_close_confirmation())
         })
         .await
@@ -512,6 +527,116 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceInput};
+    use std::fs;
+
+    struct Fixture;
+
+    impl InferenceEngine for Fixture {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(vec![])
+        }
+    }
+
+    fn approve_fixture(state: &State, input: &Path) -> (String, u32) {
+        let draft = Draft::detect(input, &mut Fixture).unwrap();
+        let mut workspace = state.workspace().unwrap();
+        let id = workspace.begin(draft).unwrap();
+        workspace.approve(&id, ReviewEdits::default()).unwrap();
+        let selection = workspace.select(Some(id.clone())).unwrap();
+        (id, selection)
+    }
+
+    #[test]
+    fn export_uses_one_guard_and_retries_after_cancel_and_error() {
+        let state = State::default();
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("Dossier Éloïse.v2.TXT");
+        let original = b"Contact : premier@bureau.invalid.\r\n";
+        fs::write(&source, original).unwrap();
+        let (id, selection) = approve_fixture(&state, &source);
+        let output = root.path().join("Dossier Éloïse.v2.anon.txt");
+
+        let cancelled = state.export_with_destination(&id, selection, |directory, name| {
+            assert_eq!(directory, root.path().canonicalize().unwrap());
+            assert_eq!(name, "Dossier Éloïse.v2.anon.txt");
+            assert!(matches!(state.start_exclusive(), Err(Error::Busy)));
+            Ok(None)
+        });
+        assert!(matches!(cancelled, Ok(None)));
+        assert!(!output.exists());
+        assert!(matches!(
+            state
+                .workspace()
+                .unwrap()
+                .use_export(&id, selection, |_| Ok(())),
+            Err(Error::NotExported)
+        ));
+        assert!(matches!(
+            state.export_with_destination(&id, selection, |_, _| Ok(Some(source.clone()))),
+            Err(Error::OriginalDestination)
+        ));
+        assert!(matches!(
+            state.export_with_destination(&id, selection, |directory, name| Ok(Some(
+                directory.join(name)
+            ))),
+            Ok(Some(_))
+        ));
+        let pseudonymized = fs::read_to_string(&output).unwrap();
+        assert!(!pseudonymized.contains("premier@bureau.invalid"));
+        assert_eq!(
+            state
+                .workspace()
+                .unwrap()
+                .restore(&id, selection, &pseudonymized)
+                .unwrap()
+                .plain_text
+                .as_bytes(),
+            original
+        );
+        assert_eq!(fs::read(&source).unwrap(), original);
+
+        {
+            let _operation = state.start_exclusive().unwrap();
+            state.workspace().unwrap().delete(&id).unwrap();
+        }
+        let other_source = root.path().join("Second.txt");
+        fs::write(&other_source, "Contact : second@autre.invalid.").unwrap();
+        let (other, current) = approve_fixture(&state, &other_source);
+        assert_ne!(id, other);
+        let workspace = state.workspace().unwrap();
+        assert!(matches!(
+            workspace.restore(&id, selection, &pseudonymized),
+            Err(Error::StaleSelection)
+        ));
+        assert_eq!(
+            workspace
+                .restore(&other, current, &pseudonymized)
+                .unwrap()
+                .restored_count,
+            0
+        );
+        assert!(output.exists());
+    }
+
+    #[test]
+    fn export_revalidates_selection_after_save_as() {
+        let state = State::default();
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("synthetic.txt");
+        fs::write(&source, "Contact : test@bureau.invalid.").unwrap();
+        let (id, selection) = approve_fixture(&state, &source);
+        let output = root.path().join("synthetic.anon.txt");
+        assert!(matches!(
+            state.export_with_destination(&id, selection, |_, _| {
+                state.workspace()?.select(None)?;
+                Ok(Some(output.clone()))
+            }),
+            Err(Error::StaleSelection)
+        ));
+        assert!(!output.exists());
+        assert!(state.start_exclusive().is_ok());
+    }
 
     #[test]
     #[ignore = "requires an assembled experimental assets directory"]
@@ -532,16 +657,23 @@ mod tests {
             state.detect_path(&original).unwrap()
         };
         assert!(matches!(state.start_import(), Err(Error::ReviewPending)));
-        let mut workspace = state.workspace().unwrap();
-        let report = workspace.review(Some(&token)).unwrap().unwrap();
-        let edits = workspace::ReviewEdits::unmodified(&report);
-        workspace.approve(&token, edits).unwrap();
-        let selection = workspace.select(Some(token.clone())).unwrap();
-        workspace.export(&token, selection, &output).unwrap();
+        let selection = {
+            let mut workspace = state.workspace().unwrap();
+            let report = workspace.review(Some(&token)).unwrap().unwrap();
+            let edits = workspace::ReviewEdits::unmodified(&report);
+            workspace.approve(&token, edits).unwrap();
+            workspace.select(Some(token.clone())).unwrap()
+        };
+        assert!(matches!(
+            state.export_with_destination(&token, selection, |_, _| Ok(Some(output.clone()))),
+            Ok(Some(_))
+        ));
         let text = std::fs::read_to_string(&output).unwrap();
         assert!(!text.contains("test@bureau.invalid"));
         assert_eq!(
-            workspace
+            state
+                .workspace()
+                .unwrap()
                 .restore(&token, selection, &text)
                 .unwrap()
                 .plain_text,

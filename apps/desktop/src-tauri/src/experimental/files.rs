@@ -20,6 +20,12 @@ pub struct Exported {
     identity: Identity,
 }
 
+impl Source {
+    pub fn directory(&self) -> &Path {
+        self.path.parent().expect("validated source file path")
+    }
+}
+
 pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     require_txt(path)?;
     validate_local(path, false)?;

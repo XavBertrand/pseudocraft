@@ -67,3 +67,13 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 | R04, R05, R08, R10, R16 | Mandatory review confirms native ranges before rewriting. Native tests cover invalid offsets, zero substitutions, inverse verification, source identity and existing destination rejection. UI review supports exclusion and addition of UTF-8 spans. [Workspace contracts and tests](../apps/desktop/src-tauri/src/experimental/workspace.rs) · [Review dialog](../apps/desktop/src/components/ReviewDialog.tsx) | Interactive manual review and export checks, additional independent confidentiality evidence. |
 | R06, R11, R17 | Session-bound restoration uses the artifact revision plus a selection lease. Tests cover stale selections, session deletion, output identity revalidation and clipboard gating. The native close policy recognizes sessions and drafts. [Native file integration](../apps/desktop/src-tauri/src/experimental/files.rs) · [Acceptance checklist](milestones/M3B-tasks.md#acceptation-windows-11-x64-à-exécuter-sur-lexécutable-livré) | Explorer and actual Windows clipboard formats, close confirmation with active sessions, redaction traces, protected persistence in M5. |
 | R21 | One assembled Windows startup observed first window at about 0.37 s and model-ready at about 3.93 s. The sampled process tree included six WebView2 processes. [Measurement and limits](milestones/M3B-tasks.md#statut-de-vérification) | Peak Windows process-tree memory under load, interactive latency and office-PC qualification. |
+
+## M4 standalone TXT evidence
+
+| Requirements | Verified | Pending |
+| --- | --- | --- |
+| R04, R05, R08, R10, R12 | The Rust export transaction is covered for exclusive ownership, cancellation, retry, original-file protection, proposed source directory and filename, and stale selection. The Windows UI pass exercises cancellation and adjacent export. Core tests cover stable, gender-aware given-name substitution. Frontend tests cover interrupted review fetches and restore interleavings. | Exact-package interactive failure matrix. |
+| R06, R11, R16, R17 | Case reset removes the selected transient dictionary. Case change clears previous pasted text. Native Windows tests verify that stale selections and another case cannot restore the first case's exported keys. | Full Windows clipboard and planted-marker checks. Durable protected storage remains M5. |
+| R02, R13, R14 | Windows x64 release tests ran the pinned GLiNER model. The exact assembled candidate verified against its 24-file inventory and reached model-ready state under Windows 11. | Clean standard-user disconnected run and observation of the process tree with networking available. |
+
+[Exact-artifact evidence and acceptance matrix](milestones/M4-tasks.md)

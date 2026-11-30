@@ -41,9 +41,15 @@ Each gate requires reproducible evidence and recorded deviations. M0 is accepted
 - **Risks.** Contextual false negatives, misleading structured values and parity trade-offs around normalizing aliases.
 - **Gate.** Before export, every emitted pseudonym resolves uniquely through the session dictionary and the staged output passes integrity checks. Failure cases expose neither the original nor partial output as a successful result. Success copy describes processing status and leaves detection completeness unclaimed.
 
+## M4 — Stabilize the standalone TXT MVP
+
+- **Scope.** Complete the native TXT workflow on Windows 11 x64. Fix operation ownership, review recovery, Save As defaults, case reset and stale UI state. Keep the case dictionary transient.
+- **Release gate.** Exercise the exact corrected portable build with pinned assets. Record an interactive standard-user run covering import, review and correction, export, restoration, reset and an isolated second case, including a disconnected run and failure checks. Require regression tests, Clippy, release build and package inventory evidence. [Audit](milestones/M4-audit.md) · [M4 acceptance](milestones/M4-tasks.md)
+- **Dependencies.** New document formats and major features remain gated on M4. PDF, OCR, MCP, multilingual expansion and ecosystem integration are outside this milestone.
+
 ## M4A — DOCX processing
 
-- **Scope and dependencies.** Deliver the DOCX profile first after M3, using its session, inference and export gates. Define supported Word parts and safe stripping or rejection behavior.
+- **Scope and dependencies.** Deliver the DOCX profile after the M4 TXT gate, using its session, inference and export contracts. Define supported Word parts and safe stripping or rejection behavior.
 - **Deliverables.** Targeted DOCX transformer, supported-part matrix and synthetic Word packages for body, tables, headers, footers and other claimed content.
 - **Acceptance and automated tests.** Verify cross-run pseudonymization, preserved styles and surrounding structure, no planted leaks in comments/revisions/properties or other retained parts, treatment of unsupported relationships and original-file integrity. Open outputs in Word without repair and review formatting.
 - **Risks.** Hidden tracked changes, field codes, text boxes and mixed formatting.

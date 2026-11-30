@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 use time::Duration;
+use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
 type Key = (Category, String);
 
@@ -210,6 +211,7 @@ fn assign(
         .filter(|identity| matches!(identity.form, Form::Surname | Form::Initial))
         .map(|identity| identity.canonical.as_str())
         .collect();
+    let person_titles = person_titles(text, detections)?;
     let mut replacements = Vec::with_capacity(detections.len());
     for detection in detections {
         let surface = detection.span.slice(text)?;
@@ -224,6 +226,16 @@ fn assign(
             detection.category,
             identity.map_or_else(|| canonical(surface), |item| item.canonical.clone()),
         );
+        let (person_first, gender) = if detection.category == Category::Person {
+            let first = given_name(&identity_key.1).map(fold_name);
+            let gender = person_titles
+                .get(&identity_key.1)
+                .copied()
+                .unwrap_or_else(|| first.as_deref().and_then(given_name_gender));
+            (first, gender)
+        } else {
+            (None, None)
+        };
         let mut accepted = None;
         for attempt in 0..512 {
             let number = random(seed, detection.category, &identity_key.1, attempt);
@@ -233,7 +245,7 @@ fn assign(
                     let existing = dictionary.names.get(&identity_key);
                     let base = existing
                         .cloned()
-                        .unwrap_or_else(|| name(detection.category, number));
+                        .unwrap_or_else(|| name(detection.category, number, gender));
                     if existing.is_none() {
                         let folded = canonical(&base);
                         if original.contains(&folded) || dictionary.reserved_names.contains(&folded)
@@ -242,7 +254,8 @@ fn assign(
                         }
                         if detection.category == Category::Person {
                             let surname = surname(&base);
-                            if dictionary.person_surnames.contains(&canonical(surname))
+                            if given_name(&base).map(fold_name) == person_first
+                                || dictionary.person_surnames.contains(&canonical(surname))
                                 || (needs_surname.contains(identity_key.1.as_str())
                                     && original.contains(&canonical(surname)))
                             {
@@ -307,33 +320,190 @@ fn random(seed: &[u8; 32], category: Category, key: &str, attempt: u32) -> u64 {
     u64::from_le_bytes(digest.finalize()[..8].try_into().expect("eight bytes"))
 }
 
-fn name(category: Category, number: u64) -> String {
-    const FIRST: &[&str] = &[
-        "Alice",
-        "Camille",
-        "Chloé",
-        "Élise",
-        "Emma",
-        "Juliette",
-        "Léa",
-        "Lucie",
-        "Manon",
-        "Nora",
-        "Pauline",
-        "Zoé",
-        "Arthur",
-        "Bastien",
-        "Florian",
-        "François",
-        "Hugo",
-        "Lucas",
-        "Martin",
-        "Noé",
-        "Romain",
-        "Claude",
-        "André",
-        "Diane",
-    ];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GivenNameGender {
+    Feminine,
+    Masculine,
+}
+
+const FEMININE_NAMES: &[&str] = &[
+    "Alice",
+    "Amandine",
+    "Anne",
+    "Aurélie",
+    "Catherine",
+    "Céline",
+    "Chantal",
+    "Chloé",
+    "Christine",
+    "Claire",
+    "Delphine",
+    "Diane",
+    "Élise",
+    "Élodie",
+    "Emma",
+    "Françoise",
+    "Hélène",
+    "Inès",
+    "Isabelle",
+    "Jeanne",
+    "Juliette",
+    "Laura",
+    "Léa",
+    "Léonie",
+    "Lucie",
+    "Manon",
+    "Marguerite",
+    "Marie",
+    "Marion",
+    "Marine",
+    "Micheline",
+    "Nathalie",
+    "Nora",
+    "Patricia",
+    "Pauline",
+    "Sandrine",
+    "Sarah",
+    "Sophie",
+    "Sylvie",
+    "Zoé",
+];
+const MASCULINE_NAMES: &[&str] = &[
+    "André",
+    "Antoine",
+    "Arthur",
+    "Bastien",
+    "Bernard",
+    "Christophe",
+    "Daniel",
+    "David",
+    "Éric",
+    "Florian",
+    "François",
+    "Gustave",
+    "Hugo",
+    "Jacques",
+    "Jean",
+    "Julien",
+    "Laurent",
+    "Louis",
+    "Lucas",
+    "Marc",
+    "Martin",
+    "Mathieu",
+    "Michel",
+    "Nicolas",
+    "Noé",
+    "Olivier",
+    "Paul",
+    "Philippe",
+    "Pierre",
+    "Romain",
+    "Sébastien",
+    "Stéphane",
+    "Thomas",
+    "Vincent",
+    "Xavier",
+];
+const UNISEX_NAMES: &[&str] = &[
+    "Alix",
+    "Ariel",
+    "Camille",
+    "Claude",
+    "Dominique",
+    "Morgan",
+    "Sacha",
+];
+
+fn person_titles(
+    text: &str,
+    detections: &[Detection],
+) -> Result<BTreeMap<String, Option<GivenNameGender>>, TxtError> {
+    let mut titles = BTreeMap::new();
+    for detection in detections
+        .iter()
+        .filter(|item| item.category == Category::Person)
+    {
+        let surface = detection.span.slice(text)?;
+        let prefix = &text[..detection.span.start];
+        let before = prefix.trim_end_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+        let outside = (before.len() < prefix.len())
+            .then(|| {
+                before
+                    .rsplit(|c: char| !c.is_alphabetic() && c != '.')
+                    .next()
+            })
+            .flatten();
+        let gender = surface
+            .split_whitespace()
+            .next()
+            .and_then(title_gender)
+            .or_else(|| outside.and_then(title_gender));
+        if let Some(gender) = gender {
+            let key = detection
+                .identity
+                .as_ref()
+                .map_or_else(|| canonical(surface), |identity| identity.canonical.clone());
+            // Resolve all title cues before allocation so an earlier alias shares the same name.
+            titles
+                .entry(key)
+                .and_modify(|previous| {
+                    if *previous != Some(gender) {
+                        *previous = None;
+                    }
+                })
+                .or_insert(Some(gender));
+        }
+    }
+    Ok(titles)
+}
+
+fn title_gender(title: &str) -> Option<GivenNameGender> {
+    match title.to_ascii_lowercase().as_str() {
+        "mme" | "mme." | "madame" | "mlle" | "mlle." | "mademoiselle" => {
+            Some(GivenNameGender::Feminine)
+        }
+        "m." | "monsieur" => Some(GivenNameGender::Masculine),
+        _ => None,
+    }
+}
+
+fn given_name(person: &str) -> Option<&str> {
+    person
+        .split_whitespace()
+        .find(|token| {
+            title_gender(token).is_none()
+                && !matches!(
+                    token.trim_end_matches('.'),
+                    "me" | "maître" | "maitre" | "dr" | "docteur" | "docteure"
+                )
+        })?
+        .split(['-', '\u{2010}', '\u{2011}'])
+        .next()
+}
+
+fn fold_name(name: &str) -> String {
+    name.nfd()
+        .map(|(character, _)| character)
+        .filter(|&character| !is_combining_mark(character))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn given_name_gender(folded: &str) -> Option<GivenNameGender> {
+    static GENDERS: LazyLock<BTreeMap<String, GivenNameGender>> = LazyLock::new(|| {
+        [
+            (FEMININE_NAMES, GivenNameGender::Feminine),
+            (MASCULINE_NAMES, GivenNameGender::Masculine),
+        ]
+        .into_iter()
+        .flat_map(|(names, gender)| names.iter().map(move |name| (fold_name(name), gender)))
+        .collect()
+    });
+    GENDERS.get(folded).copied()
+}
+
+fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> String {
     const LAST: &[&str] = &[
         "Bertrand", "Blanc", "Dupont", "Durand", "Fournier", "Gauthier", "Lefebvre", "Lemoine",
         "Moreau", "Morin", "Perrin", "Petit", "Renard", "Roux", "Simon", "Vasseur", "Mercier",
@@ -405,7 +575,12 @@ fn name(category: Category, number: u64) -> String {
     ];
     let pick = |items: &[&'static str], index: u64| items[(index % items.len() as u64) as usize];
     if category == Category::Person {
-        let first = pick(FIRST, number);
+        let pool = match gender {
+            Some(GivenNameGender::Feminine) => FEMININE_NAMES,
+            Some(GivenNameGender::Masculine) => MASCULINE_NAMES,
+            None => UNISEX_NAMES,
+        };
+        let first = pick(pool, number);
         let last = pick(LAST, number >> 24);
         let second = pick(LAST, number >> 41);
         return if (number >> 60) < 4 || second == last {
@@ -667,7 +842,7 @@ fn address(original: &str, number: u64) -> String {
                 return token.to_owned();
             }
             if locality {
-                return style(token, &name(Category::Location, pick));
+                return style(token, &name(Category::Location, pick, None));
             }
             style(token, WORDS[(pick % WORDS.len() as u64) as usize])
         })

@@ -5,7 +5,7 @@ import { App } from "./App";
 import type { ExperimentalBackend, NativeDropEvent, ReviewDraft, SessionSummary, WorkspaceBackend } from "./types/workspace";
 
 const session: SessionSummary = {
-  id: "txt-00000001", original_filename: "synthetique.txt", anonymized_filename: "PseudoCraft-txt-00000001.txt",
+  id: "txt-00000001", original_filename: "synthetique.txt", anonymized_filename: "synthetique.anon.txt",
   created_at: "2026-11-29T18:00:00Z", masked_count: 1, file_kind: "txt", exported: false,
 };
 const text = "📎 Éloïse\r\nValeur";
@@ -13,6 +13,7 @@ const draft: ReviewDraft = {
   token: session.id, filename: session.original_filename, text,
   entities: [{ index: 0, start: 5, end: 13, category: "person", source: "model" }],
 };
+const secondSession = { ...session, id: "txt-00000002", original_filename: "second.txt" };
 let drop: (payload: NativeDropEvent<string>) => void;
 
 function backend(): WorkspaceBackend & { experimental: ExperimentalBackend } {
@@ -132,5 +133,107 @@ describe("experimental TXT workspace", () => {
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Seuls les fichiers TXT"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(service.experimental.approve).not.toHaveBeenCalled();
+  });
+
+  it("recovers a committed draft when loading its review fails once", async () => {
+    const service = backend();
+    vi.mocked(service.experimental.review).mockImplementation(async (token) => {
+      if (token) throw "processing_failed";
+      return null;
+    });
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    await waitFor(() => expect(service.experimental.review).toHaveBeenCalledWith(null));
+    vi.mocked(service.experimental.review).mockImplementation(async (token) => {
+      if (token) throw "processing_failed";
+      return draft;
+    });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(button("Annuler la revue"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("retries Save As after cancellation and keeps an unrelated busy drop from replacing its feedback", async () => {
+    const service = backend();
+    service.listSessions = async () => [session];
+    let cancelSave!: () => void;
+    vi.mocked(service.experimental.exportFile).mockReturnValueOnce(new Promise((resolve) => {
+      cancelSave = () => resolve(null);
+    }));
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    fireEvent.click(button("Exporter le TXT"));
+    act(() => {
+      drop({ status: "started" });
+      drop({ status: "finished", result: { Err: "busy" } });
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => cancelSave());
+    expect(screen.getByText("Export annulé.")).toBeTruthy();
+    expect(button("Copier le fichier").disabled).toBe(true);
+    fireEvent.click(button("Exporter le TXT"));
+    await screen.findByText("Fichier TXT exporté.");
+    expect(service.experimental.exportFile).toHaveBeenCalledTimes(2);
+    expect(button("Copier le fichier").disabled).toBe(false);
+  });
+
+  it("clears pasted text on case changes and drops late restoration results", async () => {
+    const service = backend();
+    service.listSessions = async () => [session, secondSession];
+    let finish!: (value: Awaited<ReturnType<WorkspaceBackend["deanonymize"]>>) => void;
+    vi.mocked(service.deanonymize).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" });
+    fireEvent.change(input, { target: { value: "Valeur du premier dossier" } });
+    await waitFor(() => expect(service.deanonymize).toHaveBeenCalledTimes(1));
+    fireEvent.click(button(secondSession.original_filename));
+    expect(input.value).toBe("");
+    await act(async () => finish({ plain_text: "Ancienne identité", segments: [{ text: "Ancienne identité", is_restored: true, original_pseudonym: null }], restored_count: 1 }));
+    expect(screen.queryByText("Ancienne identité")).toBeNull();
+    expect(button("Copier le résultat").disabled).toBe(true);
+    expect(service.deanonymize).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps reset pending until Rust confirms deletion, then starts with a clear case", async () => {
+    const service = backend();
+    service.listSessions = async () => [session, secondSession];
+    let finish!: () => void;
+    vi.mocked(service.deleteSession).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" });
+    fireEvent.change(input, { target: { value: "Valeur du premier dossier" } });
+    fireEvent.click(button("Réinitialiser le dossier"));
+    expect(service.deleteSession).not.toHaveBeenCalled();
+    fireEvent.click(button("Supprimer"));
+    expect(service.deleteSession).toHaveBeenCalledWith(session.id);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(button("Supprimer").disabled).toBe(true);
+    expect(button(secondSession.original_filename).disabled).toBe(true);
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Aucun dossier sélectionné")).toBeTruthy();
+    expect(input.value).toBe("");
+    expect(input.disabled).toBe(true);
+    expect(button(secondSession.original_filename).disabled).toBe(false);
+    expect(service.experimental.select).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps the active case and the confirmation available after reset fails", async () => {
+    const service = backend();
+    service.listSessions = async () => [session];
+    vi.mocked(service.deleteSession).mockRejectedValueOnce("processing_failed");
+    render(<App connect={async () => service} />);
+    await screen.findByText("Moteur local prêt · CPU");
+    fireEvent.click(button("Réinitialiser le dossier"));
+    fireEvent.click(button("Supprimer"));
+    const dialog = screen.getByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("demande locale"));
+    expect(button("Supprimer").disabled).toBe(false);
+    fireEvent.click(button("Annuler"));
+    expect(button(session.original_filename).getAttribute("aria-current")).toBe("true");
+    expect(button("Exporter le TXT").disabled).toBe(false);
   });
 });

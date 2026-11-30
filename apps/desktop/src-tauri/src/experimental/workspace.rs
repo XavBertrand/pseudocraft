@@ -13,7 +13,7 @@ use anonym_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use time::OffsetDateTime;
 
@@ -68,6 +68,7 @@ struct ReviewEntity {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Default))]
 pub struct ReviewEdits {
     excluded: Vec<usize>,
     added: Vec<ManualSpan>,
@@ -190,10 +191,12 @@ impl Workspace {
             return Err(Error::NoSubstitutions);
         }
         let (id, draft) = self.pending.take().expect("checked review");
+        let (stem, _) = draft.filename.rsplit_once('.').expect("validated TXT name");
+        let anonymized_filename = format!("{stem}.anon.txt");
         let summary = SessionSummary {
             id: id.clone(),
             original_filename: draft.filename,
-            anonymized_filename: format!("PseudoCraft-{id}.txt"),
+            anonymized_filename,
             created_at: OffsetDateTime::now_utc(),
             masked_count: result.substitution_count,
             file_kind: FileKind::Txt,
@@ -262,17 +265,18 @@ impl Workspace {
         Ok(self.active_session(id, selection)?.artifact.restore(text))
     }
 
-    pub fn export_name(&self, id: &str, selection: u32) -> Result<String, Error> {
+    pub fn export_proposal(&self, id: &str, selection: u32) -> Result<(PathBuf, String), Error> {
         self.ensure_available()?;
-        Ok(self
-            .active_session(id, selection)?
-            .summary
-            .anonymized_filename
-            .clone())
+        let session = self.active_session(id, selection)?;
+        Ok((
+            session.source.directory().to_owned(),
+            session.summary.anonymized_filename.clone(),
+        ))
     }
 
     pub fn export(&mut self, id: &str, selection: u32, path: &Path) -> Result<SessionView, Error> {
-        self.export_name(id, selection)?;
+        self.ensure_available()?;
+        self.active_session(id, selection)?;
         let session = self.sessions.get_mut(id).ok_or(Error::SessionNotFound)?;
         session.exported = Some(publish(&session.source, path, &session.artifact.bytes)?);
         Ok(session.view())
@@ -393,7 +397,7 @@ mod tests {
         assert!(workspace.needs_close_confirmation());
         assert!(workspace.sessions().is_empty());
         assert_eq!(
-            workspace.export_name(&token, 0).unwrap_err(),
+            workspace.export_proposal(&token, 0).unwrap_err(),
             Error::ReviewPending
         );
         assert!(matches!(

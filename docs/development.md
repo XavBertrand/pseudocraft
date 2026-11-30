@@ -70,3 +70,5 @@ Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office
 ## Experimental Windows TXT build
 
 A separate Windows workflow builds the TXT experimental variant on relevant pushes and manual dispatch. Pushes produce a lightweight build. Manual dispatch with `standalone` enabled verifies and packages the pinned model release with the executable and runtime. [M3B build, provisioning and acceptance](milestones/M3B-tasks.md)
+
+For M4, run the experimental release tests against the assets in the assembled package. Use the same candidate for the native Save As and consecutive-case checks, and record its executable and inventory hashes. The native tests drive the same export transaction as the Tauri command using a test destination choice. The Windows acceptance matrix exercises the real dialogs and WebView. [M4 evidence and checklist](milestones/M4-tasks.md)
