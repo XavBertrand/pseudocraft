@@ -45,7 +45,7 @@ export type ServiceError =
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
   | "invalid_review" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
-  | "export_failed" | "destination_exists" | "original_destination" | "not_exported" | "artifact_changed";
+  | "export_failed" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed";
 
 export type NativeDropEvent<T = SessionSummary> =
   | { status: "started" }

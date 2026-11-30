@@ -5,7 +5,7 @@
 ## User stories and acceptance
 
 1. Import a synthetic UTF-8 TXT on Windows, review detected categories and spans, exclude a span, add a corrected span, then confirm. The app creates an exportable case only after successful inference, rewrite and inverse verification. Invalid or cancelled work leaves the prior case intact.
-2. Export a reviewed case. Save As proposes `<source stem>.anon.txt` in the imported file's directory. Cancelling leaves the case ready for retry. Accepting a new local path publishes the verified TXT. Source identity, existing destinations and aliases are protected.
+2. Export a reviewed case. Save As proposes `<source stem>.anon.txt` in the imported file's directory. A new local path publishes the verified TXT. An existing local TXT requires explicit replacement confirmation. A changed destination requires a new export attempt. Cancelling preserves both the destination and the case. Original paths and aliases remain protected.
 3. Paste emitted pseudonyms and restore their corresponding values under the selected case. Reset the case with confirmation. After reset the dictionary and pasted/restored text are gone, and the published TXT is still available on disk. A second case can complete without restart and stale requests cannot restore or export under the preceding selection.
 4. Extract the exact Windows x64 portable candidate, provision the pinned GLiNER cache, then run with networking disconnected on a standard account. Verify startup, model readiness, the full workflow and typed failures for missing or corrupt mandatory resources. The package carries the CPU runtime and notices and uses system WebView2.
 

@@ -1,6 +1,6 @@
 use super::{
     Error,
-    files::{Exported, MAX_INPUT, Source, publish, read_source},
+    files::{Destination, Exported, MAX_INPUT, Source, inspect_destination, publish, read_source},
 };
 use anonym_core::{
     DeanonymizeResult, FileKind, SessionSummary,
@@ -274,11 +274,32 @@ impl Workspace {
         ))
     }
 
-    pub fn export(&mut self, id: &str, selection: u32, path: &Path) -> Result<SessionView, Error> {
+    pub fn export_destination(
+        &self,
+        id: &str,
+        selection: u32,
+        path: &Path,
+    ) -> Result<Destination, Error> {
         self.ensure_available()?;
         self.active_session(id, selection)?;
+        inspect_destination(path, self.sessions.values().map(|session| &session.source))
+    }
+
+    pub fn export(
+        &mut self,
+        id: &str,
+        selection: u32,
+        destination: Destination,
+    ) -> Result<SessionView, Error> {
+        self.ensure_available()?;
+        let session = self.active_session(id, selection)?;
+        let exported = publish(
+            destination,
+            self.sessions.values().map(|session| &session.source),
+            &session.artifact.bytes,
+        )?;
         let session = self.sessions.get_mut(id).ok_or(Error::SessionNotFound)?;
-        session.exported = Some(publish(&session.source, path, &session.artifact.bytes)?);
+        session.exported = Some(exported);
         Ok(session.view())
     }
 
@@ -453,25 +474,24 @@ mod tests {
             Error::NotExported
         );
         assert!(matches!(
-            workspace.export(&token, selection, &source),
+            workspace.export_destination(&token, selection, &source),
             Err(Error::OriginalDestination)
         ));
         let alias = root.path().join("alias.txt");
         fs::hard_link(&source, &alias).unwrap();
         assert!(matches!(
-            workspace.export(&token, selection, &alias),
+            workspace.export_destination(&token, selection, &alias),
             Err(Error::OriginalDestination)
         ));
+        let destination = workspace
+            .export_destination(&token, selection, &output)
+            .unwrap();
         assert!(
             workspace
-                .export(&token, selection, &output)
+                .export(&token, selection, destination)
                 .unwrap()
                 .exported
         );
-        assert!(matches!(
-            workspace.export(&token, selection, &output),
-            Err(Error::DestinationExists)
-        ));
         let emitted = fs::read_to_string(&output).unwrap();
         assert!(emitted.contains("synthetic@bureau.invalid"));
         assert!(!emitted.contains("Éloïse"));
@@ -531,7 +551,7 @@ mod tests {
         let current = workspace.select(Some(entries[1].clone())).unwrap();
         let emitted = std::str::from_utf8(&emitted).unwrap();
         assert!(matches!(
-            workspace.export(&entries[0], old, &output),
+            workspace.export_destination(&entries[0], old, &output),
             Err(Error::StaleSelection)
         ));
         assert!(!output.exists());

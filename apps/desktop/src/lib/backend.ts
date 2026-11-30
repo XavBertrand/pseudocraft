@@ -31,7 +31,7 @@ const messages: Record<ServiceError, string> = {
   local_path_required: "Choisissez un fichier sur un disque local, hors du réseau et des dossiers redirigés.",
   stale_selection: "Le dossier actif a changé. Reprenez l’action depuis le dossier sélectionné.",
   export_failed: "Impossible d’enregistrer le TXT. Vérifiez l’emplacement et les droits d’écriture.",
-  destination_exists: "Ce fichier existe déjà. Choisissez un nouveau nom ou dossier.",
+  destination_changed: "Le fichier de destination a changé. Relancez l’export pour vérifier la destination.",
   original_destination: "Le fichier original est protégé. Choisissez une autre destination.",
   not_exported: "Exportez d’abord le fichier TXT validé.",
   artifact_changed: "Le fichier exporté a été déplacé, remplacé ou modifié. Exportez de nouveau le résultat.",

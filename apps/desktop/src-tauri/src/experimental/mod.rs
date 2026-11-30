@@ -51,7 +51,7 @@ enum Error {
     LocalPathRequired,
     StaleSelection,
     ExportFailed,
-    DestinationExists,
+    DestinationChanged,
     OriginalDestination,
     NotExported,
     ArtifactChanged,
@@ -165,14 +165,21 @@ impl State {
         session_id: &str,
         selection: u32,
         choose_destination: impl FnOnce(PathBuf, String) -> Result<Option<PathBuf>, Error>,
+        confirm_replacement: impl FnOnce() -> bool,
     ) -> Result<Option<SessionView>, Error> {
         let _operation = self.start_exclusive()?;
         let (directory, filename) = self.workspace()?.export_proposal(session_id, selection)?;
         let Some(path) = choose_destination(directory, filename)? else {
             return Ok(None);
         };
+        let destination = self
+            .workspace()?
+            .export_destination(session_id, selection, &path)?;
+        if destination.exists() && !confirm_replacement() {
+            return Ok(None);
+        }
         self.workspace()?
-            .export(session_id, selection, &path)
+            .export(session_id, selection, destination)
             .map(Some)
     }
 }
@@ -358,6 +365,13 @@ async fn export_txt(
                 .blocking_save_file()
                 .map(|destination| destination.into_path().map_err(|_| Error::InvalidSelection))
                 .transpose()
+        }, || {
+            handle.dialog()
+                .message("Le fichier TXT de destination existe déjà. Son contenu sera écrasé par le texte pseudonymisé.")
+                .title("Remplacer le fichier TXT ?")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("Remplacer".into(), "Annuler".into()))
+                .blocking_show()
         })
     })
     .await
@@ -605,12 +619,17 @@ mod tests {
         let (id, selection) = approve_fixture(&state, &source);
         let output = root.path().join("Dossier Éloïse.v2.anon.txt");
 
-        let cancelled = state.export_with_destination(&id, selection, |directory, name| {
-            assert_eq!(directory, root.path().canonicalize().unwrap());
-            assert_eq!(name, "Dossier Éloïse.v2.anon.txt");
-            assert!(matches!(state.start_exclusive(), Err(Error::Busy)));
-            Ok(None)
-        });
+        let cancelled = state.export_with_destination(
+            &id,
+            selection,
+            |directory, name| {
+                assert_eq!(directory, root.path().canonicalize().unwrap());
+                assert_eq!(name, "Dossier Éloïse.v2.anon.txt");
+                assert!(matches!(state.start_exclusive(), Err(Error::Busy)));
+                Ok(None)
+            },
+            || panic!("cancelled picker must not ask about replacement"),
+        );
         assert!(matches!(cancelled, Ok(None)));
         assert!(!output.exists());
         assert!(matches!(
@@ -621,13 +640,21 @@ mod tests {
             Err(Error::NotExported)
         ));
         assert!(matches!(
-            state.export_with_destination(&id, selection, |_, _| Ok(Some(source.clone()))),
+            state.export_with_destination(
+                &id,
+                selection,
+                |_, _| Ok(Some(source.clone())),
+                || panic!("cannot replace the source")
+            ),
             Err(Error::OriginalDestination)
         ));
         assert!(matches!(
-            state.export_with_destination(&id, selection, |directory, name| Ok(Some(
-                directory.join(name)
-            ))),
+            state.export_with_destination(
+                &id,
+                selection,
+                |directory, name| Ok(Some(directory.join(name))),
+                || panic!("new destination needs no confirmation")
+            ),
             Ok(Some(_))
         ));
         let pseudonymized = fs::read_to_string(&output).unwrap();
@@ -668,6 +695,75 @@ mod tests {
     }
 
     #[test]
+    fn existing_txt_requires_confirmation_and_source_aliases_stay_protected() {
+        let state = State::default();
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        let other_source = root.path().join("other.txt");
+        let output = root.path().join("existing.txt");
+        let alias = root.path().join("alias.txt");
+        fs::write(&source, b"Contact : premier@bureau.invalid.").unwrap();
+        fs::write(&other_source, b"Contact : second@autre.invalid.").unwrap();
+        fs::hard_link(&source, &alias).unwrap();
+        fs::write(&output, b"Unrelated existing TXT").unwrap();
+        approve_fixture(&state, &other_source);
+        let (id, selection) = approve_fixture(&state, &source);
+        let export = |confirm: fn() -> bool| {
+            state.export_with_destination(&id, selection, |_, _| Ok(Some(output.clone())), confirm)
+        };
+        assert!(matches!(export(|| false), Ok(None)));
+        assert_eq!(fs::read(&output).unwrap(), b"Unrelated existing TXT");
+        for path in [&source, &alias, &other_source] {
+            assert!(matches!(
+                state.export_with_destination(
+                    &id,
+                    selection,
+                    |_, _| Ok(Some(path.clone())),
+                    || panic!("originals cannot be offered for replacement")
+                ),
+                Err(Error::OriginalDestination)
+            ));
+        }
+        assert!(matches!(
+            state.export_with_destination(
+                &id,
+                selection,
+                |_, _| Ok(Some(output.clone())),
+                || {
+                    fs::write(&output, b"Changed while waiting").unwrap();
+                    true
+                }
+            ),
+            Err(Error::DestinationChanged)
+        ));
+        assert_eq!(fs::read(&output).unwrap(), b"Changed while waiting");
+        assert!(matches!(export(|| true), Ok(Some(_))));
+        let result = fs::read_to_string(&output).unwrap();
+        assert!(!result.contains("premier@bureau.invalid"));
+        let workspace = state.workspace().unwrap();
+        workspace.use_export(&id, selection, |_| Ok(())).unwrap();
+        assert_eq!(
+            workspace
+                .restore(&id, selection, &result)
+                .unwrap()
+                .plain_text,
+            "Contact : premier@bureau.invalid."
+        );
+        assert_eq!(
+            fs::read(&source).unwrap(),
+            b"Contact : premier@bureau.invalid."
+        );
+        assert_eq!(
+            fs::read(&alias).unwrap(),
+            b"Contact : premier@bureau.invalid."
+        );
+        assert_eq!(
+            fs::read(&other_source).unwrap(),
+            b"Contact : second@autre.invalid."
+        );
+    }
+
+    #[test]
     fn export_revalidates_selection_after_save_as() {
         let state = State::default();
         let root = tempfile::tempdir().unwrap();
@@ -676,10 +772,15 @@ mod tests {
         let (id, selection) = approve_fixture(&state, &source);
         let output = root.path().join("synthetic.anon.txt");
         assert!(matches!(
-            state.export_with_destination(&id, selection, |_, _| {
-                state.workspace()?.select(None)?;
-                Ok(Some(output.clone()))
-            }),
+            state.export_with_destination(
+                &id,
+                selection,
+                |_, _| {
+                    state.workspace()?.select(None)?;
+                    Ok(Some(output.clone()))
+                },
+                || panic!("stale selection cannot confirm replacement")
+            ),
             Err(Error::StaleSelection)
         ));
         assert!(!output.exists());
@@ -713,7 +814,12 @@ mod tests {
             workspace.select(Some(token.clone())).unwrap()
         };
         assert!(matches!(
-            state.export_with_destination(&token, selection, |_, _| Ok(Some(output.clone()))),
+            state.export_with_destination(
+                &token,
+                selection,
+                |_, _| Ok(Some(output.clone())),
+                || panic!("new destination needs no confirmation")
+            ),
             Ok(Some(_))
         ));
         let text = std::fs::read_to_string(&output).unwrap();

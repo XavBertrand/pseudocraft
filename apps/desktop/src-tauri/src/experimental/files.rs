@@ -3,6 +3,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 pub const MAX_INPUT: usize = 1024 * 1024;
@@ -18,6 +19,18 @@ pub struct Source {
 pub struct Exported {
     path: PathBuf,
     identity: Identity,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct Destination {
+    path: PathBuf,
+    existing: Option<(Identity, u64, SystemTime)>,
+}
+
+impl Destination {
+    pub fn exists(&self) -> bool {
+        self.existing.is_some()
+    }
 }
 
 impl Source {
@@ -47,7 +60,10 @@ pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     Ok((Source { path, identity }, bytes))
 }
 
-pub fn publish(source: &Source, destination: &Path, bytes: &[u8]) -> Result<Exported, Error> {
+pub(super) fn inspect_destination<'a>(
+    destination: &Path,
+    sources: impl Iterator<Item = &'a Source>,
+) -> Result<Destination, Error> {
     require_txt(destination)?;
     validate_local(destination, true)?;
     let (Some(parent), Some(filename)) = (destination.parent(), destination.file_name()) else {
@@ -55,26 +71,42 @@ pub fn publish(source: &Source, destination: &Path, bytes: &[u8]) -> Result<Expo
     };
     let directory = parent.canonicalize().map_err(|_| Error::ExportFailed)?;
     validate_local(&directory, false)?;
-    let dest = directory.join(filename);
-    if same_path(&source.path, &dest) {
-        return Err(Error::OriginalDestination);
-    }
-    match fs::symlink_metadata(&dest) {
+    let path = directory.join(filename);
+    let existing = match fs::symlink_metadata(&path) {
         Ok(_) => {
-            // Existing destinations are forbidden. Report an original hard link explicitly.
-            if open_read(&dest)
-                .and_then(|file| identity(&file))
-                .ok()
-                .as_ref()
-                == Some(&source.identity)
-            {
-                return Err(Error::OriginalDestination);
+            validate_local(&path, false)?;
+            let file = open_read(&path).map_err(|_| Error::ExportFailed)?;
+            let metadata = file.metadata().map_err(|_| Error::ExportFailed)?;
+            if !metadata.is_file() {
+                return Err(Error::InvalidSelection);
             }
-            return Err(Error::DestinationExists);
+            Some((
+                identity(&file).map_err(|_| Error::ExportFailed)?,
+                metadata.len(),
+                metadata.modified().map_err(|_| Error::ExportFailed)?,
+            ))
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(_) => return Err(Error::ExportFailed),
+    };
+    for source in sources {
+        if same_path(&source.path, &path)
+            || existing
+                .as_ref()
+                .is_some_and(|(id, _, _)| *id == source.identity)
+        {
+            return Err(Error::OriginalDestination);
+        }
     }
+    Ok(Destination { path, existing })
+}
+
+pub(super) fn publish<'a>(
+    destination: Destination,
+    sources: impl Iterator<Item = &'a Source>,
+    bytes: &[u8],
+) -> Result<Exported, Error> {
+    let directory = destination.path.parent().expect("validated destination");
     let mut temporary = tempfile::Builder::new()
         .prefix(".pseudocraft-")
         .suffix(".tmp")
@@ -93,17 +125,27 @@ pub fn publish(source: &Source, destination: &Path, bytes: &[u8]) -> Result<Expo
         return Err(Error::Integrity);
     }
     let identity = identity(temporary.as_file()).map_err(|_| Error::ExportFailed)?;
-    // Destination creation is the final operation. On Windows the same-directory move
-    // uses no replace flag and preserves the identity established above.
-    temporary.persist_noclobber(&dest).map_err(|error| {
-        if error.error.kind() == io::ErrorKind::AlreadyExists {
-            Error::DestinationExists
-        } else {
-            Error::ExportFailed
-        }
-    })?;
+    if inspect_destination(&destination.path, sources)? != destination {
+        return Err(Error::DestinationChanged);
+    }
+    // Replace the directory entry atomically after confirmation, without writing into its inode.
+    if destination.exists() {
+        temporary
+            .persist(&destination.path)
+            .map_err(|_| Error::ExportFailed)?;
+    } else {
+        temporary
+            .persist_noclobber(&destination.path)
+            .map_err(|error| {
+                if error.error.kind() == io::ErrorKind::AlreadyExists {
+                    Error::DestinationChanged
+                } else {
+                    Error::ExportFailed
+                }
+            })?;
+    }
     Ok(Exported {
-        path: dest,
+        path: destination.path,
         identity,
     })
 }
