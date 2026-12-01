@@ -8,7 +8,7 @@
 
 **M4F.2–M4F.3 Revue et validation TXT.** L’espace de revue français et anglais priorise les décisions, regroupe les suggestions et conserve les choix au retour de l’aperçu. Le parcours A puis B a été validé dans WebView2 sur un build Windows de développement isolé avec GLiNER et DPAPI, jusqu’au redémarrage et à la restauration exacte des deux exports. Le parcours TXT a été accepté manuellement par l’utilisateur. La qualification formelle des distributions Windows exactes reste ouverte au gate M4/C01E. [Validation M4F](milestones/M4-tasks.md#m4f--desktop-txt-review)
 
-**M5A PDF.** L’audit propose M5B pour l’extraction native vers TXT, M5C pour la génération d’un PDF à partir du texte pseudonymisé, M5D pour l’OCR local et M5E pour l’intégration et l’acceptation. Les gates des profils PDF restent applicables. [Audit et plan M5A–M5E](milestones/M5A-pdf-audit.md)
+**M5A PDF.** L’audit propose M5B pour l’extraction native vers TXT, M5C pour la génération d’un PDF à partir du texte pseudonymisé, M5D pour l’OCR local et M5E pour l’intégration et l’acceptation. Les gates des profils PDF restent applicables. [Audit et plan M5A–M5E](milestones/M5A-pdf-audit.md) · [Sonde d’extraction M5B.1](milestones/M5B.1-native-pdf-probe.md)
 
 C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
