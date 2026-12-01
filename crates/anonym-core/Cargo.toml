@@ -23,3 +23,7 @@ native = ["dep:ort", "dep:tokenizers"]
 [[example]]
 name = "m3a_synthetic"
 required-features = ["native"]
+
+[[example]]
+name = "m4e_identity"
+required-features = ["native"]

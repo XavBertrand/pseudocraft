@@ -1021,3 +1021,207 @@ fn ambiguous_person_subsets_and_former_names_remain_distinct() {
     assert!(output.contains("Mme Clairbois."));
     assert_eq!(result.restore(output).plain_text, text);
 }
+
+#[test]
+fn organization_variants_share_a_base_and_preserve_legal_forms_exactly() {
+    let source = concat!(
+        "Vitrail Argenté. Vitrail Argenté SAS, en mairie. ",
+        "VITRAIL,   ARGENTÉ ; SAS\u{202f}Vitrail Argenté ; Vitrail Argenté\u{a0}(S.A.S.). ",
+        "Valmont & Associés ; VALMONT et ASSOCIÉS ; Vitrail Argenté Conseil."
+    );
+    let positives = [
+        "Vitrail Argenté",
+        "Vitrail Argenté SAS",
+        "VITRAIL,   ARGENTÉ",
+        "SAS\u{202f}Vitrail Argenté",
+        "Vitrail Argenté\u{a0}(S.A.S.)",
+        "Valmont & Associés",
+        "VALMONT et ASSOCIÉS",
+        "Vitrail Argenté Conseil",
+    ];
+    let predictions: Vec<_> = positives
+        .iter()
+        .map(|&name| (name, "organization", 0.96))
+        .collect();
+    let mut active = session(40);
+    let result = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let base = &mappings["Vitrail Argenté"];
+    assert_eq!(base.split_whitespace().count(), 2);
+    assert_eq!(mappings["Vitrail Argenté SAS"], format!("{base} SAS"));
+    assert_eq!(
+        mappings["SAS\u{202f}Vitrail Argenté"],
+        format!("SAS\u{202f}{base}")
+    );
+    assert_eq!(
+        mappings["Vitrail Argenté\u{a0}(S.A.S.)"],
+        format!("{base}\u{a0}(S.A.S.)")
+    );
+    assert_eq!(
+        mappings["VITRAIL,   ARGENTÉ"]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        base.to_uppercase()
+    );
+    assert!(mappings["VALMONT et ASSOCIÉS"].starts_with(&mappings["Valmont & Associés"]));
+    assert_ne!(
+        mappings["Valmont & Associés"],
+        mappings["VALMONT et ASSOCIÉS"]
+    );
+    assert_ne!(base, &mappings["Vitrail Argenté Conseil"]);
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["name_bases"].as_array().unwrap().len(), 3);
+    let restored = TxtSession::from_snapshot(serde_json::from_value(snapshot).unwrap()).unwrap();
+    assert_eq!(
+        restored
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        source
+    );
+    for original in positives {
+        assert_eq!(result.restore(&mappings[original]).plain_text, original);
+    }
+}
+
+#[test]
+fn competing_organization_forms_and_shared_tokens_remain_distinct() {
+    let source = "Atlas Orme ; Atlas Orme SAS ; Atlas Orme SARL ; Atlas Orme Finance SA.";
+    let mut model = Fixture(&[
+        ("Atlas Orme", "organization", 0.96),
+        ("Atlas Orme SAS", "organization", 0.96),
+        ("Atlas Orme SARL", "organization", 0.96),
+        ("Atlas Orme Finance SA", "organization", 0.96),
+    ]);
+    let mut active = session(41);
+    let result = process(source.as_bytes(), &mut model, &mut active).unwrap();
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["name_bases"].as_array().unwrap().len(), 4);
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains(" SAS ; "));
+    assert!(output.contains(" SARL ; "));
+    assert!(output.ends_with(" SA."));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn current_document_evidence_reuses_one_historical_base_without_reassigning_keys() {
+    let old_name = "Eloise de Saint-Clair";
+    let new_name = "Éloïse de Saint-Clair";
+    let text = format!("{old_name} ; {new_name} ; Mme de Saint-Clair.");
+    let mut active = session(42);
+    let earlier = process(
+        old_name.as_bytes(),
+        &mut Fixture(&[(old_name, "person", 0.96)]),
+        &mut active,
+    )
+    .unwrap();
+    let prior = TxtSession::from_snapshot(active.snapshot()).unwrap();
+    let later = process(
+        text.as_bytes(),
+        &mut Fixture(&[
+            (old_name, "person", 0.96),
+            (new_name, "person", 0.96),
+            ("Mme de Saint-Clair", "person", 0.96),
+        ]),
+        &mut active,
+    )
+    .unwrap();
+    let old_key = std::str::from_utf8(&earlier.bytes).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    assert_eq!(mappings[old_name], old_key);
+    assert!(mappings[new_name].starts_with(old_key));
+    assert_ne!(mappings[new_name], old_key);
+    assert_eq!(
+        mappings["de Saint-Clair"],
+        old_key.split_whitespace().last().unwrap()
+    );
+    assert!(active.preserves(&prior));
+    assert_eq!(earlier.restore(old_key).plain_text, old_name);
+    assert_eq!(
+        later
+            .restore(std::str::from_utf8(&later.bytes).unwrap())
+            .plain_text,
+        text
+    );
+}
+
+#[test]
+fn conflicting_historical_bases_do_not_claim_a_new_variant() {
+    let names = [
+        "Éloïse Brumelle",
+        "Eloise Brumelle",
+        "Éloïse\u{202f}Brumelle",
+    ];
+    let mut active = session(43);
+    for name in &names[..2] {
+        process(
+            name.as_bytes(),
+            &mut Fixture(&[(name, "person", 0.96)]),
+            &mut active,
+        )
+        .unwrap();
+    }
+    let prior = serde_json::to_value(active.snapshot()).unwrap();
+    let text = names.join(" ; ");
+    let injected: Vec<_> = names.iter().map(|&name| (name, "person", 0.96)).collect();
+    assert!(matches!(
+        process(text.as_bytes(), &mut Fixture(&injected), &mut active),
+        Err(TxtError::IdentityConflict)
+    ));
+    assert_eq!(serde_json::to_value(active.snapshot()).unwrap(), prior);
+}
+
+#[test]
+fn observed_legal_prefix_disambiguates_times_the_model_detects_only_the_body() {
+    let source = "SAS Atlas Argenté ; SARL Atlas Argenté.";
+    let mut model = Fixture(&[
+        ("Atlas Argenté", "organization", 0.96),
+        ("SARL Atlas Argenté", "organization", 0.96),
+    ]);
+    let mut active = session(44);
+    let result = process(source.as_bytes(), &mut model, &mut active).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.starts_with("SAS "));
+    assert!(output.contains(" ; SARL "));
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn linked_full_spellings_keep_existing_initial_claims() {
+    let source = "Éloïse Brumelle ; Eloise Brumelle ; E. Brumelle.";
+    let mut model = Fixture(&[
+        ("Éloïse Brumelle", "person", 0.96),
+        ("Eloise Brumelle", "person", 0.96),
+    ]);
+    let mut active = session(45);
+    let result = process(source.as_bytes(), &mut model, &mut active).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let surname = mappings["Éloïse Brumelle"]
+        .split_whitespace()
+        .last()
+        .unwrap();
+    assert!(mappings["E. Brumelle"].ends_with(surname));
+    assert_eq!(
+        result
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        source
+    );
+}

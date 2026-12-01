@@ -1,7 +1,10 @@
 use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
-    identity::{person_name, person_owners},
+    identity::{
+        following_legal_form, organization_name, organization_owners, organization_seed,
+        person_name, person_owners, preceding_legal_form, same_person_spelling, surname_particle,
+    },
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen},
 };
@@ -149,7 +152,7 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
     });
     static ORGANIZATION_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)^(?:(?:sas|sarl|sasu|eurl|sa)[ \t]+|(?:établissement|dénomination|raison sociale)[ \t]*[:\t][ \t]*|pôle[ \t]+conformité[ \t]*\r?\n)"
+        r"(?i)^(?:(?:établissement|dénomination|raison sociale)[ \t]*[:\t][ \t]*|pôle[ \t]+conformité[ \t]*\r?\n)"
     ).unwrap()
     });
     static CABINET_ROLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -178,14 +181,36 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
                     })
                 })
         });
-    if let Some(prefix) = prefix
-        && surface[prefix.end()..].starts_with(char::is_uppercase)
-    {
-        detection.span.start += prefix.end();
+    if let Some(prefix) = prefix {
+        let value = &surface[prefix.end()..];
+        if value.starts_with(char::is_uppercase)
+            || (detection.category == Category::Person
+                && value
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(surname_particle)
+                && value.chars().any(char::is_uppercase))
+        {
+            detection.span.start += prefix.end();
+        }
     }
     let surface = &text[detection.span.start..detection.span.end];
     detection.span.start += surface.len() - surface.trim_start().len();
     detection.span.end = detection.span.start + surface.trim().len();
+    if detection.category == Category::Organization && detection.span.start < detection.span.end {
+        let name = organization_name(&text[detection.span.start..detection.span.end]);
+        if name.prefix.is_empty()
+            && let Some(width) = preceding_legal_form(&text[..detection.span.start])
+        {
+            detection.span.start -= width;
+        }
+        if name.suffix.is_empty()
+            && let Some(width) = following_legal_form(&text[detection.span.end..])
+            && bounded_end(text, detection.span.end + width)
+        {
+            detection.span.end += width;
+        }
+    }
 }
 
 fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
@@ -284,13 +309,11 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
                     name_parts(&parts) && (repeated || titled_name(text, start, end))
                 }
                 Category::Organization => {
-                    let (body, suffix) = organization_body(surface);
-                    let parts: Vec<_> = body
-                        .split_whitespace()
-                        .filter(|part| *part != "&")
-                        .collect();
-                    name_parts(&parts)
-                        && (repeated || (!suffix.is_empty() && bounded_end(text, end)))
+                    let name = organization_name(surface);
+                    organization_seed(surface)
+                        && (repeated
+                            || ((!name.prefix.is_empty() || !name.suffix.is_empty())
+                                && bounded_end(text, end)))
                 }
                 _ => false,
             }
@@ -341,25 +364,6 @@ fn titled_name(text: &str, start: usize, end: usize) -> bool {
     bounded_end(text, end) && surname_context(text, start)
 }
 
-pub(super) fn organization_body(surface: &str) -> (&str, &str) {
-    let Some(last) = surface.split_whitespace().next_back() else {
-        return (surface, "");
-    };
-    let clean = last.trim_matches(['(', ')', ',']);
-    if !matches!(
-        clean.to_ascii_uppercase().as_str(),
-        "SAS" | "SASU" | "SARL" | "SA" | "EURL"
-    ) {
-        return (surface, "");
-    }
-    let body = surface[..surface.len() - last.len()].trim_end();
-    if body.is_empty() {
-        (surface, "")
-    } else {
-        surface.split_at(body.len())
-    }
-}
-
 #[derive(Default)]
 struct Claims {
     full: BTreeMap<String, BTreeSet<Category>>,
@@ -379,10 +383,10 @@ fn propagate(
     ).unwrap()
     });
     let people = person_owners(text, &seeds);
+    let organizations = organization_owners(text, &seeds);
     let mut claims = Claims::default();
     for seed in &mut seeds {
         let surface = seed.span.slice(text)?;
-        let parts: Vec<_> = surface.split_whitespace().collect();
         let key = canonical(surface);
         if key.chars().count() >= 4 {
             claims
@@ -403,26 +407,45 @@ fn propagate(
                 });
             }
             let owner_parts = person_name(&owner).unwrap_or(parts);
-            let last = canonical(owner_parts.surname);
-            if last.chars().count() >= 4 {
+            let mut surnames = vec![canonical(owner_parts.surname)];
+            if same_person_spelling(owner_parts.surname, parts.surname) {
+                surnames.push(canonical(parts.surname));
+            }
+            let initials: BTreeSet<_> = [owner_parts.given, parts.given]
+                .map(canonical)
+                .iter()
+                .filter_map(|given| given.chars().next())
+                .collect();
+            for last in surnames
+                .into_iter()
+                .filter(|last| last.chars().count() >= 4)
+            {
                 claims
                     .surnames
                     .entry(last.clone())
                     .or_default()
                     .insert(owner.clone());
-                let first = canonical(owner_parts.given);
-                if let Some(initial) = first.chars().next() {
+                for initial in &initials {
                     claims
                         .initials
                         .entry(format!("{initial}. {last}"))
                         .or_default()
-                        .insert(owner);
+                        .insert(owner.clone());
                 }
             }
         }
         if seed.category == Category::Organization
+            && let Some(owner) = organizations.get(&key)
+            && owner != &key
+        {
+            seed.identity = Some(Identity {
+                canonical: owner.clone(),
+                form: Form::Full,
+            });
+        }
+        if seed.category == Category::Organization
             && seed.confidence.0 >= 0.90
-            && name_parts(&parts)
+            && organization_seed(surface)
             && let Some(alias) = DECLARATION
                 .captures(&text[seed.span.end..])
                 .and_then(|m| m.get(1))
@@ -431,7 +454,11 @@ fn propagate(
                 .acronyms
                 .entry(canonical(alias.as_str()))
                 .or_default()
-                .insert(key);
+                .insert(
+                    seed.identity
+                        .as_ref()
+                        .map_or_else(|| key.clone(), |item| item.canonical.clone()),
+                );
         }
     }
 
@@ -445,7 +472,7 @@ fn propagate(
                 person_name(surface).is_some()
                     && name_parts(&surface.split_whitespace().collect::<Vec<_>>())
             }
-            Category::Organization => name_parts(&surface.split_whitespace().collect::<Vec<_>>()),
+            Category::Organization => organization_seed(surface),
             Category::Location => {
                 surface.chars().count() >= 5 && surface.starts_with(char::is_uppercase)
             }
@@ -536,6 +563,14 @@ fn propagate(
                 seed.identity = Some(identity.clone());
                 continue;
             }
+        }
+        if *category == Category::Organization
+            && identity.form == Form::Full
+            && organization_name(&text[start..end]).suffix.is_empty()
+            && (following_legal_form(&text[end..]).is_some()
+                || preceding_legal_form(&text[..start]).is_some())
+        {
+            continue;
         }
         // Compound surname and initial forms can link existing detections.
         // Discovering additional short forms belongs to the contextual recovery stage.
@@ -632,6 +667,12 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form) -> bool {
                     .last()
                     .is_some_and(|name| name.starts_with(char::is_uppercase))
         }
-        Form::Surname => surface.starts_with(char::is_uppercase) && surname_context(text, start),
+        Form::Surname => {
+            surface
+                .split_whitespace()
+                .next_back()
+                .is_some_and(|part| part.starts_with(char::is_uppercase))
+                && surname_context(text, start)
+        }
     }
 }

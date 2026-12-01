@@ -29,6 +29,11 @@ fn person_spelling(value: &str) -> String {
         .replace("' ", "'")
 }
 
+pub(super) fn same_person_spelling(a: &str, b: &str) -> bool {
+    remove_accents(&person_spelling(a)) == remove_accents(&person_spelling(b))
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct PersonName<'a> {
     pub given: &'a str,
     pub surname: &'a str,
@@ -69,7 +74,7 @@ pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
     })
 }
 
-fn surname_particle(part: &str) -> bool {
+pub(super) fn surname_particle(part: &str) -> bool {
     let folded = canonical(part);
     matches!(
         folded.as_str(),
@@ -201,4 +206,164 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
     }
     owners.extend(middle_links);
     owners
+}
+
+pub(super) struct OrganizationName<'a> {
+    pub prefix: &'a str,
+    pub body: &'a str,
+    pub suffix: &'a str,
+}
+
+fn legal_form(token: &str) -> Option<&'static str> {
+    match token
+        .trim_matches(['(', ')', ','])
+        .replace('.', "")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "SA" => Some("SA"),
+        "SAS" => Some("SAS"),
+        "SASU" => Some("SASU"),
+        "SARL" => Some("SARL"),
+        "EURL" => Some("EURL"),
+        _ => None,
+    }
+}
+
+pub(super) fn organization_name(surface: &str) -> OrganizationName<'_> {
+    let mut name = OrganizationName {
+        prefix: "",
+        body: surface,
+        suffix: "",
+    };
+    if let Some(first) = name.body.split_whitespace().next()
+        && first.bytes().any(|byte| byte.is_ascii_uppercase())
+        && legal_form(first).is_some()
+    {
+        let body = name.body[first.len()..].trim_start();
+        if !body.is_empty() {
+            (name.prefix, name.body) = surface.split_at(surface.len() - body.len());
+        }
+    }
+    if let Some(last) = name.body.split_whitespace().next_back()
+        && legal_form(last).is_some()
+    {
+        let end = name.body[..name.body.len() - last.len()]
+            .trim_end_matches(|c: char| c.is_whitespace() || c == ',')
+            .len();
+        if end != 0 {
+            (name.body, name.suffix) = name.body.split_at(end);
+        }
+    }
+    name
+}
+
+fn organization_spelling(body: &str) -> Option<String> {
+    if !body.chars().all(|ch| {
+        ch.is_alphanumeric()
+            || ch.is_whitespace()
+            || is_combining_mark(ch)
+            || name_hyphen(ch)
+            || matches!(ch, '.' | ',' | '&' | '\'' | '’')
+    }) {
+        return None;
+    }
+    let spaced = canonical(body).replace('&', " et ");
+    let words: Vec<_> = spaced
+        .split(|c: char| c.is_whitespace() || name_hyphen(c) || matches!(c, '.' | ','))
+        .filter(|part| !part.is_empty())
+        .collect();
+    (words.len() <= 8
+        && words
+            .iter()
+            .filter(|word| **word != "et")
+            .map(|word| word.chars().count())
+            .sum::<usize>()
+            >= 4
+        && words
+            .first()
+            .is_some_and(|word| word.starts_with(char::is_alphanumeric))
+        && words
+            .last()
+            .is_some_and(|word| word.ends_with(char::is_alphanumeric)))
+    .then(|| words.join(" "))
+}
+
+pub(super) fn organization_seed(surface: &str) -> bool {
+    let name = organization_name(surface);
+    name.body.starts_with(char::is_uppercase)
+        && organization_spelling(name.body).is_some_and(|name| name.contains(' '))
+}
+
+pub(super) fn organization_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String, String> {
+    let mut groups = BTreeMap::<_, Vec<(&Detection, &str, OrganizationName<'_>)>>::new();
+    for seed in seeds
+        .iter()
+        .filter(|seed| seed.category == Category::Organization)
+    {
+        let surface = &text[seed.span.start..seed.span.end];
+        let name = organization_name(surface);
+        if let Some(spelling) = organization_spelling(name.body) {
+            groups
+                .entry(spelling)
+                .or_default()
+                .push((seed, surface, name));
+        }
+    }
+    let mut owners = BTreeMap::new();
+    for (spelling, members) in groups {
+        let forms: BTreeSet<_> = members
+            .iter()
+            .flat_map(|(_, _, name)| {
+                name.prefix
+                    .split_whitespace()
+                    .chain(name.suffix.split_whitespace())
+                    .filter_map(legal_form)
+            })
+            .collect();
+        if forms.len() > 1
+            || (forms.is_empty() && !spelling.contains(' '))
+            || !members.iter().any(|(seed, _, name)| {
+                seed.confidence.0 >= 0.90 && name.body.starts_with(char::is_uppercase)
+            })
+        {
+            continue;
+        }
+        let representative = members
+            .iter()
+            .min_by_key(|(_, surface, name)| {
+                (
+                    canonical(name.body) != canonical(surface),
+                    canonical(surface),
+                )
+            })
+            .map(|(_, surface, _)| canonical(surface))
+            .expect("nonempty spelling group");
+        for (_, surface, _) in members {
+            owners.insert(canonical(surface), representative.clone());
+        }
+    }
+    owners
+}
+
+/// Match a legal suffix immediately after a named span. A complete literal form
+/// supersedes an unqualified propagation candidate at that position.
+pub(super) fn following_legal_form(tail: &str) -> Option<usize> {
+    static SUFFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[\p{Zs}\t]+\(?(?:sasu|sarl|sas|eurl|sa)\)?").unwrap());
+    let matched = SUFFIX.find(tail)?;
+    let next = tail[matched.end()..].chars().next();
+    next.is_none_or(|ch| ch.is_whitespace() || matches!(ch, ',' | '.' | ';' | ':' | ')'))
+        .then_some(matched.end())
+}
+
+pub(super) fn preceding_legal_form(before: &str) -> Option<usize> {
+    let end = before.trim_end_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'));
+    let gap = before.len() - end.len();
+    if end.ends_with(char::is_whitespace) {
+        return None;
+    }
+    let token = end.split_whitespace().next_back()?;
+    (gap > 0 && token.bytes().any(|byte| byte.is_ascii_uppercase()) && legal_form(token).is_some())
+        .then_some(token.len() + gap)
 }

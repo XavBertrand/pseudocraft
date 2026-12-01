@@ -176,6 +176,7 @@ pub enum TxtError {
     RandomnessUnavailable,
     PseudonymExhausted,
     PseudonymCollision,
+    IdentityConflict,
     Integrity,
     UnsupportedDictionaryVersion,
     ReviewRequired,
@@ -196,6 +197,9 @@ impl std::fmt::Display for TxtError {
             }
             Self::PseudonymCollision => {
                 f.write_str("existing session pseudonym collides with input")
+            }
+            Self::IdentityConflict => {
+                f.write_str("linked variants have conflicting historical pseudonyms")
             }
             Self::Integrity => f.write_str("TXT round-trip verification failed"),
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),

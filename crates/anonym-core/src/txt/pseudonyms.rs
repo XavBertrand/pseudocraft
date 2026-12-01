@@ -211,6 +211,27 @@ fn assign(
             (canonical(pseudonym), (*category, canonical(original)))
         })
         .collect();
+    // Existing exact keys stay immutable. If the current document confirms an
+    // identity that already has one base, continue using that base. A group
+    // with conflicting historical bases cannot claim another reverse key.
+    let mut existing_owners = BTreeMap::<_, BTreeSet<_>>::new();
+    for item in detections {
+        if let Some(identity) = &item.identity
+            && identity.form == Form::Full
+        {
+            let owners = existing_owners
+                .entry((item.category, identity.canonical.as_str()))
+                .or_default();
+            for key in [
+                canonical(item.span.slice(text)?),
+                identity.canonical.clone(),
+            ] {
+                if dictionary.names.contains_key(&(item.category, key.clone())) {
+                    owners.insert(key);
+                }
+            }
+        }
+    }
     let needs_surname: BTreeSet<_> = detections
         .iter()
         .filter_map(|item| item.identity.as_ref())
@@ -228,10 +249,16 @@ fn assign(
         }
         let identity = detection.identity.as_ref();
         let form = identity.map_or(Form::Full, |item| item.form);
-        let identity_key = (
-            detection.category,
-            identity.map_or_else(|| canonical(surface), |item| item.canonical.clone()),
-        );
+        let owner = if let Some(identity) = identity {
+            match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
+                Some(owners) if owners.len() > 1 => return Err(TxtError::IdentityConflict),
+                Some(owners) if owners.len() == 1 => owners.first().unwrap().clone(),
+                _ => identity.canonical.clone(),
+            }
+        } else {
+            canonical(surface)
+        };
+        let identity_key = (detection.category, owner);
         let (person_first, gender) = if detection.category == Category::Person {
             let first = given_name(&identity_key.1).map(fold_name);
             let gender = person_titles
@@ -270,8 +297,21 @@ fn assign(
                         }
                         new_base = Some(base.clone());
                     }
-                    let styled = name_variant(&base, form, surface, attempt, existing.is_some());
-                    layout(surface, &styled)
+                    if detection.category == Category::Organization && form == Form::Full {
+                        let name = super::identity::organization_name(surface);
+                        let styled =
+                            name_variant(&base, form, name.body, attempt, existing.is_some());
+                        format!(
+                            "{}{}{}",
+                            name.prefix,
+                            layout(name.body, &styled),
+                            name.suffix
+                        )
+                    } else {
+                        let styled =
+                            name_variant(&base, form, surface, attempt, existing.is_some());
+                        layout(surface, &styled)
+                    }
                 }
                 Category::Date => {
                     let shifted = parse_date(surface)

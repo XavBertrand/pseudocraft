@@ -22,7 +22,7 @@ The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) u
 - M4E.2A protects numbered heading prefixes, recognized field and speaker labels, and monetary literals in original UTF-8 coordinates. Automatic candidates and propagation cannot replace a protected range. The explicit cabinet role can be removed from a covering organization prediction so its value remains detectable. Reviewed manual selections retain their existing behavior.
 - M4E.2B emits each generated component once and keeps literal bytes outside the selected span. Within the span, tabs, line breaks and non-ASCII whitespace take priority over ordinary spaces. If the replacement has fewer gaps than the source has structural separators, surplus separators share the last gap, or follow a single component. The dictionary reserves and verifies the entire emitted string, including those separators. Existing dictionary assignments retain the spelling originally emitted.
 
-The frozen captures still show their original defects. M4E.2C addresses the invalid IBAN in the live workflow. Missed aliases and cross-document identity drift remain open for M4E.3–M4E.5. Fresh Windows package captures are part of the open release qualification.
+The frozen captures still show their original defects. M4E.2C addresses the invalid IBAN in the live workflow. Recovery of missed short forms and cross-document alias seeding remain open for M4E.4 and M4E.5. Fresh Windows package captures are part of the open release qualification.
 
 Validation passed on Linux with 44 core and service tests, including the monetary and alias regressions. Two service benchmarks were skipped. All three native TXT tests passed with the pinned GLiNER model and ONNX Runtime 1.24.3.
 
@@ -50,3 +50,33 @@ The core considers a wider model span ahead of an already selected fragment when
 Full person variants are linked after arbitration and before pseudonym allocation. The comparison preserves ordered name tokens and folds case, Unicode composition, apostrophe forms, internal hyphen versus space, and accents. An accepted high-confidence named occurrence must corroborate the group. Multiple accent-bearing spellings or conflicting titles block automatic linking. Removing a middle name also requires an explicit same-person cue and exactly two eligible owners for that given name and surname. Shared surnames, token subsets and former names without corroboration remain separate review entries.
 
 Compound surname ownership includes recognized particles. Already detected titled compound forms can reuse the surname of a uniquely supported full identity. Recovery of additional missed compound short forms remains deferred. Exact source variants retain separate reverse entries. If their rendered strings collide, the allocator keeps the generated name components and reserves a distinct disambiguator. Prior exact assignments take precedence, so historical revisions keep their original keys and restoration behavior.
+
+### M4E.3C organization identities and allocation
+
+After arbitration, independently detected organization forms can share a base when their ordered name tokens agree after folding case, Unicode composition, separators and the corresponding `&` and `et` forms. Name-token subsets remain distinct. An observed legal form can corroborate an otherwise matching bare name. Competing legal forms block automatic grouping for that body. An adjacent bounded suffix or uppercase legal prefix can delimit a detected name. Rendering copies the original legal form and its separators verbatim. Existing dictionary assignments retain the bytes they originally emitted.
+
+Prior dictionaries remain authoritative for exact keys. If the current document corroborates a group with one known historical base, new variants in that group reuse it. If several historical bases compete, creating another linked key stops before publication and the review stays editable. The snapshot format and immutable revision contract are unchanged. Homonyms, unexplained name changes, and variants with missing token boundaries still require separate evidence. Identity grouping reads the current document and is limited to accepted spans and the pre-existing propagation rules. It does not import historical aliases into detection.
+
+### Live M4E.3 comparison
+
+Run the count-only [live harness](../../crates/anonym-core/examples/m4e_identity.rs) with the pinned GLiNER ONNX model and ONNX Runtime 1.24.3.
+
+```sh
+cargo run --locked --release -p anonym-core --features native --example m4e_identity -- "$PSEUDOCRAFT_MODEL_DIR" "$PSEUDOCRAFT_RUNTIME"
+```
+
+The controlled before run uses the same harness against `ebbe672`. Both runs process frozen inputs A then B in one session with seed `0x31` repeated across 32 bytes. The harness explicitly keeps the two flagged identifiers in each input. It measures the same 19 sensitive ranges and seven identity pairs as the frozen sample, plus eight non-sensitive anchors. Live coverage uses accepted source ranges after review and verifies byte-exact restoration. Frozen coverage uses the observed text differences. For live identity pairs, an anchor is evaluable only if both exact ranges are replaced. This conservative comparison excludes boundary disagreements from the evaluable count.
+
+| Metric | Frozen captures | Controlled M4E.2C | Live M4E.3 |
+| --- | ---: | ---: | ---: |
+| Sensitive code points covered | 186/253 | 186/253 | 186/253 |
+| Residual sensitive code points | 67 | 67 | 67 |
+| Completely residual mentions | 7/19 | 7/19 | 7/19 |
+| Partially covered mentions | 0/19 | 0/19 | 0/19 |
+| Incorrect substitutions on negative anchors | 3/8 | 1/8 | 0/8 |
+| Titled surname consistency | 1/3 | 1/3 | 2/3 |
+| Cross-document exact-form consistency | 2/4 | 3/3 evaluable | 3/3 evaluable |
+
+The fourth live cross-document pair has a boundary disagreement. Both live runs restored A and B exactly. Substitution counts changed from 351 to 351 in A and from 79 to 80 in B. These selected anchors characterize specific regressions. Corpus-wide precision, recall and identity consistency require broader annotation.
+
+Validation also passed 57 core and service tests, 3 native TXT tests with the pinned assets, 31 desktop tests, the production frontend build, and the Windows GNU Tauri cross-check. Two service benchmarks were skipped. Native Windows package and DPAPI execution remain open.

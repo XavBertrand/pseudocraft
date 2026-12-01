@@ -42,7 +42,7 @@ export type ServiceError =
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
-  | "invalid_review" | "identifier_review_required" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
+  | "invalid_review" | "identifier_review_required" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
