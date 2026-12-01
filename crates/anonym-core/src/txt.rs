@@ -156,12 +156,11 @@ impl DetectionReport {
         self.reviewed_aliases.extend(
             self.identifier_reviews
                 .iter()
-                .zip(replace)
-                .filter(|(item, replace)| {
-                    **replace && matches!(item.category, Category::Person | Category::Organization)
-                })
-                .map(|(item, _)| (item.span, item.category)),
+                .filter(|item| matches!(item.category, Category::Person | Category::Organization))
+                .map(|item| (item.span, item.category)),
         );
+        self.reviewed_aliases.sort_unstable();
+        self.reviewed_aliases.dedup();
         self.identifier_reviews.clear();
         Ok(())
     }
@@ -254,6 +253,6 @@ pub fn process(
     detector: &mut dyn InferenceEngine,
     session: &mut TxtSession,
 ) -> Result<ProcessingResult, TxtError> {
-    let report = detect(input, detector)?;
+    let report = session.detect(input, detector)?;
     session.rewrite(input, report)
 }

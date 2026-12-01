@@ -1,6 +1,7 @@
 use super::{
     Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping, TxtError, decode,
-    detection::{Form, detect_with_history},
+    detection::{Form, Identity, detect_with_history},
+    identity::organization_name,
     rules::{MONTHS, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -26,6 +27,7 @@ pub(super) struct Dictionary {
     reverse: BTreeMap<String, Key>,
     names: BTreeMap<Key, String>,
     alias_owners: BTreeMap<Key, String>,
+    identity_forms: BTreeMap<Key, Form>,
     reserved_names: BTreeSet<String>,
     person_surnames: BTreeSet<String>,
     date_shift: Option<i64>,
@@ -39,21 +41,86 @@ pub(super) struct Revision {
 }
 
 impl Dictionary {
-    pub(super) fn identity_surfaces(&self) -> impl Iterator<Item = (Category, &str, String)> {
+    pub(super) fn identity_surfaces(
+        &self,
+    ) -> impl Iterator<Item = (Category, &str, &str, Option<Form>)> {
         self.forward
             .keys()
             .filter_map(|key @ (category, original)| {
                 if !matches!(category, Category::Person | Category::Organization) {
                     return None;
                 }
-                let owner = self.alias_owners.get(key).cloned().or_else(|| {
-                    let owner = canonical(original);
-                    self.names
-                        .contains_key(&(*category, owner.clone()))
-                        .then_some(owner)
-                })?;
-                Some((*category, original.as_str(), owner))
+                if let Some(owner) = self.alias_owners.get(key) {
+                    let form = self.identity_forms.get(key).copied().or_else(|| {
+                        (*category == Category::Organization)
+                            .then(|| self.legacy_organization_form(key, owner))
+                            .flatten()
+                    });
+                    return Some((*category, original.as_str(), owner.as_str(), form));
+                }
+                let ((_, owner), _) = self
+                    .names
+                    .get_key_value(&(*category, canonical(original)))?;
+                Some((
+                    *category,
+                    original.as_str(),
+                    owner.as_str(),
+                    Some(Form::Full),
+                ))
             })
+    }
+
+    fn legacy_organization_form(&self, key: &Key, owner: &str) -> Option<Form> {
+        let surface = &key.1;
+        let form = if (2..=8).contains(&surface.len())
+            && surface.bytes().all(|ch| ch.is_ascii_uppercase())
+        {
+            Form::Acronym
+        } else if organization_name(surface).has_uppercase_legal_form() {
+            Form::OrganizationLegal
+        } else {
+            Form::OrganizationShort
+        };
+        let base = self.names.get(&(key.0, owner.to_owned()))?;
+        let emitted = self.forward.get(key)?;
+        explains_key(key.0, base, form, surface, emitted).then_some(form)
+    }
+
+    pub(super) fn identity_conflict(
+        &self,
+        category: Category,
+        surface: &str,
+        identity: &Identity,
+    ) -> bool {
+        let key = (category, surface.to_owned());
+        if let Some(owner) = self.alias_owners.get(&key) {
+            return *owner != identity.canonical;
+        }
+        let Some(existing) = self.forward.get(&key) else {
+            return false;
+        };
+        let canonical = canonical(surface);
+        if self.names.contains_key(&(category, canonical.clone())) {
+            return canonical != identity.canonical || identity.form != Form::Full;
+        }
+        // Older dictionaries could emit a full variant without recording its owner.
+        // Match the exact rendering before accepting that historical assignment.
+        let mut matches = self.names.iter().filter(|((kind, _), base)| {
+            *kind == category && explains_key(category, base, identity.form, surface, existing)
+        });
+        matches
+            .next()
+            .is_none_or(|((_, owner), _)| *owner != identity.canonical)
+            || matches.next().is_some()
+    }
+
+    pub(super) fn has_alias_owner(&self, category: Category, surface: &str) -> bool {
+        self.alias_owners
+            .contains_key(&(category, surface.to_owned()))
+    }
+
+    pub(super) fn has_identity_base(&self, category: Category, owner: &str) -> bool {
+        self.names.contains_key(&(category, owner.to_owned()))
     }
 
     pub(super) fn identity_bases(&self) -> impl Iterator<Item = (Category, &str)> {
@@ -157,16 +224,29 @@ impl TxtSession {
             end = detection.span.end;
         }
 
+        let dictionary = &self.revision.dictionary;
         if !report.reviewed_aliases.is_empty() {
             let mut surfaces = BTreeMap::<_, (usize, bool)>::new();
             for item in &report.entities {
-                let key = (item.category, canonical(item.span.slice(text)?));
-                let (count, reviewed) = surfaces.entry(key).or_default();
-                *count += 1;
-                *reviewed |= report
+                let surface = item.span.slice(text)?;
+                let key = (item.category, canonical(surface));
+                let reviewed = report
                     .reviewed_aliases
                     .binary_search(&(item.span, item.category))
                     .is_ok();
+                if reviewed
+                    && (dictionary.names.contains_key(&key)
+                        || dictionary
+                            .forward
+                            .contains_key(&(item.category, surface.to_owned())))
+                {
+                    // A standalone substitution for a disputed occurrence
+                    // must not reuse a historical assignment.
+                    return Err(TxtError::IdentityConflict);
+                }
+                let (count, any_reviewed) = surfaces.entry(key).or_default();
+                *count += 1;
+                *any_reviewed |= reviewed;
             }
             if surfaces
                 .values()
@@ -179,7 +259,6 @@ impl TxtSession {
         }
 
         let original = canonical(text);
-        let dictionary = &self.revision.dictionary;
         let reserved: BTreeSet<_> = dictionary
             .reverse
             .keys()
@@ -351,16 +430,14 @@ fn assign(
         let existing = dictionary.forward.get(&key);
         let identity = detection.identity.as_ref();
         let form = identity.map_or(Form::Full, |item| item.form);
-        if form == Form::Full
-            && let Some(existing) = existing
+        if let Some(existing) = existing
+            && (identity.is_none() || !form.valid_for(detection.category))
         {
-            if !dictionary.alias_owners.contains_key(&key) {
-                replacements.push(existing.clone());
-                continue;
-            }
-            if identity.is_none() {
+            if dictionary.alias_owners.contains_key(&key) {
                 return Err(TxtError::IdentityConflict);
             }
+            replacements.push(existing.clone());
+            continue;
         }
         let owner = if let Some(identity) = identity {
             match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
@@ -372,28 +449,21 @@ fn assign(
             canonical(surface)
         };
         let identity_key = (detection.category, owner);
+        let linked = form.valid_for(detection.category)
+            && (form != Form::Full || canonical(surface) != identity_key.1);
         if let Some(existing) = existing {
-            let compatible = if let Some(owner) = dictionary.alias_owners.get(&key) {
-                owner == &identity_key.1
-            } else {
-                // Older revisions have only the emitted key and the full-name
-                // base. Accept reuse only when exactly one base explains it.
-                let mut matching = dictionary.names.iter().filter(|((category, _), base)| {
-                    *category == detection.category
-                        && (0..512).any(|attempt| {
-                            render_name(*category, base, form, surface, attempt, true) == *existing
-                        })
-                });
-                matching
-                    .next()
-                    .is_some_and(|(owner, _)| owner == &identity_key)
-                    && matching.next().is_none()
+            let selected = Identity {
+                canonical: identity_key.1.clone(),
+                form,
             };
-            if !compatible {
+            if dictionary.identity_conflict(detection.category, surface, &selected) {
                 return Err(TxtError::IdentityConflict);
             }
             replacements.push(existing.clone());
-            dictionary.alias_owners.insert(key, identity_key.1);
+            if linked && !dictionary.alias_owners.contains_key(&key) {
+                dictionary.alias_owners.insert(key.clone(), identity_key.1);
+                dictionary.identity_forms.insert(key, form);
+            }
             continue;
         }
         let (person_first, gender) = if detection.category == Category::Person {
@@ -480,8 +550,9 @@ fn assign(
         }
         emitted.insert(folded, (detection.category, canonical(surface)));
         dictionary.forward.insert(key.clone(), candidate.clone());
-        if form != Form::Full {
+        if linked {
             dictionary.alias_owners.insert(key.clone(), identity_key.1);
+            dictionary.identity_forms.insert(key.clone(), form);
         }
         dictionary.reverse.insert(candidate.clone(), key);
         replacements.push(candidate);
@@ -816,6 +887,10 @@ fn render_name(
             &name_variant(base, form, surface, attempt, allocated),
         )
     }
+}
+
+fn explains_key(category: Category, base: &str, form: Form, source: &str, emitted: &str) -> bool {
+    (0..512).any(|attempt| render_name(category, base, form, source, attempt, true) == emitted)
 }
 
 fn name_variant(

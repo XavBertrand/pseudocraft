@@ -1176,20 +1176,17 @@ fn conflicting_historical_bases_do_not_claim_a_new_variant() {
         "Éloïse\u{202f}Brumelle",
     ];
     let mut active = session(43);
+    // Reproduce two historical owners created before revision-aware inspection.
     for name in &names[..2] {
-        process(
-            name.as_bytes(),
-            &mut Fixture(&[(name, "person", 0.96)]),
-            &mut active,
-        )
-        .unwrap();
+        let report = detect(name.as_bytes(), &mut Fixture(&[(name, "person", 0.96)])).unwrap();
+        active.rewrite(name.as_bytes(), report).unwrap();
     }
     let prior = serde_json::to_value(active.snapshot()).unwrap();
     let text = names.join(" ; ");
     let injected: Vec<_> = names.iter().map(|&name| (name, "person", 0.96)).collect();
     assert!(matches!(
         process(text.as_bytes(), &mut Fixture(&injected), &mut active),
-        Err(TxtError::IdentityConflict)
+        Err(TxtError::ReviewRequired)
     ));
     assert_eq!(serde_json::to_value(active.snapshot()).unwrap(), prior);
 }
@@ -1492,28 +1489,90 @@ fn persisted_alias_ownership_blocks_reassignment_and_keeps_historical_restoratio
     )
     .unwrap();
     let snapshot = serde_json::to_value(active.snapshot()).unwrap();
-    assert_eq!(snapshot["version"], 3);
+    assert_eq!(snapshot["version"], 4);
     let mut invalid = snapshot.clone();
     invalid["alias_owners"][0]["owner"] = "missing base".into();
     assert!(TxtSession::from_snapshot(serde_json::from_value(invalid).unwrap()).is_err());
+    let mut legacy = snapshot.clone();
+    legacy["version"] = 3.into();
+    for entry in legacy["alias_owners"].as_array_mut().unwrap() {
+        entry.as_object_mut().unwrap().remove("form");
+    }
     let mut reopened =
-        TxtSession::from_snapshot(serde_json::from_value(snapshot).unwrap()).unwrap();
-    assert!(reopened.preserves(&active));
+        TxtSession::from_snapshot(serde_json::from_value(legacy.clone()).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(reopened.snapshot()).unwrap(), legacy);
     assert!(matches!(
         process(
             second.as_bytes(),
             &mut Fixture(&[("Camille Grenier", "person", 0.98)]),
             &mut reopened
         ),
-        Err(TxtError::IdentityConflict)
+        Err(TxtError::ReviewRequired)
     ));
-    assert!(reopened.preserves(&active) && active.preserves(&reopened));
+    assert_eq!(serde_json::to_value(reopened.snapshot()).unwrap(), legacy);
     assert_eq!(
         reopened
             .restore(std::str::from_utf8(&prior.bytes).unwrap())
             .plain_text,
         first
     );
+}
+
+#[test]
+fn newly_seen_full_forms_keep_historical_name_components_and_reverse_keys() {
+    let a = "Mme Eloise Brumelle. SAS Vitrail & Fils.";
+    let b = "Mme Éloïse Brumelle. Vitrail et Fils S.A.S.";
+    let mut active = session(63);
+    let first = process(
+        a.as_bytes(),
+        &mut Fixture(&[
+            ("Eloise Brumelle", "person", 0.98),
+            ("SAS Vitrail & Fils", "organization", 0.98),
+        ]),
+        &mut active,
+    )
+    .unwrap();
+    let prior = TxtSession::from_snapshot(active.snapshot()).unwrap();
+    let second = process(
+        b.as_bytes(),
+        &mut Fixture(&[
+            ("Éloïse Brumelle", "person", 0.98),
+            ("Vitrail et Fils S.A.S.", "organization", 0.98),
+        ]),
+        &mut active,
+    )
+    .unwrap();
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["version"], 4);
+    assert_eq!(snapshot["name_bases"].as_array().unwrap().len(), 2);
+    assert_eq!(snapshot["alias_owners"].as_array().unwrap().len(), 2);
+    let mut invalid = snapshot.clone();
+    invalid["alias_owners"][0]["form"] = "acronym".into();
+    assert!(matches!(
+        TxtSession::from_snapshot(serde_json::from_value(invalid).unwrap()),
+        Err(TxtError::Integrity)
+    ));
+    let mut reopened =
+        TxtSession::from_snapshot(serde_json::from_value(snapshot).unwrap()).unwrap();
+    assert!(reopened.preserves(&prior));
+    for (source, bytes) in [(a, &first.bytes), (b, &second.bytes)] {
+        assert_eq!(
+            reopened
+                .restore(std::str::from_utf8(bytes).unwrap())
+                .plain_text,
+            source
+        );
+    }
+    let again = process(
+        b.as_bytes(),
+        &mut Fixture(&[
+            ("Éloïse Brumelle", "person", 0.98),
+            ("Vitrail et Fils S.A.S.", "organization", 0.98),
+        ]),
+        &mut reopened,
+    )
+    .unwrap();
+    assert_eq!(again.bytes, second.bytes);
 }
 
 #[test]
@@ -1676,4 +1735,40 @@ fn revision_seeds_aliases_without_a_full_name_in_the_new_document() {
     assert!(output.ends_with("Camille médite. Un vitrail intact. VIA reste en tête du tableau."));
     assert_eq!(reopened.restore(output).plain_text, next);
     assert!(reopened.preserves(&active));
+}
+
+#[test]
+fn historical_bare_organization_does_not_override_competing_legal_forms() {
+    let a = "Vitrail Argenté ; SAS Vitrail Argenté.";
+    let b = "Vitrail Argenté SARL.";
+    let c = "La société Vitrail Argenté a répondu.";
+    let mut active = session(64);
+    let bare = "Vitrail Argenté";
+    process(
+        a.as_bytes(),
+        &mut Fixture(&[
+            ("SAS Vitrail Argenté", "organization", 0.99),
+            (bare, "organization", 0.99),
+        ]),
+        &mut active,
+    )
+    .unwrap();
+    process(
+        b.as_bytes(),
+        &mut Fixture(&[("Vitrail Argenté SARL", "organization", 0.99)]),
+        &mut active,
+    )
+    .unwrap();
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["name_bases"].as_array().unwrap().len(), 2);
+    let mut report = active
+        .detect(c.as_bytes(), &mut Fixture(&[(bare, "organization", 0.99)]))
+        .unwrap();
+    assert_eq!(report.identifier_reviews().len(), 1);
+    report.resolve_identifier_reviews(&[true]).unwrap();
+    assert!(matches!(
+        active.rewrite(c.as_bytes(), report),
+        Err(TxtError::IdentityConflict)
+    ));
+    assert_eq!(serde_json::to_value(active.snapshot()).unwrap(), snapshot);
 }

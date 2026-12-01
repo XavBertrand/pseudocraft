@@ -68,12 +68,13 @@ impl Store {
         destination: &Path,
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
+        let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
         let (source, bytes) = draft.read_verified_source()?;
         let destination = files::inspect_destination(destination, std::iter::once(&source))?;
         if destination.exists() {
             return Err(ExportError::DestinationOccupied);
         }
-        let (dictionary, output) = self.rewrite_txt(case_id, expected, &draft, &bytes)?;
+        let (dictionary, output) = draft.rewrite_txt(dictionary, &bytes)?;
         let export_sha256 = Sha256::digest(&output.bytes).into();
         if draft
             .preview_digest

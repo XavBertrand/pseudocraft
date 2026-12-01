@@ -1,7 +1,8 @@
 use super::{
-    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface, parse_date,
-    preserve_whitespace, surname,
+    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface,
+    explains_key, parse_date, preserve_whitespace, surname,
 };
+use crate::txt::detection::Form;
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use time::Duration;
 const LEGACY_VERSION: u32 = 1;
 const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
 const ALIAS_OWNER_VERSION: u32 = 3;
+const IDENTITY_FORM_VERSION: u32 = 4;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -44,6 +46,8 @@ struct AliasOwner {
     category: Category,
     original: String,
     owner: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    form: Option<Form>,
 }
 
 impl Assignment {
@@ -73,7 +77,9 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if !dictionary.alias_owners.is_empty() {
+            version: if !dictionary.identity_forms.is_empty() {
+                IDENTITY_FORM_VERSION
+            } else if !dictionary.alias_owners.is_empty() {
                 ALIAS_OWNER_VERSION
             } else if dictionary.reverse.keys().any(|key| key.trim_end() != key) {
                 STRUCTURAL_SUFFIX_VERSION
@@ -87,10 +93,11 @@ impl TxtSession {
             alias_owners: dictionary
                 .alias_owners
                 .iter()
-                .map(|((category, original), owner)| AliasOwner {
-                    category: *category,
-                    original: original.clone(),
+                .map(|(key, owner)| AliasOwner {
+                    category: key.0,
+                    original: key.1.clone(),
                     owner: owner.clone(),
+                    form: dictionary.identity_forms.get(key).copied(),
                 })
                 .collect(),
         }
@@ -107,7 +114,10 @@ impl TxtSession {
         } = snapshot;
         if !matches!(
             version,
-            LEGACY_VERSION | STRUCTURAL_SUFFIX_VERSION | ALIAS_OWNER_VERSION
+            LEGACY_VERSION
+                | STRUCTURAL_SUFFIX_VERSION
+                | ALIAS_OWNER_VERSION
+                | IDENTITY_FORM_VERSION
         ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
@@ -185,16 +195,32 @@ impl TxtSession {
                 return Err(TxtError::Integrity);
             }
         }
-        if (version == ALIAS_OWNER_VERSION) == alias_owners.is_empty() {
+        if (version >= ALIAS_OWNER_VERSION) == alias_owners.is_empty()
+            || (version == IDENTITY_FORM_VERSION)
+                != alias_owners.iter().any(|entry| entry.form.is_some())
+        {
             return Err(TxtError::Integrity);
         }
         for AliasOwner {
             category,
             original,
             owner,
+            form,
         } in alias_owners
         {
             let key = (category, original);
+            if let Some(form) = form {
+                let emitted = dictionary.forward.get(&key).ok_or(TxtError::Integrity)?;
+                let base = dictionary
+                    .names
+                    .get(&(category, owner.clone()))
+                    .ok_or(TxtError::Integrity)?;
+                if !form.valid_for(category) || !explains_key(category, base, form, &key.1, emitted)
+                {
+                    return Err(TxtError::Integrity);
+                }
+                dictionary.identity_forms.insert(key.clone(), form);
+            }
             if !matches!(category, Category::Person | Category::Organization)
                 || !dictionary.forward.contains_key(&key)
                 || !dictionary.names.contains_key(&(category, owner.clone()))
@@ -234,6 +260,10 @@ impl TxtSession {
                 .alias_owners
                 .iter()
                 .all(|(key, value)| dictionary.alias_owners.get(key) == Some(value))
+            && prior_dictionary
+                .identity_forms
+                .iter()
+                .all(|(key, value)| dictionary.identity_forms.get(key) == Some(value))
             && prior_dictionary
                 .names
                 .iter()

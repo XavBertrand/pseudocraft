@@ -164,9 +164,9 @@ impl Store {
         expected: &str,
         draft: &mut TxtDraft,
     ) -> Result<TxtPreview, ExportError> {
-        draft.check_scope(case_id, expected)?;
+        let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         let (_, bytes) = draft.read_verified_source()?;
-        let (_, output) = self.rewrite_txt(case_id, expected, draft, &bytes)?;
+        let (_, output) = draft.rewrite_txt(dictionary, &bytes)?;
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
@@ -175,25 +175,32 @@ impl Store {
         })
     }
 
-    fn rewrite_txt(
+    fn inspected_txt_dictionary(
         &self,
         case_id: &str,
         expected: &str,
         draft: &TxtDraft,
+    ) -> Result<TxtSession, ExportError> {
+        draft.check_scope(case_id, expected)?;
+        let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        dictionary.check_inspection(&draft.report)?;
+        Ok(dictionary)
+    }
+}
+
+impl TxtDraft {
+    fn rewrite_txt(
+        &self,
+        mut dictionary: TxtSession,
         bytes: &[u8],
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        draft.check_scope(case_id, expected)?;
-        let mut dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
-        dictionary.check_inspection(&draft.report)?;
-        let output = dictionary.rewrite(bytes, draft.report.clone())?;
+        let output = dictionary.rewrite(bytes, self.report.clone())?;
         if output.substitution_count == 0 {
             return Err(ExportError::NoSubstitutions);
         }
         Ok((dictionary, output))
     }
-}
 
-impl TxtDraft {
     pub fn check_scope(&self, case_id: &str, expected: &str) -> Result<(), ExportError> {
         if self.case_id != case_id || self.revision_id != expected {
             return Err(StoreError::Conflict.into());

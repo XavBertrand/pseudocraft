@@ -3,8 +3,8 @@ use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
     identity::{
         AliasLists, following_legal_form, organization_name, organization_owners,
-        organization_seed, person_name, person_owners, preceding_legal_form, remove_accents,
-        same_person_spelling, surname_particle,
+        organization_seed, organization_spelling, person_name, person_owners, person_spelling,
+        preceding_legal_form, remove_accents, same_person_spelling, surname_particle,
     },
     pseudonyms::Dictionary,
     rules,
@@ -13,6 +13,7 @@ use super::{
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Reverse,
@@ -21,7 +22,8 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Form {
     Full,
     Surname,
@@ -34,6 +36,18 @@ pub(super) enum Form {
     OrganizationShort,
     OrganizationLegal,
     PartialSurnameInitial,
+}
+
+impl Form {
+    pub(super) fn valid_for(self, category: Category) -> bool {
+        match self {
+            Self::Full => matches!(category, Category::Person | Category::Organization),
+            Self::Acronym | Self::OrganizationShort | Self::OrganizationLegal => {
+                category == Category::Organization
+            }
+            _ => category == Category::Person,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -431,26 +445,18 @@ impl Claims {
                 person_aliases(&mut saved, parts.given, parts.middle, parts.surname, owner);
             }
         }
-        for (category, surface, owner) in history.identity_surfaces() {
-            let key = canonical(surface);
-            if category == Category::Organization {
-                if key == owner && organization_seed(surface) {
-                    organization_aliases(&mut saved, surface, &owner, "");
-                } else if key != owner {
-                    if (2..=8).contains(&surface.len())
-                        && surface.bytes().all(|ch| ch.is_ascii_uppercase())
-                    {
-                        saved.alias(surface, category, Form::Acronym, &owner);
-                    } else if canonical(organization_name(&owner).body)
-                        .strip_prefix(&key)
-                        .is_some_and(|tail| tail.starts_with(char::is_whitespace))
-                    {
-                        saved.alias(surface, category, Form::OrganizationShort, &owner);
-                    }
-                }
+        for (category, surface, owner, form) in history.identity_surfaces() {
+            if category == Category::Organization
+                && matches!(form, Some(Form::Full | Form::OrganizationLegal))
+                && organization_seed(surface)
+            {
+                organization_aliases(&mut saved, surface, owner, "");
             }
-            if key != owner {
-                linked.insert((match_key(surface), category, owner));
+            if let Some(form) = form.filter(|form| *form != Form::Full) {
+                saved.alias(surface, category, form, owner);
+            }
+            if form != Some(Form::Full) {
+                linked.insert((match_key(surface), category, owner.to_owned()));
             }
         }
         for (key, entries) in saved.aliases {
@@ -464,6 +470,165 @@ impl Claims {
             }
         }
     }
+}
+
+type NameOwners = BTreeMap<String, String>;
+type NameGroup = (Category, String);
+
+fn full_spelling(category: Category, surface: &str) -> Option<String> {
+    match category {
+        Category::Person if person_name(surface).is_some() && !person_coordination(surface) => {
+            Some(remove_accents(&person_spelling(surface)))
+        }
+        Category::Organization if organization_seed(surface) => {
+            organization_spelling(organization_name(surface).body)
+        }
+        _ => None,
+    }
+}
+
+fn compatible_full_form(category: Category, spelling: &str, current: &str, prior: &str) -> bool {
+    if category == Category::Person {
+        let current = person_spelling(current);
+        let prior = person_spelling(prior);
+        current == prior || current == spelling || prior == spelling
+    } else {
+        let current: BTreeSet<_> = organization_name(current).legal_forms().collect();
+        let prior: BTreeSet<_> = organization_name(prior).legal_forms().collect();
+        current.is_empty() || prior.is_empty() || current == prior
+    }
+}
+
+/// Reconcile complete, currently detected names with the owners of reviewed spellings.
+fn reconcile_history(
+    text: &str,
+    seeds: &[Detection],
+    history: &Dictionary,
+    people: &mut NameOwners,
+    organizations: &mut NameOwners,
+) -> BTreeSet<ByteSpan> {
+    let mut spellings = BTreeMap::<_, Vec<_>>::new();
+    for (category, surface, owner, form) in history.identity_surfaces() {
+        if matches!(form, Some(Form::Full | Form::OrganizationLegal))
+            && let Some(spelling) = full_spelling(category, surface)
+        {
+            spellings
+                .entry((category, spelling))
+                .or_default()
+                .push((surface, owner));
+        }
+    }
+    let mut groups = BTreeMap::<NameGroup, (Vec<(&str, ByteSpan)>, BTreeSet<&str>)>::new();
+    for seed in seeds {
+        let surface = &text[seed.span.start..seed.span.end];
+        let Some(spelling) = full_spelling(seed.category, surface) else {
+            continue;
+        };
+        let key = canonical(surface);
+        let owners = if seed.category == Category::Person {
+            &*people
+        } else {
+            &*organizations
+        };
+        let group = owners.get(&key).cloned().unwrap_or(key);
+        let (members, candidates) = groups.entry((seed.category, group)).or_default();
+        members.push((surface, seed.span));
+        if let Some(saved) = spellings.get(&(seed.category, spelling.clone())) {
+            let exact = saved.iter().find(|(prior, _)| *prior == surface);
+            let legal = organization_name(surface);
+            let bare_organization =
+                seed.category == Category::Organization && legal.legal_forms().next().is_none();
+            if let Some((_, owner)) = exact.filter(|_| !bare_organization) {
+                candidates.insert(*owner);
+            } else if exact.is_some()
+                || seed.confidence.0 >= 0.90
+                || (seed.category == Category::Person
+                    && titled_name(text, seed.span.start, seed.span.end))
+                || (seed.category == Category::Organization && legal.has_uppercase_legal_form())
+            {
+                candidates.extend(
+                    saved
+                        .iter()
+                        .filter(|(prior, owner)| {
+                            compatible_full_form(seed.category, &spelling, surface, prior)
+                                && (seed.category != Category::Organization
+                                    || bare_organization
+                                    || saved.iter().all(|(other, other_owner)| {
+                                        owner != other_owner
+                                            || compatible_full_form(
+                                                seed.category,
+                                                &spelling,
+                                                surface,
+                                                other,
+                                            )
+                                    }))
+                        })
+                        .map(|(_, owner)| *owner),
+                );
+            }
+        }
+    }
+    let mut uses = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut claimed_spans = BTreeMap::new();
+    for (group @ (category, _), (members, candidates)) in &groups {
+        for owner in candidates {
+            for &(surface, span) in members {
+                if let Some(spelling) = full_spelling(*category, surface) {
+                    uses.entry((*category, *owner, spelling))
+                        .or_default()
+                        .insert(group);
+                }
+                if candidates.len() == 1 {
+                    claimed_spans.insert(span, (*owner, group));
+                }
+            }
+        }
+    }
+    let coordinated: BTreeSet<_> = seeds
+        .windows(2)
+        .filter_map(|pair| {
+            let (left, right) = (&pair[0], &pair[1]);
+            let (left_owner, left_group) = claimed_spans.get(&left.span)?;
+            let (right_owner, right_group) = claimed_spans.get(&right.span)?;
+            (left.category == right.category
+                && left_owner == right_owner
+                && left_group != right_group
+                && matches!(
+                    canonical(text[left.span.end..right.span.start].trim()).as_str(),
+                    "et" | "ou" | "&"
+                ))
+            .then_some([*left_group, *right_group])
+        })
+        .flatten()
+        .cloned()
+        .collect();
+    let conflicting: BTreeSet<_> = uses
+        .values()
+        .filter(|groups| groups.len() > 1)
+        .flatten()
+        .copied()
+        .cloned()
+        .chain(coordinated)
+        .collect();
+    let mut conflicts = BTreeSet::new();
+    for (group, (members, candidates)) in groups {
+        let Some(&owner) = candidates.first() else {
+            continue;
+        };
+        if candidates.len() > 1 || conflicting.contains(&group) {
+            conflicts.extend(members.into_iter().map(|(_, span)| span));
+            continue;
+        }
+        let owners = if group.0 == Category::Person {
+            &mut *people
+        } else {
+            &mut *organizations
+        };
+        for (surface, _) in members {
+            owners.insert(canonical(surface), owner.to_owned());
+        }
+    }
+    conflicts
 }
 
 fn match_key(text: &str) -> String {
@@ -655,8 +820,16 @@ fn propagate(
     history: Option<&Dictionary>,
 ) -> Result<(Vec<Detection>, Vec<Detection>), TxtError> {
     let lists = AliasLists::find(text);
-    let people = person_owners(text, &seeds, &lists);
-    let organizations = organization_owners(text, &seeds);
+    let mut people = person_owners(text, &seeds, &lists);
+    let mut organizations = organization_owners(text, &seeds);
+    let conflicts = history.map_or_else(BTreeSet::new, |history| {
+        reconcile_history(text, &seeds, history, &mut people, &mut organizations)
+    });
+    let mut reviews: Vec<_> = seeds
+        .iter()
+        .filter(|seed| conflicts.contains(&seed.span))
+        .cloned()
+        .collect();
     let mut claims = Claims::default();
     for seed in &mut seeds {
         let surface = seed.span.slice(text)?;
@@ -673,7 +846,9 @@ fn propagate(
             && let Some(parts) = person_name(surface)
         {
             let owner = people.get(&key).cloned().unwrap_or_else(|| key.clone());
-            if owner != key {
+            if owner != key
+                || history.is_some_and(|history| history.has_identity_base(seed.category, &owner))
+            {
                 seed.identity = Some(Identity {
                     canonical: owner.clone(),
                     form: Form::Full,
@@ -703,7 +878,9 @@ fn propagate(
         }
         if seed.category == Category::Organization {
             let owner = organizations.get(&key).unwrap_or(&key);
-            if owner != &key {
+            if owner != &key
+                || history.is_some_and(|history| history.has_identity_base(seed.category, owner))
+            {
                 seed.identity = Some(Identity {
                     canonical: owner.clone(),
                     form: Form::Full,
@@ -732,7 +909,7 @@ fn propagate(
             Category::Date | Category::Username => false,
             _ => seed.source == DetectionSource::Rule,
         };
-        if !eligible {
+        if !eligible || conflicts.contains(&seed.span) {
             continue;
         }
         let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
@@ -751,9 +928,6 @@ fn propagate(
         claims.include_history(history);
     }
     let patterns = claims.aliases;
-    if patterns.is_empty() {
-        return Ok((seeds, Vec::new()));
-    }
     let matcher = AhoCorasick::new(patterns.keys()).map_err(|_| TxtError::Integrity)?;
     let assignments: Vec<_> = patterns.values().collect();
     let mut coordinates = Vec::new();
@@ -771,7 +945,6 @@ fn propagate(
     };
     let mut additions = Vec::new();
     let mut alias_owners = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut reviews = Vec::new();
     for found in matcher.find_overlapping_iter(&folded) {
         let offset = |index| coordinates.get(index).copied().unwrap_or(index);
         let (start, end) = (offset(found.start()), offset(found.end()));
@@ -997,6 +1170,18 @@ fn propagate(
                 || item.span == review.span
         })
     });
+    if let Some(history) = history {
+        for item in &entities {
+            let surface = item.span.slice(text)?;
+            let conflict = item.identity.as_ref().map_or_else(
+                || history.has_alias_owner(item.category, surface),
+                |identity| history.identity_conflict(item.category, surface, identity),
+            );
+            if conflict {
+                reviews.push(item.clone());
+            }
+        }
+    }
     Ok((entities, resolve(reviews)))
 }
 

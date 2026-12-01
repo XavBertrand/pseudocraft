@@ -885,3 +885,182 @@ fn ambiguous_alias_gates_publication_and_confirmed_alias_survives_reopen() {
     );
     setup.assert_history(&store);
 }
+
+#[test]
+fn revision_scoped_aliases_reopen_restore_and_reject_failed_operations() {
+    use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Éloïse Brumelle", "Lise Brumelle"]
+                .into_iter()
+                .filter_map(|name| {
+                    let start = input.text.find(name)?;
+                    Some(EntitySpan {
+                        start,
+                        end: start + name.len(),
+                        label: "person".into(),
+                        score: 0.99,
+                    })
+                })
+                .collect())
+        }
+    }
+
+    struct Fails;
+    impl InferenceEngine for Fails {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Err(InferenceError::InvalidOutput)
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join(DB);
+    let source_a = root.path().join("a.txt");
+    let source_b = root.path().join("b.txt");
+    let source_conflict = root.path().join("conflict.txt");
+    let target_a = root.path().join("a-out.txt");
+    let target_b = root.path().join("b-out.txt");
+    let target_conflict = root.path().join("conflict-out.txt");
+    let a = "\u{feff}Mme Éloïse Brumelle confirme.\r\n";
+    let b = "Mme Brumelle confirme.\r\nUne brumelle ordinaire.\r\n";
+    let conflict = "Mme Lise Brumelle a parlé. Mme Brumelle confirme.\r\n";
+    fs::write(&source_a, a).unwrap();
+    fs::write(&source_b, b).unwrap();
+    fs::write(&source_conflict, conflict).unwrap();
+
+    let mut store = open(&db);
+    let case = store.create_case("M4E.5 A and B").unwrap();
+    let inspect = |store: &Store, case_id: &str, head: &str, path: &Path| {
+        store
+            .txt_inspection(case_id, head)
+            .unwrap()
+            .inspect_txt(path, &mut Names)
+            .unwrap()
+    };
+    let draft = inspect(&store, &case.id, &case.active_revision, &source_a);
+    let export_a = store
+        .export_txt(&case.id, &case.active_revision, draft, &target_a)
+        .unwrap();
+    drop(store);
+
+    let mut store = open(&db);
+    let head_a = store.open_case(&case.id).unwrap().revision.id;
+    assert_eq!(head_a, export_a.revision_id);
+    let mut draft = inspect(&store, &case.id, &head_a, &source_b);
+    assert_eq!(draft.report().entities.len(), 1);
+    let alias = draft.report().entities[0].span();
+    assert_eq!(&draft.text()[alias.start..alias.end], "Brumelle");
+
+    let other = store.create_case("Independent M4E.5 case").unwrap();
+    let mut other_draft = inspect(&store, &other.id, &other.active_revision, &source_b);
+    assert!(other_draft.report().entities.is_empty());
+    assert!(matches!(
+        store.preview_txt(&other.id, &other.active_revision, &mut draft.clone()),
+        Err(ExportError::Store(StoreError::Conflict))
+    ));
+    *other_draft.report_mut() = draft.report().clone();
+    assert!(matches!(
+        store.preview_txt(&other.id, &other.active_revision, &mut other_draft),
+        Err(ExportError::Txt(TxtError::StaleReport))
+    ));
+    assert!(matches!(
+        store
+            .txt_inspection(&case.id, &head_a)
+            .unwrap()
+            .inspect_txt(&source_b, &mut Fails),
+        Err(ExportError::Txt(TxtError::Inference(_)))
+    ));
+    let stale = draft.clone();
+    let preview = store.preview_txt(&case.id, &head_a, &mut draft).unwrap();
+    let export_b = store
+        .export_txt(&case.id, &head_a, draft, &target_b)
+        .unwrap();
+    let head_b = export_b.revision_id;
+    assert_ne!(head_a, head_b);
+    assert!(matches!(
+        store.txt_inspection(&case.id, &head_a),
+        Err(ExportError::Store(StoreError::Conflict))
+    ));
+    assert!(matches!(
+        store.export_txt(&case.id, &head_a, stale, &target_conflict),
+        Err(ExportError::Store(StoreError::Conflict))
+    ));
+
+    let before = store
+        .revision(&case.id, &head_b)
+        .unwrap()
+        .dictionary
+        .snapshot();
+    let mut draft = inspect(&store, &case.id, &head_b, &source_conflict);
+    assert_eq!(draft.report().identifier_reviews().len(), 1);
+    assert!(matches!(
+        store.export_txt(&case.id, &head_b, draft.clone(), &target_conflict),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    draft
+        .report_mut()
+        .resolve_identifier_reviews(&[true])
+        .unwrap();
+    assert!(matches!(
+        store.export_txt(&case.id, &head_b, draft, &target_conflict),
+        Err(ExportError::Txt(TxtError::IdentityConflict))
+    ));
+    assert!(!target_conflict.exists());
+    drop(store);
+
+    let store = open(&db);
+    assert_eq!(store.case(&case.id).unwrap().active_revision, head_b);
+    assert_eq!(store.list_exports(&case.id).unwrap().len(), 2);
+    assert!(store.list_exports(&other.id).unwrap().is_empty());
+    let latest = store.revision(&case.id, &head_b).unwrap().dictionary;
+    assert!(latest.snapshot() == before);
+    let output_a = fs::read_to_string(&target_a).unwrap();
+    let output_b = fs::read_to_string(&target_b).unwrap();
+    assert_eq!(output_b, preview.text);
+    assert!(output_b.ends_with("Une brumelle ordinaire.\r\n"));
+    let first = store.revision(&case.id, &head_a).unwrap().dictionary;
+    assert!(latest.preserves(&first));
+    assert_eq!(first.restore(&output_a).plain_text.as_bytes(), a.as_bytes());
+    assert_eq!(
+        latest.restore(&output_a).plain_text.as_bytes(),
+        a.as_bytes()
+    );
+    assert_eq!(
+        latest.restore(&output_b).plain_text.as_bytes(),
+        b.as_bytes()
+    );
+    let full = first
+        .mappings()
+        .find(|item| item.original == "Éloïse Brumelle")
+        .unwrap();
+    let short = latest
+        .mappings()
+        .find(|item| item.original == "Brumelle")
+        .unwrap();
+    assert_eq!(
+        full.pseudonym.split_whitespace().last(),
+        Some(short.pseudonym.as_str())
+    );
+    assert_eq!(fs::read(&source_a).unwrap(), a.as_bytes());
+    assert_eq!(fs::read(&source_b).unwrap(), b.as_bytes());
+    store.verify_export(&export_a.id).unwrap();
+    store.verify_export(&export_b.id).unwrap();
+    #[cfg(windows)]
+    {
+        let bytes = read_sqlite_file(&db);
+        for value in [
+            "Éloïse Brumelle",
+            "Brumelle",
+            full.pseudonym.as_str(),
+            short.pseudonym.as_str(),
+        ] {
+            assert!(
+                !bytes
+                    .windows(value.len())
+                    .any(|window| window == value.as_bytes())
+            );
+        }
+    }
+}

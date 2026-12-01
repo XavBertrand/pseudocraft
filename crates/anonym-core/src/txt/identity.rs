@@ -19,7 +19,7 @@ pub(super) fn remove_accents(value: &str) -> String {
         .collect()
 }
 
-fn person_spelling(value: &str) -> String {
+pub(super) fn person_spelling(value: &str) -> String {
     canonical(value)
         .split(|c: char| c.is_whitespace() || name_hyphen(c))
         .filter(|part| !part.is_empty())
@@ -388,7 +388,7 @@ impl OrganizationName<'_> {
     }
 }
 
-fn organization_spelling(body: &str) -> Option<String> {
+pub(super) fn organization_spelling(body: &str) -> Option<String> {
     if !body.chars().all(|ch| {
         ch.is_alphanumeric()
             || ch.is_whitespace()

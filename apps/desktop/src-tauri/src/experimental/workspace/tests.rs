@@ -262,3 +262,80 @@ fn pinned_model_detects_and_exports_with_durable_review() {
     );
     assert_eq!(fs::read_to_string(original).unwrap(), input);
 }
+
+#[test]
+fn desktop_reopens_case_and_inspects_alias_only_txt_against_its_revision() {
+    struct Person;
+    impl InferenceEngine for Person {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let name = "Lina Brumelle";
+            Ok(input
+                .text
+                .find(name)
+                .map(|start| EntitySpan {
+                    start,
+                    end: start + name.len(),
+                    label: "person".into(),
+                    score: 0.99,
+                })
+                .into_iter()
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source_a = root.path().join("personne.txt");
+    let source_b = root.path().join("alias.txt");
+    let a = "Mme Lina Brumelle confirme.\r\n";
+    let b = "Mme Brumelle a répondu.\r\n";
+    fs::write(&source_a, a).unwrap();
+    fs::write(&source_b, b).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier d’alias").unwrap();
+    let scope = &case.selection;
+    let inspection = workspace.import_revision(scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&source_a, &mut Person).unwrap();
+    let review_a = workspace.begin(scope, revision, draft).unwrap();
+    let approved_a = workspace
+        .approve(scope, &review_a.token, ReviewEdits::default())
+        .unwrap();
+    let published_a = workspace
+        .export(scope, &review_a.token, root.path(), &approved_a.filename)
+        .unwrap();
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let case = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap();
+    let scope = &case.selection;
+    let review_b = analyze(&mut workspace, scope, &source_b);
+    assert_eq!(review_b.entities.len(), 1);
+    assert_eq!(review_b.entities[0].source, DetectionSource::Propagation);
+    let approved_b = workspace
+        .approve(scope, &review_b.token, ReviewEdits::default())
+        .unwrap();
+    let published_b = workspace
+        .export(scope, &review_b.token, root.path(), &approved_b.filename)
+        .unwrap();
+    let historical = RestoreTarget {
+        revision_id: published_a.details.unwrap().revision_id,
+        operation_id: Some(review_a.token),
+    };
+    let active = active_target(&published_b.details.unwrap().revision_id);
+    for (target, approved, source) in [(historical, approved_a, a), (active, approved_b, b)] {
+        let artifact = fs::read_to_string(root.path().join(approved.filename)).unwrap();
+        assert_eq!(artifact, approved.text);
+        assert_eq!(
+            workspace
+                .restore(scope, &target, &artifact)
+                .unwrap()
+                .plain_text
+                .as_bytes(),
+            source.as_bytes()
+        );
+    }
+}
