@@ -1225,3 +1225,121 @@ fn linked_full_spellings_keep_existing_initial_claims() {
         source
     );
 }
+
+#[test]
+fn explicit_person_alias_lists_recover_missed_forms_and_reuse_one_base() {
+    let source = concat!(
+        "Les formes suivantes désignent la témoin :\r\n\r\n",
+        "Éloïse Jeanne Varenne-Bois\r\n",
+        "Eloise Varenne-Bois\r\n",
+        "VARENNE-BOIS Éloïse\r\n",
+        "Mme\u{202f}VARENNE-BOIS\r\n",
+        "Eloise V.\r\n",
+        "Éloïse\r\n",
+        "EJB\r\n\r\n",
+        "Les variantes suivantes servent à désigner le témoin :\r\n",
+        "Jean-Louis Picard\r\n",
+        "Jean Louis Picard\r\n",
+        "Jean-Louis\r\n",
+        "JLP\r\n",
+    );
+    let predictions = [
+        ("Éloïse Jeanne Varenne-Bois", "person", 0.96),
+        ("Eloise Varenne-Bois", "person", 0.96),
+        ("Jean-Louis Picard", "person", 0.96),
+        ("Jean Louis Picard", "person", 0.94),
+    ];
+    let mut active = session(53);
+    let result = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let expected = [
+        "VARENNE-BOIS Éloïse",
+        "VARENNE-BOIS",
+        "Eloise V.",
+        "Éloïse",
+        "EJB",
+        "Jean-Louis",
+        "JLP",
+    ];
+    for original in expected {
+        let emitted = mappings
+            .get(original)
+            .unwrap_or_else(|| panic!("missing {original}"));
+        assert_eq!(result.restore(emitted).plain_text, original);
+    }
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["name_bases"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        result
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        source
+    );
+}
+
+#[test]
+fn missed_person_initials_and_particle_surnames_expand_exact_source_spans() {
+    let source = "Mme Jean-Louis de Montfort. Me de Montfort ; J.-L. de Montfort ; J.L. de Montfort ; JL de Montfort.";
+    let predictions = [
+        ("Jean-Louis de Montfort", "person", 0.97),
+        ("L. de Montfort", "person", 0.68),
+    ];
+    let mut active = session(54);
+    let result = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    assert_eq!(
+        spans(source, &result.detections)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        [
+            "Jean-Louis de Montfort",
+            "de Montfort",
+            "J.-L. de Montfort",
+            "J.L. de Montfort",
+            "JL de Montfort"
+        ]
+    );
+    assert_eq!(
+        result
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        source
+    );
+}
+
+#[test]
+fn missed_organization_names_require_a_legal_form_or_explicit_context() {
+    let source = concat!(
+        "SAS Vitrail Argenté (ci-après « VIA »). ",
+        "La société Vitrail a répondu. Vitrail Argenté SAS a écrit. ",
+        "Un vitrail décoratif. Cabinet : VIA. VIA reçoit le courrier. Prix : 12 500 EUR."
+    );
+    let mut active = session(55);
+    let result = process(
+        source.as_bytes(),
+        &mut Fixture(&[("SAS Vitrail Argenté", "organization", 0.98)]),
+        &mut active,
+    )
+    .unwrap();
+    assert_eq!(
+        spans(source, &result.detections)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        [
+            "SAS Vitrail Argenté",
+            "VIA",
+            "Vitrail",
+            "Vitrail Argenté SAS",
+            "VIA",
+            "VIA"
+        ]
+    );
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("Un vitrail décoratif. Cabinet : "));
+    assert!(output.contains("Prix : 12 500 EUR."));
+    assert_eq!(result.restore(output).plain_text, source);
+}

@@ -1,6 +1,8 @@
 //! Live metrics for the immutable synthetic M4E sample. Emits counts only.
 use anonym_core::{
-    inference::direct::ProductionModel,
+    inference::{
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, direct::ProductionModel,
+    },
     txt::{ByteSpan, DetectionReport, TxtSession, detect},
 };
 use serde_json::json;
@@ -65,18 +67,37 @@ fn emitted<'a>(
         .flatten()
 }
 
+struct RecordingModel {
+    model: ProductionModel,
+    spans: Vec<EntitySpan>,
+}
+
+impl InferenceEngine for RecordingModel {
+    fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        self.spans = self.model.infer(input)?;
+        Ok(self.spans.clone())
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [root, runtime] = &args[..] else {
         return Err("usage: m4e_identity MODEL_DIR RUNTIME".into());
     };
-    let mut model = ProductionModel::load(Path::new(root), Path::new(runtime))?;
+    let mut model = RecordingModel {
+        model: ProductionModel::load(Path::new(root), Path::new(runtime))?,
+        spans: Vec::new(),
+    };
     let mut active = TxtSession::with_seed([0x31; 32]);
     let mut reports = Vec::new();
     let mut reviews = Vec::new();
+    let mut sample_spans = Vec::new();
     let mut documents = Vec::new();
     for input in [A, B] {
         let mut report = detect(input.as_bytes(), &mut model)?;
+        if reports.is_empty() {
+            sample_spans = std::mem::take(&mut model.spans);
+        }
         reviews.push(report.identifier_reviews().len());
         // Explicit sample policy. Leave flagged values literal for this benchmark.
         report.resolve_identifier_reviews(&vec![false; report.identifier_reviews().len()])?;
@@ -96,6 +117,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut codepoints = 0;
     let mut coverage = 0;
     let mut residual = [0; 3]; // fully covered, partially covered, fully residual
+    let mut mentions = Vec::new();
     for (line, value) in ALIASES {
         let span = range(A, line, value);
         let width = value.chars().count();
@@ -103,6 +125,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .char_indices()
             .filter(|(index, _)| replaced(a, span.start + index))
             .count();
+        let overlaps: Vec<_> = sample_spans
+            .iter()
+            .filter(|item| item.start < span.end && item.end > span.start)
+            .map(|item| {
+                json!({
+                    "label": item.label,
+                    "start_relative": item.start as isize - span.start as isize,
+                    "end_relative": item.end as isize - span.end as isize,
+                    "score": item.score,
+                })
+            })
+            .collect();
+        mentions.push(json!({
+            "line": line, "covered": covered, "width": width,
+            "exact_replacement": a.entities.iter().any(|item| item.span() == span),
+            "model_overlaps": overlaps,
+        }));
         coverage += covered;
         codepoints += width;
         residual[if covered == width {
@@ -171,6 +210,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "covered_code_points": coverage, "annotated_code_points": codepoints,
             "residual_code_points": codepoints - coverage,
             "mentions_full_partial_residual": residual,
+            "annotated_mentions": mentions,
             "incorrect_substitution_anchors": wrong, "negative_anchors": negatives.len(),
             "cross_document": {
                 "consistent": cross_pairs.iter().filter(|(left, right)| left == right).count(),
