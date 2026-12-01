@@ -2,7 +2,7 @@ use super::*;
 use crate::files;
 use anonym_core::{
     inference::InferenceEngine,
-    txt::{DetectionReport, TxtError, detect},
+    txt::{DetectionReport, TxtError},
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
@@ -65,6 +65,8 @@ impl std::error::Error for ExportError {}
 #[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
+    case_id: String,
+    revision_id: String,
     operation_id: String,
     digest: [u8; 32],
     input: Arc<Zeroizing<Vec<u8>>>,
@@ -100,18 +102,35 @@ impl TxtDraft {
     }
 }
 
-pub fn inspect_txt(path: &Path, model: &mut dyn InferenceEngine) -> Result<TxtDraft, ExportError> {
-    let (source, bytes) = files::read_source(path)?;
-    let bytes = Zeroizing::new(bytes);
-    let report = detect(&bytes, model)?;
-    Ok(TxtDraft {
-        source,
-        operation_id: random_id()?,
-        digest: Sha256::digest(bytes.as_slice()).into(),
-        input: Arc::new(bytes),
-        report,
-        preview_digest: None,
-    })
+pub struct TxtInspection {
+    case_id: String,
+    revision: Revision,
+}
+
+impl TxtInspection {
+    pub fn revision_id(&self) -> &str {
+        &self.revision.id
+    }
+
+    pub fn inspect_txt(
+        self,
+        path: &Path,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        let (source, bytes) = files::read_source(path)?;
+        let bytes = Zeroizing::new(bytes);
+        let report = self.revision.dictionary.detect(&bytes, model)?;
+        Ok(TxtDraft {
+            source,
+            case_id: self.case_id,
+            revision_id: self.revision.id,
+            operation_id: random_id()?,
+            digest: Sha256::digest(bytes.as_slice()).into(),
+            input: Arc::new(bytes),
+            report,
+            preview_digest: None,
+        })
+    }
 }
 
 pub struct TxtPreview {
@@ -120,6 +139,24 @@ pub struct TxtPreview {
 }
 
 impl Store {
+    pub fn txt_inspection(
+        &self,
+        case_id: &str,
+        expected: &str,
+    ) -> Result<TxtInspection, ExportError> {
+        Ok(TxtInspection {
+            case_id: case_id.into(),
+            revision: self.active_txt_revision(case_id, expected)?,
+        })
+    }
+
+    fn active_txt_revision(&self, case_id: &str, expected: &str) -> Result<Revision, StoreError> {
+        if self.case(case_id)?.active_revision != expected {
+            return Err(StoreError::Conflict);
+        }
+        self.revision(case_id, expected)
+    }
+
     /// Validate the edited replacement plan against the expected head without writing anything.
     pub fn preview_txt(
         &self,
@@ -127,9 +164,7 @@ impl Store {
         expected: &str,
         draft: &mut TxtDraft,
     ) -> Result<TxtPreview, ExportError> {
-        if self.case(case_id)?.active_revision != expected {
-            return Err(StoreError::Conflict.into());
-        }
+        draft.check_scope(case_id, expected)?;
         let (_, bytes) = draft.read_verified_source()?;
         let (_, output) = self.rewrite_txt(case_id, expected, draft, &bytes)?;
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
@@ -147,7 +182,9 @@ impl Store {
         draft: &TxtDraft,
         bytes: &[u8],
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        let mut dictionary = self.revision(case_id, expected)?.dictionary;
+        draft.check_scope(case_id, expected)?;
+        let mut dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        dictionary.check_inspection(&draft.report)?;
         let output = dictionary.rewrite(bytes, draft.report.clone())?;
         if output.substitution_count == 0 {
             return Err(ExportError::NoSubstitutions);
@@ -157,6 +194,13 @@ impl Store {
 }
 
 impl TxtDraft {
+    pub fn check_scope(&self, case_id: &str, expected: &str) -> Result<(), ExportError> {
+        if self.case_id != case_id || self.revision_id != expected {
+            return Err(StoreError::Conflict.into());
+        }
+        Ok(())
+    }
+
     fn read_verified_source(&self) -> Result<(files::Source, Zeroizing<Vec<u8>>), ExportError> {
         let (source, bytes) = files::read_source(&self.source.path)?;
         let bytes = Zeroizing::new(bytes);

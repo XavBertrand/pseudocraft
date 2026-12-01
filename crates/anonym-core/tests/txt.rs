@@ -1638,3 +1638,42 @@ fn explicitly_declared_multiword_organization_short_name_uses_the_same_base() {
     assert!(output.contains("Verrière Azurée Conseil"));
     assert_eq!(result.restore(output).plain_text, source);
 }
+
+#[test]
+fn revision_seeds_aliases_without_a_full_name_in_the_new_document() {
+    let first = "Mme Camille Varenne. SAS Vitrail Argenté (ci-après « VIA »).";
+    let next = concat!(
+        "Mme Varenne confirme. Cabinet Vitrail a répondu. Société VIA confirme.\r\n",
+        "Camille médite. Un vitrail intact. VIA reste en tête du tableau."
+    );
+    let mut active = session(61);
+    process(
+        first.as_bytes(),
+        &mut Fixture(&[
+            ("Camille Varenne", "person", 0.99),
+            ("SAS Vitrail Argenté", "organization", 0.99),
+        ]),
+        &mut active,
+    )
+    .unwrap();
+    let mut reopened = TxtSession::from_snapshot(active.snapshot()).unwrap();
+    let report = reopened.detect(next.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        spans(next, &report),
+        [
+            (Category::Person, "Varenne".into()),
+            (Category::Organization, "Vitrail".into()),
+            (Category::Organization, "VIA".into()),
+        ]
+    );
+    assert!(matches!(
+        session(62).rewrite(next.as_bytes(), report.clone()),
+        Err(TxtError::StaleReport)
+    ));
+    let result = reopened.rewrite(next.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.ends_with("Camille médite. Un vitrail intact. VIA reste en tête du tableau."));
+    assert_eq!(reopened.restore(output).plain_text, next);
+    assert!(reopened.preserves(&active));
+}

@@ -1,6 +1,6 @@
 use super::{
     Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping, TxtError, decode,
-    detection::Form,
+    detection::{Form, detect_with_history},
     rules::{MONTHS, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -10,7 +10,7 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
@@ -21,7 +21,7 @@ pub use snapshot::DictionarySnapshot;
 type Key = (Category, String);
 
 #[derive(Clone, Default)]
-struct Dictionary {
+pub(super) struct Dictionary {
     forward: BTreeMap<Key, String>,
     reverse: BTreeMap<String, Key>,
     names: BTreeMap<Key, String>,
@@ -35,6 +35,33 @@ struct Dictionary {
 pub(super) struct Revision {
     dictionary: Dictionary,
     matcher: Option<AhoCorasick>,
+    digest: OnceLock<[u8; 32]>,
+}
+
+impl Dictionary {
+    pub(super) fn identity_surfaces(&self) -> impl Iterator<Item = (Category, &str, String)> {
+        self.forward
+            .keys()
+            .filter_map(|key @ (category, original)| {
+                if !matches!(category, Category::Person | Category::Organization) {
+                    return None;
+                }
+                let owner = self.alias_owners.get(key).cloned().or_else(|| {
+                    let owner = canonical(original);
+                    self.names
+                        .contains_key(&(*category, owner.clone()))
+                        .then_some(owner)
+                })?;
+                Some((*category, original.as_str(), owner))
+            })
+    }
+
+    pub(super) fn identity_bases(&self) -> impl Iterator<Item = (Category, &str)> {
+        self.names.keys().filter_map(|(category, owner)| {
+            matches!(category, Category::Person | Category::Organization)
+                .then_some((*category, owner.as_str()))
+        })
+    }
 }
 
 impl ProcessingResult {
@@ -83,6 +110,25 @@ impl TxtSession {
             })
     }
 
+    /// Inspect against the identities in this dictionary revision.
+    pub fn detect(
+        &self,
+        input: &[u8],
+        model: &mut dyn super::InferenceEngine,
+    ) -> Result<DetectionReport, TxtError> {
+        let mut report = detect_with_history(input, model, Some(&self.revision.dictionary))?;
+        report.dictionary_digest = Some(self.dictionary_digest()?);
+        Ok(report)
+    }
+
+    /// Validate provenance when a host requires a revision-scoped inspection.
+    pub fn check_inspection(&self, report: &DetectionReport) -> Result<(), TxtError> {
+        if report.dictionary_digest != Some(self.dictionary_digest()?) {
+            return Err(TxtError::StaleReport);
+        }
+        Ok(())
+    }
+
     /// Apply an inspected or edited report to the exact input that produced it.
     /// Session changes become visible only after successful inverse verification.
     pub fn rewrite(
@@ -94,6 +140,9 @@ impl TxtSession {
         let digest: [u8; 32] = Sha256::digest(input).into();
         if report.source_digest != digest {
             return Err(TxtError::StaleReport);
+        }
+        if report.dictionary_digest.is_some() {
+            self.check_inspection(&report)?;
         }
         if !report.identifier_reviews().is_empty() {
             return Err(TxtError::ReviewRequired);
@@ -181,6 +230,7 @@ impl TxtSession {
                     let revision = Arc::new(Revision {
                         dictionary: staged,
                         matcher,
+                        digest: OnceLock::new(),
                     });
                     let restored = revision.restore(&output);
                     if restored.plain_text != text

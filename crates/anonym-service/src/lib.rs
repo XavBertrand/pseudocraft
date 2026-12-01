@@ -3,8 +3,8 @@ pub mod files;
 mod storage;
 
 pub use storage::exports::{
-    DocumentDetails, ExportError, ExportRecord, ExportState, RecoveryResult, TxtDraft, TxtPreview,
-    inspect_txt,
+    DocumentDetails, ExportError, ExportRecord, ExportState, RecoveryResult, TxtDraft,
+    TxtInspection, TxtPreview,
 };
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,

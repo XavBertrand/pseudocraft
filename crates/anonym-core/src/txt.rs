@@ -119,6 +119,8 @@ pub struct DetectionReport {
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
     source_digest: [u8; 32],
+    #[serde(skip)]
+    dictionary_digest: Option<[u8; 32]>,
 }
 
 impl DetectionReport {

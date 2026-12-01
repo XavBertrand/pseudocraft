@@ -1,6 +1,5 @@
 use super::*;
 use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
-use anonym_service::inspect_txt;
 use std::fs;
 
 const FIRST: &str = "Contact : premier@bureau.invalid.";
@@ -24,8 +23,9 @@ fn open(path: &Path) -> Workspace {
 }
 
 fn analyze(workspace: &mut Workspace, selection: &Selection, path: &Path) -> Review {
-    let revision = workspace.import_revision(selection).unwrap();
-    let draft = inspect_txt(path, &mut Fixture).unwrap();
+    let inspection = workspace.import_revision(selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(path, &mut Fixture).unwrap();
     workspace.begin(selection, revision, draft).unwrap()
 }
 
@@ -169,7 +169,13 @@ fn stale_case_selection_revision_and_source_invalidate_review() {
     let first = workspace.create("A").unwrap();
     let second = workspace.create("B").unwrap();
 
-    let old = inspect_txt(&source, &mut Fixture).unwrap();
+    let old = workspace
+        .store()
+        .unwrap()
+        .txt_inspection(&first.case.id, &first.case.active_revision)
+        .unwrap()
+        .inspect_txt(&source, &mut Fixture)
+        .unwrap();
     assert!(matches!(
         workspace.begin(&first.selection, first.case.active_revision, old),
         Err(Error::StaleSelection)
@@ -191,7 +197,11 @@ fn stale_case_selection_revision_and_source_invalidate_review() {
         .export_txt(
             &scope.case_id,
             &review.revision_id,
-            inspect_txt(&competing_source, &mut Fixture).unwrap(),
+            competing
+                .txt_inspection(&scope.case_id, &review.revision_id)
+                .unwrap()
+                .inspect_txt(&competing_source, &mut Fixture)
+                .unwrap(),
             &root.path().join("competing.anon.txt"),
         )
         .unwrap();
@@ -223,8 +233,9 @@ fn pinned_model_detects_and_exports_with_durable_review() {
         "Mme Élise d’Aubrecourt a écrit à Mme Zoé Vandel.\r\nContact : test@bureau.invalid.";
     let original = root.path().join("synthétique.txt");
     fs::write(&original, input).unwrap();
-    let draft = inspect_txt(&original, &mut model).unwrap();
-    let revision = workspace.import_revision(&scope).unwrap();
+    let inspection = workspace.import_revision(&scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&original, &mut model).unwrap();
     let review = workspace.begin(&scope, revision, draft).unwrap();
     assert!(
         review

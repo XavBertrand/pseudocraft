@@ -4,7 +4,8 @@ use anonym_core::{
     txt::{ByteSpan, Category, Detection, DetectionReport, DetectionSource},
 };
 use anonym_service::{
-    Case, ExportError, ExportRecord, ExportState, Store, StoreError, TxtDraft, files::MAX_INPUT,
+    Case, ExportError, ExportRecord, ExportState, Store, StoreError, TxtDraft, TxtInspection,
+    files::MAX_INPUT,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -332,15 +333,14 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn import_revision(&self, selection: &Selection) -> Result<String, Error> {
+    pub fn import_revision(&self, selection: &Selection) -> Result<TxtInspection, Error> {
         self.require_selection(selection)?;
         if self.operation.is_some() {
             return Err(Error::ReviewPending);
         }
         let store = self.store()?;
         let revision = store.case(&selection.case_id)?.active_revision;
-        store.revision(&selection.case_id, &revision)?;
-        Ok(revision)
+        Ok(store.txt_inspection(&selection.case_id, &revision)?)
     }
 
     pub fn begin(
@@ -356,6 +356,7 @@ impl Workspace {
         if self.store()?.case(&selection.case_id)?.active_revision != revision_id {
             return Err(Error::StaleRevision);
         }
+        draft.check_scope(&selection.case_id, &revision_id)?;
         let review = review_view(selection, &revision_id, &draft)?;
         self.operation = Some(ReviewOperation {
             revision_id,

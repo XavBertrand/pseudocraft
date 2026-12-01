@@ -5,6 +5,7 @@ use super::{
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     sync::{Arc, LazyLock},
@@ -58,6 +59,17 @@ impl Assignment {
 }
 
 impl TxtSession {
+    pub(super) fn dictionary_digest(&self) -> Result<[u8; 32], TxtError> {
+        if let Some(digest) = self.revision.digest.get() {
+            return Ok(*digest);
+        }
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &self.snapshot()).map_err(|_| TxtError::Integrity)?;
+        let digest = hash.finalize().into();
+        let _ = self.revision.digest.set(digest);
+        Ok(digest)
+    }
+
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
@@ -201,6 +213,7 @@ impl TxtSession {
             revision: Arc::new(Revision {
                 dictionary,
                 matcher,
+                digest: Default::default(),
             }),
         })
     }

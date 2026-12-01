@@ -27,7 +27,9 @@ fn export(
     store.export_txt(
         case,
         head,
-        inspect_txt(&root.join(SOURCE), &mut Fixture)?,
+        store
+            .txt_inspection(case, head)?
+            .inspect_txt(&root.join(SOURCE), &mut Fixture)?,
         &root.join(TARGET),
     )
 }
@@ -52,7 +54,11 @@ impl Setup {
             .export_txt(
                 &case.id,
                 &case.active_revision,
-                inspect_txt(&source, &mut Fixture).unwrap(),
+                store
+                    .txt_inspection(&case.id, &case.active_revision)
+                    .unwrap()
+                    .inspect_txt(&source, &mut Fixture)
+                    .unwrap(),
                 &target,
             )
             .unwrap();
@@ -67,6 +73,14 @@ impl Setup {
 
     fn store(&self) -> Store {
         open(&self.root.path().join(DB))
+    }
+
+    fn inspect(&self, store: &Store, path: &Path) -> TxtDraft {
+        store
+            .txt_inspection(&self.case_id, &self.old.revision_id)
+            .unwrap()
+            .inspect_txt(path, &mut Fixture)
+            .unwrap()
     }
 
     fn extra(&self, store: &Store) -> Option<String> {
@@ -206,14 +220,15 @@ fn interrupted_worker() {
     if phase == Boundary::Recovering as u32 {
         store.recover_exports_at(fault).unwrap();
     } else {
+        let case = std::env::var("PC_C01C_CASE").unwrap();
+        let head = std::env::var("PC_C01C_HEAD").unwrap();
+        let draft = store
+            .txt_inspection(&case, &head)
+            .unwrap()
+            .inspect_txt(&root.join(SOURCE), &mut Fixture)
+            .unwrap();
         store
-            .export_txt_at(
-                &std::env::var("PC_C01C_CASE").unwrap(),
-                &std::env::var("PC_C01C_HEAD").unwrap(),
-                inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
-                &root.join(TARGET),
-                fault,
-            )
+            .export_txt_at(&case, &head, draft, &root.join(TARGET), fault)
             .unwrap();
     }
 }
@@ -477,7 +492,7 @@ fn separate_databases_racing_to_one_destination_cannot_clobber_the_winner() {
     let error = store.export_txt_at(
         &setup.case_id,
         &setup.old.revision_id,
-        inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
+        setup.inspect(&store, &root.join(SOURCE)),
         &root.join(TARGET),
         |boundary| {
             if boundary == Boundary::BeforePublish {
@@ -514,13 +529,13 @@ fn destination_and_source_controls_and_final_verification() {
             store.export_txt(
                 &setup.case_id,
                 &setup.old.revision_id,
-                inspect_txt(&source, &mut Fixture).unwrap(),
+                setup.inspect(&store, &source),
                 path,
             ),
             Err(ExportError::File(files::Error::OriginalDestination))
         ));
     }
-    let draft = inspect_txt(&source, &mut Fixture).unwrap();
+    let draft = setup.inspect(&store, &source);
     fs::write(&source, b"different").unwrap();
     assert!(matches!(
         store.export_txt(
@@ -623,7 +638,7 @@ fn confidential_metadata_and_original_markers_stay_out_of_artifacts() {
             .export_txt_at(
                 &setup.case_id,
                 &setup.old.revision_id,
-                inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
+                setup.inspect(&store, &root.join(SOURCE)),
                 &root.join(TARGET),
                 |boundary| {
                     if boundary == Boundary::InTransaction {
@@ -686,7 +701,11 @@ fn benchmark_durable_txt() {
         if let Some(store) = &mut store {
             let case = store.create_case("Benchmark").unwrap();
             let start = Instant::now();
-            let draft = inspect_txt(&source, &mut Fixture).unwrap();
+            let draft = store
+                .txt_inspection(&case.id, &case.active_revision)
+                .unwrap()
+                .inspect_txt(&source, &mut Fixture)
+                .unwrap();
             black_box(
                 store
                     .export_txt(
@@ -757,7 +776,11 @@ fn pending_identifier_blocks_preview_and_publication_until_explicitly_resolved()
     let source = setup.root.path().join("identifier.txt");
     let destination = setup.root.path().join("identifier-out.txt");
     fs::write(&source, input).unwrap();
-    let mut draft = inspect_txt(&source, &mut MalformedIban).unwrap();
+    let mut draft = store
+        .txt_inspection(&setup.case_id, head)
+        .unwrap()
+        .inspect_txt(&source, &mut MalformedIban)
+        .unwrap();
     assert_eq!(draft.report().identifier_reviews().len(), 1);
     assert!(matches!(
         store.preview_txt(&setup.case_id, head, &mut draft),
@@ -819,7 +842,11 @@ fn ambiguous_alias_gates_publication_and_confirmed_alias_survives_reopen() {
     let source = setup.root.path().join("aliases.txt");
     let destination = setup.root.path().join("aliases-out.txt");
     fs::write(&source, input).unwrap();
-    let mut draft = inspect_txt(&source, &mut People).unwrap();
+    let mut draft = store
+        .txt_inspection(&setup.case_id, head)
+        .unwrap()
+        .inspect_txt(&source, &mut People)
+        .unwrap();
     assert_eq!(draft.report().identifier_reviews().len(), 1);
     let flagged = draft.report().identifier_reviews()[0].span();
     assert_eq!(&input[flagged.start..flagged.end], "Varenne");

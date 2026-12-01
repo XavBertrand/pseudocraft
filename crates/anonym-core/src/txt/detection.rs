@@ -6,6 +6,7 @@ use super::{
         organization_seed, person_name, person_owners, preceding_legal_form, remove_accents,
         same_person_spelling, surname_particle,
     },
+    pseudonyms::Dictionary,
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen, word},
 };
@@ -58,6 +59,14 @@ const LABELS: [(&str, Category); 13] = [
 ];
 
 pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<DetectionReport, TxtError> {
+    detect_with_history(input, model, None)
+}
+
+pub(super) fn detect_with_history(
+    input: &[u8],
+    model: &mut dyn InferenceEngine,
+    history: Option<&Dictionary>,
+) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
     let protected = ProtectedRanges::find(text);
@@ -124,7 +133,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve_seeds(text, candidates);
-    let (mut entities, mut alias_reviews) = propagate(text, seeds, &protected)?;
+    let (mut entities, mut alias_reviews) = propagate(text, seeds, &protected, history)?;
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
     identifier_reviews.extend(alias_reviews);
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
@@ -135,6 +144,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
         identifier_reviews,
         reviewed_aliases: Vec::new(),
         source_digest: Sha256::digest(input).into(),
+        dictionary_digest: None,
     })
 }
 
@@ -385,18 +395,74 @@ fn titled_name(text: &str, start: usize, end: usize) -> bool {
 #[derive(Default)]
 struct Claims {
     full: BTreeMap<String, BTreeSet<Category>>,
-    aliases: BTreeMap<String, BTreeSet<(Category, Identity)>>,
+    aliases: BTreeMap<String, BTreeMap<(Category, Identity), Evidence>>,
+}
+
+#[derive(Default)]
+struct Evidence {
+    current: bool,
+    historical: bool,
+    reviewed: bool,
 }
 
 impl Claims {
     fn alias(&mut self, value: &str, category: Category, form: Form, owner: &str) {
-        self.aliases.entry(match_key(value)).or_default().insert((
-            category,
-            Identity {
-                canonical: owner.to_owned(),
-                form,
-            },
-        ));
+        self.aliases
+            .entry(match_key(value))
+            .or_default()
+            .entry((
+                category,
+                Identity {
+                    canonical: owner.to_owned(),
+                    form,
+                },
+            ))
+            .or_default()
+            .current = true;
+    }
+
+    fn include_history(&mut self, history: &Dictionary) {
+        let mut saved = Self::default();
+        let mut linked = BTreeSet::new();
+        for (category, owner) in history.identity_bases() {
+            if category == Category::Person
+                && let Some(parts) = person_name(owner)
+            {
+                person_aliases(&mut saved, parts.given, parts.middle, parts.surname, owner);
+            }
+        }
+        for (category, surface, owner) in history.identity_surfaces() {
+            let key = canonical(surface);
+            if category == Category::Organization {
+                if key == owner && organization_seed(surface) {
+                    organization_aliases(&mut saved, surface, &owner, "");
+                } else if key != owner {
+                    if (2..=8).contains(&surface.len())
+                        && surface.bytes().all(|ch| ch.is_ascii_uppercase())
+                    {
+                        saved.alias(surface, category, Form::Acronym, &owner);
+                    } else if canonical(organization_name(&owner).body)
+                        .strip_prefix(&key)
+                        .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+                    {
+                        saved.alias(surface, category, Form::OrganizationShort, &owner);
+                    }
+                }
+            }
+            if key != owner {
+                linked.insert((match_key(surface), category, owner));
+            }
+        }
+        for (key, entries) in saved.aliases {
+            let current = self.aliases.entry(key.clone()).or_default();
+            for (category, identity) in entries.into_keys() {
+                let reviewed =
+                    linked.contains(&(key.clone(), category, identity.canonical.clone()));
+                let evidence = current.entry((category, identity)).or_default();
+                evidence.historical = true;
+                evidence.reviewed = reviewed;
+            }
+        }
     }
 }
 
@@ -586,6 +652,7 @@ fn propagate(
     text: &str,
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
+    history: Option<&Dictionary>,
 ) -> Result<(Vec<Detection>, Vec<Detection>), TxtError> {
     let lists = AliasLists::find(text);
     let people = person_owners(text, &seeds, &lists);
@@ -680,6 +747,9 @@ fn propagate(
             claims.alias(surface, seed.category, Form::Full, owner);
         }
     }
+    if let Some(history) = history {
+        claims.include_history(history);
+    }
     let patterns = claims.aliases;
     if patterns.is_empty() {
         return Ok((seeds, Vec::new()));
@@ -732,29 +802,41 @@ fn propagate(
             .and_then(|index| list_owners.get(&index));
         let entries = assignments[found.pattern().as_usize()];
         let in_list = local.is_some_and(|owners| {
-            entries.iter().any(|(category, identity)| {
+            entries.keys().any(|(category, identity)| {
                 owners.contains(&(*category, identity.canonical.clone()))
             })
         });
-        let mut applicable = entries.iter().filter(|(category, identity)| {
-            alias_context(text, start, end, identity.form, in_list)
-                && (!in_list
-                    || identity.form == Form::Full
-                    || local.is_some_and(|owners| {
-                        owners.contains(&(*category, identity.canonical.clone()))
-                    }))
+        let list_entry = lists.entry(text, span).is_some();
+        let mut applicable = entries.iter().filter(|((category, identity), evidence)| {
+            let local_owner = local
+                .is_some_and(|owners| owners.contains(&(*category, identity.canonical.clone())));
+            let current = evidence.current
+                && (!in_list || identity.form == Form::Full || local_owner)
+                && alias_context(text, start, end, identity.form, in_list);
+            let historical = evidence.historical
+                && alias_context(
+                    text,
+                    start,
+                    end,
+                    identity.form,
+                    local_owner || (evidence.reviewed && list_entry),
+                )
+                && (identity.form != Form::Acronym
+                    || list_entry
+                    || organization_cue(&text[..start]));
+            (current || historical)
                 && (identity.form != Form::Full
                     || (overlaps().all(|seed| seed.category == *category)
                         && (matches!(category, Category::Person | Category::Organization)
                             || canonical(&text[start..end]) == identity.canonical)))
         });
-        let exact_person =
-            || overlaps().any(|seed| seed.span == span && seed.category == Category::Person);
+        let exact_model =
+            |category| overlaps().any(|seed| seed.span == span && seed.category == category);
         // Model detection supports sensitivity at this position. It cannot
         // choose an owner for an otherwise unqualified shared given name.
-        if applicable.clone().next().is_none() && exact_person() {
+        if applicable.clone().next().is_none() && exact_model(Category::Person) {
             let owners: BTreeSet<_> = entries
-                .iter()
+                .keys()
                 .filter(|(category, identity)| {
                     *category == Category::Person && identity.form == Form::Given
                 })
@@ -770,13 +852,26 @@ fn propagate(
                 });
             }
         }
-        let has_strong_owner = applicable.clone().any(|(category, identity)| {
-            strong_owners.contains(&(*category, identity.canonical.clone()))
+        if applicable.clone().next().is_none()
+            && let Some((&(category, _), _)) = entries
+                .iter()
+                .find(|((category, _), evidence)| evidence.reviewed && exact_model(*category))
+        {
+            reviews.push(Detection {
+                span,
+                category,
+                confidence: Confidence(0.90),
+                source: DetectionSource::Propagation,
+                identity: None,
+            });
+        }
+        let has_strong_owner = applicable.clone().any(|((category, identity), evidence)| {
+            evidence.historical || strong_owners.contains(&(*category, identity.canonical.clone()))
         });
-        let Some((category, identity)) = applicable.next() else {
+        let Some(((category, identity), _)) = applicable.next() else {
             continue;
         };
-        let ambiguous = applicable.any(|(other_category, other)| {
+        let ambiguous = applicable.any(|((other_category, other), _)| {
             category != other_category || identity.canonical != other.canonical
         });
         if !has_strong_owner {
@@ -929,12 +1024,16 @@ fn surname_context(text: &str, start: usize) -> bool {
     SURNAME_CUE.is_match(&text[..start])
 }
 
+fn organization_cue(before: &str) -> bool {
+    static CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:société|cabinet|entreprise|association|groupe|raison sociale|dénomination|établissement)(?:[\p{Zs}\t]*:[\p{Zs}\t]*|[\p{Zs}\t]+)$").unwrap()
+    });
+    CUE.is_match(before)
+}
+
 fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool) -> bool {
     static GIVEN_CUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
-    });
-    static ORGANIZATION_CUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:société|cabinet|entreprise|association|groupe|raison sociale|dénomination|établissement)(?:[\p{Zs}\t]*:[\p{Zs}\t]*|[\p{Zs}\t]+)$").unwrap()
     });
     static SHORT_DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:\([\p{Zs}\t]*ci-après(?:[\p{Zs}\t]+(?:dénommée?|appelée?))?|,[\p{Zs}\t]*(?:dite?|dénommée?|appelée?))[\p{Zs}\t]+[«"][\p{Zs}\t]*$"#).unwrap()
@@ -967,7 +1066,7 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
             surface.starts_with(char::is_uppercase)
                 && organization_boundary()
                 && (in_list
-                    || ORGANIZATION_CUE.is_match(&text[..start])
+                    || organization_cue(&text[..start])
                     || (text[end..].trim_start().starts_with(['»', '"'])
                         && SHORT_DECLARATION.is_match(&text[..start])))
         }

@@ -7,7 +7,7 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{ExportError, StoreError, inspect_txt};
+use anonym_service::{ExportError, StoreError, TxtInspection};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -195,7 +195,7 @@ impl State {
     fn detect_path(
         &self,
         selection: &Selection,
-        revision: String,
+        inspection: TxtInspection,
         path: &Path,
     ) -> Result<Review, Error> {
         match self.status() {
@@ -207,9 +207,10 @@ impl State {
             ModelStatus::Ready => {}
         }
         let model = self.model.get().ok_or(Error::ModelLoading)?;
+        let revision = inspection.revision_id().to_owned();
         let draft = {
             let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-            inspect_txt(path, &mut *model)?
+            inspection.inspect_txt(path, &mut *model)?
         };
         self.workspace()?.begin(selection, revision, draft)
     }
