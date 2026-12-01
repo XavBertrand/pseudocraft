@@ -1,5 +1,6 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
 mod detection;
+mod protected;
 mod pseudonyms;
 mod rules;
 mod surface;

@@ -1,0 +1,85 @@
+use super::{ByteSpan, surface::boundary};
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// Original UTF-8 ranges reserved for TXT structure and monetary values.
+pub(super) struct ProtectedRanges(Vec<ByteSpan>);
+
+impl ProtectedRanges {
+    pub(super) fn find(text: &str) -> Self {
+        static ORDINAL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?m)^[\p{Zs}\t]*(?<v>(?:#{1,6}[\p{Zs}\t]+)?[0-9]+(?:\.[0-9]+)*[.)])(?:[\p{Zs}\t]|\r?$)")
+                .unwrap()
+        });
+        static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"(?im)^[\p{Zs}\t]*(?:(?:#{1,6}|[-*+])[\p{Zs}\t]+)?",
+                r"(?<v>(?:SPEAKER_\d+|cabinet|dossier|objet|date|de|à|cc|cci|contact|",
+                r"dest\.|destinataire|en copie|copie|nom|courriel|e-mail|adresse(?: du cabinet| électronique)?|",
+                r"tél\.?|téléphone(?: professionnel)?|portable|iban|siret|siren|nir|",
+                r"titulaire du dossier|ancien nom|employeur précédent|honoraires)",
+                r"[\p{Zs}\t]*:|cabinet)[\p{Zs}\t]*",
+            ))
+            .unwrap()
+        });
+        static MONEY: LazyLock<Regex> = LazyLock::new(|| {
+            let number = r"(?:[0-9]{1,3}(?:[\p{Zs}\t][0-9]{3})+|[0-9]+)(?:[,.][0-9]+)?";
+            let currency = r"(?:€|euros?|EUR|CHF|USD|GBP|\$|£)";
+            Regex::new(&format!(
+                r"(?i)(?:{number}[\p{{Zs}}\t]*(?:k[\p{{Zs}}\t]*)?{currency}|(?:€|EUR|CHF|USD|GBP|\$|£)[\p{{Zs}}\t]*{number})"
+            ))
+            .unwrap()
+        });
+
+        let mut spans = Vec::new();
+        for pattern in [&*ORDINAL, &*LABEL] {
+            for capture in pattern.captures_iter(text) {
+                let value = capture.name("v").expect("protected range");
+                // A bare cabinet role at the start of a line needs a following name.
+                if value.as_str().eq_ignore_ascii_case("cabinet") {
+                    let tail = &text[value.end()..];
+                    let trimmed = tail.trim_start_matches(|c: char| {
+                        c.is_whitespace() && !matches!(c, '\r' | '\n')
+                    });
+                    if tail.len() == trimmed.len() || !trimmed.starts_with(char::is_uppercase) {
+                        continue;
+                    }
+                }
+                spans.push(ByteSpan {
+                    start: value.start(),
+                    end: value.end(),
+                });
+            }
+        }
+        spans.extend(
+            MONEY
+                .find_iter(text)
+                .filter(|value| boundary(text, value.start(), value.end(), false))
+                .map(|value| ByteSpan {
+                    start: value.start(),
+                    end: value.end(),
+                }),
+        );
+        spans.sort_unstable();
+        let mut merged: Vec<ByteSpan> = Vec::with_capacity(spans.len());
+        for span in spans {
+            if let Some(last) = merged.last_mut()
+                && span.start <= last.end
+            {
+                last.end = last.end.max(span.end);
+            } else {
+                merged.push(span);
+            }
+        }
+        Self(merged)
+    }
+
+    pub(super) fn overlaps(&self, span: ByteSpan) -> bool {
+        let next = self
+            .0
+            .partition_point(|protected| protected.end <= span.start);
+        self.0
+            .get(next)
+            .is_some_and(|protected| protected.start < span.end)
+    }
+}

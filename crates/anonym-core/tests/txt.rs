@@ -596,7 +596,6 @@ fn restores_at_most_once_even_when_a_restored_value_is_a_pseudonym() {
 }
 
 #[test]
-#[ignore = "M4E.2A red regression, enabled with structure protection"]
 fn model_preserves_heading_labels_and_money_with_adjacent_entities() {
     let text = concat!(
         "\t##\u{a0}5.\u{202f}Éloïse Brumelle\r\n",
@@ -637,6 +636,36 @@ fn model_preserves_heading_labels_and_money_with_adjacent_entities() {
     );
     assert_eq!(output, expected);
     assert_eq!(active.restore(output).plain_text, text);
+}
+
+#[test]
+fn structural_ranges_also_block_propagation_and_preserve_bare_cabinet_role() {
+    let text = concat!(
+        "Cabinet Orphéon Conseil\r\n",
+        "La société a réglé les Honoraires.\r\n",
+        "Honoraires : 62 k€\r\n",
+        "  2)\u{2003}Éloïse Brumelle\r\n",
+        "SPEAKER_01 : Clara Ormière\r\n",
+    );
+    let mut model = Fixture(&[
+        ("Cabinet Orphéon Conseil", "organization", 0.98),
+        ("Honoraires", "location", 0.99),
+        ("2)", "username", 0.98),
+        ("SPEAKER_01", "username", 0.99),
+        ("Éloïse Brumelle", "person", 0.95),
+        ("Clara Ormière", "person", 0.95),
+    ]);
+    let report = detect(text.as_bytes(), &mut model).unwrap();
+    assert_eq!(
+        spans(text, &report),
+        [
+            (Category::Organization, "Orphéon Conseil"),
+            (Category::Location, "Honoraires"),
+            (Category::Person, "Éloïse Brumelle"),
+            (Category::Person, "Clara Ormière"),
+        ]
+        .map(|(category, surface)| (category, surface.to_owned()))
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
     rules,
@@ -47,7 +48,9 @@ const LABELS: [(&str, Category); 13] = [
 pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
+    let protected = ProtectedRanges::find(text);
     let mut candidates = rules::detections(text);
+    candidates.retain(|candidate| !protected.overlaps(candidate.span));
     for span in model.infer(InferenceInput {
         text,
         labels: &labels,
@@ -71,8 +74,9 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
             source: DetectionSource::Model,
             identity: None,
         };
-        refine(text, &mut detection);
+        refine(text, &mut detection, &protected);
         if let Ok(surface) = detection.span.slice(text)
+            && !protected.overlaps(detection.span)
             && surface.chars().any(char::is_alphanumeric)
             && rules::plausible_model(category, surface)
             && !(category == Category::Person
@@ -91,14 +95,14 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
         }
     }
     let seeds = resolve(candidates);
-    let entities = propagate(text, seeds)?;
+    let entities = propagate(text, seeds, &protected)?;
     Ok(DetectionReport {
         entities,
         source_digest: Sha256::digest(input).into(),
     })
 }
 
-fn refine(text: &str, detection: &mut Detection) {
+fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
     static TITLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?)\s+").unwrap()
     });
@@ -106,6 +110,9 @@ fn refine(text: &str, detection: &mut Detection) {
         Regex::new(
         r"(?i)^(?:(?:sas|sarl|sasu|eurl|sa)[ \t]+|(?:établissement|dénomination|raison sociale)[ \t]*[:\t][ \t]*|pôle[ \t]+conformité[ \t]*\r?\n)"
     ).unwrap()
+    });
+    static CABINET_ROLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^cabinet(?:[\p{Zs}\t]*:[\p{Zs}\t]*|[\p{Zs}\t]+)").unwrap()
     });
     static LOCATION_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(?:salle[ \t]+de|commune[ \t]+de|ville[ \t]+de)[ \t]+").unwrap()
@@ -117,7 +124,20 @@ fn refine(text: &str, detection: &mut Detection) {
         Category::Location => Some(&*LOCATION_FIELD),
         _ => None,
     };
-    if let Some(prefix) = pattern.and_then(|pattern| pattern.find(surface))
+    let prefix = pattern
+        .and_then(|pattern| pattern.find(surface))
+        .or_else(|| {
+            (detection.category == Category::Organization)
+                .then(|| CABINET_ROLE.find(surface))
+                .flatten()
+                .filter(|prefix| {
+                    protected.overlaps(ByteSpan {
+                        start: detection.span.start,
+                        end: detection.span.start + prefix.end(),
+                    })
+                })
+        });
+    if let Some(prefix) = prefix
         && surface[prefix.end()..].starts_with(char::is_uppercase)
     {
         detection.span.start += prefix.end();
@@ -170,7 +190,11 @@ struct Claims {
     acronyms: BTreeMap<String, BTreeSet<String>>,
 }
 
-fn propagate(text: &str, mut seeds: Vec<Detection>) -> Result<Vec<Detection>, TxtError> {
+fn propagate(
+    text: &str,
+    mut seeds: Vec<Detection>,
+    protected: &ProtectedRanges,
+) -> Result<Vec<Detection>, TxtError> {
     static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"^(?:[ \t]*\([ \t]*ci-après|[ \t]*,[ \t]*dite?)[ \t]+«[ \t\x{a0}]*(?-i:([A-Z]{2,8}))[ \t\x{a0}]*»"
@@ -310,6 +334,9 @@ fn propagate(text: &str, mut seeds: Vec<Detection>) -> Result<Vec<Detection>, Tx
             continue;
         }
         let span = ByteSpan { start, end };
+        if protected.overlaps(span) {
+            continue;
+        }
         if let Ok(index) = seeds.binary_search_by_key(&span.start, |seed| seed.span.start) {
             let seed = &mut seeds[index];
             if seed.span == span && seed.category == *category {
