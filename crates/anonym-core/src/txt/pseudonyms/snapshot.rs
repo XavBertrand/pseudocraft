@@ -1,6 +1,6 @@
 use super::{
-    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface, parse_date,
-    preserve_whitespace, surname,
+    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface, layout,
+    parse_date, preserve_whitespace, surname,
 };
 use aho_corasick::AhoCorasick;
 use serde::{Deserialize, Serialize};
@@ -81,7 +81,7 @@ impl TxtSession {
                 original,
                 pseudonym,
             } = entry;
-            if !valid_surface(&original) || !valid_surface(&pseudonym) {
+            if !valid_surface(&original) || !valid_replacement(&original, &pseudonym) {
                 return Err(TxtError::Integrity);
             }
             if category == Category::Date {
@@ -171,4 +171,16 @@ impl TxtSession {
 
 fn valid_surface(text: &str) -> bool {
     !text.is_empty() && text.trim() == text && !text.contains('\0')
+}
+
+fn valid_replacement(original: &str, pseudonym: &str) -> bool {
+    if valid_surface(pseudonym) {
+        return true;
+    }
+    // A one-component replacement can carry the source's structural separators
+    // after that component. Validate the exact layout before loading such a key.
+    let component = pseudonym.trim_end();
+    valid_surface(component)
+        && component.split_whitespace().count() == 1
+        && layout(original, component) == pseudonym
 }

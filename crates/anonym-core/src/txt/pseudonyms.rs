@@ -281,9 +281,8 @@ fn assign(
                         .ok_or(TxtError::PseudonymExhausted)?;
                     date_surface(surface, shifted)
                 }
-                _ => generate(detection.category, surface, number),
+                _ => preserve_whitespace(surface, generate(detection.category, surface, number)),
             };
-            let candidate = preserve_whitespace(surface, candidate);
             let folded = canonical(&candidate);
             let owner = (detection.category, canonical(surface));
             if !candidate.is_empty()
@@ -657,24 +656,40 @@ fn style(original: &str, value: &str) -> String {
     }
 }
 
-// Preserve all whitespace runs, including inside multiline spans. Where the replacement has a
-// different number of words, join surplus words with hyphens and reuse the last word as needed.
+// Preserve tabs, line breaks and non-ASCII whitespace. Ordinary spaces fill the
+// remaining gaps. Surplus structural separators share the last gap, or follow
+// a single-component replacement. Surplus components remain hyphenated.
 fn layout(original: &str, value: &str) -> String {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\S+").unwrap());
-    let slots: Vec<_> = WORD.find_iter(original).collect();
-    let words: Vec<_> = value.split_whitespace().collect();
-    let mut output = String::new();
-    let mut cursor = 0;
-    for (index, slot) in slots.iter().enumerate() {
-        output.push_str(&original[cursor..slot.start()]);
-        if index + 1 == slots.len() && index < words.len() {
-            output.push_str(&words[index..].join("-"));
-        } else if !words.is_empty() {
-            output.push_str(words[index.min(words.len() - 1)]);
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+    let structural = |gap: &str| gap.bytes().any(|byte| byte != b' ');
+    let mut words = value.split_whitespace();
+    let Some(first) = words.next() else {
+        return String::new();
+    };
+    let gaps_needed = words.clone().count();
+    let gaps: Vec<_> = SPACE.find_iter(original).map(|gap| gap.as_str()).collect();
+    let mut ordinary_slots =
+        gaps_needed.saturating_sub(gaps.iter().filter(|gap| structural(gap)).count());
+    let mut gaps = gaps.into_iter().filter(|gap| {
+        if structural(gap) {
+            true
+        } else if ordinary_slots > 0 {
+            ordinary_slots -= 1;
+            true
+        } else {
+            false
         }
-        cursor = slot.end();
+    });
+
+    let mut output = first.to_owned();
+    for (index, word) in words.enumerate() {
+        output.push_str(gaps.next().unwrap_or("-"));
+        if index + 1 == gaps_needed {
+            output.extend(gaps.by_ref());
+        }
+        output.push_str(word);
     }
-    output.push_str(&original[cursor..]);
+    output.extend(gaps);
     output
 }
 

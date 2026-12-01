@@ -669,7 +669,6 @@ fn structural_ranges_also_block_propagation_and_preserve_bare_cabinet_role() {
 }
 
 #[test]
-#[ignore = "M4E.2B red regression, enabled with component rendering"]
 fn names_emit_each_component_once_and_keep_multiline_separators() {
     let person = "Éloïse Jeanne Brumelle";
     let organization = "Vitrail\r\n\tArgenté Services";
@@ -698,4 +697,53 @@ fn names_emit_each_component_once_and_keep_multiline_separators() {
         format!("  {person_output} ;\r\n  {org_output}.\r\n")
     );
     assert_eq!(active.restore(output).plain_text, text);
+}
+
+#[test]
+fn rendered_multiline_keys_are_reserved_and_restore_after_snapshot_reload() {
+    let source = "Vitrail\r\n\tArgenté\r\n Services";
+    let mut active = session(33);
+    let mut model = Fixture(&[(source, "organization", 0.99)]);
+    let result = process(source.as_bytes(), &mut model, &mut active).unwrap();
+    let emitted = std::str::from_utf8(&result.bytes).unwrap();
+    let words: Vec<_> = emitted.split_whitespace().collect();
+    assert_eq!(words.len(), 2);
+    assert_eq!(emitted, format!("{}\r\n\t\r\n {}", words[0], words[1]));
+    assert_eq!(active.mappings().next().unwrap().pseudonym, emitted);
+    let restored = TxtSession::from_snapshot(active.snapshot()).unwrap();
+    assert_eq!(restored.restore(emitted).plain_text, source);
+
+    let with_literal = format!("{source}; témoin : {emitted}.");
+    let mut fresh = session(33);
+    let retried = process(with_literal.as_bytes(), &mut model, &mut fresh).unwrap();
+    let retried_value = fresh.mappings().next().unwrap().pseudonym;
+    assert_ne!(retried_value, emitted);
+    let output = std::str::from_utf8(&retried.bytes).unwrap();
+    assert_eq!(output, format!("{retried_value}; témoin : {emitted}."));
+    assert_eq!(fresh.restore(output).plain_text, with_literal);
+}
+
+#[test]
+fn single_component_multiline_replacement_keeps_structural_whitespace() {
+    let source = "Grand\r\n\tBois";
+    let text = format!("  {source}; fin.\r\n");
+    let mut model = Fixture(&[(source, "location", 0.98)]);
+    let mut active = session(34);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    let emitted = active.mappings().next().unwrap().pseudonym;
+    assert_eq!(emitted.split_whitespace().count(), 1);
+    assert!(emitted.ends_with("\r\n\t"));
+    assert_eq!(output, format!("  {emitted}; fin.\r\n"));
+    assert_eq!(active.restore(output).plain_text, text);
+    let mut snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    let restored =
+        TxtSession::from_snapshot(serde_json::from_value(snapshot.clone()).unwrap()).unwrap();
+    assert_eq!(restored.restore(output).plain_text, text);
+
+    snapshot["substitutions"][0]["pseudonym"] = format!("{emitted}\t").into();
+    assert!(matches!(
+        TxtSession::from_snapshot(serde_json::from_value(snapshot).unwrap()),
+        Err(TxtError::Integrity)
+    ));
 }

@@ -8,7 +8,7 @@ Run the frozen checks with `cargo test --locked -p anonym-core --test m4e_baseli
 | --- | --- |
 | Known sensitive mention coverage | 12/19 fully replaced in the first two explicit alias lists in A, lines 738–759. These cover 186/253 annotated source code points. |
 | Residual sensitive text | 7/19 mentions retained in full, accounting for 67/253 annotated source code points. No partially retained mention in this sample. |
-| Structure | 826/826 and 189/189 CRLF separators retained in A and B, respectively, and blank-line positions agree. A's numbered Markdown heading prefixes agree. B retains 9/10, with `## 5.` emitted as `## 204.`. B also loses the leading cabinet role label on line 3. |
+| Structure | 826/826 and 189/189 CRLF separators retained in A and B, respectively, and blank-line positions agree. A retains 31/31 numbered Markdown heading prefixes. B retains 9/10, with `## 5.` emitted as `## 204.`. B also loses the leading cabinet role label on line 3. |
 | Monetary literals | 24/24 in A and 13/13 in B, comparing the original test's normalized value-and-unit multisets. |
 | Identity | 2/4 reviewed cross-document pairs have the same replacement after trimming exterior whitespace. The long client name and lawyer agree. Both cabinet comparisons disagree. Within A, 1/3 sampled titled surname occurrences uses the corresponding full form's generated surname. |
 | Repeated components | A emits `Distribution Distribution` in the cabinet name and `Bérard Bérard` in the long client name. |
@@ -16,3 +16,12 @@ Run the frozen checks with `cargo test --locked -p anonym-core --test m4e_baseli
 The mention sample includes every listed alias for the two selected people. It excludes titles and exterior whitespace. The oracle compares line-local sensitive surfaces with the known emitted slice, classifies unchanged surfaces and surviving original tokens, and counts source Unicode code points including internal punctuation and spaces. These are sample-level output measures. A substitution establishes that the sampled original surface disappeared at that position. Detection precision, corpus-wide recall and restoration of the saved captures require additional annotations or runtime evidence.
 
 The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) use a fixed session seed and injected model spans through the production detection, assignment, rewrite and restoration path. Run them with `cargo test --locked -p anonym-core --test txt`. The two targeted tests were run on the audited engine and reproduced structure corruption and repeated components. Their assertions describe the corrected outcome. The frozen observations above remain applicable to the original captures after the fixes.
+
+## Implemented corrections
+
+- M4E.2A protects numbered heading prefixes, recognized field and speaker labels, and monetary literals in original UTF-8 coordinates. Automatic candidates and propagation cannot replace a protected range. The explicit cabinet role can be removed from a covering organization prediction so its value remains detectable. Reviewed manual selections retain their existing behavior.
+- M4E.2B emits each generated component once and keeps literal bytes outside the selected span. Within the span, tabs, line breaks and non-ASCII whitespace take priority over ordinary spaces. If the replacement has fewer gaps than the source has structural separators, surplus separators share the last gap, or follow a single component. The dictionary reserves and verifies the entire emitted string, including those separators. Existing dictionary assignments retain the spelling originally emitted.
+
+The frozen captures still show their original defects. M4E.2C and M4E.3–M4E.5 are pending, including the follow-up on the invalid IBAN, missed aliases and cross-document identity drift. Fresh Windows package captures are part of the open release qualification.
+
+Validation passed on Linux with 44 core and service tests, including the monetary and alias regressions. Two service benchmarks were skipped. All three native TXT tests passed with the pinned GLiNER model and ONNX Runtime 1.24.3.
