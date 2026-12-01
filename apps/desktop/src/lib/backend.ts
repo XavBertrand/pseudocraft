@@ -21,6 +21,7 @@ const messages: Record<ServiceError, string> = {
   busy: "Une opération est déjà en cours. Attendez qu’elle se termine.",
   review_pending: "Terminez ou annulez la revue du fichier en cours.",
   review_expired: "Cette revue n’est plus disponible. Ouvrez de nouveau le fichier.",
+  identifier_review_required: "Choisissez une action pour chaque identifiant à vérifier.",
   invalid_review: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",
   invalid_encoding: "Le fichier doit être un texte UTF-8 valide, avec ou sans BOM.",

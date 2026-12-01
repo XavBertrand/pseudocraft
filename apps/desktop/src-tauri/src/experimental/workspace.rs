@@ -97,6 +97,7 @@ pub struct Review {
     filename: String,
     text: String,
     entities: Vec<ReviewEntity>,
+    identifier_reviews: Vec<ReviewEntity>,
 }
 
 #[derive(Serialize)]
@@ -113,6 +114,8 @@ struct ReviewEntity {
 pub struct ReviewEdits {
     excluded: Vec<usize>,
     added: Vec<ManualSpan>,
+    #[serde(default, rename = "identifierDecisions")]
+    identifier_decisions: Vec<bool>,
 }
 
 #[derive(Deserialize)]
@@ -585,15 +588,8 @@ fn review_view(
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?
         .to_owned();
-    Ok(Review {
-        token: draft.operation_id().to_owned(),
-        selection: selection.clone(),
-        revision_id: revision_id.to_owned(),
-        filename,
-        text: draft.text().to_owned(),
-        entities: draft
-            .report()
-            .entities
+    let views = |entities: &[Detection]| {
+        entities
             .iter()
             .enumerate()
             .map(|(index, entity)| {
@@ -606,7 +602,16 @@ fn review_view(
                     source: entity.source(),
                 }
             })
-            .collect(),
+            .collect()
+    };
+    Ok(Review {
+        token: draft.operation_id().to_owned(),
+        selection: selection.clone(),
+        revision_id: revision_id.to_owned(),
+        filename,
+        text: draft.text().to_owned(),
+        entities: views(&draft.report().entities),
+        identifier_reviews: views(draft.report().identifier_reviews()),
     })
 }
 
@@ -644,6 +649,7 @@ fn apply_edits(draft: &TxtDraft, edits: ReviewEdits) -> Result<DetectionReport, 
             added.category,
         )
     }));
+    report.resolve_identifier_reviews(&edits.identifier_decisions)?;
     report.entities.sort_by_key(Detection::span);
     let mut end = 0;
     for entity in &report.entities {

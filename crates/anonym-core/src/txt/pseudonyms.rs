@@ -94,6 +94,9 @@ impl TxtSession {
         if report.source_digest != digest {
             return Err(TxtError::StaleReport);
         }
+        if !report.identifier_reviews().is_empty() {
+            return Err(TxtError::ReviewRequired);
+        }
         report.entities.sort_by_key(|detection| detection.span);
         let mut end = 0;
         for detection in &report.entities {

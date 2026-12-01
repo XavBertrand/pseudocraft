@@ -74,21 +74,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
 
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     match category {
-        Category::Iban => {
-            let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-            if !compact.is_ascii() {
-                return false;
-            }
-            let mut remainder = 0;
-            for byte in compact[4..].bytes().chain(compact[..4].bytes()) {
-                remainder = if byte.is_ascii_digit() {
-                    (remainder * 10 + u32::from(byte - b'0')) % 97
-                } else {
-                    (remainder * 100 + u32::from(byte.to_ascii_uppercase() - b'A') + 10) % 97
-                };
-            }
-            remainder == 1
-        }
+        Category::Iban => valid_iban(&compact(value)),
         Category::Siren | Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
         Category::Nir => {
             let compact: String = value
@@ -197,24 +183,179 @@ fn table_column(before: &str, matches_header: impl Fn(&str) -> bool) -> bool {
         })
 }
 
-pub(super) fn plausible_model(category: Category, value: &str) -> bool {
-    let digits = value.bytes().filter(u8::is_ascii_digit).count();
+#[derive(Clone, Copy)]
+pub(super) enum ModelValidation {
+    Accept,
+    Review,
+    Reject,
+}
+
+fn compact(value: &str) -> String {
+    value.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn valid_iban(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if !(15..=34).contains(&bytes.len())
+        || !bytes.iter().all(u8::is_ascii_alphanumeric)
+        || !bytes[..2].iter().all(u8::is_ascii_alphabetic)
+        || !bytes[2..4].iter().all(u8::is_ascii_digit)
+        || !(2..=98).contains(&(10 * (bytes[2] - b'0') + bytes[3] - b'0'))
+    {
+        return false;
+    }
+    if bytes[..2].eq_ignore_ascii_case(b"FR")
+        && (bytes.len() != 27
+            || !bytes[4..14].iter().all(u8::is_ascii_digit)
+            || !bytes[25..].iter().all(u8::is_ascii_digit))
+    {
+        return false;
+    }
+    let mut remainder = 0;
+    for byte in bytes[4..].iter().chain(&bytes[..4]).copied() {
+        remainder = if byte.is_ascii_digit() {
+            (remainder * 10 + u32::from(byte - b'0')) % 97
+        } else {
+            (remainder * 100 + u32::from(byte.to_ascii_uppercase() - b'A') + 10) % 97
+        };
+    }
+    remainder == 1
+}
+
+const IBAN_FIELD: &str = r"(?i)iban(?:[\p{Zs}\t]+\p{L}+){0,4}[\p{Zs}\t]*[:=][\p{Zs}\t]*";
+
+pub(super) fn iban_field_prefix(value: &str) -> Option<usize> {
+    static PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"^{IBAN_FIELD}")).unwrap());
+    PREFIX.find(value).map(|field| field.end())
+}
+
+pub(super) fn validate_model(
+    category: Category,
+    value: &str,
+    before: &str,
+    after: &str,
+) -> ModelValidation {
+    use ModelValidation::*;
+    static IBAN_CUE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"\b{IBAN_FIELD}$")).unwrap());
+    static ACCOUNT_CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:compte(?:[\p{Zs}\t]+bancaire)?|rib)[\p{Zs}\t:=]+$").unwrap()
+    });
+    static FRENCH_PHONE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:0[1-9][0-9]{8}|(?:\+33|0033)(?:\(0\))?[1-9][0-9]{8})$").unwrap()
+    });
+    static INTERNATIONAL_PHONE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\+|00)[1-9][0-9]{7,14}$").unwrap());
+    static PLATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[a-z]{2}-[0-9]{3}-[a-z]{2}$").unwrap());
+    static PASSPORT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[0-9]{2}[a-z]{2}[0-9]{5}$").unwrap());
+
+    if !matches!(
+        category,
+        Category::Iban
+            | Category::CreditCard
+            | Category::BankAccount
+            | Category::PhoneNumber
+            | Category::Email
+            | Category::LicensePlate
+            | Category::Passport
+    ) {
+        return Accept;
+    }
+    let normalized = compact(value);
+    let bytes = normalized.as_bytes();
+    let digits = bytes.iter().filter(|byte| byte.is_ascii_digit()).count();
+    let numeric = bytes.iter().all(|byte| byte.is_ascii_digit());
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or_default();
+    let iban_prefix = bytes.get(..4).is_some_and(|head| {
+        head[..2].iter().all(u8::is_ascii_alphabetic) && head[2..].iter().all(u8::is_ascii_digit)
+    });
+    let classify = |accepted, ambiguous| {
+        if accepted {
+            Accept
+        } else if ambiguous {
+            Review
+        } else {
+            Reject
+        }
+    };
     match category {
-        Category::PhoneNumber => {
-            (9..=15).contains(&digits) && !value.chars().any(char::is_alphabetic)
-        }
-        Category::Email => value.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && domain.contains('.') && !value.chars().any(char::is_whitespace)
-        }),
-        Category::Iban => {
-            (15..=34).contains(&value.chars().filter(|c| !c.is_whitespace()).count()) && digits >= 8
-        }
+        Category::Iban => classify(
+            valid_iban(&normalized),
+            bytes.len() <= 40
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                && ((iban_prefix && digits >= 6) || (digits >= 3 && IBAN_CUE.is_match(line))),
+        ),
         Category::CreditCard => {
-            (13..=19).contains(&digits) && !value.chars().any(char::is_alphabetic)
+            let separators = normalized
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'-');
+            classify(
+                separators
+                    && (13..=19).contains(&digits)
+                    && luhn(normalized.bytes().filter(u8::is_ascii_digit)),
+                separators && (8..=21).contains(&digits),
+            )
         }
-        Category::BankAccount => digits >= 6,
-        Category::LicensePlate => digits >= 2 && value.bytes().any(|b| b.is_ascii_alphabetic()),
-        Category::Passport => digits >= 5,
-        _ => true,
+        Category::BankAccount => classify(
+            numeric && (6..=34).contains(&digits) && ACCOUNT_CUE.is_match(line),
+            numeric && (6..=34).contains(&digits),
+        ),
+        Category::PhoneNumber => {
+            let characters = bytes
+                .iter()
+                .all(|byte| byte.is_ascii_digit() || b"+.-()".contains(byte));
+            let shape = normalized.replace(['.', '-'], "");
+            let french_prefix = shape.starts_with("+33") || shape.starts_with("0033");
+            let valid_shape = FRENCH_PHONE.is_match(&shape)
+                || (!french_prefix && INTERNATIONAL_PHONE.is_match(&shape));
+            classify(
+                characters && valid_shape && valid(category, value, before, after),
+                characters && (7..=16).contains(&digits),
+            )
+        }
+        Category::Email => {
+            let has_at = value.contains('@');
+            let valid_email = value.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && local.split('.').all(|part| !part.is_empty())
+                    && local.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || b".!#$%&'*+/=?^_`{|}~-".contains(&byte)
+                    })
+                    && domain.rsplit_once('.').is_some_and(|(_, tld)| {
+                        tld.len() >= 2 && tld.bytes().all(|byte| byte.is_ascii_alphabetic())
+                    })
+                    && domain.split('.').all(|label| {
+                        !label.is_empty()
+                            && !label.starts_with('-')
+                            && !label.ends_with('-')
+                            && label
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    })
+            });
+            classify(
+                valid_email,
+                has_at && !value.chars().any(char::is_whitespace),
+            )
+        }
+        Category::LicensePlate => classify(
+            PLATE.is_match(&normalized),
+            bytes.len() <= 12
+                && digits >= 2
+                && bytes.iter().any(u8::is_ascii_alphabetic)
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-'),
+        ),
+        Category::Passport => classify(
+            PASSPORT.is_match(&normalized),
+            bytes.len() <= 14 && digits >= 5 && bytes.iter().all(u8::is_ascii_alphanumeric),
+        ),
+        _ => Accept,
     }
 }

@@ -22,10 +22,21 @@ The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) u
 - M4E.2A protects numbered heading prefixes, recognized field and speaker labels, and monetary literals in original UTF-8 coordinates. Automatic candidates and propagation cannot replace a protected range. The explicit cabinet role can be removed from a covering organization prediction so its value remains detectable. Reviewed manual selections retain their existing behavior.
 - M4E.2B emits each generated component once and keeps literal bytes outside the selected span. Within the span, tabs, line breaks and non-ASCII whitespace take priority over ordinary spaces. If the replacement has fewer gaps than the source has structural separators, surplus separators share the last gap, or follow a single component. The dictionary reserves and verifies the entire emitted string, including those separators. Existing dictionary assignments retain the spelling originally emitted.
 
-The frozen captures still show their original defects. M4E.2C and M4E.3–M4E.5 are pending, including the follow-up on the invalid IBAN, missed aliases and cross-document identity drift. Fresh Windows package captures are part of the open release qualification.
+The frozen captures still show their original defects. M4E.2C addresses the invalid IBAN in the live workflow. Missed aliases and cross-document identity drift remain open for M4E.3–M4E.5. Fresh Windows package captures are part of the open release qualification.
 
 Validation passed on Linux with 44 core and service tests, including the monetary and alias regressions. Two service benchmarks were skipped. All three native TXT tests passed with the pinned GLiNER model and ONNX Runtime 1.24.3.
 
 ### M4E.2C dictionary compatibility
 
 Snapshots with ordinary keys continue to use version 1. A snapshot with a single-component key followed by structural whitespace is written as version 2. Readers accept that exact key shape under version 1 as well, because M4E.2B wrote it under that version. The stored suffix must match the source's structural whitespace byte for byte. Unknown versions fail closed. Existing protected revisions and their digests are retained. The next additive revision containing an extended key uses version 2. Builds that only recognize version 1 reject those new revisions, so restoring them requires an updated build.
+
+
+### M4E.2C structured identifier review
+
+An injected model prediction reproduces the invalid IBAN at line 145 of frozen document B. The rule and model paths share IBAN validation. Both check structure and mod 97, including French field widths. International values receive the generic IBAN format and checksum checks. Country-specific lengths beyond France and account existence are outside this validation.
+
+The model can yield a normal substitution, a pending identifier or a rejected prediction. The review also covers credible malformed phone numbers, emails, card numbers, bank accounts, registration numbers and passports. Card validation uses Luhn, and a bare account-like number requires a decision when the account cue is missing. Rankings and aliases still apply to normal candidates. Protected ordinals, labels and monetary literals retain their original bytes.
+
+The desktop requires a separate choice for each pending identifier. Keeping a value leaves its source bytes in the document. Substituting it creates an exact reversible mapping for the source slice. Overlapping automatic suggestions are withheld while the identifier is pending. A reviewer can keep the flagged value and use a manual selection to replace a narrower or differently categorized passage. Pending identifiers block core rewrite, service preview and publication.
+
+M4E.2C validation passed 48 core and service tests, 3 native TXT tests with the pinned model and runtime, 31 desktop tests, the frontend build and a Windows GNU cross-check of the Tauri app and its tests. The two service benchmarks were skipped. Native Windows package and DPAPI execution remain part of the release gate.

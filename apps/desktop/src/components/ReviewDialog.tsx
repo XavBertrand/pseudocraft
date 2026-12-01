@@ -43,11 +43,15 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [excluded, setExcluded] = useState<number[]>([]);
   const [added, setAdded] = useState<ManualSpan[]>([]);
+  const [decisions, setDecisions] = useState<Record<number, boolean>>({});
   const [category, setCategory] = useState<ManualSpan["category"]>("person");
   const [localError, setLocalError] = useState("");
   const offsets = useMemo(() => positions(draft.text), [draft.text]);
   const omitted = new Set(excluded);
-  const active = [...draft.entities.filter(({ index }) => !omitted.has(index)), ...added]
+  const identifierReviews = draft.identifierReviews ?? [];
+  const awaitingDecision = identifierReviews.some((_, index) => decisions[index] === undefined);
+  const reviewed = identifierReviews.filter((_, index) => decisions[index] === true);
+  const active = [...draft.entities.filter(({ index }) => !omitted.has(index)), ...reviewed, ...added]
     .sort((a, b) => a.start - b.start);
   let cursor = 0;
   const segments = active.map((span) => {
@@ -86,13 +90,26 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
 
   function changeExclusion(index: number, keep: boolean) {
     const entity = draft.entities.find((item) => item.index === index)!;
-    if (keep && added.some((item) => item.start < entity.end && entity.start < item.end)) {
-      setLocalError("Retirez d’abord l’ajout manuel qui chevauche ce passage.");
+    if (keep && [...added, ...reviewed].some((item) => item.start < entity.end && entity.start < item.end)) {
+      setLocalError("Résolvez d’abord la substitution qui chevauche ce passage.");
       return;
     }
     savedSelection.current = null;
     window.getSelection()?.removeAllRanges();
     setExcluded(keep ? excluded.filter((item) => item !== index) : [...excluded, index]);
+    setLocalError("");
+  }
+
+  function chooseIdentifier(span: ManualSpan, index: number, decision: string) {
+    if (decision === "replace" && active.some((item) =>
+      item !== span && item.start < span.end && span.start < item.end)) {
+      setLocalError("Résolvez d’abord la substitution qui chevauche cet identifiant.");
+      return;
+    }
+    const next = { ...decisions };
+    if (decision === "") delete next[index];
+    else next[index] = decision === "replace";
+    setDecisions(next);
     setLocalError("");
   }
 
@@ -117,6 +134,23 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
         <button type="button" className="button" disabled={busy}
           onMouseDown={(event) => event.preventDefault()} onClick={addSelection}>Ajouter la sélection</button>
       </div>
+      {identifierReviews.length > 0 && <fieldset>
+        <legend>Identifiants à vérifier</legend>
+        <p>Choisissez de substituer ou de conserver chaque valeur signalée.</p>
+        <ul className="review-list">
+          {identifierReviews.map((entity, index) => <li key={index}>
+            <label>
+              <span><strong>{categories[entity.category]}</strong> · {draft.text.slice(offsets.units[entity.start], offsets.units[entity.end])}</span>
+              <select disabled={busy} value={decisions[index] === undefined ? "" : decisions[index] ? "replace" : "keep"}
+                onChange={(event) => chooseIdentifier(entity, index, event.target.value)}>
+                <option value="">Choisir une action</option>
+                <option value="replace">Substituer</option>
+                <option value="keep">Conserver le texte</option>
+              </select>
+            </label>
+          </li>)}
+        </ul>
+      </fieldset>}
       <ul className="review-list" aria-label="Passages à substituer">
         {draft.entities.map((entity) => <li key={entity.index}>
           <label><input type="checkbox" checked={!omitted.has(entity.index)} disabled={busy}
@@ -134,8 +168,11 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
       {active.length === 0 && <p>Ajoutez ou conservez au moins une substitution pour continuer.</p>}
       <div className="review-actions">
         <button type="button" className="button" disabled={busy} onClick={onClose}>Annuler la revue</button>
-        <button type="button" className="button primary" disabled={busy || active.length === 0}
-          onClick={() => onApprove({ excluded, added })}>{busy ? "Vérification en cours…" : "Confirmer les substitutions"}</button>
+        <button type="button" className="button primary" disabled={busy || active.length === 0 || awaitingDecision}
+          onClick={() => onApprove({
+            excluded, added,
+            ...(identifierReviews.length > 0 && { identifierDecisions: identifierReviews.map((_, index) => decisions[index]) }),
+          })}>{busy ? "Vérification en cours…" : "Confirmer les substitutions"}</button>
       </div>
     </dialog>
   );

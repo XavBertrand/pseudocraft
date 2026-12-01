@@ -759,3 +759,113 @@ fn single_component_multiline_replacement_keeps_structural_whitespace() {
         Err(TxtError::Integrity)
     ));
 }
+
+#[test]
+fn frozen_m4e_invalid_iban_requires_explicit_review() {
+    let source = include_str!("../../../tests/fixtures/m4e/document_B.txt");
+    let invalid = "FR00 00000 00000 00000000000 00";
+    let covered = "IBAN volontairement invalide : FR00 00000 00000 00000000000 00";
+    let mut model = Fixture(&[
+        (invalid, "iban", 0.96),
+        (covered, "iban", 0.98),
+        (invalid, "organization", 0.99),
+    ]);
+    let mut active = session(35);
+    assert!(matches!(
+        process(source.as_bytes(), &mut model, &mut active),
+        Err(TxtError::ReviewRequired)
+    ));
+    assert_eq!(active.mappings().count(), 0);
+
+    let report = detect(source.as_bytes(), &mut model).unwrap();
+    let [issue] = report.identifier_reviews() else {
+        panic!("expected one IBAN review");
+    };
+    let span = issue.span();
+    assert_eq!(&source[span.start..span.end], invalid);
+    assert_eq!(issue.category(), Category::Iban);
+    assert!(
+        report
+            .entities
+            .iter()
+            .all(|entity| entity.span().end <= span.start || span.end <= entity.span().start)
+    );
+    for replace in [false, true] {
+        let mut reviewed = report.clone();
+        assert_eq!(
+            reviewed.resolve_identifier_reviews(&[]),
+            Err(TxtError::ReviewRequired)
+        );
+        reviewed.resolve_identifier_reviews(&[replace]).unwrap();
+        let mut active = session(35);
+        let result = active.rewrite(source.as_bytes(), reviewed).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert_eq!(output.contains(invalid), !replace);
+        assert!(output.contains("IBAN volontairement invalide : "));
+        assert_eq!(result.restore(output).plain_text, source);
+    }
+}
+
+#[test]
+fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
+    let valid_rule = "FR14 2004 1010 0505 0001 3M02 606";
+    let valid_model = "FR14\u{2003}2004\u{202f}1010\u{a0}0505 0001 3M02 606";
+    let invalid = "FR15\u{202f}2004 1010 0505 0001 3M02 606";
+    let short = "FR14-2004";
+    let text = format!(
+        "\t## 5.\u{a0}Coordonnées\r\nIBAN\u{a0}:\u{202f}{valid_model}; 420\u{202f}500 euros\r\n\
+         Autre IBAN : {invalid}; {valid_rule}.\r\nIBAN\u{a0}:\u{202f}{short}.\r\n\
+         Contact : adresse@incomplete, 06 11 22 33, 5555 5555 5555 4445.\r\nUn texte ordinaire."
+    );
+    let mut model = Fixture(&[
+        (valid_model, "iban", 0.96),
+        (invalid, "iban", 0.96),
+        (short, "iban", 0.98),
+        ("Coordonnées", "iban", 0.98),
+        ("420\u{202f}500 euros", "bank_account", 0.99),
+        ("adresse@incomplete", "email", 0.96),
+        ("06 11 22 33", "phone_number", 0.96),
+        ("5555 5555 5555 4445", "credit_card", 0.96),
+        ("Un texte ordinaire", "iban", 0.99),
+        ("420\u{202f}500", "bank_account", 0.96),
+        ("5.", "username", 0.98),
+    ]);
+    let mut report = detect(text.as_bytes(), &mut model).unwrap();
+    assert_eq!(
+        spans(&text, &report),
+        [
+            (Category::Iban, valid_model.to_owned()),
+            (Category::Iban, valid_rule.to_owned())
+        ]
+    );
+    assert_eq!(report.entities[0].source(), DetectionSource::Model);
+    assert_eq!(report.entities[1].source(), DetectionSource::Rule);
+    let review: Vec<_> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| {
+            let span = item.span();
+            &text[span.start..span.end]
+        })
+        .collect();
+    assert_eq!(
+        review,
+        [
+            invalid,
+            short,
+            "adresse@incomplete",
+            "06 11 22 33",
+            "5555 5555 5555 4445"
+        ]
+    );
+    report
+        .resolve_identifier_reviews(&[false, false, false, false, false])
+        .unwrap();
+    let mut active = session(36);
+    let result = active.rewrite(text.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.starts_with("\t## 5.\u{a0}Coordonnées\r\nIBAN\u{a0}:\u{202f}"));
+    assert!(output.contains("; 420\u{202f}500 euros\r\n"));
+    assert!(output.contains(invalid));
+    assert_eq!(active.restore(output).plain_text, text);
+}

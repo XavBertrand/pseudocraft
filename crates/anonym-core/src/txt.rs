@@ -113,8 +113,44 @@ impl Detection {
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
+    identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     source_digest: [u8; 32],
+}
+
+impl DetectionReport {
+    pub fn identifier_reviews(&self) -> &[Detection] {
+        &self.identifier_reviews
+    }
+
+    /// Require one explicit decision per ambiguous identifier, in report order.
+    /// True replaces the exact span. False keeps the source text.
+    pub fn resolve_identifier_reviews(&mut self, replace: &[bool]) -> Result<(), TxtError> {
+        if replace.len() != self.identifier_reviews.len() {
+            return Err(TxtError::ReviewRequired);
+        }
+        if replace.is_empty() {
+            return Ok(());
+        }
+        let mut selected = self.entities.clone();
+        selected.extend(
+            self.identifier_reviews
+                .iter()
+                .zip(replace)
+                .filter(|&(_, replace)| *replace)
+                .map(|(item, _)| Detection::manual(item.span, item.category)),
+        );
+        selected.sort_by_key(Detection::span);
+        if selected
+            .windows(2)
+            .any(|pair| pair[0].span.end > pair[1].span.start)
+        {
+            return Err(TxtError::InvalidSpan);
+        }
+        self.entities = selected;
+        self.identifier_reviews.clear();
+        Ok(())
+    }
 }
 
 pub struct PseudonymMapping {
@@ -141,6 +177,7 @@ pub enum TxtError {
     PseudonymCollision,
     Integrity,
     UnsupportedDictionaryVersion,
+    ReviewRequired,
 }
 
 impl std::fmt::Display for TxtError {
@@ -161,6 +198,9 @@ impl std::fmt::Display for TxtError {
             }
             Self::Integrity => f.write_str("TXT round-trip verification failed"),
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
+            Self::ReviewRequired => {
+                f.write_str("structured identifiers require an explicit review decision")
+            }
         }
     }
 }

@@ -51,6 +51,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
     let protected = ProtectedRanges::find(text);
     let mut candidates = rules::detections(text);
     candidates.retain(|candidate| !protected.overlaps(candidate.span));
+    let mut identifier_reviews = Vec::new();
     for span in model.infer(InferenceInput {
         text,
         labels: &labels,
@@ -75,10 +76,15 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
             identity: None,
         };
         refine(text, &mut detection, &protected);
+        if category == Category::Iban
+            && let Ok(surface) = detection.span.slice(text)
+            && let Some(prefix) = rules::iban_field_prefix(surface)
+        {
+            detection.span.start += prefix;
+        }
         if let Ok(surface) = detection.span.slice(text)
             && !protected.overlaps(detection.span)
             && surface.chars().any(char::is_alphanumeric)
-            && rules::plausible_model(category, surface)
             && !(category == Category::Person
                 && matches!(
                     canonical(surface).as_str(),
@@ -91,15 +97,48 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
                         | "monsieur"
                 ))
         {
-            candidates.push(detection);
+            let ByteSpan { start, end } = detection.span;
+            match rules::validate_model(category, surface, &text[..start], &text[end..]) {
+                rules::ModelValidation::Accept => candidates.push(detection),
+                rules::ModelValidation::Review => identifier_reviews.push(detection),
+                rules::ModelValidation::Reject => {}
+            }
         }
     }
+    identifier_reviews.sort_by_key(|item| (item.span, item.category));
+    identifier_reviews.dedup_by_key(|item| (item.span, item.category));
+    // Withhold automatic candidates overlapping any pending identifier. This
+    // also keeps those candidates from seeding document-wide propagation.
+    without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve(candidates);
-    let entities = propagate(text, seeds, &protected)?;
+    let mut entities = propagate(text, seeds, &protected)?;
+    without_review_overlaps(&mut entities, &identifier_reviews);
     Ok(DetectionReport {
         entities,
+        identifier_reviews,
         source_digest: Sha256::digest(input).into(),
     })
+}
+
+fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: &[Detection]) {
+    if reviews.is_empty() {
+        return;
+    }
+    candidates.sort_by_key(Detection::span);
+    let mut reviews = reviews.iter().peekable();
+    let mut furthest_end = 0;
+    // Candidate ends need not be sorted until after overlap resolution. Check
+    // upcoming reviews separately so a wide candidate cannot hide a disjoint one.
+    candidates.retain(|candidate| {
+        while let Some(review) = reviews.next_if(|review| review.span.start <= candidate.span.start)
+        {
+            furthest_end = furthest_end.max(review.span.end);
+        }
+        furthest_end <= candidate.span.start
+            && reviews
+                .peek()
+                .is_none_or(|review| review.span.start >= candidate.span.end)
+    });
 }
 
 fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {

@@ -58,6 +58,7 @@ enum Error {
     ReviewPending,
     ReviewExpired,
     InvalidReview,
+    IdentifierReviewRequired,
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
@@ -79,6 +80,7 @@ impl From<TxtError> for Error {
         match error {
             TxtError::InvalidEncoding => Self::InvalidEncoding,
             TxtError::InvalidSpan => Self::InvalidReview,
+            TxtError::ReviewRequired => Self::IdentifierReviewRequired,
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(_) => Self::InferenceFailed,

@@ -732,3 +732,60 @@ fn benchmark_durable_txt() {
         );
     }
 }
+
+#[test]
+fn pending_identifier_blocks_preview_and_publication_until_explicitly_resolved() {
+    use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+
+    struct MalformedIban;
+    impl InferenceEngine for MalformedIban {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find("FR00").unwrap();
+            Ok(vec![EntitySpan {
+                start,
+                end: start + "FR00 0000 0000 0000 0000 0000 000".len(),
+                label: "iban".into(),
+                score: 0.99,
+            }])
+        }
+    }
+
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let head = &setup.old.revision_id;
+    let input = "IBAN : FR00 0000 0000 0000 0000 0000 000\r\n";
+    let source = setup.root.path().join("identifier.txt");
+    let destination = setup.root.path().join("identifier-out.txt");
+    fs::write(&source, input).unwrap();
+    let mut draft = inspect_txt(&source, &mut MalformedIban).unwrap();
+    assert_eq!(draft.report().identifier_reviews().len(), 1);
+    assert!(matches!(
+        store.preview_txt(&setup.case_id, head, &mut draft),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(matches!(
+        store.export_txt(&setup.case_id, head, draft.clone(), &destination),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(!destination.exists());
+    assert_eq!(store.case(&setup.case_id).unwrap().active_revision, *head);
+
+    draft
+        .report_mut()
+        .resolve_identifier_reviews(&[true])
+        .unwrap();
+    let preview = store.preview_txt(&setup.case_id, head, &mut draft).unwrap();
+    let export = store
+        .export_txt(&setup.case_id, head, draft, &destination)
+        .unwrap();
+    assert_eq!(fs::read_to_string(destination).unwrap(), preview.text);
+    assert_eq!(
+        store
+            .revision(&setup.case_id, &export.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&preview.text)
+            .plain_text,
+        input
+    );
+}

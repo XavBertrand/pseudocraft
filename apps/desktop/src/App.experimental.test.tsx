@@ -185,6 +185,39 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.copyText).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: null }, "Léo");
   });
 
+  it("requires an explicit decision for every flagged identifier", async () => {
+    const service = backend();
+    const prefix = "Contact : Éloïse\r\nIBAN : ";
+    const value = "FR00 2004 1010 0505";
+    const tail = "\r\nCarte : 5555 5555 5555 4445";
+    const start = "Contact : ".length;
+    const ibanStart = prefix.length + 1; // Éloïse contains one extra UTF-8 byte.
+    const cardStart = ibanStart + value.length + "\r\nCarte : ".length;
+    vi.mocked(service.pickReview).mockResolvedValueOnce({
+      ...draft, text: prefix + value + tail,
+      entities: [{ index: 0, start, end: start + 7, category: "person", source: "model" }],
+      identifierReviews: [
+        { start: ibanStart, end: ibanStart + value.length, category: "iban" },
+        { start: cardStart, end: cardStart + "5555 5555 5555 4445".length, category: "credit_card" },
+      ],
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("group", { name: "Identifiants à vérifier" }));
+    const [iban, card] = review.getAllByRole("combobox");
+    const approve = button("Confirmer les substitutions");
+    expect(approve.disabled).toBe(true);
+    fireEvent.change(iban, { target: { value: "keep" } });
+    expect(approve.disabled).toBe(true);
+    expect(service.approve).not.toHaveBeenCalled();
+    fireEvent.change(card, { target: { value: "replace" } });
+    expect(approve.disabled).toBe(false);
+    fireEvent.click(approve);
+    expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
+      excluded: [], added: [], identifierDecisions: [false, true],
+    });
+  });
+
   it("recovers a review after an IPC error and permits cancellation after invalid edits", async () => {
     const service = backend();
     vi.mocked(service.pickReview).mockRejectedValueOnce("processing_failed");
