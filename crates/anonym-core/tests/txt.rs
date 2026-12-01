@@ -324,7 +324,11 @@ fn dictionary_snapshot_preserves_variants_reservations_and_date_shift() {
     entries.push(entries[0].clone());
     let mut bad_date = saved;
     bad_date["date_shift"] = 1.into();
-    for corrupt in [unknown, duplicate, bad_date] {
+    assert!(matches!(
+        TxtSession::from_snapshot(serde_json::from_value(unknown).unwrap()),
+        Err(TxtError::UnsupportedDictionaryVersion)
+    ));
+    for corrupt in [duplicate, bad_date] {
         assert!(matches!(
             TxtSession::from_snapshot(serde_json::from_value(corrupt).unwrap()),
             Err(TxtError::Integrity)
@@ -737,9 +741,17 @@ fn single_component_multiline_replacement_keeps_structural_whitespace() {
     assert_eq!(output, format!("  {emitted}; fin.\r\n"));
     assert_eq!(active.restore(output).plain_text, text);
     let mut snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["version"], 2);
     let restored =
         TxtSession::from_snapshot(serde_json::from_value(snapshot.clone()).unwrap()).unwrap();
     assert_eq!(restored.restore(output).plain_text, text);
+
+    // The M4E.2B writer persisted this exact same key with the old version tag.
+    snapshot["version"] = 1.into();
+    let legacy =
+        TxtSession::from_snapshot(serde_json::from_value(snapshot.clone()).unwrap()).unwrap();
+    assert_eq!(legacy.restore(output).plain_text, text);
+    assert!(legacy.preserves(&active) && active.preserves(&legacy));
 
     snapshot["substitutions"][0]["pseudonym"] = format!("{emitted}\t").into();
     assert!(matches!(

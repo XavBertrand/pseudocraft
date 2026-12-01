@@ -1,13 +1,18 @@
 use super::{
-    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface, layout,
-    parse_date, preserve_whitespace, surname,
+    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface, parse_date,
+    preserve_whitespace, surname,
 };
 use aho_corasick::AhoCorasick;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock},
+};
 use time::Duration;
 
-const VERSION: u32 = 1;
+const LEGACY_VERSION: u32 = 1;
+const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -45,7 +50,11 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: VERSION,
+            version: if dictionary.reverse.keys().any(|key| key.trim_end() != key) {
+                STRUCTURAL_SUFFIX_VERSION
+            } else {
+                LEGACY_VERSION
+            },
             seed: self.seed,
             date_shift: dictionary.date_shift,
             substitutions: Assignment::from_map(&dictionary.forward),
@@ -61,8 +70,10 @@ impl TxtSession {
             substitutions,
             name_bases,
         } = snapshot;
-        if version != VERSION
-            || date_shift.is_some_and(|days| !(366..=3652).contains(&days.unsigned_abs()))
+        if !matches!(version, LEGACY_VERSION | STRUCTURAL_SUFFIX_VERSION) {
+            return Err(TxtError::UnsupportedDictionaryVersion);
+        }
+        if date_shift.is_some_and(|days| !(366..=3652).contains(&days.unsigned_abs()))
             || date_shift.is_some()
                 != substitutions
                     .iter()
@@ -177,10 +188,16 @@ fn valid_replacement(original: &str, pseudonym: &str) -> bool {
     if valid_surface(pseudonym) {
         return true;
     }
-    // A one-component replacement can carry the source's structural separators
-    // after that component. Validate the exact layout before loading such a key.
+    // M4E.2B also wrote this shape under version 1. Validate both versions
+    // against the historical separator contract, independent of future rendering.
+    static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
     let component = pseudonym.trim_end();
     valid_surface(component)
         && component.split_whitespace().count() == 1
-        && layout(original, component) == pseudonym
+        && SPACE
+            .find_iter(original)
+            .map(|gap| gap.as_str())
+            .filter(|gap| gap.bytes().any(|byte| byte != b' '))
+            .flat_map(str::bytes)
+            .eq(pseudonym[component.len()..].bytes())
 }

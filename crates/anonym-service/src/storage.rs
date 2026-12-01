@@ -516,8 +516,10 @@ fn decode_revision(
     {
         return Err(StoreError::Integrity);
     }
-    let dictionary =
-        TxtSession::from_snapshot(payload.snapshot).map_err(|_| StoreError::Integrity)?;
+    let dictionary = TxtSession::from_snapshot(payload.snapshot).map_err(|error| match error {
+        anonym_core::txt::TxtError::UnsupportedDictionaryVersion => StoreError::UnsupportedPayload,
+        _ => StoreError::Integrity,
+    })?;
     Ok(Revision {
         id: id.into(),
         previous: payload.previous,

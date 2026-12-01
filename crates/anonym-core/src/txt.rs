@@ -140,6 +140,7 @@ pub enum TxtError {
     PseudonymExhausted,
     PseudonymCollision,
     Integrity,
+    UnsupportedDictionaryVersion,
 }
 
 impl std::fmt::Display for TxtError {
@@ -159,6 +160,7 @@ impl std::fmt::Display for TxtError {
                 f.write_str("existing session pseudonym collides with input")
             }
             Self::Integrity => f.write_str("TXT round-trip verification failed"),
+            Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
         }
     }
 }

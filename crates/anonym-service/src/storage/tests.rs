@@ -559,3 +559,117 @@ fn benchmark_storage() {
         );
     }
 }
+
+#[test]
+fn legacy_multiline_dictionary_remains_reversible_after_additive_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cases.db");
+    let (case, historical, artifact) = dictionary_flow(&mut open(&path));
+    let mut store = open(&path);
+    let mut loaded = store.open_case(&case).unwrap();
+    let source = "Grand\r\n\tBois";
+    let mut report = anonym_core::txt::detect(source.as_bytes(), &mut Fixture).unwrap();
+    report.entities.push(anonym_core::txt::Detection::manual(
+        anonym_core::txt::ByteSpan {
+            start: 0,
+            end: source.len(),
+        },
+        anonym_core::txt::Category::Location,
+    ));
+    let output = loaded
+        .revision
+        .dictionary
+        .rewrite(source.as_bytes(), report)
+        .unwrap();
+    let emitted = std::str::from_utf8(&output.bytes).unwrap();
+
+    // Simulate the protected envelope written by M4E.2B, before the version bump.
+    let mut json = serde_json::to_value(loaded.revision.dictionary.snapshot()).unwrap();
+    let legacy = random_id().unwrap();
+    for version in [1, 99] {
+        json["version"] = version.into();
+        let snapshot = serde_json::from_value(json.clone()).unwrap();
+        let digest = snapshot_digest(&snapshot).unwrap();
+        let record = seal(
+            &*store.protector,
+            "dictionary",
+            &case,
+            &legacy,
+            RevisionPayload {
+                engine_version: DICTIONARY_ENGINE_VERSION,
+                created_at: loaded.revision.created_at,
+                previous: Some(historical.clone()),
+                snapshot,
+                digest,
+            },
+        )
+        .unwrap();
+        if version == 99 {
+            assert!(matches!(
+                decode_revision(
+                    &*store.protector,
+                    &case,
+                    &legacy,
+                    Some(&historical),
+                    &record
+                ),
+                Err(StoreError::UnsupportedPayload)
+            ));
+        } else {
+            store
+                .connection
+                .execute(
+                    "INSERT INTO revisions VALUES (?1, ?2, ?3, ?4)",
+                    params![case, legacy, historical, record],
+                )
+                .unwrap();
+        }
+    }
+    loaded.case.active_revision = legacy.clone();
+    update_case(&store.connection, &*store.protector, &loaded.case).unwrap();
+    drop(store);
+
+    let mut store = open(&path);
+    let mut current = store.open_case(&case).unwrap().revision;
+    assert_eq!(current.id, legacy);
+    assert_eq!(current.dictionary.restore(emitted).plain_text, source);
+    assert_eq!(
+        store
+            .commit_dictionary(&case, &legacy, &current.dictionary)
+            .unwrap(),
+        legacy
+    );
+    process(
+        b"nouveau@example.invalid",
+        &mut Fixture,
+        &mut current.dictionary,
+    )
+    .unwrap();
+    let next = store
+        .commit_dictionary(&case, &legacy, &current.dictionary)
+        .unwrap();
+    assert_ne!(next, legacy);
+    drop(store);
+
+    let store = open(&path);
+    for id in [&legacy, &next] {
+        assert_eq!(
+            store
+                .revision(&case, id)
+                .unwrap()
+                .dictionary
+                .restore(emitted)
+                .plain_text,
+            source
+        );
+    }
+    assert_eq!(
+        store
+            .revision(&case, &historical)
+            .unwrap()
+            .dictionary
+            .restore(std::str::from_utf8(&artifact).unwrap())
+            .plain_text,
+        ORIGINAL
+    );
+}

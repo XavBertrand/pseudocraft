@@ -25,3 +25,7 @@ The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) u
 The frozen captures still show their original defects. M4E.2C and M4E.3–M4E.5 are pending, including the follow-up on the invalid IBAN, missed aliases and cross-document identity drift. Fresh Windows package captures are part of the open release qualification.
 
 Validation passed on Linux with 44 core and service tests, including the monetary and alias regressions. Two service benchmarks were skipped. All three native TXT tests passed with the pinned GLiNER model and ONNX Runtime 1.24.3.
+
+### M4E.2C dictionary compatibility
+
+Snapshots with ordinary keys continue to use version 1. A snapshot with a single-component key followed by structural whitespace is written as version 2. Readers accept that exact key shape under version 1 as well, because M4E.2B wrote it under that version. The stored suffix must match the source's structural whitespace byte for byte. Unknown versions fail closed. Existing protected revisions and their digests are retained. The next additive revision containing an extended key uses version 2. Builds that only recognize version 1 reject those new revisions, so restoring them requires an updated build.
