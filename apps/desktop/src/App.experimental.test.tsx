@@ -197,8 +197,8 @@ describe("persistent TXT desktop workspace", () => {
       ...draft, text: prefix + value + tail,
       entities: [{ index: 0, start, end: start + 7, category: "person", source: "model" }],
       identifierReviews: [
-        { start: ibanStart, end: ibanStart + value.length, category: "iban" },
-        { start: cardStart, end: cardStart + "5555 5555 5555 4445".length, category: "credit_card" },
+        { start: ibanStart, end: ibanStart + value.length, category: "iban", reason: "identifier", candidates: [] },
+        { start: cardStart, end: cardStart + "5555 5555 5555 4445".length, category: "credit_card", reason: "identifier", candidates: [] },
       ],
     });
     await openFirst(service);
@@ -210,11 +210,44 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.change(iban, { target: { value: "keep" } });
     expect(approve.disabled).toBe(true);
     expect(service.approve).not.toHaveBeenCalled();
-    fireEvent.change(card, { target: { value: "replace" } });
+    fireEvent.change(card, { target: { value: "substitute" } });
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
-      excluded: [], added: [], identifierDecisions: [false, true],
+      excluded: [], added: [], decisions: [{ action: "keep" }, { action: "substitute" }],
+    });
+  });
+
+  it("shows the affected occurrence and sends the specific identity, separate and keep decisions", async () => {
+    const service = backend();
+    const text = "Mme Petit écrit. Mme Petit répond. Mme Petit signe.";
+    const candidates = [
+      { id: 8, original: "Anne Petit", pseudonym: "Léna Valin", saved: true, compatible: true },
+      { id: 9, original: "Sara Petit", pseudonym: "Lise Lenoir", saved: false, compatible: true },
+    ];
+    vi.mocked(service.pickReview).mockResolvedValueOnce({
+      ...draft, text, entities: [],
+      identifierReviews: [...text.matchAll(/Petit/g)].map((match) => ({
+        start: match.index, end: match.index + 5, category: "person", reason: "identity_conflict", candidates,
+      })),
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("group", { name: "Passages à vérifier" }));
+    expect(review.getAllByText("Petit", { selector: "mark" })).toHaveLength(3);
+    const [first, second, third] = review.getAllByRole("combobox");
+    expect(within(first).getByRole("option", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
+    expect(within(first).getByRole("option", { name: /Sara Petit.*Lise Lenoir/ })).toBeTruthy();
+    fireEvent.change(first, { target: { value: "0" } });
+    fireEvent.change(second, { target: { value: "separate" } });
+    expect(button("Confirmer les substitutions").disabled).toBe(true);
+    fireEvent.change(third, { target: { value: "keep" } });
+    expect(review.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
+    fireEvent.click(button("Confirmer les substitutions"));
+    await screen.findByRole("button", { name: "Exporter le TXT" });
+    expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
+      excluded: [], added: [],
+      decisions: [{ action: "link", candidate: 0 }, { action: "separate" }, { action: "keep" }],
     });
   });
 

@@ -3,14 +3,19 @@ mod detection;
 mod identity;
 mod protected;
 mod pseudonyms;
+mod review;
 mod rules;
 mod surface;
 
 pub use detection::detect;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
+pub use review::{
+    IdentityCandidate, PendingReview, ReviewDecision, ReviewPlan, ReviewProposal, ReviewReason,
+};
 
 use crate::inference::{InferenceEngine, InferenceError};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,6 +122,10 @@ pub struct DetectionReport {
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
+    #[serde(skip)]
+    identity_claims: BTreeMap<ByteSpan, Vec<detection::Identity>>,
+    #[serde(skip)]
+    review_choices: BTreeMap<ByteSpan, review::IdentityChoice>,
     #[serde(skip)]
     source_digest: [u8; 32],
     #[serde(skip)]

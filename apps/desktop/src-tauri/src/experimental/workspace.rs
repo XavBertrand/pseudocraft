@@ -1,7 +1,10 @@
 use super::Error;
 use anonym_core::{
     DeanonymizeResult,
-    txt::{ByteSpan, Category, Detection, DetectionReport, DetectionSource},
+    txt::{
+        ByteSpan, Category, Detection, DetectionReport, DetectionSource, PendingReview,
+        ReviewDecision, ReviewPlan, ReviewProposal,
+    },
 };
 use anonym_service::{
     Case, ExportError, ExportRecord, ExportState, Store, StoreError, TxtDraft, TxtInspection,
@@ -98,7 +101,7 @@ pub struct Review {
     filename: String,
     text: String,
     entities: Vec<ReviewEntity>,
-    identifier_reviews: Vec<ReviewEntity>,
+    identifier_reviews: Vec<ReviewItem>,
 }
 
 #[derive(Serialize)]
@@ -108,6 +111,16 @@ struct ReviewEntity {
     end: usize,
     category: Category,
     source: DetectionSource,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    proposal: Option<ReviewProposal>,
+}
+
+#[derive(Serialize)]
+struct ReviewItem {
+    #[serde(flatten)]
+    entity: ReviewEntity,
+    #[serde(flatten)]
+    pending: PendingReview,
 }
 
 #[derive(Deserialize)]
@@ -115,8 +128,8 @@ struct ReviewEntity {
 pub struct ReviewEdits {
     excluded: Vec<usize>,
     added: Vec<ManualSpan>,
-    #[serde(default, rename = "identifierDecisions")]
-    identifier_decisions: Vec<bool>,
+    #[serde(default)]
+    decisions: Vec<ReviewDecision>,
 }
 
 #[derive(Deserialize)]
@@ -135,9 +148,17 @@ pub struct Approved {
     text: String,
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Approval {
+    Approved(Approved),
+    Conflict { conflict: ByteSpan },
+}
+
 struct ReviewOperation {
     revision_id: String,
     draft: TxtDraft,
+    plan: ReviewPlan,
     approved: bool,
 }
 
@@ -347,7 +368,7 @@ impl Workspace {
         &mut self,
         selection: &Selection,
         revision_id: String,
-        draft: TxtDraft,
+        mut draft: TxtDraft,
     ) -> Result<Review, Error> {
         self.require_selection(selection)?;
         if self.operation.is_some() {
@@ -357,10 +378,14 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
-        let review = review_view(selection, &revision_id, &draft)?;
+        let plan =
+            self.store()?
+                .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)?;
+        let review = review_view(selection, &revision_id, &draft, &plan)?;
         self.operation = Some(ReviewOperation {
             revision_id,
             draft,
+            plan,
             approved: false,
         });
         Ok(review)
@@ -380,7 +405,13 @@ impl Workspace {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
             {
-                review_view(selection, &operation.revision_id, &operation.draft).map(Some)
+                review_view(
+                    selection,
+                    &operation.revision_id,
+                    &operation.draft,
+                    &operation.plan,
+                )
+                .map(Some)
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),
@@ -393,22 +424,44 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn approve(
+    #[cfg(test)]
+    fn approve(
         &mut self,
         selection: &Selection,
         token: &str,
         edits: ReviewEdits,
     ) -> Result<Approved, Error> {
+        match self.approve_review(selection, token, edits)? {
+            Approval::Approved(approved) => Ok(approved),
+            Approval::Conflict { .. } => Err(Error::IdentityConflict),
+        }
+    }
+
+    pub fn approve_review(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        edits: ReviewEdits,
+    ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
         if operation.approved {
             return Err(Error::ReviewExpired);
         }
         let mut draft = operation.draft.clone();
-        *draft.report_mut() = apply_edits(&draft, edits)?;
+        *draft.report_mut() = apply_edits(&draft, &operation.plan, edits)?;
         let filename = export_name(&draft)?;
-        let preview =
-            self.store()?
-                .preview_txt(&selection.case_id, &operation.revision_id, &mut draft);
+        let mut conflict = None;
+        let preview = self.store()?.preview_txt_with_conflict(
+            &selection.case_id,
+            &operation.revision_id,
+            &mut draft,
+            &mut conflict,
+        );
+        if let (Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)), Some(span)) =
+            (&preview, conflict)
+        {
+            return Ok(Approval::Conflict { conflict: span });
+        }
         if matches!(
             preview,
             Err(
@@ -422,12 +475,12 @@ impl Workspace {
         let operation = self.operation.as_mut().expect("preview succeeded");
         operation.draft = draft;
         operation.approved = true;
-        Ok(Approved {
+        Ok(Approval::Approved(Approved {
             token: token.to_owned(),
             filename,
             substitutions: preview.substitutions,
             text: preview.text,
-        })
+        }))
     }
 
     pub fn export_directory(&self, selection: &Selection, token: &str) -> Result<PathBuf, Error> {
@@ -582,6 +635,7 @@ fn review_view(
     selection: &Selection,
     revision_id: &str,
     draft: &TxtDraft,
+    plan: &ReviewPlan,
 ) -> Result<Review, Error> {
     let filename = draft
         .path()
@@ -589,21 +643,16 @@ fn review_view(
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?
         .to_owned();
-    let views = |entities: &[Detection]| {
-        entities
-            .iter()
-            .enumerate()
-            .map(|(index, entity)| {
-                let ByteSpan { start, end } = entity.span();
-                ReviewEntity {
-                    index,
-                    start,
-                    end,
-                    category: entity.category(),
-                    source: entity.source(),
-                }
-            })
-            .collect()
+    let view = |index, entity: &Detection, proposal| {
+        let ByteSpan { start, end } = entity.span();
+        ReviewEntity {
+            index,
+            start,
+            end,
+            category: entity.category(),
+            source: entity.source(),
+            proposal,
+        }
     };
     Ok(Review {
         token: draft.operation_id().to_owned(),
@@ -611,8 +660,25 @@ fn review_view(
         revision_id: revision_id.to_owned(),
         filename,
         text: draft.text().to_owned(),
-        entities: views(&draft.report().entities),
-        identifier_reviews: views(draft.report().identifier_reviews()),
+        entities: draft
+            .report()
+            .entities
+            .iter()
+            .enumerate()
+            .zip(&plan.proposed)
+            .map(|((index, entity), proposal)| view(index, entity, Some(proposal.clone())))
+            .collect(),
+        identifier_reviews: draft
+            .report()
+            .identifier_reviews()
+            .iter()
+            .enumerate()
+            .zip(&plan.pending)
+            .map(|((index, entity), pending)| ReviewItem {
+                entity: view(index, entity, None),
+                pending: pending.clone(),
+            })
+            .collect(),
     })
 }
 
@@ -625,7 +691,11 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
     Ok(format!("{stem}.anon.txt"))
 }
 
-fn apply_edits(draft: &TxtDraft, edits: ReviewEdits) -> Result<DetectionReport, Error> {
+fn apply_edits(
+    draft: &TxtDraft,
+    plan: &ReviewPlan,
+    edits: ReviewEdits,
+) -> Result<DetectionReport, Error> {
     let count = draft.report().entities.len();
     let excluded: BTreeSet<_> = edits.excluded.iter().copied().collect();
     if excluded.len() != edits.excluded.len()
@@ -641,16 +711,19 @@ fn apply_edits(draft: &TxtDraft, edits: ReviewEdits) -> Result<DetectionReport, 
         index += 1;
         keep
     });
-    report.entities.extend(edits.added.into_iter().map(|added| {
-        Detection::manual(
-            ByteSpan {
-                start: added.start,
-                end: added.end,
-            },
-            added.category,
-        )
-    }));
-    report.resolve_identifier_reviews(&edits.identifier_decisions)?;
+    for added in edits.added {
+        let span = ByteSpan {
+            start: added.start,
+            end: added.end,
+        };
+        if report.overlaps_pending_review(span) {
+            return Err(Error::InvalidReview);
+        }
+        report
+            .entities
+            .push(Detection::manual(span, added.category));
+    }
+    report.resolve_review(plan, &edits.decisions)?;
     report.entities.sort_by_key(Detection::span);
     let mut end = 0;
     for entity in &report.entities {

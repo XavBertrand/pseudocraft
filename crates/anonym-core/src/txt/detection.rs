@@ -147,7 +147,8 @@ pub(super) fn detect_with_history(
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve_seeds(text, candidates);
-    let (mut entities, mut alias_reviews) = propagate(text, seeds, &protected, history)?;
+    let (mut entities, mut alias_reviews, identity_claims) =
+        propagate(text, seeds, &protected, history)?;
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
     identifier_reviews.extend(alias_reviews);
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
@@ -157,6 +158,8 @@ pub(super) fn detect_with_history(
         entities,
         identifier_reviews,
         reviewed_aliases: Vec::new(),
+        identity_claims,
+        review_choices: BTreeMap::new(),
         source_digest: Sha256::digest(input).into(),
         dictionary_digest: None,
     })
@@ -506,7 +509,7 @@ fn reconcile_history(
     history: &Dictionary,
     people: &mut NameOwners,
     organizations: &mut NameOwners,
-) -> BTreeSet<ByteSpan> {
+) -> BTreeMap<ByteSpan, Vec<Identity>> {
     let mut spellings = BTreeMap::<_, Vec<_>>::new();
     for (category, surface, owner, form) in history.identity_surfaces() {
         if matches!(form, Some(Form::Full | Form::OrganizationLegal))
@@ -534,13 +537,16 @@ fn reconcile_history(
         let (members, candidates) = groups.entry((seed.category, group)).or_default();
         members.push((surface, seed.span));
         if let Some(saved) = spellings.get(&(seed.category, spelling.clone())) {
-            let exact = saved.iter().find(|(prior, _)| *prior == surface);
+            let exact: Vec<_> = saved
+                .iter()
+                .filter(|(prior, _)| *prior == surface)
+                .collect();
             let legal = organization_name(surface);
             let bare_organization =
                 seed.category == Category::Organization && legal.legal_forms().next().is_none();
-            if let Some((_, owner)) = exact.filter(|_| !bare_organization) {
-                candidates.insert(*owner);
-            } else if exact.is_some()
+            if !bare_organization && !exact.is_empty() {
+                candidates.extend(exact.iter().map(|(_, owner)| *owner));
+            } else if !exact.is_empty()
                 || seed.confidence.0 >= 0.90
                 || (seed.category == Category::Person
                     && titled_name(text, seed.span.start, seed.span.end))
@@ -610,13 +616,24 @@ fn reconcile_history(
         .cloned()
         .chain(coordinated)
         .collect();
-    let mut conflicts = BTreeSet::new();
+    let mut conflicts = BTreeMap::new();
     for (group, (members, candidates)) in groups {
         let Some(&owner) = candidates.first() else {
             continue;
         };
         if candidates.len() > 1 || conflicting.contains(&group) {
-            conflicts.extend(members.into_iter().map(|(_, span)| span));
+            for (_, span) in members {
+                conflicts.insert(
+                    span,
+                    candidates
+                        .iter()
+                        .map(|owner| Identity {
+                            canonical: (*owner).to_owned(),
+                            form: Form::Full,
+                        })
+                        .collect(),
+                );
+            }
             continue;
         }
         let owners = if group.0 == Category::Person {
@@ -813,21 +830,27 @@ fn organization_stem(stem: &str) -> bool {
         )
 }
 
+type Propagated = (
+    Vec<Detection>,
+    Vec<Detection>,
+    BTreeMap<ByteSpan, Vec<Identity>>,
+);
+
 fn propagate(
     text: &str,
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
     history: Option<&Dictionary>,
-) -> Result<(Vec<Detection>, Vec<Detection>), TxtError> {
+) -> Result<Propagated, TxtError> {
     let lists = AliasLists::find(text);
     let mut people = person_owners(text, &seeds, &lists);
     let mut organizations = organization_owners(text, &seeds);
-    let conflicts = history.map_or_else(BTreeSet::new, |history| {
+    let mut conflicts = history.map_or_else(BTreeMap::new, |history| {
         reconcile_history(text, &seeds, history, &mut people, &mut organizations)
     });
     let mut reviews: Vec<_> = seeds
         .iter()
-        .filter(|seed| conflicts.contains(&seed.span))
+        .filter(|seed| conflicts.contains_key(&seed.span))
         .cloned()
         .collect();
     let mut claims = Claims::default();
@@ -909,7 +932,7 @@ fn propagate(
             Category::Date | Category::Username => false,
             _ => seed.source == DetectionSource::Rule,
         };
-        if !eligible || conflicts.contains(&seed.span) {
+        if !eligible || conflicts.contains_key(&seed.span) {
             continue;
         }
         let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
@@ -1173,16 +1196,27 @@ fn propagate(
     if let Some(history) = history {
         for item in &entities {
             let surface = item.span.slice(text)?;
-            let conflict = item.identity.as_ref().map_or_else(
-                || history.has_alias_owner(item.category, surface),
-                |identity| history.identity_conflict(item.category, surface, identity),
-            );
+            let conflict = history.has_separate_full_name(item, surface)
+                || item.identity.as_ref().map_or_else(
+                    || history.has_alias_owner(item.category, surface),
+                    |identity| history.identity_conflict(item.category, surface, identity),
+                );
             if conflict {
                 reviews.push(item.clone());
             }
         }
     }
-    Ok((entities, resolve(reviews)))
+    let reviews = resolve(reviews);
+    for item in &reviews {
+        let candidates = conflicts.entry(item.span).or_default();
+        candidates.extend(item.identity.clone());
+        if let Some(matches) = patterns.get(&match_key(item.span.slice(text)?)) {
+            candidates.extend(matches.keys().filter_map(|(category, identity)| {
+                (*category == item.category).then_some(identity.clone())
+            }));
+        }
+    }
+    Ok((entities, reviews, conflicts))
 }
 
 fn name_parts(parts: &[&str]) -> bool {

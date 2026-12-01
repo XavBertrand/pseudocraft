@@ -2,7 +2,7 @@ use super::*;
 use crate::files;
 use anonym_core::{
     inference::InferenceEngine,
-    txt::{DetectionReport, TxtError},
+    txt::{ByteSpan, DetectionReport, ReviewPlan, TxtError},
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
@@ -164,9 +164,32 @@ impl Store {
         expected: &str,
         draft: &mut TxtDraft,
     ) -> Result<TxtPreview, ExportError> {
+        self.preview_txt_with_conflict(case_id, expected, draft, &mut None)
+    }
+
+    /// Stage suggestions and expose the ranges requiring a decision in this case.
+    pub fn prepare_txt_review(
+        &self,
+        case_id: &str,
+        expected: &str,
+        draft: &mut TxtDraft,
+    ) -> Result<ReviewPlan, ExportError> {
+        let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
+        draft.preview_digest = None;
+        Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
+    }
+
+    pub fn preview_txt_with_conflict(
+        &self,
+        case_id: &str,
+        expected: &str,
+        draft: &mut TxtDraft,
+        conflict: &mut Option<ByteSpan>,
+    ) -> Result<TxtPreview, ExportError> {
+        *conflict = None;
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         let (_, bytes) = draft.read_verified_source()?;
-        let (_, output) = draft.rewrite_txt(dictionary, &bytes)?;
+        let (_, output) = draft.rewrite_txt_at(dictionary, &bytes, conflict)?;
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
@@ -189,12 +212,22 @@ impl Store {
 }
 
 impl TxtDraft {
+    #[cfg(any(windows, all(test, target_os = "linux")))]
     fn rewrite_txt(
+        &self,
+        dictionary: TxtSession,
+        bytes: &[u8],
+    ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
+        self.rewrite_txt_at(dictionary, bytes, &mut None)
+    }
+
+    fn rewrite_txt_at(
         &self,
         mut dictionary: TxtSession,
         bytes: &[u8],
+        conflict: &mut Option<ByteSpan>,
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        let output = dictionary.rewrite(bytes, self.report.clone())?;
+        let output = dictionary.rewrite_with_conflict(bytes, self.report.clone(), conflict)?;
         if output.substitution_count == 0 {
             return Err(ExportError::NoSubstitutions);
         }

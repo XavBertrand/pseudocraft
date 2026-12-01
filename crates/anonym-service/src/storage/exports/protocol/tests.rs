@@ -1064,3 +1064,143 @@ fn revision_scoped_aliases_reopen_restore_and_reject_failed_operations() {
         }
     }
 }
+
+#[test]
+fn explicit_review_keeps_homonyms_separate_and_reuses_the_chosen_key_after_reopen() {
+    use anonym_core::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+        txt::{ReviewDecision, ReviewReason},
+    };
+
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Éloïse Brumelle", "Lise Brumelle"]
+                .into_iter()
+                .flat_map(|name| {
+                    input
+                        .text
+                        .match_indices(name)
+                        .map(move |(start, _)| EntitySpan {
+                            start,
+                            end: start + name.len(),
+                            label: "person".into(),
+                            score: 0.99,
+                        })
+                })
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join(DB);
+    let mut store = open(&db);
+    let case = store.create_case("M4F").unwrap();
+    let a = "\u{feff}Mme Éloïse Brumelle et Mme Lise Brumelle. Mme Brumelle écrit. Mme Brumelle répond. Mme Brumelle signe.\r\n";
+    let b = "Mme Brumelle confirme.\r\n";
+    let mut head = case.active_revision;
+    let mut written = Vec::new();
+    for (index, input) in [a, b].into_iter().enumerate() {
+        let path = root.path().join(format!("m4f-{index}.txt"));
+        let target = root.path().join(format!("m4f-{index}.anon.txt"));
+        fs::write(&path, input).unwrap();
+        let mut draft = store
+            .txt_inspection(&case.id, &head)
+            .unwrap()
+            .inspect_txt(&path, &mut Names)
+            .unwrap();
+        let plan = store
+            .prepare_txt_review(&case.id, &head, &mut draft)
+            .unwrap();
+        assert_eq!(plan.pending.len(), if index == 0 { 3 } else { 1 });
+        assert!(
+            plan.pending
+                .iter()
+                .all(|item| matches!(item.reason, ReviewReason::IdentityConflict))
+        );
+        assert!(matches!(
+            store.preview_txt(&case.id, &head, &mut draft),
+            Err(ExportError::Txt(TxtError::ReviewRequired))
+        ));
+        assert!(matches!(
+            draft.report_mut().resolve_review(
+                &plan,
+                &vec![
+                    ReviewDecision::Link {
+                        candidate: usize::MAX
+                    };
+                    plan.pending.len()
+                ]
+            ),
+            Err(TxtError::InvalidSpan)
+        ));
+        assert!(!target.exists());
+        assert_eq!(store.case(&case.id).unwrap().active_revision, head);
+        let choose = |row: usize, name: &str| ReviewDecision::Link {
+            candidate: plan.pending[row]
+                .candidates
+                .iter()
+                .position(|candidate| candidate.original == name && (index == 0 || candidate.saved))
+                .unwrap(),
+        };
+        let choices = if index == 0 {
+            vec![
+                choose(0, "Éloïse Brumelle"),
+                choose(1, "Lise Brumelle"),
+                ReviewDecision::Separate,
+            ]
+        } else {
+            vec![choose(0, "Éloïse Brumelle")]
+        };
+        draft.report_mut().resolve_review(&plan, &choices).unwrap();
+        let preview = store.preview_txt(&case.id, &head, &mut draft).unwrap();
+        let published = store.export_txt(&case.id, &head, draft, &target).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), input);
+        assert_eq!(fs::read_to_string(&target).unwrap(), preview.text);
+        assert!(!preview.text.contains("Brumelle"));
+        head = published.revision_id;
+        written.push((head.clone(), preview.text, input));
+
+        drop(store);
+        store = open(&db);
+        assert_eq!(store.open_case(&case.id).unwrap().revision.id, head);
+    }
+    let final_dictionary = store.revision(&case.id, &head).unwrap().dictionary;
+    let match_keys = |output: &str| {
+        final_dictionary
+            .restore(output)
+            .segments
+            .into_iter()
+            .filter(|segment| segment.text == "Brumelle")
+            .map(|segment| segment.original_pseudonym.unwrap())
+            .collect::<Vec<_>>()
+    };
+    let keys_a = match_keys(&written[0].1);
+    let keys_b = match_keys(&written[1].1);
+    assert_eq!(keys_a.len(), 3);
+    assert_eq!(
+        keys_a
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        3
+    );
+    assert_eq!(keys_b, [keys_a[0].clone()]);
+    for (revision, output, input) in written {
+        assert_eq!(final_dictionary.restore(&output).plain_text, input);
+        let historical = store.revision(&case.id, &revision).unwrap().dictionary;
+        assert_eq!(historical.restore(&output).plain_text, input);
+        assert!(final_dictionary.preserves(&historical));
+    }
+    let other = store.create_case("Independent M4F").unwrap();
+    assert_eq!(
+        store
+            .open_case(&other.id)
+            .unwrap()
+            .revision
+            .dictionary
+            .mappings()
+            .count(),
+        0
+    );
+}

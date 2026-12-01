@@ -8,7 +8,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ModelStatus, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ManualSpan, ModelStatus, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -44,6 +44,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [draft, setDraft] = useState<CaseReview | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewConflict, setReviewConflict] = useState<Pick<ManualSpan, "start" | "end"> | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
   const [filename, setFilename] = useState("");
   const [historicalId, setHistoricalId] = useState("");
@@ -132,6 +133,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (!sameSelection(selectionRef.current, review.selection)) return;
     setReviewError(null);
     setDraft(review);
+    setReviewConflict(null);
   }
 
   const receiveDrop = useEffectEvent(async (event: CaseDropEvent) => {
@@ -254,9 +256,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
     await run("review", async () => {
       setReviewError(null);
+      setReviewConflict(null);
       try {
         if (edits) {
           const result = await backend.approve(draft.selection, draft.token, edits);
+          if ("conflict" in result) {
+            setReviewConflict(result.conflict);
+            return;
+          }
           setApproved(result);
           setFilename(result.filename);
         } else {
@@ -408,7 +415,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         </>}
         {!active && <Feedback notice={notice} />}
       </main>
-      {draft && <ReviewDialog key={draft.token} draft={draft} busy={work === "review"} error={reviewError}
+      {draft && <ReviewDialog key={draft.token} draft={draft} busy={work === "review"} error={reviewError} conflict={reviewConflict}
         context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)} />}
       {deleting && <ConfirmDelete name={deleting.name} durable busy={blocked} error={deleteError}
         onClose={() => setDeleting(null)} onConfirm={() => void deleteConfirmed(deleting)} />}

@@ -2,7 +2,10 @@ use super::{
     Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface,
     explains_key, parse_date, preserve_whitespace, surname,
 };
-use crate::txt::detection::Form;
+use crate::txt::{
+    detection::Form,
+    review::{identity_category, separate_owner},
+};
 use aho_corasick::AhoCorasick;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -17,6 +20,7 @@ const LEGACY_VERSION: u32 = 1;
 const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
 const ALIAS_OWNER_VERSION: u32 = 3;
 const IDENTITY_FORM_VERSION: u32 = 4;
+const REVIEWED_IDENTITY_VERSION: u32 = 5;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -30,6 +34,8 @@ pub struct DictionarySnapshot {
     name_bases: Vec<Assignment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     alias_owners: Vec<AliasOwner>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reviewed: Vec<ReviewedAssignment>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -48,6 +54,16 @@ struct AliasOwner {
     owner: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     form: Option<Form>,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewedAssignment {
+    category: Category,
+    original: String,
+    owner: String,
+    form: Form,
+    pseudonym: String,
 }
 
 impl Assignment {
@@ -77,7 +93,9 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if !dictionary.identity_forms.is_empty() {
+            version: if !dictionary.reviewed.is_empty() {
+                REVIEWED_IDENTITY_VERSION
+            } else if !dictionary.identity_forms.is_empty() {
                 IDENTITY_FORM_VERSION
             } else if !dictionary.alias_owners.is_empty() {
                 ALIAS_OWNER_VERSION
@@ -100,6 +118,21 @@ impl TxtSession {
                     form: dictionary.identity_forms.get(key).copied(),
                 })
                 .collect(),
+            reviewed: dictionary
+                .reviewed
+                .iter()
+                .flat_map(|((category, original), owners)| {
+                    owners
+                        .iter()
+                        .map(|(owner, (form, pseudonym))| ReviewedAssignment {
+                            category: *category,
+                            original: original.clone(),
+                            owner: owner.clone(),
+                            form: *form,
+                            pseudonym: pseudonym.clone(),
+                        })
+                })
+                .collect(),
         }
     }
 
@@ -111,6 +144,7 @@ impl TxtSession {
             substitutions,
             name_bases,
             alias_owners,
+            reviewed,
         } = snapshot;
         if !matches!(
             version,
@@ -118,6 +152,7 @@ impl TxtSession {
                 | STRUCTURAL_SUFFIX_VERSION
                 | ALIAS_OWNER_VERSION
                 | IDENTITY_FORM_VERSION
+                | REVIEWED_IDENTITY_VERSION
         ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
@@ -178,8 +213,10 @@ impl TxtSession {
             if !matches!(
                 category,
                 Category::Person | Category::Organization | Category::Location
-            ) || !valid_surface(&original)
-                || canonical(&original) != original
+            ) || !(valid_surface(&original) && canonical(&original) == original
+                || version == REVIEWED_IDENTITY_VERSION
+                    && identity_category(category)
+                    && separate_owner(&original))
                 || !valid_surface(&pseudonym)
                 || !dictionary.reserved_names.insert(canonical(&pseudonym))
                 || (category == Category::Person
@@ -195,9 +232,11 @@ impl TxtSession {
                 return Err(TxtError::Integrity);
             }
         }
-        if (version >= ALIAS_OWNER_VERSION) == alias_owners.is_empty()
-            || (version == IDENTITY_FORM_VERSION)
-                != alias_owners.iter().any(|entry| entry.form.is_some())
+        if (version == REVIEWED_IDENTITY_VERSION) == reviewed.is_empty()
+            || (version < REVIEWED_IDENTITY_VERSION
+                && ((version >= ALIAS_OWNER_VERSION) == alias_owners.is_empty()
+                    || (version == IDENTITY_FORM_VERSION)
+                        != alias_owners.iter().any(|entry| entry.form.is_some())))
         {
             return Err(TxtError::Integrity);
         }
@@ -222,12 +261,45 @@ impl TxtSession {
                 dictionary.identity_forms.insert(key.clone(), form);
             }
             if !matches!(category, Category::Person | Category::Organization)
+                || separate_owner(&owner)
                 || !dictionary.forward.contains_key(&key)
                 || !dictionary.names.contains_key(&(category, owner.clone()))
                 || dictionary.alias_owners.insert(key, owner).is_some()
             {
                 return Err(TxtError::Integrity);
             }
+        }
+        for ReviewedAssignment {
+            category,
+            original,
+            owner,
+            form,
+            pseudonym,
+        } in reviewed
+        {
+            let key = (category, original);
+            let base = dictionary
+                .names
+                .get(&(category, owner.clone()))
+                .ok_or(TxtError::Integrity)?;
+            let folded = canonical(&pseudonym);
+            if !form.valid_for(category)
+                || !valid_surface(&key.1)
+                || !valid_replacement(&key.1, &pseudonym)
+                || folded == canonical(&key.1)
+                || !explains_key(category, base, form, &key.1, &pseudonym)
+                || owners.contains_key(&folded)
+                || dictionary
+                    .reviewed
+                    .entry(key.clone())
+                    .or_default()
+                    .insert(owner, (form, pseudonym.clone()))
+                    .is_some()
+                || dictionary.reverse.insert(pseudonym, key.clone()).is_some()
+            {
+                return Err(TxtError::Integrity);
+            }
+            owners.insert(folded, (category, canonical(&key.1)));
         }
         let matcher = if dictionary.reverse.is_empty() {
             None
@@ -264,6 +336,13 @@ impl TxtSession {
                 .identity_forms
                 .iter()
                 .all(|(key, value)| dictionary.identity_forms.get(key) == Some(value))
+            && prior_dictionary.reviewed.iter().all(|(key, owners)| {
+                dictionary.reviewed.get(key).is_some_and(|new| {
+                    owners
+                        .iter()
+                        .all(|(owner, entry)| new.get(owner) == Some(entry))
+                })
+            })
             && prior_dictionary
                 .names
                 .iter()

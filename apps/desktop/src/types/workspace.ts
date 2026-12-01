@@ -72,18 +72,35 @@ export interface ManualSpan {
   category: keyof typeof categories;
 }
 
+export interface IdentityCandidate {
+  id: number;
+  original: string;
+  pseudonym: string;
+  saved: boolean;
+  compatible: boolean;
+}
+
+export interface PendingOccurrence extends ManualSpan {
+  reason: "identifier" | "ambiguous_identity" | "identity_conflict";
+  candidates: IdentityCandidate[];
+}
+
+export type ReviewDecision =
+  | { action: "substitute" | "keep" | "separate" }
+  | { action: "link"; candidate: number };
+
 export interface ReviewDraft {
   token: string;
   filename: string;
   text: string;
-  entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual" })[];
-  identifierReviews?: ManualSpan[];
+  entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
+  identifierReviews?: PendingOccurrence[];
 }
 
 export interface ReviewEdits {
   excluded: number[];
   added: ManualSpan[];
-  identifierDecisions?: boolean[];
+  decisions?: ReviewDecision[];
 }
 
 export interface WorkspaceBackend {
@@ -149,6 +166,8 @@ export interface ApprovedReview {
   text: string;
 }
 
+export type ReviewApproval = ApprovedReview | { conflict: Pick<ManualSpan, "start" | "end"> };
+
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
   | { status: "finished"; selection: CaseSelection; result: { Ok: string } | { Err: ServiceError } };
@@ -169,7 +188,7 @@ export interface CaseBackend {
   retryModel(): Promise<void>;
   pickReview(selection: CaseSelection): Promise<CaseReview | null>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
-  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ApprovedReview>;
+  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;

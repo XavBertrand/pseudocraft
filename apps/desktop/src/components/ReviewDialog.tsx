@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { categories, type ManualSpan, type ReviewDraft, type ReviewEdits } from "../types/workspace";
+import { categories, type ManualSpan, type ReviewDecision, type ReviewDraft, type ReviewEdits } from "../types/workspace";
+
+type Range = Pick<ManualSpan, "start" | "end">;
+
+function excerpt(text: string, start: number, end: number) {
+  const left = Math.max(start - 90, text.lastIndexOf("\n", start - 1) + 1);
+  const newline = text.indexOf("\n", end);
+  const right = Math.min(end + 90, newline === -1 ? text.length : newline);
+  return { before: text.slice(left, start), value: text.slice(start, end), after: text.slice(end, right) };
+}
 
 function positions(text: string) {
   const bytes = new Uint32Array(text.length + 1);
@@ -30,10 +39,11 @@ function selectedUnits(root: HTMLElement) {
   return [start, start + range.toString().length] as const;
 }
 
-export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }: {
+export function ReviewDialog({ draft, busy, error, conflict, context, onClose, onApprove }: {
   draft: ReviewDraft;
   busy: boolean;
   error: string | null;
+  conflict: Range | null;
   context?: string;
   onClose(): void;
   onApprove(edits: ReviewEdits): void;
@@ -43,14 +53,17 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [excluded, setExcluded] = useState<number[]>([]);
   const [added, setAdded] = useState<ManualSpan[]>([]);
-  const [decisions, setDecisions] = useState<Record<number, boolean>>({});
+  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>({});
   const [category, setCategory] = useState<ManualSpan["category"]>("person");
   const [localError, setLocalError] = useState("");
   const offsets = useMemo(() => positions(draft.text), [draft.text]);
   const omitted = new Set(excluded);
   const identifierReviews = draft.identifierReviews ?? [];
   const awaitingDecision = identifierReviews.some((_, index) => decisions[index] === undefined);
-  const reviewed = identifierReviews.filter((_, index) => decisions[index] === true);
+  const reviewed = identifierReviews.filter((_, index) => decisions[index] && decisions[index].action !== "keep");
+  const conflictAdded = added.findIndex((item) => item.start === conflict?.start && item.end === conflict.end);
+  const conflictAutomatic = draft.entities.find((item) => item.start === conflict?.start && item.end === conflict.end && !omitted.has(item.index));
+  const conflictExcerpt = conflict && (conflictAdded >= 0 || conflictAutomatic) ? excerpt(draft.text, offsets.units[conflict.start], offsets.units[conflict.end]) : null;
   const active = [...draft.entities.filter(({ index }) => !omitted.has(index)), ...reviewed, ...added]
     .sort((a, b) => a.start - b.start);
   let cursor = 0;
@@ -78,7 +91,7 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
     const value = draft.text.slice(first, last);
     const start = offsets.bytes[first] - 1;
     const end = offsets.bytes[last] - 1;
-    if (start < 0 || end <= start || value.trim() !== value || active.some((item) => item.start < end && start < item.end)) {
+    if (start < 0 || end <= start || value.trim() !== value || [...active, ...identifierReviews].some((item) => item.start < end && start < item.end)) {
       setLocalError("Sélectionnez un passage complet, sans espace aux extrémités ni chevauchement.");
       return;
     }
@@ -100,15 +113,15 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
     setLocalError("");
   }
 
-  function chooseIdentifier(span: ManualSpan, index: number, decision: string) {
-    if (decision === "replace" && active.some((item) =>
+  function chooseIdentifier(span: ManualSpan, index: number, decision?: ReviewDecision) {
+    if (decision && decision.action !== "keep" && active.some((item) =>
       item !== span && item.start < span.end && span.start < item.end)) {
       setLocalError("Résolvez d’abord la substitution qui chevauche cet identifiant.");
       return;
     }
     const next = { ...decisions };
-    if (decision === "") delete next[index];
-    else next[index] = decision === "replace";
+    if (!decision) delete next[index];
+    else next[index] = decision;
     setDecisions(next);
     setLocalError("");
   }
@@ -138,17 +151,33 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
         <legend>Passages à vérifier</legend>
         <p>Choisissez de substituer ou de conserver chaque valeur signalée.</p>
         <ul className="review-list">
-          {identifierReviews.map((entity, index) => <li key={index}>
+          {identifierReviews.map((entity, index) => {
+            const snippet = excerpt(draft.text, offsets.units[entity.start], offsets.units[entity.end]);
+            const decision = decisions[index];
+            const name = entity.reason !== "identifier";
+            return <li key={entity.start}>
             <label>
-              <span><strong>{categories[entity.category]}</strong> · {draft.text.slice(offsets.units[entity.start], offsets.units[entity.end])}</span>
-              <select disabled={busy} value={decisions[index] === undefined ? "" : decisions[index] ? "replace" : "keep"}
-                onChange={(event) => chooseIdentifier(entity, index, event.target.value)}>
+              <span><strong>{categories[entity.category]}</strong> · {snippet.value}</span>
+              <select disabled={busy} value={decision?.action === "link" ? String(decision.candidate) : decision?.action ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "substitute" || value === "keep" || value === "separate") chooseIdentifier(entity, index, { action: value });
+                  else chooseIdentifier(entity, index, value ? { action: "link", candidate: Number(value) } : undefined);
+                }}>
                 <option value="">Choisir une action</option>
-                <option value="replace">Substituer</option>
+                {!name && <option value="substitute">Substituer</option>}
+                {entity.candidates.map((candidate, i) => <option key={candidate.id} value={i}>
+                  Associer à {candidate.original} → {candidate.pseudonym}{candidate.saved ? " (dossier)" : ""}
+                </option>)}
+                {name && <option value="separate">Créer une identité distincte</option>}
                 <option value="keep">Conserver le texte</option>
               </select>
             </label>
-          </li>)}
+            {name && <p className="result-note">{entity.reason === "identity_conflict" ? "Identités en conflit pour ce passage." : "Identité à confirmer pour ce passage."}</p>}
+            <p className="review-excerpt">{snippet.before}<mark>{snippet.value}</mark>{snippet.after}</p>
+            {decision?.action === "keep" && <p className="feedback error">Ce texte sera visible tel quel dans le fichier exporté.</p>}
+          </li>;
+          })}
         </ul>
       </fieldset>}
       <ul className="review-list" aria-label="Passages à substituer">
@@ -165,13 +194,21 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
         </li>)}
       </ul>
       {(localError || error) && <p className="feedback error" role="alert">{localError || error}</p>}
+      {conflictExcerpt && <div className="feedback error" role="alert">
+        <p>Cette substitution contredit une identité déjà utilisée. Ce texte restera visible si vous retirez la substitution.</p>
+        <p>{conflictExcerpt.before}<mark>{conflictExcerpt.value}</mark>{conflictExcerpt.after}</p>
+        <button type="button" className="button" disabled={busy} onClick={() => {
+          if (conflictAdded >= 0) setAdded(added.filter((_, index) => index !== conflictAdded));
+          else if (conflictAutomatic) changeExclusion(conflictAutomatic.index, false);
+        }}>{conflictAdded >= 0 ? "Retirer cet ajout en conflit" : "Conserver ce texte"}</button>
+      </div>}
       {active.length === 0 && <p>Ajoutez ou conservez au moins une substitution pour continuer.</p>}
       <div className="review-actions">
         <button type="button" className="button" disabled={busy} onClick={onClose}>Annuler la revue</button>
         <button type="button" className="button primary" disabled={busy || active.length === 0 || awaitingDecision}
           onClick={() => onApprove({
             excluded, added,
-            ...(identifierReviews.length > 0 && { identifierDecisions: identifierReviews.map((_, index) => decisions[index]) }),
+            ...(identifierReviews.length > 0 && { decisions: identifierReviews.map((_, index) => decisions[index]) }),
           })}>{busy ? "Vérification en cours…" : "Confirmer les substitutions"}</button>
       </div>
     </dialog>

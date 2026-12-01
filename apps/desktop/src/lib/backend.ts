@@ -21,7 +21,7 @@ const messages: Record<ServiceError, string> = {
   busy: "Une opération est déjà en cours. Attendez qu’elle se termine.",
   review_pending: "Terminez ou annulez la revue du fichier en cours.",
   review_expired: "Cette revue n’est plus disponible. Ouvrez de nouveau le fichier.",
-  identity_conflict: "Un passage est associé à des identités différentes dans le dossier. Vérifiez les variantes et retirez les suggestions en conflit.",
+  identity_conflict: "Une substitution contredit une identité du dossier. Annulez puis rouvrez le fichier pour reprendre la revue.",
   identifier_review_required: "Choisissez une action pour chaque passage signalé.",
   invalid_review: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",

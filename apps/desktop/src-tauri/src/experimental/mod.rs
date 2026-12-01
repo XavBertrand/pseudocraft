@@ -19,7 +19,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use workspace::{
-    Approved, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
+    Approval, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
     Workspace,
 };
 
@@ -392,9 +392,9 @@ async fn approve_txt_review(
     selection: Selection,
     token: String,
     edits: ReviewEdits,
-) -> Result<Approved, Error> {
+) -> Result<Approval, Error> {
     exclusive(app, move |state| {
-        state.workspace()?.approve(&selection, &token, edits)
+        state.workspace()?.approve_review(&selection, &token, edits)
     })
     .await
 }
