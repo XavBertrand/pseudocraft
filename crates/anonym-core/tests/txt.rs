@@ -869,3 +869,47 @@ fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
     assert!(output.contains(invalid));
     assert_eq!(active.restore(output).plain_text, text);
 }
+
+#[test]
+fn corroborated_complete_spans_beat_fragments_without_joining_people() {
+    // The full person has a title and a bounded end. The organization has a
+    // legal suffix. Neither outcome depends on the wider model score.
+    let text = concat!(
+        "Mme Éloïse Jeanne de Saint-Clair, avocate. Orphéon Conseil SAS, société.\r\n",
+        "Amélie et Romain signent. Alice Varenne conteste.\r\n",
+        "Mme Clara Ormière dossier@example.invalid. 42 500 euros."
+    );
+    let mut model = Fixture(&[
+        ("Éloïse Jeanne de Saint-Clair", "person", 0.69),
+        ("Saint-Clair", "person", 0.99),
+        ("Orphéon Conseil SAS", "organization", 0.70),
+        ("Orphéon", "organization", 0.99),
+        ("Amélie et Romain", "person", 0.99),
+        ("Amélie", "person", 0.76),
+        ("Romain", "person", 0.76),
+        ("Alice Varenne", "person", 0.82),
+        ("Alice", "person", 0.82),
+        ("Clara Ormière dossier", "person", 0.99),
+        ("Clara Ormière", "person", 0.76),
+        ("42 500", "bank_account", 0.99),
+    ]);
+    let mut active = session(37);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    assert_eq!(
+        spans(text, &result.detections),
+        [
+            (Category::Person, "Éloïse Jeanne de Saint-Clair"),
+            (Category::Organization, "Orphéon Conseil SAS"),
+            (Category::Person, "Amélie"),
+            (Category::Person, "Romain"),
+            (Category::Person, "Alice"),
+            (Category::Person, "Clara Ormière"),
+            (Category::Email, "dossier@example.invalid"),
+        ]
+        .map(|(category, surface)| (category, surface.to_owned()))
+    );
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains(" et "));
+    assert!(output.ends_with("42 500 euros."));
+    assert_eq!(result.restore(output).plain_text, text);
+}

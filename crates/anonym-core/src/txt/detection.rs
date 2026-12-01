@@ -85,6 +85,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
         if let Ok(surface) = detection.span.slice(text)
             && !protected.overlaps(detection.span)
             && surface.chars().any(char::is_alphanumeric)
+            && (category != Category::Person || !person_coordination(surface))
             && !(category == Category::Person
                 && matches!(
                     canonical(surface).as_str(),
@@ -110,7 +111,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
     // Withhold automatic candidates overlapping any pending identifier. This
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
-    let seeds = resolve(candidates);
+    let seeds = resolve_seeds(text, candidates);
     let mut entities = propagate(text, seeds, &protected)?;
     without_review_overlaps(&mut entities, &identifier_reviews);
     Ok(DetectionReport {
@@ -143,7 +144,7 @@ fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: &[Detection
 
 fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
     static TITLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?)\s+").unwrap()
+        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
     });
     static ORGANIZATION_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -190,8 +191,9 @@ fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
     candidates.sort_by(|a, b| {
         // A contextual, seed-backed alias beats a model category disagreement.
         let priority = |item: &Detection| match (item.source, &item.identity) {
-            (DetectionSource::Manual, _) => 4,
-            (DetectionSource::Rule, _) => 3,
+            (DetectionSource::Manual, _) => 5,
+            (DetectionSource::Rule, _) => 4,
+            (DetectionSource::Model, _) if structured(item.category) => 3,
             (DetectionSource::Propagation, Some(identity)) if identity.form != Form::Full => 2,
             (DetectionSource::Model, _) => 1,
             _ => 0,
@@ -200,11 +202,15 @@ fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
             .cmp(&priority(a))
             .then_with(|| b.confidence.0.total_cmp(&a.confidence.0))
             .then_with(|| {
-                (Reverse(a.span.end - a.span.start), a.span, a.category).cmp(&(
-                    Reverse(b.span.end - b.span.start),
-                    b.span,
-                    b.category,
-                ))
+                let width = |item: &Detection| {
+                    let bytes = (item.span.end - item.span.start) as isize;
+                    if matches!(item.category, Category::Person | Category::Organization) {
+                        bytes
+                    } else {
+                        -bytes
+                    }
+                };
+                (width(a), a.span, a.category).cmp(&(width(b), b.span, b.category))
             })
     });
     let mut accepted = BTreeMap::<usize, Detection>::new();
@@ -219,6 +225,138 @@ fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
         accepted.insert(candidate.span.start, candidate);
     }
     accepted.into_values().collect()
+}
+
+fn structured(category: Category) -> bool {
+    matches!(
+        category,
+        Category::Email
+            | Category::PhoneNumber
+            | Category::Iban
+            | Category::CreditCard
+            | Category::BankAccount
+            | Category::Passport
+            | Category::LicensePlate
+    )
+}
+
+fn person_coordination(surface: &str) -> bool {
+    surface
+        .split(|c: char| !c.is_alphabetic())
+        .any(|token| token.eq_ignore_ascii_case("et") || token.eq_ignore_ascii_case("ou"))
+        || surface.contains('&')
+}
+
+/// Keep the ordinary resolver for crossing spans. Reconsider containment only
+/// when the complete candidate has evidence beyond its own model score.
+fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
+    let named = |item: &Detection| {
+        item.source == DetectionSource::Model
+            && matches!(item.category, Category::Person | Category::Organization)
+    };
+    let mut witnesses = BTreeMap::<_, (usize, usize)>::new();
+    for item in candidates
+        .iter()
+        .filter(|item| named(item) && item.confidence.0 >= 0.90)
+    {
+        let span = item.span;
+        let key = (item.category, canonical(&text[span.start..span.end]));
+        let edges = witnesses.entry(key).or_insert((span.end, span.start));
+        edges.0 = edges.0.min(span.end);
+        edges.1 = edges.1.max(span.start);
+    }
+    let mut complete: Vec<_> = candidates
+        .iter()
+        .filter(|item| named(item))
+        .filter(|item| {
+            let ByteSpan { start, end } = item.span;
+            let surface = &text[start..end];
+            let parts: Vec<_> = surface.split_whitespace().collect();
+            if !boundary(text, start, end, true) {
+                return false;
+            }
+            let repeated = witnesses
+                .get(&(item.category, canonical(surface)))
+                .is_some_and(|&(first_end, last_start)| first_end <= start || last_start >= end);
+            match item.category {
+                Category::Person => {
+                    name_parts(&parts) && (repeated || titled_name(text, start, end))
+                }
+                Category::Organization => {
+                    let (body, suffix) = organization_body(surface);
+                    let parts: Vec<_> = body
+                        .split_whitespace()
+                        .filter(|part| *part != "&")
+                        .collect();
+                    name_parts(&parts)
+                        && (repeated || (!suffix.is_empty() && bounded_end(text, end)))
+                }
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect();
+    complete.sort_by_key(|item| (Reverse(item.span.end - item.span.start), item.span));
+
+    let mut accepted: BTreeMap<_, _> = resolve(candidates)
+        .into_iter()
+        .map(|item| (item.span.start, item))
+        .collect();
+    for item in complete {
+        let ByteSpan { start, end } = item.span;
+        if accepted
+            .range(..start)
+            .next_back()
+            .is_some_and(|(_, prev)| prev.span.end > start)
+        {
+            continue;
+        }
+        // Never join several accepted people, even if a model labels the
+        // combined surface as a single name. Do not displace other categories.
+        let mut overlaps = accepted.range(start..end).map(|(_, item)| item);
+        if let Some(fragment) = overlaps.next()
+            && overlaps.next().is_none()
+            && fragment.source == DetectionSource::Model
+            && fragment.category == item.category
+            && fragment.span.end <= end
+            && fragment.span != item.span
+        {
+            let fragment_start = fragment.span.start;
+            accepted.remove(&fragment_start);
+            accepted.insert(start, item);
+        }
+    }
+    accepted.into_values().collect()
+}
+
+fn bounded_end(text: &str, end: usize) -> bool {
+    text[end..]
+        .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'))
+        .starts_with([',', '.', ';', ':', ')', '\r', '\n'])
+        || text[end..].trim().is_empty()
+}
+
+fn titled_name(text: &str, start: usize, end: usize) -> bool {
+    bounded_end(text, end) && surname_context(text, start)
+}
+
+pub(super) fn organization_body(surface: &str) -> (&str, &str) {
+    let Some(last) = surface.split_whitespace().next_back() else {
+        return (surface, "");
+    };
+    let clean = last.trim_matches(['(', ')', ',']);
+    if !matches!(
+        clean.to_ascii_uppercase().as_str(),
+        "SAS" | "SASU" | "SARL" | "SA" | "EURL"
+    ) {
+        return (surface, "");
+    }
+    let body = surface[..surface.len() - last.len()].trim_end();
+    if body.is_empty() {
+        (surface, "")
+    } else {
+        surface.split_at(body.len())
+    }
 }
 
 #[derive(Default)]
@@ -447,12 +585,16 @@ fn name_parts(parts: &[&str]) -> bool {
         })
 }
 
-fn alias_context(text: &str, start: usize, end: usize, form: Form) -> bool {
+fn surname_context(text: &str, start: usize) -> bool {
     static SURNAME_CUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"(?i)(?:\b(?:mme|m\.|monsieur|madame|me|maître|dr\.)[ \t]+|(?:^|\n)[ \t]*(?:dest\.|destinataire|en copie|copie|nom)[ \t]*:[ \t]*)$"
     ).unwrap()
     });
+    SURNAME_CUE.is_match(&text[..start])
+}
+
+fn alias_context(text: &str, start: usize, end: usize, form: Form) -> bool {
     let surface = &text[start..end];
     match form {
         Form::Full => true,
@@ -464,8 +606,6 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form) -> bool {
                     .last()
                     .is_some_and(|name| name.starts_with(char::is_uppercase))
         }
-        Form::Surname => {
-            surface.starts_with(char::is_uppercase) && SURNAME_CUE.is_match(&text[..start])
-        }
+        Form::Surname => surface.starts_with(char::is_uppercase) && surname_context(text, start),
     }
 }

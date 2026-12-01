@@ -40,3 +40,7 @@ The model can yield a normal substitution, a pending identifier or a rejected pr
 The desktop requires a separate choice for each pending identifier. Keeping a value leaves its source bytes in the document. Substituting it creates an exact reversible mapping for the source slice. Overlapping automatic suggestions are withheld while the identifier is pending. A reviewer can keep the flagged value and use a manual selection to replace a narrower or differently categorized passage. Pending identifiers block core rewrite, service preview and publication.
 
 M4E.2C validation passed 48 core and service tests, 3 native TXT tests with the pinned model and runtime, 31 desktop tests, the frontend build and a Windows GNU cross-check of the Tauri app and its tests. The two service benchmarks were skipped. Native Windows package and DPAPI execution remain part of the release gate.
+
+### M4E.3A span arbitration
+
+The core considers a wider model span ahead of an already selected fragment when the two candidates belong to the same category and independent evidence supports the boundary. Evidence includes a separate high-confidence occurrence, a bounded titled person name, or a bounded organization with a legal suffix. Crossing spans retain provenance and confidence ordering. Structured identifiers take priority over model names. A coordinated person candidate cannot mask several people as one. Existing constituent predictions remain eligible.
