@@ -1,6 +1,6 @@
 # M4 — Standalone TXT acceptance
 
-**Release gate open.** The current persistent TXT candidate and its verification status are recorded in the [C01E qualification report](C01E-qualification.md). Use the [C01E Windows checklist](C01E-validation.md) for user acceptance of both distributions, including clean-machine offline and monitored runs. The remaining M4 notes record earlier candidates.
+**Release gate open.** The user has manually accepted the TXT workflow. Formal qualification of the exact Windows portable and Setup distributions is still pending. The current persistent TXT candidate and its verification status are recorded in the [C01E qualification report](C01E-qualification.md). Use the [C01E Windows checklist](C01E-validation.md) for user acceptance of both distributions, including clean-machine offline and monitored runs. The remaining M4 notes record earlier candidates.
 
 ## M4F — Desktop TXT review
 
