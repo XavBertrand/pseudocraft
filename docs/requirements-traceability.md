@@ -77,3 +77,7 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 | R02, R13, R14 | Windows x64 release tests ran the pinned GLiNER model. The exact assembled candidate verified against its 24-file inventory and reached model-ready state under Windows 11. | Clean standard-user disconnected run and observation of the process tree with networking available. |
 
 [Exact-artifact evidence and acceptance matrix](milestones/M4-tasks.md)
+
+## C01 protected storage evidence
+
+R06, R08, R11 and R16 have headless coverage for dictionary reconstruction, historical restoration, case isolation, optimistic revision checks and confidential storage. End-to-end desktop persistence and crash-safe export remain open. [C01 verification](milestones/C01-tasks.md#vérification)

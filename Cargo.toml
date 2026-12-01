@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/anonym-core", "apps/desktop/src-tauri", "crates/gliner-bench"]
+members = ["crates/anonym-core", "crates/anonym-service", "apps/desktop/src-tauri", "crates/gliner-bench"]
 default-members = ["crates/anonym-core"]
 resolver = "3"
 

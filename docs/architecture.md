@@ -18,6 +18,10 @@
 
 Le [gate M4](milestones/M4-tasks.md) distingue les anciens tests natifs, un parcours automatisé sur le package, et les vérifications manuelles encore ouvertes. Les tests de démonstration Office couvrent seulement la sélection simulée ou les refus. PDF, DOCX, XLSX, PPTX et OCR sont absents du backend réel.
 
+## Socle de persistance C01A–C01B
+
+`anonym-service` contient le référentiel de dossiers, le schéma SQLite et la protection native Windows. Le service consomme un instantané métier versionné fourni par `anonym-core`. La reconstruction rétablit les index de collision et l’automate de restauration en mémoire. L’instantané ne contient ni document complet, ni objet de l’adaptateur, ni identité de fichier native. Le code TXT intégré à Tauri reste sur le parcours M4 jusqu’à ce que le journal d’export et sa récupération soient disponibles. [Schéma et périmètre C01](milestones/C01-tasks.md)
+
 ## Dépendances cibles
 
 ```mermaid

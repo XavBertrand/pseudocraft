@@ -5,7 +5,7 @@ mod rules;
 mod surface;
 
 pub use detection::detect;
-pub use pseudonyms::TxtSession;
+pub use pseudonyms::{DictionarySnapshot, TxtSession};
 
 use crate::inference::{InferenceEngine, InferenceError};
 use serde::{Deserialize, Serialize};

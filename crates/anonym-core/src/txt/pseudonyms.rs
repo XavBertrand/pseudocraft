@@ -15,6 +15,9 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+mod snapshot;
+pub use snapshot::DictionarySnapshot;
+
 type Key = (Category, String);
 
 #[derive(Clone, Default)]
@@ -46,7 +49,7 @@ impl Revision {
     }
 }
 
-/// A memory-only dictionary. Passing a different session selects a different reverse lookup.
+/// A working dictionary. Passing a different session selects a different reverse lookup.
 pub struct TxtSession {
     seed: [u8; 32],
     revision: Arc<Revision>,

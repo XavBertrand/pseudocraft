@@ -9,6 +9,7 @@ on:
       - 'apps/desktop/**'
       - '!apps/desktop/docs/**'
       - 'crates/anonym-core/**'
+      - 'crates/anonym-service/**'
       - 'crates/gliner-bench/Cargo.toml'
       - 'tests/fixtures/**'
       - 'tools/m2/*.json'
@@ -47,9 +48,9 @@ jobs:
           npm run test
       - name: Check and test experimental Rust commands on Windows
         run: |
-          cargo clippy --locked -p anonymapp --features experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+          cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p anonymapp -p anonym-core --features anonymapp/experimental --target x86_64-pc-windows-msvc
+          cargo test --locked -p anonymapp -p anonym-core -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc
       - name: Build and link experimental Windows x64 release
         working-directory: apps/desktop
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked

@@ -288,6 +288,51 @@ fn ambiguous_surnames_and_declarations_do_not_propagate() {
 }
 
 #[test]
+fn dictionary_snapshot_preserves_variants_reservations_and_date_shift() {
+    let first = "Élodie Brumelle. Mme Brumelle. Date de naissance : 28/02/2000.";
+    let mut model = Fixture(&[("Élodie Brumelle", "person", 0.98)]);
+    let mut uninterrupted = session(15);
+    let earlier = process(first.as_bytes(), &mut model, &mut uninterrupted).unwrap();
+    let saved = serde_json::to_value(uninterrupted.snapshot()).unwrap();
+    let mut reopened =
+        TxtSession::from_snapshot(serde_json::from_value(saved.clone()).unwrap()).unwrap();
+    assert!(reopened.preserves(&uninterrupted) && uninterrupted.preserves(&reopened));
+    assert_eq!(
+        reopened
+            .restore(std::str::from_utf8(&earlier.bytes).unwrap())
+            .plain_text,
+        first
+    );
+
+    let second = "Élodie Brumelle rencontre Aline Clairbois. ÉLODIE BRUMELLE. Née le 01/03/2000.";
+    let mut model = Fixture(&[
+        ("Élodie Brumelle", "person", 0.98),
+        ("Aline Clairbois", "person", 0.98),
+    ]);
+    let expected = process(second.as_bytes(), &mut model, &mut uninterrupted).unwrap();
+    let actual = process(second.as_bytes(), &mut model, &mut reopened).unwrap();
+    assert_eq!(expected.bytes, actual.bytes);
+    assert_eq!(
+        serde_json::to_value(uninterrupted.snapshot()).unwrap(),
+        serde_json::to_value(reopened.snapshot()).unwrap()
+    );
+
+    let mut unknown = saved.clone();
+    unknown["version"] = 42.into();
+    let mut duplicate = saved.clone();
+    let entries = duplicate["substitutions"].as_array_mut().unwrap();
+    entries.push(entries[0].clone());
+    let mut bad_date = saved;
+    bad_date["date_shift"] = 1.into();
+    for corrupt in [unknown, duplicate, bad_date] {
+        assert!(matches!(
+            TxtSession::from_snapshot(serde_json::from_value(corrupt).unwrap()),
+            Err(TxtError::Integrity)
+        ));
+    }
+}
+
+#[test]
 fn editable_reports_validate_identity_spans_and_output_before_commit() {
     let input = "Éloïse Vermeil connaît Astrid.".as_bytes();
     let mut active = session(4);
