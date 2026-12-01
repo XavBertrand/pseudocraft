@@ -13,6 +13,7 @@ use time::Duration;
 
 const LEGACY_VERSION: u32 = 1;
 const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
+const ALIAS_OWNER_VERSION: u32 = 3;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -24,6 +25,8 @@ pub struct DictionarySnapshot {
     date_shift: Option<i64>,
     substitutions: Vec<Assignment>,
     name_bases: Vec<Assignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    alias_owners: Vec<AliasOwner>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -32,6 +35,14 @@ struct Assignment {
     category: Category,
     original: String,
     pseudonym: String,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AliasOwner {
+    category: Category,
+    original: String,
+    owner: String,
 }
 
 impl Assignment {
@@ -50,7 +61,9 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if dictionary.reverse.keys().any(|key| key.trim_end() != key) {
+            version: if !dictionary.alias_owners.is_empty() {
+                ALIAS_OWNER_VERSION
+            } else if dictionary.reverse.keys().any(|key| key.trim_end() != key) {
                 STRUCTURAL_SUFFIX_VERSION
             } else {
                 LEGACY_VERSION
@@ -59,6 +72,15 @@ impl TxtSession {
             date_shift: dictionary.date_shift,
             substitutions: Assignment::from_map(&dictionary.forward),
             name_bases: Assignment::from_map(&dictionary.names),
+            alias_owners: dictionary
+                .alias_owners
+                .iter()
+                .map(|((category, original), owner)| AliasOwner {
+                    category: *category,
+                    original: original.clone(),
+                    owner: owner.clone(),
+                })
+                .collect(),
         }
     }
 
@@ -69,8 +91,12 @@ impl TxtSession {
             date_shift,
             substitutions,
             name_bases,
+            alias_owners,
         } = snapshot;
-        if !matches!(version, LEGACY_VERSION | STRUCTURAL_SUFFIX_VERSION) {
+        if !matches!(
+            version,
+            LEGACY_VERSION | STRUCTURAL_SUFFIX_VERSION | ALIAS_OWNER_VERSION
+        ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
         if date_shift.is_some_and(|days| !(366..=3652).contains(&days.unsigned_abs()))
@@ -147,6 +173,24 @@ impl TxtSession {
                 return Err(TxtError::Integrity);
             }
         }
+        if (version == ALIAS_OWNER_VERSION) == alias_owners.is_empty() {
+            return Err(TxtError::Integrity);
+        }
+        for AliasOwner {
+            category,
+            original,
+            owner,
+        } in alias_owners
+        {
+            let key = (category, original);
+            if !matches!(category, Category::Person | Category::Organization)
+                || !dictionary.forward.contains_key(&key)
+                || !dictionary.names.contains_key(&(category, owner.clone()))
+                || dictionary.alias_owners.insert(key, owner).is_some()
+            {
+                return Err(TxtError::Integrity);
+            }
+        }
         let matcher = if dictionary.reverse.is_empty() {
             None
         } else {
@@ -173,6 +217,10 @@ impl TxtSession {
                 .forward
                 .iter()
                 .all(|(key, value)| dictionary.forward.get(key) == Some(value))
+            && prior_dictionary
+                .alias_owners
+                .iter()
+                .all(|(key, value)| dictionary.alias_owners.get(key) == Some(value))
             && prior_dictionary
                 .names
                 .iter()

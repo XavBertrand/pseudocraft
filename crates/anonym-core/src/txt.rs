@@ -124,7 +124,7 @@ impl DetectionReport {
         &self.identifier_reviews
     }
 
-    /// Require one explicit decision per ambiguous identifier, in report order.
+    /// Require one explicit decision per ambiguous identifier or alias, in report order.
     /// True replaces the exact span. False keeps the source text.
     pub fn resolve_identifier_reviews(&mut self, replace: &[bool]) -> Result<(), TxtError> {
         if replace.len() != self.identifier_reviews.len() {
@@ -204,7 +204,7 @@ impl std::fmt::Display for TxtError {
             Self::Integrity => f.write_str("TXT round-trip verification failed"),
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
             Self::ReviewRequired => {
-                f.write_str("structured identifiers require an explicit review decision")
+                f.write_str("ambiguous sensitive spans require an explicit review decision")
             }
         }
     }

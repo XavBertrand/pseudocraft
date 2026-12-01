@@ -203,7 +203,7 @@ describe("persistent TXT desktop workspace", () => {
     });
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    const review = within(await screen.findByRole("group", { name: "Identifiants à vérifier" }));
+    const review = within(await screen.findByRole("group", { name: "Passages à vérifier" }));
     const [iban, card] = review.getAllByRole("combobox");
     const approve = button("Confirmer les substitutions");
     expect(approve.disabled).toBe(true);

@@ -2,8 +2,9 @@ use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
     identity::{
-        following_legal_form, organization_name, organization_owners, organization_seed,
-        person_name, person_owners, preceding_legal_form, same_person_spelling, surname_particle,
+        AliasLists, following_legal_form, organization_name, organization_owners,
+        organization_seed, person_name, person_owners, preceding_legal_form, remove_accents,
+        same_person_spelling, surname_particle,
     },
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen},
@@ -19,15 +20,20 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Form {
     Full,
     Surname,
     Initial,
     Acronym,
+    Given,
+    Reversed,
+    GivenSurnameInitial,
+    PersonInitialism,
+    PartialSurnameInitial,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Identity {
     pub canonical: String,
     pub form: Form,
@@ -116,7 +122,11 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve_seeds(text, candidates);
-    let mut entities = propagate(text, seeds, &protected)?;
+    let (mut entities, mut alias_reviews) = propagate(text, seeds, &protected)?;
+    without_review_overlaps(&mut alias_reviews, &identifier_reviews);
+    identifier_reviews.extend(alias_reviews);
+    identifier_reviews.sort_by_key(|item| (item.span, item.category));
+    identifier_reviews.dedup_by_key(|item| (item.span, item.category));
     without_review_overlaps(&mut entities, &identifier_reviews);
     Ok(DetectionReport {
         entities,
@@ -230,7 +240,9 @@ fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
             .then_with(|| {
                 let width = |item: &Detection| {
                     let bytes = (item.span.end - item.span.start) as isize;
-                    if matches!(item.category, Category::Person | Category::Organization) {
+                    if matches!(item.category, Category::Person | Category::Organization)
+                        && item.source != DetectionSource::Propagation
+                    {
                         bytes
                     } else {
                         -bytes
@@ -367,22 +379,126 @@ fn titled_name(text: &str, start: usize, end: usize) -> bool {
 #[derive(Default)]
 struct Claims {
     full: BTreeMap<String, BTreeSet<Category>>,
-    surnames: BTreeMap<String, BTreeSet<String>>,
-    initials: BTreeMap<String, BTreeSet<String>>,
-    acronyms: BTreeMap<String, BTreeSet<String>>,
+    aliases: BTreeMap<String, BTreeSet<(Category, Identity)>>,
+}
+
+impl Claims {
+    fn alias(&mut self, value: &str, category: Category, form: Form, owner: &str) {
+        self.aliases.entry(match_key(value)).or_default().insert((
+            category,
+            Identity {
+                canonical: owner.to_owned(),
+                form,
+            },
+        ));
+    }
+}
+
+fn match_key(text: &str) -> String {
+    canonical(text).chars().map(match_char).collect()
+}
+
+fn match_char(ch: char) -> char {
+    if name_hyphen(ch) {
+        '-'
+    } else if ch.is_whitespace() && !matches!(ch, '\r' | '\n') {
+        ' '
+    } else {
+        ch
+    }
+}
+
+fn name_components(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(|ch: char| ch.is_whitespace() || name_hyphen(ch))
+        .filter(|part| !part.is_empty() && !surname_particle(part))
+}
+
+fn person_aliases(claims: &mut Claims, given: &str, middle: &str, surname: &str, owner: &str) {
+    let claim = |claims: &mut Claims, value: &str, form| {
+        let folded = remove_accents(value);
+        claims.alias(value, Category::Person, form, owner);
+        if folded != value {
+            claims.alias(&folded, Category::Person, form, owner);
+        }
+    };
+    let Some(first) = given.chars().next() else {
+        return;
+    };
+    let last_components: Vec<_> = name_components(surname).collect();
+    if surname.chars().filter(|ch| ch.is_alphabetic()).count() < 3 || last_components.is_empty() {
+        return;
+    }
+    claim(claims, surname, Form::Surname);
+    let spaced_surname = surname.replace(name_hyphen, " ");
+    if spaced_surname != surname {
+        claim(claims, &spaced_surname, Form::Surname);
+    }
+    if given.chars().filter(|ch| ch.is_alphabetic()).count() >= 3 {
+        claim(claims, given, Form::Given);
+        let spaced_given = given.replace(name_hyphen, " ");
+        if spaced_given != given {
+            claim(claims, &spaced_given, Form::Given);
+        }
+        if !middle.is_empty() {
+            claim(claims, &format!("{given} {middle}"), Form::Given);
+        }
+    }
+    claim(claims, &format!("{surname} {given}"), Form::Reversed);
+    if let Some(last) = last_components[0].chars().next() {
+        claim(
+            claims,
+            &format!("{given} {last}."),
+            Form::GivenSurnameInitial,
+        );
+    }
+    if last_components.len() > 1 && !surname.split_whitespace().any(surname_particle) {
+        claim(
+            claims,
+            &format!("{first}. {}", last_components[0]),
+            Form::PartialSurnameInitial,
+        );
+    }
+    let initials = |name| {
+        name_components(name)
+            .filter_map(|word| word.chars().next())
+            .collect::<String>()
+    };
+    let given_initials = initials(given);
+    let all_initials = format!("{given_initials}{}", initials(middle));
+    let surname_initials = initials(surname);
+    claim(claims, &format!("{first}. {surname}"), Form::Initial);
+    for leading in [given_initials.as_str(), all_initials.as_str()] {
+        let initialism = format!("{leading}{surname_initials}");
+        if (2..=8).contains(&initialism.chars().count()) {
+            claim(claims, &initialism, Form::PersonInitialism);
+        }
+        if leading.chars().count() > 1 {
+            let dotted: Vec<_> = leading.chars().map(|ch| format!("{ch}.")).collect();
+            for format in [
+                leading.to_owned(),
+                dotted.concat(),
+                dotted.join("-"),
+                dotted.join(" "),
+            ] {
+                claim(claims, &format!("{format} {surname}"), Form::Initial);
+            }
+        }
+    }
 }
 
 fn propagate(
     text: &str,
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
-) -> Result<Vec<Detection>, TxtError> {
+) -> Result<(Vec<Detection>, Vec<Detection>), TxtError> {
     static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"^(?:[ \t]*\([ \t]*ci-après|[ \t]*,[ \t]*dite?)[ \t]+«[ \t\x{a0}]*(?-i:([A-Z]{2,8}))[ \t\x{a0}]*»"
     ).unwrap()
     });
-    let people = person_owners(text, &seeds);
+    let lists = AliasLists::find(text);
+    let people = person_owners(text, &seeds, &lists);
     let organizations = organization_owners(text, &seeds);
     let mut claims = Claims::default();
     for seed in &mut seeds {
@@ -407,31 +523,25 @@ fn propagate(
                 });
             }
             let owner_parts = person_name(&owner).unwrap_or(parts);
-            let mut surnames = vec![canonical(owner_parts.surname)];
-            if same_person_spelling(owner_parts.surname, parts.surname) {
-                surnames.push(canonical(parts.surname));
-            }
-            let initials: BTreeSet<_> = [owner_parts.given, parts.given]
-                .map(canonical)
-                .iter()
-                .filter_map(|given| given.chars().next())
-                .collect();
-            for last in surnames
-                .into_iter()
-                .filter(|last| last.chars().count() >= 4)
+            person_aliases(
+                &mut claims,
+                owner_parts.given,
+                owner_parts.middle,
+                owner_parts.surname,
+                &owner,
+            );
+            // The representative carries the compound boundary. Never derive shorter
+            // aliases from a spaced spelling that the simple parser split differently.
+            if same_person_spelling(owner_parts.given, parts.given)
+                && same_person_spelling(owner_parts.surname, parts.surname)
             {
-                claims
-                    .surnames
-                    .entry(last.clone())
-                    .or_default()
-                    .insert(owner.clone());
-                for initial in &initials {
-                    claims
-                        .initials
-                        .entry(format!("{initial}. {last}"))
-                        .or_default()
-                        .insert(owner.clone());
-                }
+                person_aliases(
+                    &mut claims,
+                    parts.given,
+                    parts.middle,
+                    parts.surname,
+                    &owner,
+                );
             }
         }
         if seed.category == Category::Organization
@@ -450,20 +560,13 @@ fn propagate(
                 .captures(&text[seed.span.end..])
                 .and_then(|m| m.get(1))
         {
-            claims
-                .acronyms
-                .entry(canonical(alias.as_str()))
-                .or_default()
-                .insert(
-                    seed.identity
-                        .as_ref()
-                        .map_or_else(|| key.clone(), |item| item.canonical.clone()),
-                );
+            let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
+            claims.alias(alias.as_str(), Category::Organization, Form::Acronym, owner);
         }
     }
 
-    let mut patterns: BTreeMap<String, Vec<(Category, Identity)>> = BTreeMap::new();
     let mut strong_owners = BTreeSet::new();
+    let mut list_owners = BTreeMap::<_, BTreeSet<_>>::new();
     for seed in &seeds {
         let surface = seed.span.slice(text)?;
         let key = canonical(surface);
@@ -479,90 +582,132 @@ fn propagate(
             Category::Date | Category::Username => false,
             _ => seed.source == DetectionSource::Rule,
         };
-        if eligible
-            && seed.confidence.0 >= 0.90
-            && claims.full.get(&key).is_some_and(|set| set.len() == 1)
-        {
-            let owner = seed
-                .identity
-                .as_ref()
-                .map_or_else(|| key.clone(), |item| item.canonical.clone());
+        if !eligible {
+            continue;
+        }
+        let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
+        if let Some(index) = lists.entry(text, seed.span) {
+            list_owners
+                .entry(index)
+                .or_default()
+                .insert((seed.category, owner.clone()));
+        }
+        if seed.confidence.0 >= 0.90 && claims.full.get(&key).is_some_and(|set| set.len() == 1) {
             strong_owners.insert((seed.category, owner.clone()));
-            patterns.insert(
-                key,
-                vec![(
-                    seed.category,
-                    Identity {
-                        canonical: owner,
-                        form: Form::Full,
-                    },
-                )],
-            );
+            claims.alias(surface, seed.category, Form::Full, owner);
         }
     }
-    for (aliases, category, form) in [
-        (claims.surnames, Category::Person, Form::Surname),
-        (claims.initials, Category::Person, Form::Initial),
-        (claims.acronyms, Category::Organization, Form::Acronym),
-    ] {
-        for (alias, owners) in aliases {
-            if owners.len() != 1 {
-                continue;
-            }
-            let owner = owners.into_iter().next().expect("single owner");
-            if strong_owners.contains(&(category, owner.clone())) {
-                patterns.entry(alias).or_default().push((
-                    category,
-                    Identity {
-                        canonical: owner,
-                        form,
-                    },
-                ));
-            }
-        }
-    }
+    let patterns = claims.aliases;
     if patterns.is_empty() {
-        return Ok(seeds);
+        return Ok((seeds, Vec::new()));
     }
     let matcher = AhoCorasick::new(patterns.keys()).map_err(|_| TxtError::Integrity)?;
     let assignments: Vec<_> = patterns.values().collect();
     let mut coordinates = Vec::new();
     let folded = if text.is_ascii() {
-        text.to_ascii_lowercase()
+        match_key(text)
     } else {
         let mut folded = String::with_capacity(text.len());
         coordinates.push(0);
         for (start, grapheme) in text.grapheme_indices(true) {
-            folded.extend(fold_grapheme(grapheme));
+            folded.extend(fold_grapheme(grapheme).map(match_char));
             coordinates.resize(folded.len() + 1, usize::MAX);
             coordinates[folded.len()] = start + grapheme.len();
         }
         folded
     };
     let mut additions = Vec::new();
+    let mut alias_owners = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut reviews = Vec::new();
     for found in matcher.find_overlapping_iter(&folded) {
-        let entries = assignments[found.pattern().as_usize()];
-        let [(category, identity)] = entries.as_slice() else {
-            continue;
-        };
         let offset = |index| coordinates.get(index).copied().unwrap_or(index);
         let (start, end) = (offset(found.start()), offset(found.end()));
-        if start == usize::MAX || end == usize::MAX {
-            continue;
-        }
-        if !boundary(text, start, end, true) || !alias_context(text, start, end, identity.form) {
+        if start == usize::MAX || end == usize::MAX || !boundary(text, start, end, true) {
             continue;
         }
         let span = ByteSpan { start, end };
         if protected.overlaps(span) {
             continue;
         }
-        if let Ok(index) = seeds.binary_search_by_key(&span.start, |seed| seed.span.start) {
-            let seed = &mut seeds[index];
-            if seed.span == span && seed.category == *category {
-                seed.identity = Some(identity.clone());
-                continue;
+        let first = seeds.partition_point(|seed| seed.span.end <= start);
+        let overlaps = || {
+            seeds[first..]
+                .iter()
+                .take_while(|seed| seed.span.start < end)
+        };
+        if overlaps().any(|seed| {
+            seed.span.start < start
+                || seed.span.end > end
+                || seed.source == DetectionSource::Rule
+                || structured(seed.category)
+        }) {
+            continue;
+        }
+
+        let local = lists
+            .entry(text, span)
+            .and_then(|index| list_owners.get(&index));
+        let entries = assignments[found.pattern().as_usize()];
+        let in_list = local.is_some_and(|owners| {
+            entries.iter().any(|(category, identity)| {
+                owners.contains(&(*category, identity.canonical.clone()))
+            })
+        });
+        let mut applicable = entries.iter().filter(|(category, identity)| {
+            alias_context(text, start, end, identity.form, in_list)
+                && (!in_list
+                    || identity.form == Form::Full
+                    || local.is_some_and(|owners| {
+                        owners.contains(&(*category, identity.canonical.clone()))
+                    }))
+                && (identity.form != Form::Full
+                    || (overlaps().all(|seed| seed.category == *category)
+                        && (matches!(category, Category::Person | Category::Organization)
+                            || canonical(&text[start..end]) == identity.canonical)))
+        });
+        let exact_person =
+            || overlaps().any(|seed| seed.span == span && seed.category == Category::Person);
+        // Model detection supports sensitivity at this position. It cannot
+        // choose an owner for an otherwise unqualified shared given name.
+        if applicable.clone().next().is_none() && exact_person() {
+            let owners: BTreeSet<_> = entries
+                .iter()
+                .filter(|(category, identity)| {
+                    *category == Category::Person && identity.form == Form::Given
+                })
+                .map(|(_, identity)| &identity.canonical)
+                .collect();
+            if owners.len() > 1 {
+                reviews.push(Detection {
+                    span,
+                    category: Category::Person,
+                    confidence: Confidence(0.90),
+                    source: DetectionSource::Propagation,
+                    identity: None,
+                });
             }
+        }
+        let has_strong_owner = applicable.clone().any(|(category, identity)| {
+            strong_owners.contains(&(*category, identity.canonical.clone()))
+        });
+        let Some((category, identity)) = applicable.next() else {
+            continue;
+        };
+        let ambiguous = applicable.any(|(other_category, other)| {
+            category != other_category || identity.canonical != other.canonical
+        });
+        if !has_strong_owner {
+            continue;
+        }
+        if ambiguous {
+            reviews.push(Detection {
+                span,
+                category: *category,
+                confidence: Confidence(0.90),
+                source: DetectionSource::Propagation,
+                identity: None,
+            });
+            continue;
         }
         if *category == Category::Organization
             && identity.form == Form::Full
@@ -572,28 +717,11 @@ fn propagate(
         {
             continue;
         }
-        // Compound surname and initial forms can link existing detections.
-        // Discovering additional short forms belongs to the contextual recovery stage.
-        let words = text[start..end].split_whitespace().count();
-        if (identity.form == Form::Surname && words > 1)
-            || (identity.form == Form::Initial && words > 2)
-        {
-            continue;
-        }
-        // A corroborated alias may correct an exact model category or expand a fragment.
-        // Leave crossing overlaps and validated structured ranges to the original candidate.
-        let first = seeds.partition_point(|seed| seed.span.end <= start);
-        if seeds[first..]
-            .iter()
-            .take_while(|seed| seed.span.start < end)
-            .any(|seed| {
-                seed.span.start < start
-                    || seed.span.end > end
-                    || seed.source == DetectionSource::Rule
-                    || (identity.form == Form::Full && seed.category != *category)
-            })
-        {
-            continue;
+        if identity.form != Form::Full {
+            alias_owners
+                .entry((*category, canonical(&text[start..end])))
+                .or_default()
+                .insert(identity.canonical.clone());
         }
         additions.push(Detection {
             span,
@@ -603,6 +731,52 @@ fn propagate(
             identity: Some(identity.clone()),
         });
     }
+    additions.retain(|candidate| {
+        let surface = &text[candidate.span.start..candidate.span.end];
+        if alias_owners
+            .get(&(candidate.category, canonical(surface)))
+            .is_some_and(|owners| owners.len() > 1)
+        {
+            let mut review = candidate.clone();
+            review.identity = None;
+            reviews.push(review);
+            false
+        } else {
+            true
+        }
+    });
+    let matched: BTreeMap<_, _> = additions
+        .iter()
+        .map(|item| ((item.span, item.category), item))
+        .collect();
+    let mut envelopes = BTreeMap::<Category, Vec<(usize, usize)>>::new();
+    for &(span, category) in matched.keys() {
+        let edges = envelopes.entry(category).or_default();
+        let longest = edges.last().map_or(span.end, |&(_, end)| end.max(span.end));
+        edges.push((span.start, longest));
+    }
+    for seed in &mut seeds {
+        if let Some(item) = matched.get(&(seed.span, seed.category)) {
+            seed.identity = item.identity.clone();
+        } else if seed.identity.is_none()
+            && alias_owners.contains_key(&(seed.category, canonical(seed.span.slice(text)?)))
+            && !envelopes.get(&seed.category).is_some_and(|edges| {
+                let i = edges.partition_point(|&(start, _)| start <= seed.span.start);
+                i > 0 && edges[i - 1].1 >= seed.span.end
+            })
+        {
+            // An independently accepted short span can share the literal key
+            // while referring to somebody else. Require an explicit decision.
+            reviews.push(seed.clone());
+        }
+    }
+    additions.retain(|item| {
+        !seeds
+            .binary_search_by_key(&item.span.start, |seed| seed.span.start)
+            .is_ok_and(|index| {
+                seeds[index].span == item.span && seeds[index].category == item.category
+            })
+    });
     // Replace strictly contained same-category model fragments using corroborated full names.
     let full: BTreeMap<_, _> = additions
         .iter()
@@ -627,7 +801,17 @@ fn propagate(
                 .any(|(_, item)| item.span.end >= seed.span.end && item.category == seed.category)
     });
     seeds.extend(additions);
-    Ok(resolve(seeds))
+    let entities = resolve(seeds);
+    // A longer, corroborated identity may already cover a possible short form.
+    reviews.retain(|review| {
+        let i = entities.partition_point(|item| item.span.end <= review.span.start);
+        entities.get(i).is_none_or(|item| {
+            item.span.start > review.span.start
+                || item.span.end < review.span.end
+                || item.span == review.span
+        })
+    });
+    Ok((entities, resolve(reviews)))
 }
 
 fn name_parts(parts: &[&str]) -> bool {
@@ -641,38 +825,58 @@ fn name_parts(parts: &[&str]) -> bool {
                         || name_hyphen(c)
                         || matches!(c, '\'' | '’')
                 })
-                || matches!(canonical(part).as_str(), "de" | "du" | "des" | "et")
-                || canonical(part).starts_with("d'")
+                || surname_particle(part)
         })
 }
 
 fn surname_context(text: &str, start: usize) -> bool {
     static SURNAME_CUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)(?:\b(?:mme|m\.|monsieur|madame|me|maître|dr\.)[ \t]+|(?:^|\n)[ \t]*(?:dest\.|destinataire|en copie|copie|nom)[ \t]*:[ \t]*)$"
+        r"(?i)(?:\b(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?)[\p{Zs}\t]+|(?:^|\n)[ \t]*(?:dest\.|destinataire|en copie|copie|nom)[ \t]*:[\p{Zs}\t]*)$"
     ).unwrap()
     });
     SURNAME_CUE.is_match(&text[..start])
 }
 
-fn alias_context(text: &str, start: usize, end: usize, form: Form) -> bool {
+fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool) -> bool {
+    static GIVEN_CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
+    });
     let surface = &text[start..end];
+    let capitalized_last = || {
+        surface
+            .split_whitespace()
+            .next_back()
+            .is_some_and(|part| part.starts_with(char::is_uppercase))
+    };
+    let no_name_continuation = || {
+        !text[end..]
+            .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'))
+            .starts_with(char::is_uppercase)
+    };
     match form {
         Form::Full => true,
         Form::Acronym => surface.bytes().all(|b| b.is_ascii_uppercase()),
-        Form::Initial => {
+        Form::PersonInitialism => in_list && surface.chars().all(char::is_uppercase),
+        Form::Given => {
             surface.starts_with(char::is_uppercase)
-                && surface
-                    .split_whitespace()
-                    .last()
-                    .is_some_and(|name| name.starts_with(char::is_uppercase))
+                && (in_list || (bounded_end(text, end) && GIVEN_CUE.is_match(&text[..start])))
+        }
+        Form::GivenSurnameInitial | Form::PartialSurnameInitial | Form::Reversed => {
+            in_list && surface.starts_with(char::is_uppercase)
+        }
+        Form::Initial => {
+            surface.split_whitespace().next().is_some_and(|prefix| {
+                prefix
+                    .chars()
+                    .filter(|ch| ch.is_alphabetic())
+                    .all(char::is_uppercase)
+            }) && capitalized_last()
+                && no_name_continuation()
         }
         Form::Surname => {
-            surface
-                .split_whitespace()
-                .next_back()
-                .is_some_and(|part| part.starts_with(char::is_uppercase))
-                && surname_context(text, start)
+            capitalized_last()
+                && (in_list || (surname_context(text, start) && no_name_continuation()))
         }
     }
 }

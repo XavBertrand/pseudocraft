@@ -135,7 +135,7 @@ export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }
           onMouseDown={(event) => event.preventDefault()} onClick={addSelection}>Ajouter la sélection</button>
       </div>
       {identifierReviews.length > 0 && <fieldset>
-        <legend>Identifiants à vérifier</legend>
+        <legend>Passages à vérifier</legend>
         <p>Choisissez de substituer ou de conserver chaque valeur signalée.</p>
         <ul className="review-list">
           {identifierReviews.map((entity, index) => <li key={index}>

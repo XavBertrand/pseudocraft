@@ -25,6 +25,7 @@ struct Dictionary {
     forward: BTreeMap<Key, String>,
     reverse: BTreeMap<String, Key>,
     names: BTreeMap<Key, String>,
+    alias_owners: BTreeMap<Key, String>,
     reserved_names: BTreeSet<String>,
     person_surnames: BTreeSet<String>,
     date_shift: Option<i64>,
@@ -214,6 +215,20 @@ fn assign(
     // Existing exact keys stay immutable. If the current document confirms an
     // identity that already has one base, continue using that base. A group
     // with conflicting historical bases cannot claim another reverse key.
+    let mut historical_alias_owners = BTreeMap::<_, BTreeSet<_>>::new();
+    for item in detections {
+        if let Some(identity) = &item.identity
+            && identity.form != Form::Full
+            && let Some(bound) = dictionary
+                .alias_owners
+                .get(&(item.category, item.span.slice(text)?.to_owned()))
+        {
+            historical_alias_owners
+                .entry((item.category, identity.canonical.as_str()))
+                .or_default()
+                .insert(bound);
+        }
+    }
     let mut existing_owners = BTreeMap::<_, BTreeSet<_>>::new();
     for item in detections {
         if let Some(identity) = &item.identity
@@ -222,12 +237,27 @@ fn assign(
             let owners = existing_owners
                 .entry((item.category, identity.canonical.as_str()))
                 .or_default();
-            for key in [
-                canonical(item.span.slice(text)?),
-                identity.canonical.clone(),
-            ] {
+            let surface = item.span.slice(text)?;
+            for key in [canonical(surface), identity.canonical.clone()] {
                 if dictionary.names.contains_key(&(item.category, key.clone())) {
                     owners.insert(key);
+                }
+            }
+
+            // An exact full-name spelling can already belong to this saved
+            // base even when a different spelling represents the current group.
+            if let Some(existing) = dictionary.forward.get(&(item.category, surface.to_owned()))
+                && let Some(bound) =
+                    historical_alias_owners.get(&(item.category, identity.canonical.as_str()))
+            {
+                for owner in bound {
+                    let base = &dictionary.names[&(item.category, (*owner).clone())];
+                    if (0..512).any(|attempt| {
+                        render_name(item.category, base, Form::Full, surface, attempt, true)
+                            == *existing
+                    }) {
+                        owners.insert((*owner).clone());
+                    }
                 }
             }
         }
@@ -235,7 +265,12 @@ fn assign(
     let needs_surname: BTreeSet<_> = detections
         .iter()
         .filter_map(|item| item.identity.as_ref())
-        .filter(|identity| matches!(identity.form, Form::Surname | Form::Initial))
+        .filter(|identity| {
+            matches!(
+                identity.form,
+                Form::Surname | Form::Initial | Form::PartialSurnameInitial | Form::Reversed
+            )
+        })
         .map(|identity| identity.canonical.as_str())
         .collect();
     let person_titles = person_titles(text, detections)?;
@@ -243,12 +278,18 @@ fn assign(
     for detection in detections {
         let surface = detection.span.slice(text)?;
         let key = (detection.category, surface.to_owned());
-        if let Some(existing) = dictionary.forward.get(&key) {
+        let existing = dictionary.forward.get(&key);
+        let identity = detection.identity.as_ref();
+        let form = identity.map_or(Form::Full, |item| item.form);
+        if form == Form::Full
+            && let Some(existing) = existing
+        {
+            if dictionary.alias_owners.contains_key(&key) {
+                return Err(TxtError::IdentityConflict);
+            }
             replacements.push(existing.clone());
             continue;
         }
-        let identity = detection.identity.as_ref();
-        let form = identity.map_or(Form::Full, |item| item.form);
         let owner = if let Some(identity) = identity {
             match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
                 Some(owners) if owners.len() > 1 => return Err(TxtError::IdentityConflict),
@@ -259,6 +300,30 @@ fn assign(
             canonical(surface)
         };
         let identity_key = (detection.category, owner);
+        if let Some(existing) = existing {
+            let compatible = if let Some(owner) = dictionary.alias_owners.get(&key) {
+                owner == &identity_key.1
+            } else {
+                // Older revisions have only the emitted key and the full-name
+                // base. Accept reuse only when exactly one base explains it.
+                let mut matching = dictionary.names.iter().filter(|((category, _), base)| {
+                    *category == detection.category
+                        && (0..512).any(|attempt| {
+                            render_name(*category, base, form, surface, attempt, true) == *existing
+                        })
+                });
+                matching
+                    .next()
+                    .is_some_and(|(owner, _)| owner == &identity_key)
+                    && matching.next().is_none()
+            };
+            if !compatible {
+                return Err(TxtError::IdentityConflict);
+            }
+            replacements.push(existing.clone());
+            dictionary.alias_owners.insert(key, identity_key.1);
+            continue;
+        }
         let (person_first, gender) = if detection.category == Category::Person {
             let first = given_name(&identity_key.1).map(fold_name);
             let gender = person_titles
@@ -297,21 +362,14 @@ fn assign(
                         }
                         new_base = Some(base.clone());
                     }
-                    if detection.category == Category::Organization && form == Form::Full {
-                        let name = super::identity::organization_name(surface);
-                        let styled =
-                            name_variant(&base, form, name.body, attempt, existing.is_some());
-                        format!(
-                            "{}{}{}",
-                            name.prefix,
-                            layout(name.body, &styled),
-                            name.suffix
-                        )
-                    } else {
-                        let styled =
-                            name_variant(&base, form, surface, attempt, existing.is_some());
-                        layout(surface, &styled)
-                    }
+                    render_name(
+                        detection.category,
+                        &base,
+                        form,
+                        surface,
+                        attempt,
+                        existing.is_some(),
+                    )
                 }
                 Category::Date => {
                     let shifted = parse_date(surface)
@@ -346,10 +404,13 @@ fn assign(
             if detection.category == Category::Person {
                 dictionary.person_surnames.insert(canonical(surname(&base)));
             }
-            dictionary.names.insert(identity_key, base);
+            dictionary.names.insert(identity_key.clone(), base);
         }
         emitted.insert(folded, (detection.category, canonical(surface)));
         dictionary.forward.insert(key.clone(), candidate.clone());
+        if form != Form::Full {
+            dictionary.alias_owners.insert(key.clone(), identity_key.1);
+        }
         dictionary.reverse.insert(candidate.clone(), key);
         replacements.push(candidate);
     }
@@ -660,6 +721,31 @@ fn surname(full_name: &str) -> &str {
         .expect("generated surname")
 }
 
+fn render_name(
+    category: Category,
+    base: &str,
+    form: Form,
+    surface: &str,
+    attempt: u32,
+    allocated: bool,
+) -> String {
+    if category == Category::Organization && form == Form::Full {
+        let name = super::identity::organization_name(surface);
+        let styled = name_variant(base, form, name.body, attempt, allocated);
+        format!(
+            "{}{}{}",
+            name.prefix,
+            layout(name.body, &styled),
+            name.suffix
+        )
+    } else {
+        layout(
+            surface,
+            &name_variant(base, form, surface, attempt, allocated),
+        )
+    }
+}
+
 fn name_variant(
     base: &str,
     form: Form,
@@ -672,8 +758,15 @@ fn name_variant(
     let mut value = match form {
         Form::Full => base.to_owned(),
         Form::Surname => last.to_owned(),
-        Form::Initial => format!("{}. {last}", first.chars().next().expect("first letter")),
-        Form::Acronym => base
+        Form::Given => first.to_owned(),
+        Form::Reversed => format!("{last} {first}"),
+        Form::GivenSurnameInitial => {
+            format!("{first} {}.", last.chars().next().expect("surname initial"))
+        }
+        Form::Initial | Form::PartialSurnameInitial => {
+            format!("{}. {last}", first.chars().next().expect("first letter"))
+        }
+        Form::Acronym | Form::PersonInitialism => base
             .split_whitespace()
             .filter_map(|word| word.chars().next())
             .collect(),

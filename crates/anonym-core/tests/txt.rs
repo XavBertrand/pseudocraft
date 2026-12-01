@@ -920,7 +920,7 @@ fn corroborated_person_spellings_and_middle_name_share_components() {
         "Mme Éloïse Jeanne d’Aubrecourt‑Saint-Clair (également appelée Éloïse d’Aubrecourt‑Saint-Clair). ",
         "Eloise d'Aubrecourt Saint-Clair ; E\u{301}loïse\u{202f}d’Aubrecourt-Saint-Clair ; ",
         "Sophie Le Gall, avocate. Mme Le Gall ; Mme Le Gall. ",
-        "Jean-Baptiste Lefèvre et JEAN BAPTISTE LEFEVRE."
+        "Jean-Baptiste Lefèvre ; JEAN BAPTISTE LEFEVRE."
     );
     let spellings = [
         "Éloïse Jeanne d’Aubrecourt‑Saint-Clair",
@@ -978,7 +978,14 @@ fn corroborated_person_spellings_and_middle_name_share_components() {
             .unwrap(),
         mappings["Le Gall"]
     );
-    assert!(output_text.contains("; Mme Le Gall.")); // M4E.4 recovery is deferred.
+    assert_eq!(
+        spans(source, &output.detections)
+            .iter()
+            .filter(|(_, surface)| surface == "Le Gall")
+            .count(),
+        2,
+    );
+    assert!(!output_text.contains("Mme Le Gall"));
     let surname = mappings["Jean-Baptiste Lefèvre"]
         .split_whitespace()
         .last()
@@ -1014,7 +1021,16 @@ fn ambiguous_person_subsets_and_former_names_remain_distinct() {
     ];
     let predictions: Vec<_> = names.iter().map(|&name| (name, "person", 0.97)).collect();
     let mut active = session(39);
-    let result = process(text.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let mut report = detect(text.as_bytes(), &mut Fixture(&predictions)).unwrap();
+    assert_eq!(report.identifier_reviews().len(), 1);
+    let flagged = report.identifier_reviews()[0].span();
+    assert_eq!(&text[flagged.start..flagged.end], "Clairbois");
+    assert!(matches!(
+        active.rewrite(text.as_bytes(), report.clone()),
+        Err(TxtError::ReviewRequired)
+    ));
+    report.resolve_identifier_reviews(&[false]).unwrap();
+    let result = active.rewrite(text.as_bytes(), report).unwrap();
     let bases = serde_json::to_value(active.snapshot()).unwrap();
     assert_eq!(bases["name_bases"].as_array().unwrap().len(), names.len());
     let output = std::str::from_utf8(&result.bytes).unwrap();
@@ -1236,7 +1252,8 @@ fn explicit_person_alias_lists_recover_missed_forms_and_reuse_one_base() {
         "Mme\u{202f}VARENNE-BOIS\r\n",
         "Eloise V.\r\n",
         "Éloïse\r\n",
-        "EJB\r\n\r\n",
+        "EVB\r\n",
+        "EJVB\r\n\r\n",
         "Les variantes suivantes servent à désigner le témoin :\r\n",
         "Jean-Louis Picard\r\n",
         "Jean Louis Picard\r\n",
@@ -1260,7 +1277,8 @@ fn explicit_person_alias_lists_recover_missed_forms_and_reuse_one_base() {
         "VARENNE-BOIS",
         "Eloise V.",
         "Éloïse",
-        "EJB",
+        "EVB",
+        "EJVB",
         "Jean-Louis",
         "JLP",
     ];
@@ -1342,4 +1360,150 @@ fn missed_organization_names_require_a_legal_form_or_explicit_context() {
     assert!(output.contains("Un vitrail décoratif. Cabinet : "));
     assert!(output.contains("Prix : 12 500 EUR."));
     assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn shared_given_and_family_names_require_individual_decisions() {
+    let source = concat!(
+        "Camille Varenne et Camille Grenier. Zoé Varenne. ",
+        "Bonjour Camille, merci de patienter. Mme Varenne confirme."
+    );
+    let predictions = [
+        ("Camille Varenne", "person", 0.99),
+        ("Camille Grenier", "person", 0.96),
+        ("Zoé Varenne", "person", 0.65),
+    ];
+    let mut active = session(56);
+    let mut report = detect(source.as_bytes(), &mut Fixture(&predictions)).unwrap();
+    let flagged: Vec<_> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| &source[item.span().start..item.span().end])
+        .collect();
+    assert_eq!(flagged, ["Camille", "Varenne"]);
+    assert!(matches!(
+        active.rewrite(source.as_bytes(), report.clone()),
+        Err(TxtError::ReviewRequired)
+    ));
+    report.resolve_identifier_reviews(&[false, false]).unwrap();
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("Bonjour Camille, merci de patienter. Mme Varenne confirme."));
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn common_word_surnames_require_a_person_cue() {
+    let source = concat!(
+        "Thomas Petit, Patrick Blanc, Amélie Fontaine et Lucas Noël.\r\n",
+        "M. Petit arrive. Mme\u{202f}Fontaine signe. Monsieur Blanc répond. M. Noël confirme.\r\n",
+        "Petit complément, revêtement blanc, Fontaine décorative et congés de Noël.\r\n",
+        "## 5. Conclusion\r\nTotal : 12 500,00 EUR.\r\n"
+    );
+    let predictions = [
+        ("Thomas Petit", "person", 0.97),
+        ("Patrick Blanc", "person", 0.97),
+        ("Amélie Fontaine", "person", 0.97),
+        ("Lucas Noël", "person", 0.97),
+    ];
+    let mut active = session(57);
+    let result = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("Petit complément, revêtement blanc, Fontaine décorative et congés de Noël.\r\n## 5. Conclusion\r\nTotal : 12 500,00 EUR."));
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    for (full, _, _) in predictions {
+        let surname = full.split_whitespace().last().unwrap();
+        assert_eq!(
+            mappings[surname],
+            mappings[full].split_whitespace().last().unwrap()
+        );
+    }
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn coordinated_people_and_conflicting_list_owners_stay_separate() {
+    let source = concat!(
+        "Jean-Louis Picard et Jean Louis Picard.\r\n\r\n",
+        "Les formes suivantes désignent la témoin :\r\n",
+        "Camille Varenne\r\nCamille\r\n\r\n",
+        "Les appellations suivantes désignent la partie :\r\n",
+        "Camille Grenier\r\nCamille\r\n"
+    );
+    let predictions = [
+        ("Jean-Louis Picard", "person", 0.97),
+        ("Jean Louis Picard", "person", 0.97),
+        ("Camille Varenne", "person", 0.97),
+        ("Camille Grenier", "person", 0.97),
+    ];
+    let mut active = session(58);
+    let mut report = detect(source.as_bytes(), &mut Fixture(&predictions)).unwrap();
+    assert_eq!(report.identifier_reviews().len(), 2);
+    assert!(
+        report
+            .identifier_reviews()
+            .iter()
+            .all(|item| &source[item.span().start..item.span().end] == "Camille")
+    );
+    report.resolve_identifier_reviews(&[false, false]).unwrap();
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        result
+            .restore(std::str::from_utf8(&result.bytes).unwrap())
+            .plain_text,
+        source
+    );
+}
+
+#[test]
+fn persisted_alias_ownership_blocks_reassignment_and_keeps_historical_restoration() {
+    let first = "Camille Varenne. Bonjour Camille, je vous écoute.";
+    let second = "Camille Grenier. Bonjour Camille, je vous écoute.";
+    let mut active = session(59);
+    let prior = process(
+        first.as_bytes(),
+        &mut Fixture(&[("Camille Varenne", "person", 0.98)]),
+        &mut active,
+    )
+    .unwrap();
+    let snapshot = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(snapshot["version"], 3);
+    let mut invalid = snapshot.clone();
+    invalid["alias_owners"][0]["owner"] = "missing base".into();
+    assert!(TxtSession::from_snapshot(serde_json::from_value(invalid).unwrap()).is_err());
+    let mut reopened =
+        TxtSession::from_snapshot(serde_json::from_value(snapshot).unwrap()).unwrap();
+    assert!(reopened.preserves(&active));
+    assert!(matches!(
+        process(
+            second.as_bytes(),
+            &mut Fixture(&[("Camille Grenier", "person", 0.98)]),
+            &mut reopened
+        ),
+        Err(TxtError::IdentityConflict)
+    ));
+    assert!(reopened.preserves(&active) && active.preserves(&reopened));
+    assert_eq!(
+        reopened
+            .restore(std::str::from_utf8(&prior.bytes).unwrap())
+            .plain_text,
+        first
+    );
 }

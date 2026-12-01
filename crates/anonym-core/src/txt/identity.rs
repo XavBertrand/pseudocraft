@@ -37,7 +37,7 @@ pub(super) fn same_person_spelling(a: &str, b: &str) -> bool {
 pub(super) struct PersonName<'a> {
     pub given: &'a str,
     pub surname: &'a str,
-    middle: &'a str,
+    pub middle: &'a str,
 }
 
 pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
@@ -82,7 +82,11 @@ pub(super) fn surname_particle(part: &str) -> bool {
     ) || folded.starts_with("d'")
 }
 
-pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String, String> {
+pub(super) fn person_owners(
+    text: &str,
+    seeds: &[Detection],
+    lists: &AliasLists,
+) -> BTreeMap<String, String> {
     static SAME_PERSON: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^[\p{Zs}\t]*[(,][\p{Zs}\t]*(?:aussi|également)[\p{Zs}\t]+(?:appelée?|nommée?)[\p{Zs}\t]+$").unwrap()
     });
@@ -102,6 +106,25 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
         }
     }
 
+    let coordinated: BTreeSet<_> = seeds
+        .windows(2)
+        .filter_map(|pair| {
+            let [left, right] = pair else { unreachable!() };
+            if left.category != Category::Person
+                || right.category != Category::Person
+                || !matches!(
+                    canonical(text[left.span.end..right.span.start].trim()).as_str(),
+                    "et" | "ou" | "&"
+                )
+            {
+                return None;
+            }
+            let mut keys =
+                [left, right].map(|seed| canonical(&text[seed.span.start..seed.span.end]));
+            keys.sort();
+            Some(keys)
+        })
+        .collect();
     let mut owners = BTreeMap::new();
     for (folded, members) in groups {
         if !members.iter().any(|(seed, surface, _)| {
@@ -121,7 +144,14 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
 
         // Distinct accent-bearing forms or incompatible titles remove the
         // evidence for treating every member of this group as one owner.
-        if accented.len() > 1 || genders.len() > 1 {
+        if accented.len() > 1
+            || genders.len() > 1
+            || coordinated.iter().any(|[a, b]| {
+                a != b
+                    && remove_accents(&person_spelling(a)) == folded
+                    && remove_accents(&person_spelling(b)) == folded
+            })
+        {
             continue;
         }
         let Some((_, representative, _)) = members.iter().min_by_key(|(_, surface, spelling)| {
@@ -159,13 +189,27 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
                 .insert(owners.get(&key).cloned().unwrap_or(key));
         }
     }
+    let mut pairs: Vec<_> = seeds
+        .windows(2)
+        .filter(|pair| SAME_PERSON.is_match(&text[pair[0].span.end..pair[1].span.start]))
+        .map(|pair| (&pair[0], &pair[1]))
+        .collect();
+    for list in &lists.0 {
+        let start = seeds.partition_point(|seed| seed.span.start < list.start);
+        let entries: Vec<_> = seeds[start..]
+            .iter()
+            .take_while(|seed| seed.span.end <= list.end)
+            .filter(|seed| seed.category == Category::Person && list_entry(text, seed.span))
+            .collect();
+        for (index, left) in entries.iter().enumerate() {
+            pairs.extend(entries[index + 1..].iter().map(|right| (*left, *right)));
+        }
+    }
     let mut middle_links = BTreeMap::new();
-    for pair in seeds.windows(2) {
-        let [left, right] = pair else { unreachable!() };
+    for (left, right) in pairs {
         if left.category != Category::Person
             || right.category != Category::Person
             || left.confidence.0.max(right.confidence.0) < 0.90
-            || !SAME_PERSON.is_match(&text[left.span.end..right.span.start])
         {
             continue;
         }
@@ -185,19 +229,23 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
         {
             continue;
         }
-        let (long, short) = match (
-            a.middle.split_whitespace().count(),
-            b.middle.split_whitespace().count(),
-        ) {
-            (1, 0) => (first, second),
-            (0, 1) => (second, first),
+        let (long, short) = match (a.middle.is_empty(), b.middle.is_empty()) {
+            (false, true) => (first, second),
+            (true, false) => (second, first),
             _ => continue,
         };
         let long = canonical(long);
         let short = canonical(short);
         let long = owners.get(&long).cloned().unwrap_or(long);
         let short = owners.get(&short).cloned().unwrap_or(short);
-        middle_links.insert(long, short);
+        let separately_named = coordinated.iter().any(|[a, b]| {
+            let a = owners.get(a).unwrap_or(a);
+            let b = owners.get(b).unwrap_or(b);
+            (a == &long && b == &short) || (a == &short && b == &long)
+        });
+        if !separately_named {
+            middle_links.insert(long, short);
+        }
     }
     for owner in owners.values_mut() {
         if let Some(short) = middle_links.get(owner) {
@@ -206,6 +254,67 @@ pub(super) fn person_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String,
     }
     owners.extend(middle_links);
     owners
+}
+
+/// Contiguous entries under a heading that explicitly introduces aliases.
+pub(super) struct AliasLists(Vec<super::ByteSpan>);
+
+impl AliasLists {
+    pub fn find(text: &str) -> Self {
+        static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?im)^[^\r\n:]{0,80}\b(?:formes|variantes|appellations)\b[^\r\n:]{0,80}\bdésign(?:er|e|ent|ant)\b[^\r\n:]{1,80}:[\p{Zs}\t]*\r?$").unwrap()
+        });
+        let mut lists = Vec::new();
+        for header in HEADER.find_iter(text) {
+            let mut start = header.end() + 1;
+            if start >= text.len() {
+                continue;
+            }
+            let mut lines = text[start..].split_inclusive('\n').peekable();
+            if let Some(line) = lines.next_if(|line| line.trim().is_empty()) {
+                start += line.len();
+            }
+            let width: usize = lines
+                .take(32)
+                .take_while(|line| {
+                    !line.trim().is_empty() && line.trim().chars().take(101).count() <= 100
+                })
+                .map(str::len)
+                .sum();
+            if width > 0
+                && lists
+                    .last()
+                    .is_none_or(|list: &super::ByteSpan| list.end <= start)
+            {
+                lists.push(super::ByteSpan {
+                    start,
+                    end: start + width,
+                });
+            }
+        }
+        Self(lists)
+    }
+
+    pub fn entry(&self, text: &str, span: super::ByteSpan) -> Option<usize> {
+        let index = self.0.partition_point(|list| list.end <= span.start);
+        self.0
+            .get(index)
+            .filter(|list| {
+                list.start <= span.start && span.end <= list.end && list_entry(text, span)
+            })
+            .map(|_| index)
+    }
+}
+
+fn list_entry(text: &str, span: super::ByteSpan) -> bool {
+    let before = text[..span.start].rsplit('\n').next().unwrap().trim();
+    let before = canonical(before);
+    let after = text[span.end..].split('\n').next().unwrap().trim();
+    matches!(
+        before.as_str(),
+        "" | "-" | "*" | "•" | "mme" | "madame" | "m." | "monsieur" | "me" | "maître" | "dr."
+    ) && matches!(after, "" | "," | ";")
+        && !text[span.start..span.end].contains(['\r', '\n'])
 }
 
 pub(super) struct OrganizationName<'a> {
