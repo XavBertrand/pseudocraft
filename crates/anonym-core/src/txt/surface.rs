@@ -21,8 +21,12 @@ pub(super) fn word(c: char) -> bool {
     WORD.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
+pub(super) fn name_hyphen(ch: char) -> bool {
+    matches!(ch, '-' | '\u{2010}' | '\u{2011}')
+}
+
 pub(super) fn boundary(text: &str, start: usize, end: usize, compound: bool) -> bool {
-    let connected = |c| word(c) || (compound && matches!(c, '-' | '’' | '\''));
+    let connected = |c| word(c) || (compound && (name_hyphen(c) || matches!(c, '’' | '\'')));
     !text[..start].chars().next_back().is_some_and(connected)
         && !text[end..].chars().next().is_some_and(connected)
 }
@@ -34,8 +38,7 @@ pub(super) fn restoration_boundary(text: &str, start: usize, end: usize) -> bool
         return false;
     }
     let joined = |edge: Option<char>, neighbor: Option<char>| {
-        edge.is_some_and(|c| matches!(c, '-' | '\u{2010}' | '\u{2011}'))
-            && neighbor.is_some_and(word)
+        edge.is_some_and(name_hyphen) && neighbor.is_some_and(word)
     };
     let mut prefix = text[..start].chars().rev();
     let mut suffix = text[end..].chars();

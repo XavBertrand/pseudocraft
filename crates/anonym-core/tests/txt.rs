@@ -913,3 +913,111 @@ fn corroborated_complete_spans_beat_fragments_without_joining_people() {
     assert!(output.ends_with("42 500 euros."));
     assert_eq!(result.restore(output).plain_text, text);
 }
+
+#[test]
+fn corroborated_person_spellings_and_middle_name_share_components() {
+    let source = concat!(
+        "Mme Éloïse Jeanne d’Aubrecourt‑Saint-Clair (également appelée Éloïse d’Aubrecourt‑Saint-Clair). ",
+        "Eloise d'Aubrecourt Saint-Clair ; E\u{301}loïse\u{202f}d’Aubrecourt-Saint-Clair ; ",
+        "Sophie Le Gall, avocate. Mme Le Gall ; Mme Le Gall. ",
+        "Jean-Baptiste Lefèvre et JEAN BAPTISTE LEFEVRE."
+    );
+    let spellings = [
+        "Éloïse Jeanne d’Aubrecourt‑Saint-Clair",
+        "Éloïse d’Aubrecourt‑Saint-Clair",
+        "Eloise d'Aubrecourt Saint-Clair",
+        "E\u{301}loïse\u{202f}d’Aubrecourt-Saint-Clair",
+    ];
+    let mut predictions: Vec<_> = spellings
+        .iter()
+        .map(|&name| (name, "person", 0.96))
+        .collect();
+    predictions.extend([
+        ("Sophie Le Gall", "person", 0.96),
+        ("Mme Le Gall", "person", 0.96),
+        ("Jean-Baptiste Lefèvre", "person", 0.96),
+        ("JEAN BAPTISTE LEFEVRE", "person", 0.96),
+    ]);
+    let mut active = session(38);
+    let output = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let output_text = std::str::from_utf8(&output.bytes).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let first = &mappings[spellings[0]];
+    let components: Vec<_> = first.split_whitespace().collect();
+    assert_eq!(components.len(), 2);
+    for spelling in spellings {
+        let rendered = &mappings[spelling];
+        let parts: Vec<_> = rendered.split_whitespace().collect();
+        assert_eq!(parts.len(), 2);
+        assert!(
+            parts[0].eq_ignore_ascii_case(components[0])
+                || parts[0].to_lowercase() == components[0].to_lowercase()
+        );
+        assert!(
+            parts[1]
+                .to_lowercase()
+                .starts_with(&components[1].to_lowercase())
+        );
+        assert_eq!(output.restore(rendered).plain_text, spelling);
+    }
+    assert_eq!(
+        spellings
+            .iter()
+            .map(|spelling| &mappings[*spelling])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        spellings.len(),
+    );
+    assert_eq!(
+        mappings["Sophie Le Gall"]
+            .split_whitespace()
+            .last()
+            .unwrap(),
+        mappings["Le Gall"]
+    );
+    assert!(output_text.contains("; Mme Le Gall.")); // M4E.4 recovery is deferred.
+    let surname = mappings["Jean-Baptiste Lefèvre"]
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .to_uppercase();
+    assert!(mappings["JEAN BAPTISTE LEFEVRE"].contains(&surname));
+    assert_eq!(output.restore(output_text).plain_text, source);
+    let snapshot = TxtSession::from_snapshot(active.snapshot()).unwrap();
+    assert_eq!(snapshot.restore(output_text).plain_text, source);
+}
+
+#[test]
+fn ambiguous_person_subsets_and_former_names_remain_distinct() {
+    let text = concat!(
+        "Anne Clairbois et Aline Clairbois. Mme Clairbois. ",
+        "Élise Brumelle et Elisé Brumelle. ",
+        "Éloïse Jeanne Ormière (également appelée Éloïse Ormière). Éloïse Marie Ormière. ",
+        "Émilie Moreau, anciennement Émilie Durand. ",
+        "M. André Sylvestre. Mme Andre Sylvestre."
+    );
+    let names = [
+        "Anne Clairbois",
+        "Aline Clairbois",
+        "Élise Brumelle",
+        "Elisé Brumelle",
+        "Éloïse Jeanne Ormière",
+        "Éloïse Ormière",
+        "Éloïse Marie Ormière",
+        "Émilie Moreau",
+        "Émilie Durand",
+        "André Sylvestre",
+        "Andre Sylvestre",
+    ];
+    let predictions: Vec<_> = names.iter().map(|&name| (name, "person", 0.97)).collect();
+    let mut active = session(39);
+    let result = process(text.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let bases = serde_json::to_value(active.snapshot()).unwrap();
+    assert_eq!(bases["name_bases"].as_array().unwrap().len(), names.len());
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("Mme Clairbois."));
+    assert_eq!(result.restore(output).plain_text, text);
+}

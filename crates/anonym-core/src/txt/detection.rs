@@ -1,8 +1,9 @@
 use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
+    identity::{person_name, person_owners},
     rules,
-    surface::{boundary, canonical, fold_grapheme},
+    surface::{boundary, canonical, fold_grapheme, name_hyphen},
 };
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
@@ -377,8 +378,9 @@ fn propagate(
         r"^(?:[ \t]*\([ \t]*ci-après|[ \t]*,[ \t]*dite?)[ \t]+«[ \t\x{a0}]*(?-i:([A-Z]{2,8}))[ \t\x{a0}]*»"
     ).unwrap()
     });
+    let people = person_owners(text, &seeds);
     let mut claims = Claims::default();
-    for seed in &seeds {
+    for seed in &mut seeds {
         let surface = seed.span.slice(text)?;
         let parts: Vec<_> = surface.split_whitespace().collect();
         let key = canonical(surface);
@@ -390,21 +392,31 @@ fn propagate(
                 .insert(seed.category);
         }
         // A weaker plausible full person can block an alias. It cannot establish one.
-        if seed.category == Category::Person && name_parts(&parts) {
-            let last = canonical(parts[parts.len() - 1]);
+        if seed.category == Category::Person
+            && let Some(parts) = person_name(surface)
+        {
+            let owner = people.get(&key).cloned().unwrap_or_else(|| key.clone());
+            if owner != key {
+                seed.identity = Some(Identity {
+                    canonical: owner.clone(),
+                    form: Form::Full,
+                });
+            }
+            let owner_parts = person_name(&owner).unwrap_or(parts);
+            let last = canonical(owner_parts.surname);
             if last.chars().count() >= 4 {
                 claims
                     .surnames
                     .entry(last.clone())
                     .or_default()
-                    .insert(key.clone());
-                let first = canonical(parts[0]);
+                    .insert(owner.clone());
+                let first = canonical(owner_parts.given);
                 if let Some(initial) = first.chars().next() {
                     claims
                         .initials
                         .entry(format!("{initial}. {last}"))
                         .or_default()
-                        .insert(key.clone());
+                        .insert(owner);
                 }
             }
         }
@@ -424,13 +436,16 @@ fn propagate(
     }
 
     let mut patterns: BTreeMap<String, Vec<(Category, Identity)>> = BTreeMap::new();
+    let mut strong_owners = BTreeSet::new();
     for seed in &seeds {
         let surface = seed.span.slice(text)?;
         let key = canonical(surface);
         let eligible = match seed.category {
-            Category::Person | Category::Organization => {
-                name_parts(&surface.split_whitespace().collect::<Vec<_>>())
+            Category::Person => {
+                person_name(surface).is_some()
+                    && name_parts(&surface.split_whitespace().collect::<Vec<_>>())
             }
+            Category::Organization => name_parts(&surface.split_whitespace().collect::<Vec<_>>()),
             Category::Location => {
                 surface.chars().count() >= 5 && surface.starts_with(char::is_uppercase)
             }
@@ -441,12 +456,17 @@ fn propagate(
             && seed.confidence.0 >= 0.90
             && claims.full.get(&key).is_some_and(|set| set.len() == 1)
         {
+            let owner = seed
+                .identity
+                .as_ref()
+                .map_or_else(|| key.clone(), |item| item.canonical.clone());
+            strong_owners.insert((seed.category, owner.clone()));
             patterns.insert(
-                key.clone(),
+                key,
                 vec![(
                     seed.category,
                     Identity {
-                        canonical: key,
+                        canonical: owner,
                         form: Form::Full,
                     },
                 )],
@@ -463,11 +483,7 @@ fn propagate(
                 continue;
             }
             let owner = owners.into_iter().next().expect("single owner");
-            if patterns.get(&owner).is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|(c, i)| *c == category && i.form == Form::Full)
-            }) {
+            if strong_owners.contains(&(category, owner.clone())) {
                 patterns.entry(alias).or_default().push((
                     category,
                     Identity {
@@ -520,6 +536,14 @@ fn propagate(
                 seed.identity = Some(identity.clone());
                 continue;
             }
+        }
+        // Compound surname and initial forms can link existing detections.
+        // Discovering additional short forms belongs to the contextual recovery stage.
+        let words = text[start..end].split_whitespace().count();
+        if (identity.form == Form::Surname && words > 1)
+            || (identity.form == Form::Initial && words > 2)
+        {
+            continue;
         }
         // A corroborated alias may correct an exact model category or expand a fragment.
         // Leave crossing overlaps and validated structured ranges to the original candidate.
@@ -578,7 +602,9 @@ fn name_parts(parts: &[&str]) -> bool {
         && parts.iter().all(|part| {
             part.starts_with(char::is_uppercase)
                 && part.chars().all(|c| {
-                    super::surface::word(c) && !c.is_numeric() || matches!(c, '-' | '\'' | '’')
+                    super::surface::word(c) && !c.is_numeric()
+                        || name_hyphen(c)
+                        || matches!(c, '\'' | '’')
                 })
                 || matches!(canonical(part).as_str(), "de" | "du" | "des" | "et")
                 || canonical(part).starts_with("d'")

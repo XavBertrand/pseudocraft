@@ -325,8 +325,8 @@ fn random(seed: &[u8; 32], category: Category, key: &str, attempt: u32) -> u64 {
     u64::from_le_bytes(digest.finalize()[..8].try_into().expect("eight bytes"))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GivenNameGender {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum GivenNameGender {
     Feminine,
     Masculine,
 }
@@ -430,20 +430,7 @@ fn person_titles(
         .filter(|item| item.category == Category::Person)
     {
         let surface = detection.span.slice(text)?;
-        let prefix = &text[..detection.span.start];
-        let before = prefix.trim_end_matches([' ', '\t', '\u{a0}', '\u{202f}']);
-        let outside = (before.len() < prefix.len())
-            .then(|| {
-                before
-                    .rsplit(|c: char| !c.is_alphabetic() && c != '.')
-                    .next()
-            })
-            .flatten();
-        let gender = surface
-            .split_whitespace()
-            .next()
-            .and_then(title_gender)
-            .or_else(|| outside.and_then(title_gender));
+        let gender = explicit_person_gender(text, detection.span.start, surface);
         if let Some(gender) = gender {
             let key = detection
                 .identity
@@ -461,6 +448,27 @@ fn person_titles(
         }
     }
     Ok(titles)
+}
+
+pub(super) fn explicit_person_gender(
+    text: &str,
+    start: usize,
+    surface: &str,
+) -> Option<GivenNameGender> {
+    let prefix = &text[..start];
+    let before = prefix.trim_end_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'));
+    let outside = (before.len() < prefix.len())
+        .then(|| {
+            before
+                .rsplit(|c: char| !c.is_alphabetic() && c != '.')
+                .next()
+        })
+        .flatten();
+    surface
+        .split_whitespace()
+        .next()
+        .and_then(title_gender)
+        .or_else(|| outside.and_then(title_gender))
 }
 
 fn title_gender(title: &str) -> Option<GivenNameGender> {
@@ -635,6 +643,9 @@ fn name_variant(
         1 if already_allocated => value.to_uppercase(),
         2 if already_allocated => value.to_lowercase(),
         3 if already_allocated => value.clone(),
+        // A linked source spelling can collide with an earlier exact reverse
+        // key. Keep the identity's name components and add a distinct marker
+        // instead of sharing the earlier key or changing what it restores to.
         4.. if already_allocated => {
             let index = ((attempt - 4) % 26) as u8;
             value.push('-');

@@ -44,3 +44,9 @@ M4E.2C validation passed 48 core and service tests, 3 native TXT tests with the 
 ### M4E.3A span arbitration
 
 The core considers a wider model span ahead of an already selected fragment when the two candidates belong to the same category and independent evidence supports the boundary. Evidence includes a separate high-confidence occurrence, a bounded titled person name, or a bounded organization with a legal suffix. Crossing spans retain provenance and confidence ordering. Structured identifiers take priority over model names. A coordinated person candidate cannot mask several people as one. Existing constituent predictions remain eligible.
+
+### M4E.3B person identities
+
+Full person variants are linked after arbitration and before pseudonym allocation. The comparison preserves ordered name tokens and folds case, Unicode composition, apostrophe forms, internal hyphen versus space, and accents. An accepted high-confidence named occurrence must corroborate the group. Multiple accent-bearing spellings or conflicting titles block automatic linking. Removing a middle name also requires an explicit same-person cue and exactly two eligible owners for that given name and surname. Shared surnames, token subsets and former names without corroboration remain separate review entries.
+
+Compound surname ownership includes recognized particles. Already detected titled compound forms can reuse the surname of a uniquely supported full identity. Recovery of additional missed compound short forms remains deferred. Exact source variants retain separate reverse entries. If their rendered strings collide, the allocator keeps the generated name components and reserves a distinct disambiguator. Prior exact assignments take precedence, so historical revisions keep their original keys and restoration behavior.
