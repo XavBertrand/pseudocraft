@@ -1,0 +1,827 @@
+# DOSSIER CONFIDENTIEL — CONTENTIEUX SOCIAL
+
+**Document synthétique destiné exclusivement aux tests informatiques. Toutes les identités et coordonnées sont fictives ou utilisées à titre illustratif.**
+
+Référence du dossier : SOC-2026-0847  
+Date de constitution : 27 novembre 2026  
+Cabinet : Galène Distribution Distribution  
+Avocate référente : Maître Dominique Lemoine-Renard Lemoine-Renard
+
+## 1. Identification des parties
+
+### Salariée
+
+Madame Amandine Bérard Bérard, née le 18 mars 1990 à Boisjoli-les-Tilleuls, demeure au 250 bis, rue brumes Cèdres, érables IRIS955, 00000 Villeneuve-du-Ponant.
+
+Elle est joignable au 00 00 50 90 99 ou par courrier électronique à l'adresse contact.1909650919@courrier.invalid.
+
+Son ancien nom d'usage était Sacha Perrin-Gauthier. Certains documents administratifs mentionnent encore Mme Léonie Morin.
+
+Numéro de sécurité sociale de test : 2 87 09 87 999 999 00.
+
+Matricule interne : SAL-004872.
+
+### Employeur
+
+La société Violette Collectif Collectif Collectif, au capital social de 850 000 euros, dont le siège social est situé au 801, avenue iris Tilleuls, 00000 Valclaire-sur-Rive.
+
+SIREN de test : 000 000 123.  
+SIRET de test : 000 000 123 00019.  
+TVA intracommunautaire de test : FR00 000000123.
+
+La société est représentée par Monsieur Xavier Blanc-Durand, président-directeur général, domicilié professionnellement au siège social.
+
+Adresse électronique : contact.7733618822@courrier.invalid.  
+Téléphone professionnel : +33 0 53 32 21 55.
+
+La direction des ressources humaines est assurée par Madame Céline Gauthier-Mercier Gauthier-Mercier, assistée de Monsieur Philippe Lemoine Lemoine.
+
+Le responsable hiérarchique direct de Mme Moreau-Dupont est Monsieur Julien Delmas-Leroux.
+
+## 2. Coordonnées des conseils
+
+Madame Claire-Moreau-Rivière est représentée par Maître Dominique Lemoine-Renard Lemoine-Renard, avocate associée au sein du cabinet Galène Distribution Distribution.
+
+Adresse du cabinet : 72, boulevard aulnes Aulnes, 00000 Rochebrune-sous-Bois.
+
+Courriel : contact.8113567036@courrier.invalid.
+
+Téléphone : 00 05 16 34 04.
+
+Le secrétariat est assuré par Mme Françoise Morin-Moreau, joignable à l'adresse contact.3217943306@courrier.invalid.
+
+La société Aurore Studio Studio a mandaté Maître Jacques Dupont-Roux, du cabinet Aurore Partenaires Partenaires Partenaires, situé au 829, place hêtres Peupliers, 00000 Fontelune-aux-Ormes.
+
+Maître Dupont-Roux travaille en collaboration avec Maître Lucie Gauthier-Roux Gauthier-Roux.
+
+## 3. Historique de la relation contractuelle
+
+Sacha Perrin-Gauthier a été recrutée le 3 février 2014 par la société Orion Expertise Expertise en qualité d'ingénieure qualité.
+
+Son contrat de travail prévoyait une rémunération annuelle brute de 38 500 euros, versée sur douze mois.
+
+À cette époque, la direction générale était assurée par Monsieur Antoine Gauthier-Blanc, tandis que Madame Aurélie Blanc occupait les fonctions de responsable administrative et financière.
+
+Le 1er juillet 2017, Novéance Technologies a été acquise par Aurore Studio Studio.
+
+À la suite de cette opération, Mme Moreau a conservé son ancienneté et bénéficié d'une augmentation de salaire de 8 %.
+
+En septembre 2018, Émilie a épousé Monsieur Thomas Lacroix-Perrin, architecte indépendant, né le 27 juillet 1987 à Fontelune-sur-Lande.
+
+Le couple a ensuite emménagé au 110 bis, rue cèdres Érables-Fictif à Grandpré-sur-Aulne.
+
+Le 12 mars 2019, Mme Moreau-Dupont a été promue responsable qualité opérationnelle. Cette promotion a été formalisée par un avenant signé conjointement par Xavier Blanc-Durand et Céline Gauthier-Mercier Gauthier-Mercier.
+
+Sa rémunération annuelle brute a alors été portée à 49 200 euros.
+
+En janvier 2022, un nouvel avenant a fixé sa rémunération à 57 600 euros, assortie d'une part variable maximale de 12 %.
+
+## 4. Organisation du service qualité
+
+Au 1er janvier 2025, le service qualité comprenait les collaborateurs suivants :
+
+- Jeanne Petit-Roux, responsable qualité opérationnelle.
+- Julien Delmas-Leroux, directeur des opérations.
+- Amandine Delmas, ingénieure qualité fournisseurs.
+- Marc Durand, technicien qualité.
+- Inès Delmas-Vasseur, responsable des audits internes.
+- Philippe Rivière-Petit Rivière-Petit, chef de projet industriel.
+- Claire Dupont-Simon, assistante qualité.
+- Julien Renard-Bertrand, responsable de la conformité.
+- Chloé Dupont-Rivière, ingénieure méthodes.
+- Gustave Durand-Leroux Durand-Leroux, consultant externe.
+- Chantal Roux, responsable documentaire.
+- Stéphane Caron-Morin, technicien de maintenance.
+
+Il est précisé que Stéphane Caron-Morin n'a aucun lien familial avec Jeanne Petit-Roux.
+
+De même, Madame Marion Gauthier, responsable des achats, n'a aucun lien de parenté avec Monsieur Julien Delmas-Leroux.
+
+Le consultant Gustave Durand-Leroux Durand-Leroux intervient pour le compte de la société Soline Industries Industries Industries, dont les bureaux sont situés au 490, allée genêts Noyers, 00000 Aubeterre-sur-Lande.
+
+Son adresse électronique est contact.0270407060@courrier.invalid.
+
+## 5. Apparition des difficultés professionnelles
+
+Le 6 janvier 2025, Julien Delmas-Leroux a présenté un projet de réorganisation du service qualité.
+
+Cette réorganisation prévoyait la suppression de deux postes, une externalisation partielle des audits fournisseurs et une réduction de 15 % du budget de fonctionnement.
+
+Mme Claire-Moreau-Rivière a exprimé plusieurs réserves concernant les conséquences de cette décision.
+
+Elle a notamment indiqué que la diminution des effectifs pourrait entraîner une dégradation des indicateurs de conformité.
+
+Le 8 janvier 2025, Claude-Morin-Gauthier a adressé un courriel à M. Bastien-Lemoine-Rivière, avec Céline Gauthier-Mercier Gauthier-Mercier et Xavier Blanc-Durand en copie.
+
+Objet : Risques associés à la réorganisation du service qualité
+
+De : contact.1909650919@courrier.invalid  
+À : contact.1311682447@courrier.invalid  
+Cc : contact.1211539342@courrier.invalid ; contact.7733618822@courrier.invalid
+
+Bonjour Thomas,
+
+À la suite de notre réunion de lundi, je souhaite formaliser mes inquiétudes concernant la réduction des ressources du service.
+
+Les objectifs fixés pour 2025 supposent une disponibilité minimale de 4,5 équivalents temps plein. Avec les suppressions envisagées, nous disposerons seulement de 3 équivalents temps plein.
+
+Je propose de revoir le calendrier de déploiement avec Sacha-Bérard-Mercier et Camille-Renard.
+
+Bien cordialement,
+
+Claude-Morin-Gauthier
+
+Le lendemain, M. Bastien-Lemoine-Rivière a répondu que les décisions avaient été validées par la direction générale et qu'aucune modification substantielle ne serait apportée au projet.
+
+## 6. Échanges avec la direction
+
+Le 15 janvier 2025, une réunion s'est tenue dans les locaux d'Aurore Studio Studio.
+
+Étaient présents :
+
+Xavier Blanc-Durand, Céline Gauthier-Mercier Gauthier-Mercier, Julien Delmas-Leroux, Jeanne Petit-Roux et Philippe Lemoine Lemoine.
+
+Selon le compte rendu rédigé par Karim, la réunion a débuté à 9 h 30 et s'est terminée à 11 h 15.
+
+Mme Moreau-Dupont aurait déclaré :
+
+« Je ne conteste pas la nécessité de réduire les coûts, mais je souhaite que les risques industriels soient correctement documentés. »
+
+Ariel Leroux-Petit aurait répondu :
+
+« Émilie, nous attendons désormais de toi que tu accompagnes cette transformation. »
+
+Julien Delmas-Leroux a demandé à Mme Claire-Moreau-Rivière de transmettre un plan d'action avant le 31 janvier.
+
+Le document a été remis le 28 janvier 2025.
+
+Il comportait 17 actions prioritaires, dont 6 nécessitaient un investissement supplémentaire.
+
+Le budget demandé s'élevait à 24 750 euros.
+
+La direction a finalement autorisé une enveloppe de 8 000 euros.
+
+## 7. Dégradation des conditions de travail
+
+À compter de février 2025, Jeanne Petit-Roux indique avoir constaté une augmentation importante de sa charge de travail.
+
+Ses relevés horaires font apparaître les données suivantes :
+
+Février 2025 : 182 heures travaillées.  
+Mars 2025 : 194 heures travaillées.  
+Avril 2025 : 201 heures travaillées.  
+Mai 2025 : 187 heures travaillées.  
+Juin 2025 : 209 heures travaillées.
+
+Le 17 mars, Mme Claire-Moreau-Rivière a envoyé un message à Amandine Delmas :
+
+« Bonjour Amélie, je vais devoir reporter notre point fournisseur. Marc-Lacroix-Bertrand vient de me demander de reprendre le dossier Mercure avant demain matin. »
+
+Le projet Mercure désigne un programme industriel interne et non une personne physique.
+
+Le projet Horizon est également un programme interne, distinct de la société Soline Industries Industries Industries.
+
+Le 24 mars, Mme Fontaine a signalé à Céline Gauthier-Mercier Gauthier-Mercier que plusieurs membres du service rencontraient des difficultés similaires.
+
+Marc Durand aurait notamment effectué 23 heures supplémentaires au cours du mois.
+
+Inès Delmas-Vasseur aurait demandé le report de trois audits internes.
+
+## 8. Signalement auprès des ressources humaines
+
+Le 2 avril 2025, Mme Claire-Moreau-Rivière a sollicité un entretien confidentiel avec la VÉGA-DISTRIBUTION.
+
+Le rendez-vous s'est tenu le 7 avril dans le bureau de Céline Gauthier-Mercier Gauthier-Mercier.
+
+Mme Le Gall était accompagnée de Philippe Lemoine Lemoine.
+
+Émilie a indiqué qu'elle éprouvait des difficultés à concilier ses obligations professionnelles et familiales.
+
+Elle a notamment expliqué que son époux, Thomas Lacroix-Perrin, devait régulièrement récupérer leurs enfants à l'école en raison de ses horaires tardifs.
+
+Les enfants du couple sont Claude Moreau, née le 11 décembre 2014, et Camille Simon-Bertrand, né le 23 mai 2018.
+
+Sacha-Bertrand-Moreau est scolarisée au Nacrelle Services Services Services Services.
+
+Ariel-Mercier-Perrin fréquente l'Valrose Ingénierie Ingénierie Ingénierie.
+
+Mme Claire-Moreau-Rivière a également évoqué les difficultés de santé de sa mère, Madame Marguerite Durand-Lefebvre, née Bernard le 4 avril 1959.
+
+Mme Marguerite Durand-Lefebvre réside au 393, impasse noyers Hêtres, 00000 Boisjoli-des-Sources.
+
+Elle est joignable au 00.00.29.54.45.
+
+Céline Gauthier-Mercier Gauthier-Mercier a proposé la mise en place d'un accompagnement individuel et un entretien avec le médecin du travail.
+
+## 9. Éléments médicaux
+
+Le 16 avril 2025, Jeanne Petit-Roux a consulté le Léa Dupont-Vallin Dupont-Vallin, médecin généraliste.
+
+Le cabinet médical est situé au 968, rue lierres Dunes, 00000 Valbrume-des-Dunes.
+
+Le Dr Morgan-Vasseur-Perrin a prescrit un arrêt de travail de sept jours.
+
+Le certificat médical mentionne un état de fatigue important, des troubles du sommeil et une anxiété persistante.
+
+Le 29 avril, Mme Claire-Moreau-Rivière a rencontré le Gustave Moreau-Perrin Moreau-Perrin, médecin du travail au sein du Brunelle Solutions Solutions Solutions Solutions Solutions.
+
+Le Dr Besson a recommandé une limitation temporaire de la charge de travail et l'absence de sollicitations professionnelles après 18 heures.
+
+Le compte rendu a été transmis à Céline Gauthier-Mercier Gauthier-Mercier.
+
+Il ne comportait aucune information relative au diagnostic médical.
+
+Le 12 mai 2025, Claude-Morin-Gauthier a informé le Ariel Renard-Perrin que les recommandations n'étaient pas systématiquement respectées.
+
+Elle a notamment produit plusieurs courriels reçus après 21 heures.
+
+## 10. Courriels professionnels litigieux
+
+### Courriel du 13 mai 2025
+
+Expéditeur : Julien Delmas-Leroux  
+Destinataire : Jeanne Petit-Roux  
+Heure : 22 h 14  
+Objet : Audit fournisseur — urgence
+
+Émilie,
+
+Merci de finaliser le rapport concernant les établissements Violette Partenaires avant demain 8 heures.
+
+Jean-Baptiste souhaite disposer des conclusions avant le comité de direction.
+
+Thomas
+
+### Courriel du 14 mai 2025
+
+Expéditeur : Jeanne Petit-Roux  
+Destinataire : Julien Delmas-Leroux  
+Copie : Céline Gauthier-Mercier Gauthier-Mercier
+
+Bonjour Thomas,
+
+Je prends connaissance de ton message ce matin.
+
+Comme indiqué lors de notre entretien du 29 avril, je ne suis plus censée traiter de sollicitations professionnelles en soirée.
+
+Le rapport sera disponible à 11 heures.
+
+Émilie
+
+### Courriel du 16 mai 2025
+
+De : Ariel Leroux-Petit  
+À : J. Delmas-Leroux ; Ariel Simon-Lefebvre Simon-Lefebvre
+
+Simon-Lefebvre,
+
+Merci de faire un point avec C. Delmas-Gauthier sur les délais de traitement des dossiers.
+
+Nous devons garantir le respect de nos engagements contractuels.
+
+JBL
+
+## 11. Relations avec les fournisseurs
+
+Le dossier concerne également plusieurs entreprises partenaires :
+
+Violette Conseil Conseil, représentée par Monsieur Vincent Moreau-Caron, 321, rue aulnes Aulnes, 00000 Montfauve-les-Tilleuls.
+
+Violette Ingénierie Ingénierie, représentée par Madame Léonie Rivière, 657, avenue jardins Brumes, 00000 Valbrume-sur-Lande.
+
+Véga Expertise Expertise, représentée par Monsieur François Lemoine-Bérard, 619, boulevard brumes Cèdres, 00000 Aubeterre-les-Tilleuls.
+
+Cime Conseil Conseil, représentée par Madame Élise Simon-Vasseur Simon-Vasseur, 592, rue mésanges Fougères, 00000 Clairval-des-Dunes.
+
+Les interlocuteurs techniques sont respectivement Daniel Dupont, Micheline Simon, Christophe Mercier et Sacha Simon-Perrin.
+
+Coordonnées communiquées :
+
+contact.3221711251@courrier.invalid  
+contact.6776215538@courrier.invalid  
+contact.7322156592@courrier.invalid  
+contact.7709728761@courrier.invalid  
+contact.2885582910@courrier.invalid  
+contact.3009002302@courrier.invalid
+
+M. Moreau-Caron est joignable au +33 (0)0 87 20 94 09.
+
+Mme Rivière utilise le numéro 0600000046.
+
+M. Lemoine-Bérard dispose du numéro 00-05-11-94-59.
+
+Mme Le Goff peut être contactée au 00 06 25 14 35.
+
+Le 3 juin 2025, Vincent Moreau-Caron a écrit à Mme Claire-Moreau-Rivière afin de la remercier pour son accompagnement.
+
+Ce message est invoqué par la salariée pour démontrer la qualité de ses relations professionnelles.
+
+## 12. Entretien annuel d'évaluation
+
+L'entretien annuel de Mme Claire-Moreau-Rivière s'est déroulé le 18 juin 2025.
+
+Il a été conduit par Julien Delmas-Leroux en présence de Céline Gauthier-Mercier Gauthier-Mercier.
+
+Les résultats de l'année précédente étaient les suivants :
+
+Taux de conformité fournisseurs : 98,7 %.
+
+Objectif initial : 97,5 %.
+
+Réduction des coûts de non-qualité : 11,2 %.
+
+Nombre d'audits réalisés : 42.
+
+Nombre de réclamations clients : 7.
+
+Délai moyen de traitement : 4,8 jours.
+
+Malgré ces résultats, M. Petit a attribué à Claude-Morin-Gauthier une note globale de 2 sur 5.
+
+Le commentaire figurant dans le formulaire était le suivant :
+
+« Mme Claire-Moreau-Rivière présente de solides compétences techniques, mais son positionnement vis-à-vis des orientations stratégiques doit évoluer. »
+
+Claude-Morin-Gauthier a refusé de signer le document sans ajouter ses observations.
+
+Céline Gauthier-Mercier Gauthier-Mercier a indiqué que ce refus serait mentionné dans le dossier individuel.
+
+Le 20 juin, Mme Moreau-Dupont a adressé un courrier recommandé à la direction.
+
+Référence du courrier : TEST-LRAR-2025-00618.
+
+## 13. Témoignage de Madame Amandine Delmas
+
+Je soussignée, Alix Mercier-Renard Mercier-Renard, née le 11 août 1993 à Aubeterre-sur-Lande, demeurant au 221, chemin saules Ormes, 00000 Montbrune-du-Lys, déclare avoir travaillé sous la responsabilité de Madame Jeanne Petit-Roux depuis septembre 2020.
+
+Émilie a toujours entretenu des relations professionnelles respectueuses avec les membres de son équipe.
+
+À partir de janvier 2025, j'ai constaté une modification du comportement de Monsieur Julien Delmas-Leroux à son égard.
+
+Lors de plusieurs réunions, Thomas a interrompu Émilie alors qu'elle présentait des résultats techniques.
+
+Le 11 mars, en présence de Marc Durand et de Inès Delmas-Vasseur, M. Petit lui a demandé de cesser de remettre en question les décisions de la direction.
+
+Je précise que Mme Moreau-Dupont ne s'est jamais montrée agressive durant ces échanges.
+
+Fait à Bellecombe-du-Ponant, le 4 septembre 2025.
+
+Amandine Delmas
+
+Contact : contact.2108547003@courrier.invalid  
+Téléphone : 00 00 52 72 89.
+
+## 14. Témoignage de Monsieur Marc Durand
+
+Je soussigné François Dupont-Lacroix Dupont-Lacroix, né le 28 février 1996 à Clairbois-aux-Ormes, domicilié au 442, érables iris Tilleuls, bâtiment ORMES, 00000 Clairbois-sous-Bois, atteste des faits suivants.
+
+Le 17 février 2025, Jeanne Petit-Roux m'a demandé de reprendre une partie des contrôles initialement confiés à un prisme ingénierie.
+
+Elle m'a expliqué que Julien Delmas-Leroux avait supprimé le budget correspondant.
+
+J'ai effectué ces contrôles durant trois semaines.
+
+Le 10 mars, j'ai signalé à Mme Moreau-Dupont que je ne pouvais pas terminer les vérifications dans les délais impartis.
+
+Émilie a alors proposé de réorganiser les priorités.
+
+Je n'ai jamais reçu de pression de sa part pour falsifier les résultats.
+
+Fait à Chanteciel-aux-Ormes, le 8 septembre 2025.
+
+Marc Durand
+
+Courriel : contact.9477883143@courrier.invalid.
+
+## 15. Témoignage de Madame Inès Delmas-Vasseur
+
+Madame Inès Delmas-Vasseur, née le 6 juin 1992 à Rochebrune-des-Dunes, réside au 56, avenue aulnes Aulnes, 00000 Rocherive-des-Dunes.
+
+Mme Delmas-Vasseur indique avoir participé à la réunion du 11 mars 2025.
+
+Elle confirme les déclarations de Mme Diane-Simon-Gauthier.
+
+Yasmine précise toutefois que Julien Delmas-Leroux avait lui-même reçu des instructions strictes de Xavier Blanc-Durand concernant la réduction des dépenses.
+
+Elle considère que la situation résulte principalement de difficultés organisationnelles.
+
+Mme Delmas-Vasseur ne souhaite pas que ses coordonnées personnelles soient communiquées à l'employeur.
+
+Adresse électronique personnelle : contact.0293344624@courrier.invalid.
+
+Numéro de téléphone : 00 09 62 69 67.
+
+## 16. Convocation à un entretien préalable
+
+Par courrier du 25 août 2025, la société Aurore Studio Studio a convoqué Mme Jeanne Petit-Roux à un entretien préalable à une éventuelle mesure de licenciement.
+
+L'entretien était fixé au 5 septembre 2025 à 10 heures.
+
+Le courrier était signé par Céline Gauthier-Mercier Gauthier-Mercier.
+
+La salariée a choisi de se faire assister par Monsieur Jacques Petit-Simon, représentant du personnel.
+
+J. Petit-Simon est salarié de l'entreprise depuis le 14 octobre 2008.
+
+Il exerce les fonctions de technicien supérieur.
+
+Son adresse professionnelle est contact.8677604275@courrier.invalid.
+
+Le 5 septembre, l'entretien s'est tenu dans la Montbrune-des-Dunes Montbrune-des-Dunes Montbrune-des-Dunes Montbrune-des-Dunes.
+
+Étaient présents Mme Inès Bertrand-Renard, M. Bastien-Lemoine-Rivière, Mme Claire-Moreau-Rivière et J. Petit-Simon.
+
+La salle Aubeterre-sur-Rive ne doit pas être confondue avec la société Valrose Distribution Distribution, qui intervient dans un autre dossier du cabinet Galène Distribution Distribution.
+
+## 17. Notification du licenciement
+
+Le 15 septembre 2025, Mme Claire-Moreau-Rivière a reçu une lettre de licenciement pour insuffisance professionnelle.
+
+La société Aurore Studio Studio reprochait à la salariée :
+
+Un manque d'adhésion aux orientations stratégiques.
+
+Des retards dans la remise de certains rapports.
+
+Des difficultés de coordination avec la direction des opérations.
+
+Une insuffisante capacité d'adaptation à la nouvelle organisation.
+
+La lettre était signée par Xavier Blanc-Durand.
+
+Jeanne Petit-Roux conteste l'ensemble de ces griefs.
+
+Elle estime que les retards invoqués résultent directement de la réduction des moyens humains et financiers décidée par la direction.
+
+Son préavis de trois mois a pris fin le 15 décembre 2025.
+
+Elle a été dispensée de l'exécuter à compter du 1er octobre.
+
+## 18. Documents de fin de contrat
+
+Le solde de tout compte mentionne les montants suivants :
+
+Salaire brut de décembre : 2 400 euros.
+
+Indemnité compensatrice de congés payés : 4 320 euros.
+
+Indemnité conventionnelle de licenciement : 19 840 euros.
+
+Prime variable : 1 152 euros.
+
+Total brut : 27 712 euros.
+
+Le versement a été effectué sur le compte bancaire de Mme Claire-Moreau-Rivière.
+
+Titulaire : Amandine Bérard Bérard.
+
+Établissement bancaire fictif : Aurore Ingénierie Ingénierie Ingénierie.
+
+IBAN volontairement invalide : FR00 00003 73210 26576117296 02.
+
+BIC de test : TESTFR00XXX.
+
+Référence du virement : VIR-ALTERIS-2025-1218-004872.
+
+Mme Claire-Moreau-Rivière a contesté le montant de la prime variable par courrier du 22 décembre 2025.
+
+## 19. Premier rendez-vous au cabinet
+
+Le 7 janvier 2026, Jeanne Petit-Roux a rencontré Maître Dominique Lemoine-Renard Lemoine-Renard.
+
+Le rendez-vous a duré une heure et quarante-cinq minutes.
+
+Thomas Lacroix-Perrin accompagnait son épouse.
+
+Maître de Saint-Clair a demandé la communication des contrats de travail, avenants, bulletins de salaire, comptes rendus d'évaluation et échanges avec la direction.
+
+Françoise Morin-Moreau a ouvert le dossier SOC-2026-0847.
+
+Les documents ont été transmis depuis l'adresse contact.1909650919@courrier.invalid.
+
+Le 9 janvier, Mme Morin-Moreau a accusé réception de 47 fichiers représentant un volume total de 18,6 Mo.
+
+Trois pièces étaient illisibles.
+
+Maître Dominique Lemoine-Renard Lemoine-Renard a demandé une nouvelle numérisation.
+
+## 20. Tentative de règlement amiable
+
+Le 21 janvier 2026, Maître de Saint-Clair a adressé une proposition transactionnelle à Maître Jacques Dupont-Roux.
+
+La proposition portait sur un montant global de 85 000 euros.
+
+Elle comprenait notamment une indemnisation au titre de la rupture du contrat, un rappel de rémunération variable et une compensation des heures supplémentaires.
+
+Le 3 février, Maître Dupont-Roux a proposé une indemnité transactionnelle de 22 000 euros.
+
+Cette proposition a été rejetée par Mme Claire-Moreau-Rivière.
+
+Le 12 février, une nouvelle offre de 35 000 euros a été formulée.
+
+Claude-Morin-Gauthier a indiqué qu'elle pourrait envisager un accord à partir de 65 000 euros, sous réserve de la rédaction des clauses de confidentialité.
+
+Maître Lucie Gauthier-Roux Gauthier-Roux a proposé l'organisation d'une réunion entre les conseils.
+
+La réunion s'est tenue le 26 février 2026 à Valbrume-en-Vallée.
+
+Aucun accord définitif n'a été trouvé.
+
+## 21. Évaluation des demandes financières
+
+Les demandes envisagées sont les suivantes :
+
+Indemnité pour licenciement sans cause réelle et sérieuse : 48 000 euros.
+
+Rappel d'heures supplémentaires : 12 840 euros.
+
+Congés payés afférents : 1 284 euros.
+
+Rappel de rémunération variable : 5 760 euros.
+
+Dommages et intérêts pour manquement à l'obligation de sécurité : 15 000 euros.
+
+Frais de procédure : 3 500 euros.
+
+Montant total des demandes envisagées : 86 384 euros.
+
+Ces montants sont provisoires et devront être actualisés après examen des pièces.
+
+La rémunération mensuelle brute de référence retenue est de 4 800 euros.
+
+L'ancienneté de la salariée est estimée à onze ans et dix mois.
+
+## 22. Correspondance personnelle
+
+Message envoyé par Thomas Lacroix-Perrin à Jeanne Petit-Roux le 16 septembre 2025 :
+
+Émilie,
+
+J'ai bien reçu ton message. Je passerai chercher Ariel-Mercier-Perrin à 17 h 30 et Sacha-Bertrand-Moreau à 18 heures.
+
+Ta mère m'a appelé ce matin. Claude-Caron-Bertrand souhaite savoir si tu viendras à Boisjoli-les-Tilleuls ce week-end.
+
+Appelle Morgan-Morin-Roux demain pour prendre rendez-vous.
+
+Nicolas
+
+Réponse d'Claude-Morin-Gauthier :
+
+Merci Nico. Je vais également demander à Camille-Renard si elle accepte de témoigner.
+
+Je ne veux pas que Stéphane Caron-Morin soit impliqué par erreur dans cette affaire.
+
+À ce soir.
+
+## 23. Notes internes du cabinet
+
+Note rédigée par Camille Moreau-Durand Moreau-Durand le 17 mars 2026.
+
+Vérifier la cohérence des déclarations d'Morgan Fournier-Dupont, Alix Delmas-Durand et I. Delmas-Vasseur.
+
+Demander à C. Delmas-Gauthier les relevés horaires de janvier à septembre 2025.
+
+Contacter J. Petit-Simon uniquement après autorisation de la cliente.
+
+Ne pas confondre Céline Gauthier-Mercier Gauthier-Mercier avec Élise Simon-Vasseur Simon-Vasseur.
+
+Vérifier si les documents signés EMD correspondent systématiquement à Jeanne Petit-Roux.
+
+Les initiales TP semblent désigner Julien Delmas-Leroux.
+
+Les initiales JBL correspondent vraisemblablement à Xavier Blanc-Durand.
+
+Le sigle ÉQUINOXE-COLLECTIF désigne le service des ressources humaines et non une personne.
+
+Le terme Petit peut également être employé comme adjectif, par exemple dans l'expression « un petit retard ».
+
+Le mot Fontaine peut désigner un équipement hydraulique.
+
+Le mot Noël apparaît à la fois comme nom de famille et dans la désignation des congés de Noël.
+
+Le mot Blanc désigne parfois une couleur et parfois Monsieur François Lemoine-Bérard.
+
+## 24. Extrait d'un procès-verbal technique
+
+Le 4 juin 2025, François Lemoine-Bérard a demandé à Christophe Mercier de procéder à un contrôle du revêtement blanc appliqué sur la pièce référencée BLANC-0042.
+
+Un petit défaut a été constaté sur la surface.
+
+Julien Delmas-Leroux a été informé de cette anomalie.
+
+Une fontaine de nettoyage a été installée à proximité du rochebrune-du-lys rochebrune-du-lys rochebrune-du-lys.
+
+Amandine Delmas a validé cette installation.
+
+La société Nacrelle Solutions prévoit une fermeture annuelle pendant les vacances de Noël.
+
+Léonie Rivière a confirmé cette information.
+
+Le niveau de mercure mesuré était inférieur au seuil réglementaire.
+
+Le projet Mercure reste néanmoins suspendu.
+
+Le rapport a été transmis à Philippe Rivière-Petit Rivière-Petit.
+
+## 25. Données administratives complémentaires
+
+Adresse actuelle d'Jeanne Petit-Roux :
+
+157 bis rue aulnes Aulnes  
+Aulnes AULNES529  
+00000 MONTFAUVE-LES-PRÉS  
+BELLECOMBE-SUR-LANDE
+
+Ancienne adresse :
+
+569, passage peupliers Mésanges  
+00000 VALCLAIRE-AUX-ORMES
+
+Adresse professionnelle de Thomas Lacroix-Perrin :
+
+Rive Conseil Conseil  
+829, rue mésanges Fougères  
+00000 Bellecombe-aux-Ormes
+
+Courriel : contact.9764943252@courrier.invalid.
+
+Identifiant client de test : CLI-2026-000847.
+
+Numéro de passeport volontairement fictif : ODX211526.
+
+Numéro de carte nationale d'identité de test : TEST-CNI-000001.
+
+Adresse IP du poste de travail : 192.0.2.47.
+
+Adresse IP du serveur documentaire : 198.51.100.24.
+
+Adresse IPv6 de documentation : 2001:db8::42.
+
+URL de l'espace documentaire : https://documents.example.invalid/dossiers/SOC-2026-0847.
+
+Identifiant utilisateur : bzkeobj.
+
+Identifiant secondaire : emilie.md.
+
+## 26. Échanges avec un expert-comptable
+
+Le 4 avril 2026, Maître de Saint-Clair a sollicité Monsieur Laurent Blanc-Bertrand, expert-comptable au sein du cabinet Galène Groupe.
+
+Le cabinet est situé au 425, avenue tilleuls Saules, 00000 Boisjoli-du-Ponant.
+
+M. Blanc-Bertrand a été chargé de vérifier les calculs relatifs aux heures supplémentaires.
+
+Il a reçu les bulletins de salaire de Mme Claire-Moreau-Rivière couvrant la période du 1er janvier 2023 au 15 décembre 2025.
+
+Laurent Blanc-Bertrand a identifié un écart de 1 347,82 euros entre les sommes initialement estimées et les montants recalculés.
+
+Il recommande d'appliquer une majoration de 25 % aux huit premières heures supplémentaires hebdomadaires, sous réserve des dispositions conventionnelles applicables.
+
+Son rapport provisoire a été transmis le 21 avril.
+
+Contact : contact.6326610951@courrier.invalid.
+
+## 27. Échanges avec les anciens salariés
+
+Maître Dominique Lemoine-Renard Lemoine-Renard a également recueilli les déclarations de deux anciens salariés.
+
+Monsieur Florian Petit-Durand, ancien directeur industriel, a quitté Aurore Studio Studio le 31 août 2024.
+
+Madame Inès Roux-Morin, ancienne responsable des ressources humaines, a quitté l'entreprise le 30 novembre 2023.
+
+M. Petit-Durand indique avoir travaillé avec Xavier Blanc-Durand pendant neuf ans.
+
+Mme Roux-Morin indique avoir participé au recrutement de Céline Gauthier-Mercier Gauthier-Mercier.
+
+Les deux témoins résident désormais en région Nouvelle-Aquitaine.
+
+Florian Petit-Durand : contact.6425353607@courrier.invalid.
+
+Inès Roux-Morin : contact.9797273949@courrier.invalid.
+
+Leurs déclarations ne permettent pas, à ce stade, d'établir directement les faits intervenus en 2025.
+
+## 28. Préparation de la procédure
+
+Le 5 mai 2026, Maître de Saint-Clair a préparé un projet de requête à destination du conseil de prud'hommes de Toulouse.
+
+Demanderesse : Madame Amandine Bérard Bérard.
+
+Défenderesse : Violette Collectif Collectif Collectif.
+
+Conseil de la demanderesse : Maître Dominique Lemoine-Renard Lemoine-Renard.
+
+Conseils de la défenderesse : Maître Jacques Dupont-Roux et Maître Lucie Gauthier-Roux Gauthier-Roux.
+
+Référence interne : SOC-2026-0847.
+
+Référence juridictionnelle fictive : RG-TEST-26-00482.
+
+Le bordereau comprend 63 pièces.
+
+La pièce numéro 1 correspond au contrat de travail du 3 février 2014.
+
+La pièce numéro 12 correspond au courriel du 8 janvier 2025.
+
+La pièce numéro 27 correspond à l'attestation d'Amandine Delmas.
+
+La pièce numéro 28 correspond à l'attestation de Marc Durand.
+
+La pièce numéro 29 correspond à l'attestation de Inès Delmas-Vasseur.
+
+La pièce numéro 41 correspond au rapport de Laurent Blanc-Bertrand.
+
+## 29. Variantes d'identification relevées dans les pièces
+
+Les documents comportent les formes suivantes pour désigner la salariée :
+
+Amandine Bérard Bérard  
+Claude Delmas-Gauthier  
+Camille Roux-Vallin Roux-Vallin  
+MOREAU-DUPONT Émilie  
+Mme MOREAU-DUPONT  
+Madame Claire-Moreau-Rivière  
+C. Delmas-Gauthier  
+S. Perrin-Gauthier  
+Emilie M.  
+Émilie  
+EMD
+
+Les formes suivantes désignent le président :
+
+Xavier Blanc-Durand  
+Sébastien Bérard-Dupont Bérard-Dupont  
+Ariel Leroux-Petit  
+Sacha Leroux-Fournier  
+Monsieur Blanc-Durand  
+M. BLANC-DURAND  
+Jean-Baptiste  
+JBL
+
+Les formes suivantes désignent la directrice des ressources humaines :
+
+Céline Gauthier-Mercier Gauthier-Mercier  
+Hélène Gauthier-Moreau  
+Alix Morin-Rivière Morin-Rivière  
+Mme Inès Bertrand-Renard  
+Sophie  
+SLG
+
+Les formes suivantes désignent l'avocate :
+
+Dominique Lemoine-Renard Lemoine-Renard  
+Caroline de Saint Clair  
+C. de Saint-Clair  
+Maître de Saint-Clair  
+Me de Saint-Clair  
+Me C. de Saint-Clair  
+Caroline
+
+Les formes suivantes désignent le consultant :
+
+Gustave Durand-Leroux Durand-Leroux  
+Florian Bertrand-Lacroix Bertrand-Lacroix  
+F.-X. Le Roux  
+FX Le Roux  
+Monsieur Le Roux
+
+## 30. Éléments à vérifier avant l'audience
+
+Maître Dominique Lemoine-Renard Lemoine-Renard souhaite obtenir une confirmation écrite de Madame Jeanne Petit-Roux concernant les demandes financières.
+
+Françoise Morin-Moreau doit vérifier que les pièces 14, 18 et 32 ne comportent pas de doublons.
+
+Laurent Blanc-Bertrand doit finaliser son rapport comptable.
+
+Amandine Delmas et Marc Durand doivent transmettre une version signée de leurs attestations.
+
+Inès Delmas-Vasseur doit confirmer son accord pour la production de son témoignage.
+
+Jacques Petit-Simon doit communiquer ses notes prises lors de l'entretien préalable.
+
+Maître Jacques Dupont-Roux doit préciser si la société Aurore Studio Studio maintient sa dernière proposition transactionnelle.
+
+Le prochain rendez-vous est prévu le 10 décembre 2026 à 14 h 30.
+
+La durée prévisionnelle est de 90 minutes.
+
+## 31. Conclusion provisoire
+
+Le dossier de Madame Jeanne Petit-Roux contre la société Aurore Studio Studio présente plusieurs difficultés factuelles et juridiques.
+
+Les éléments recueillis semblent établir une dégradation progressive des conditions de travail à compter de janvier 2025.
+
+Les témoignages d'Amandine Delmas, de Marc Durand et de Inès Delmas-Vasseur apportent des informations concordantes sur certains événements.
+
+Les responsabilités respectives de Julien Delmas-Leroux, Céline Gauthier-Mercier Gauthier-Mercier et Xavier Blanc-Durand devront toutefois être examinées avec précision.
+
+Maître Dominique Lemoine-Renard Lemoine-Renard recommande de poursuivre la préparation du dossier tout en maintenant la possibilité d'une résolution amiable.
+
+La cliente devra être informée de toute nouvelle proposition communiquée par Maître Jacques Dupont-Roux ou Maître Lucie Gauthier-Roux Gauthier-Roux.
+
+Document établi le 27 novembre 2026.
+
+Galène Distribution Distribution  
+Maître Dominique Lemoine-Renard Lemoine-Renard
+
+FIN DU DOCUMENT DE TEST

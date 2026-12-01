@@ -594,3 +594,79 @@ fn restores_at_most_once_even_when_a_restored_value_is_a_pseudonym() {
     assert_eq!(restored.restored_count, 1);
     assert_eq!(restored.plain_text, first);
 }
+
+#[test]
+#[ignore = "M4E.2A red regression, enabled with structure protection"]
+fn model_preserves_heading_labels_and_money_with_adjacent_entities() {
+    let text = concat!(
+        "\t##\u{a0}5.\u{202f}Éloïse Brumelle\r\n",
+        "\tCabinet\u{202f}:\u{a0}Vitrail Argenté\r\n",
+        "Honoraires\u{a0}: 42\u{202f}500,20\u{a0}euros;Clara Ormière\r\n",
+    );
+    let mut model = Fixture(&[
+        ("5", "username", 0.99),
+        ("5.\u{202f}Éloïse Brumelle", "person", 1.0),
+        ("Éloïse Brumelle", "person", 0.95),
+        ("Cabinet", "organization", 0.99),
+        ("Cabinet\u{202f}:\u{a0}Vitrail Argenté", "organization", 1.0),
+        ("Vitrail Argenté", "organization", 0.95),
+        ("42\u{202f}500,20", "username", 0.99),
+        ("euros", "organization", 0.99),
+        ("Clara Ormière", "person", 0.95),
+    ]);
+    let mut active = session(31);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    use Category::*;
+    assert_eq!(
+        spans(text, &result.detections),
+        [
+            (Person, "Éloïse Brumelle"),
+            (Organization, "Vitrail Argenté"),
+            (Person, "Clara Ormière")
+        ]
+        .map(|(category, surface)| (category, surface.to_owned()))
+    );
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    let dictionary: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let expected = format!(
+        "\t##\u{a0}5.\u{202f}{}\r\n\tCabinet\u{202f}:\u{a0}{}\r\nHonoraires\u{a0}: 42\u{202f}500,20\u{a0}euros;{}\r\n",
+        dictionary["Éloïse Brumelle"], dictionary["Vitrail Argenté"], dictionary["Clara Ormière"]
+    );
+    assert_eq!(output, expected);
+    assert_eq!(active.restore(output).plain_text, text);
+}
+
+#[test]
+#[ignore = "M4E.2B red regression, enabled with component rendering"]
+fn names_emit_each_component_once_and_keep_multiline_separators() {
+    let person = "Éloïse Jeanne Brumelle";
+    let organization = "Vitrail\r\n\tArgenté Services";
+    let text = format!("  {person} ;\r\n  {organization}.\r\n");
+    let mut model = Fixture(&[
+        (person, "person", 0.99),
+        (organization, "organization", 0.99),
+    ]);
+    let mut active = session(32);
+    let result = process(text.as_bytes(), &mut model, &mut active).unwrap();
+    let dictionary: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let person_output = &dictionary[person];
+    let org_output = &dictionary[organization];
+    for emitted in [person_output, org_output] {
+        let words: Vec<_> = emitted.split_whitespace().collect();
+        assert_eq!(words.len(), 2);
+        assert_ne!(words[0], words[1]);
+    }
+    assert!(org_output.contains("\r\n\t"));
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert_eq!(
+        output,
+        format!("  {person_output} ;\r\n  {org_output}.\r\n")
+    );
+    assert_eq!(active.restore(output).plain_text, text);
+}

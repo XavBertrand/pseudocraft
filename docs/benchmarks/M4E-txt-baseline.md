@@ -1,0 +1,18 @@
+# M4E TXT baseline
+
+The four files in [the fixture directory](../../tests/fixtures/m4e) are byte-for-byte copies of the supplied A/B inputs and anonymized captures. The comparative audit used PseudoCraft `4ef627b` and ASR_jetson `575a322`. The capture package, model spans, case seed and dictionary revisions were unavailable. Results below characterize the supplied outputs.
+
+Run the frozen checks with `cargo test --locked -p anonym-core --test m4e_baseline --test m4e_money`. The tests pin the four SHA-256 digests and compare explicit source and output anchors.
+
+| Measure | Observed baseline |
+| --- | --- |
+| Known sensitive mention coverage | 12/19 fully replaced in the first two explicit alias lists in A, lines 738–759. These cover 186/253 annotated source code points. |
+| Residual sensitive text | 7/19 mentions retained in full, accounting for 67/253 annotated source code points. No partially retained mention in this sample. |
+| Structure | 826/826 and 189/189 CRLF separators retained in A and B, respectively, and blank-line positions agree. A's numbered Markdown heading prefixes agree. B retains 9/10, with `## 5.` emitted as `## 204.`. B also loses the leading cabinet role label on line 3. |
+| Monetary literals | 24/24 in A and 13/13 in B, comparing the original test's normalized value-and-unit multisets. |
+| Identity | 2/4 reviewed cross-document pairs have the same replacement after trimming exterior whitespace. The long client name and lawyer agree. Both cabinet comparisons disagree. Within A, 1/3 sampled titled surname occurrences uses the corresponding full form's generated surname. |
+| Repeated components | A emits `Distribution Distribution` in the cabinet name and `Bérard Bérard` in the long client name. |
+
+The mention sample includes every listed alias for the two selected people. It excludes titles and exterior whitespace. The oracle compares line-local sensitive surfaces with the known emitted slice, classifies unchanged surfaces and surviving original tokens, and counts source Unicode code points including internal punctuation and spaces. These are sample-level output measures. A substitution establishes that the sampled original surface disappeared at that position. Detection precision, corpus-wide recall and restoration of the saved captures require additional annotations or runtime evidence.
+
+The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) use a fixed session seed and injected model spans through the production detection, assignment, rewrite and restoration path. Run them with `cargo test --locked -p anonym-core --test txt`. The two targeted tests were run on the audited engine and reproduced structure corruption and repeated components. Their assertions describe the corrected outcome. The frozen observations above remain applicable to the original captures after the fixes.

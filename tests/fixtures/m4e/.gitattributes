@@ -1,0 +1,2 @@
+# The benchmark captures include CRLF and intentional Markdown trailing spaces.
+*.txt -text whitespace=cr-at-eol,-blank-at-eol

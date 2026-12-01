@@ -1,0 +1,827 @@
+# DOSSIER CONFIDENTIEL — CONTENTIEUX SOCIAL
+
+**Document synthétique destiné exclusivement aux tests informatiques. Toutes les identités et coordonnées sont fictives ou utilisées à titre illustratif.**
+
+Référence du dossier : SOC-2026-0847  
+Date de constitution : 27 novembre 2026  
+Cabinet : Valmont & Associés  
+Avocate référente : Maître Caroline de Saint-Clair
+
+## 1. Identification des parties
+
+### Salariée
+
+Madame Émilie Jeanne Moreau-Dupont, née le 14 septembre 1987 à Limoges, demeure au 18 bis, rue des Tilleuls, appartement B12, 31000 Toulouse.
+
+Elle est joignable au 06 00 00 00 41 ou par courrier électronique à l'adresse emilie.moreau-dupont@example.invalid.
+
+Son ancien nom d'usage était Émilie Moreau. Certains documents administratifs mentionnent encore Mme Émilie Dupont.
+
+Numéro de sécurité sociale de test : 2 87 09 87 999 999 00.
+
+Matricule interne : SAL-004872.
+
+### Employeur
+
+La société Altéris Solutions Industrielles SAS, au capital social de 850 000 euros, dont le siège social est situé au 42, avenue des Acacias, 31700 Blagnac.
+
+SIREN de test : 000 000 123.  
+SIRET de test : 000 000 123 00019.  
+TVA intracommunautaire de test : FR00 000000123.
+
+La société est représentée par Monsieur Jean-Baptiste Lefèvre, président-directeur général, domicilié professionnellement au siège social.
+
+Adresse électronique : jb.lefevre@alteris.example.invalid.  
+Téléphone professionnel : +33 6 00 00 00 42.
+
+La direction des ressources humaines est assurée par Madame Sophie Le Gall, assistée de Monsieur Karim Ben Saïd.
+
+Le responsable hiérarchique direct de Mme Moreau-Dupont est Monsieur Thomas Petit.
+
+## 2. Coordonnées des conseils
+
+Madame Moreau-Dupont est représentée par Maître Caroline de Saint-Clair, avocate associée au sein du cabinet Valmont & Associés.
+
+Adresse du cabinet : 27, boulevard des Ormes, 31000 Toulouse.
+
+Courriel : c.saint-clair@valmont.example.invalid.
+
+Téléphone : 05 00 00 00 43.
+
+Le secrétariat est assuré par Mme Lucie Bernard, joignable à l'adresse secretariat@valmont.example.invalid.
+
+La société Altéris Solutions Industrielles a mandaté Maître Antoine Delmas, du cabinet Delmas, Roussel & Partners, situé au 9, place des Marronniers, 33000 Bordeaux.
+
+Maître Delmas travaille en collaboration avec Maître Inès El Mansouri.
+
+## 3. Historique de la relation contractuelle
+
+Émilie Moreau a été recrutée le 3 février 2014 par la société Novéance Technologies SARL en qualité d'ingénieure qualité.
+
+Son contrat de travail prévoyait une rémunération annuelle brute de 38 500 euros, versée sur douze mois.
+
+À cette époque, la direction générale était assurée par Monsieur Philippe Garnier, tandis que Madame Nathalie Roux occupait les fonctions de responsable administrative et financière.
+
+Le 1er juillet 2017, Novéance Technologies a été acquise par Altéris Solutions Industrielles.
+
+À la suite de cette opération, Mme Moreau a conservé son ancienneté et bénéficié d'une augmentation de salaire de 8 %.
+
+En septembre 2018, Émilie a épousé Monsieur Nicolas Dupont, architecte indépendant, né le 22 janvier 1985 à Angers.
+
+Le couple a ensuite emménagé au 18 bis, rue des Tilleuls à Toulouse.
+
+Le 12 mars 2019, Mme Moreau-Dupont a été promue responsable qualité opérationnelle. Cette promotion a été formalisée par un avenant signé conjointement par Jean-Baptiste Lefèvre et Sophie Le Gall.
+
+Sa rémunération annuelle brute a alors été portée à 49 200 euros.
+
+En janvier 2022, un nouvel avenant a fixé sa rémunération à 57 600 euros, assortie d'une part variable maximale de 12 %.
+
+## 4. Organisation du service qualité
+
+Au 1er janvier 2025, le service qualité comprenait les collaborateurs suivants :
+
+- Émilie Moreau-Dupont, responsable qualité opérationnelle.
+- Thomas Petit, directeur des opérations.
+- Amélie Fontaine, ingénieure qualité fournisseurs.
+- Romain Mercier, technicien qualité.
+- Yasmine Benali, responsable des audits internes.
+- Pierre-Louis de Villeneuve, chef de projet industriel.
+- Chloé Martin, assistante qualité.
+- Marc-Antoine Leroy, responsable de la conformité.
+- Anne-Sophie Robert, ingénieure méthodes.
+- François-Xavier Le Roux, consultant externe.
+- Sarah Cohen, responsable documentaire.
+- Julien Moreau, technicien de maintenance.
+
+Il est précisé que Julien Moreau n'a aucun lien familial avec Émilie Moreau-Dupont.
+
+De même, Madame Claire Petit, responsable des achats, n'a aucun lien de parenté avec Monsieur Thomas Petit.
+
+Le consultant François-Xavier Le Roux intervient pour le compte de la société Horizon Conseil & Ingénierie, dont les bureaux sont situés au 14, allée des Érables, 44000 Nantes.
+
+Son adresse électronique est fx.leroux@horizon.example.invalid.
+
+## 5. Apparition des difficultés professionnelles
+
+Le 6 janvier 2025, Thomas Petit a présenté un projet de réorganisation du service qualité.
+
+Cette réorganisation prévoyait la suppression de deux postes, une externalisation partielle des audits fournisseurs et une réduction de 15 % du budget de fonctionnement.
+
+Mme Moreau-Dupont a exprimé plusieurs réserves concernant les conséquences de cette décision.
+
+Elle a notamment indiqué que la diminution des effectifs pourrait entraîner une dégradation des indicateurs de conformité.
+
+Le 8 janvier 2025, Émilie a adressé un courriel à M. Petit, avec Sophie Le Gall et Jean-Baptiste Lefèvre en copie.
+
+Objet : Risques associés à la réorganisation du service qualité
+
+De : emilie.moreau-dupont@example.invalid  
+À : thomas.petit@alteris.example.invalid  
+Cc : sophie.legall@alteris.example.invalid ; jb.lefevre@alteris.example.invalid
+
+Bonjour Thomas,
+
+À la suite de notre réunion de lundi, je souhaite formaliser mes inquiétudes concernant la réduction des ressources du service.
+
+Les objectifs fixés pour 2025 supposent une disponibilité minimale de 4,5 équivalents temps plein. Avec les suppressions envisagées, nous disposerons seulement de 3 équivalents temps plein.
+
+Je propose de revoir le calendrier de déploiement avec Yasmine et Amélie.
+
+Bien cordialement,
+
+Émilie
+
+Le lendemain, M. Petit a répondu que les décisions avaient été validées par la direction générale et qu'aucune modification substantielle ne serait apportée au projet.
+
+## 6. Échanges avec la direction
+
+Le 15 janvier 2025, une réunion s'est tenue dans les locaux d'Altéris Solutions Industrielles.
+
+Étaient présents :
+
+Jean-Baptiste Lefèvre, Sophie Le Gall, Thomas Petit, Émilie Moreau-Dupont et Karim Ben Saïd.
+
+Selon le compte rendu rédigé par Karim, la réunion a débuté à 9 h 30 et s'est terminée à 11 h 15.
+
+Mme Moreau-Dupont aurait déclaré :
+
+« Je ne conteste pas la nécessité de réduire les coûts, mais je souhaite que les risques industriels soient correctement documentés. »
+
+J.-B. Lefèvre aurait répondu :
+
+« Émilie, nous attendons désormais de toi que tu accompagnes cette transformation. »
+
+Thomas Petit a demandé à Mme Moreau-Dupont de transmettre un plan d'action avant le 31 janvier.
+
+Le document a été remis le 28 janvier 2025.
+
+Il comportait 17 actions prioritaires, dont 6 nécessitaient un investissement supplémentaire.
+
+Le budget demandé s'élevait à 24 750 euros.
+
+La direction a finalement autorisé une enveloppe de 8 000 euros.
+
+## 7. Dégradation des conditions de travail
+
+À compter de février 2025, Émilie Moreau-Dupont indique avoir constaté une augmentation importante de sa charge de travail.
+
+Ses relevés horaires font apparaître les données suivantes :
+
+Février 2025 : 182 heures travaillées.  
+Mars 2025 : 194 heures travaillées.  
+Avril 2025 : 201 heures travaillées.  
+Mai 2025 : 187 heures travaillées.  
+Juin 2025 : 209 heures travaillées.
+
+Le 17 mars, Mme Moreau-Dupont a envoyé un message à Amélie Fontaine :
+
+« Bonjour Amélie, je vais devoir reporter notre point fournisseur. Thomas vient de me demander de reprendre le dossier Mercure avant demain matin. »
+
+Le projet Mercure désigne un programme industriel interne et non une personne physique.
+
+Le projet Horizon est également un programme interne, distinct de la société Horizon Conseil & Ingénierie.
+
+Le 24 mars, Mme Fontaine a signalé à Sophie Le Gall que plusieurs membres du service rencontraient des difficultés similaires.
+
+Romain Mercier aurait notamment effectué 23 heures supplémentaires au cours du mois.
+
+Yasmine Benali aurait demandé le report de trois audits internes.
+
+## 8. Signalement auprès des ressources humaines
+
+Le 2 avril 2025, Mme Moreau-Dupont a sollicité un entretien confidentiel avec la DRH.
+
+Le rendez-vous s'est tenu le 7 avril dans le bureau de Sophie Le Gall.
+
+Mme Le Gall était accompagnée de Karim Ben Saïd.
+
+Émilie a indiqué qu'elle éprouvait des difficultés à concilier ses obligations professionnelles et familiales.
+
+Elle a notamment expliqué que son époux, Nicolas Dupont, devait régulièrement récupérer leurs enfants à l'école en raison de ses horaires tardifs.
+
+Les enfants du couple sont Louise Dupont, née le 8 juin 2012, et Gabriel Dupont, né le 19 novembre 2015.
+
+Louise est scolarisée au collège fictif des Trois Chênes.
+
+Gabriel fréquente l'école élémentaire fictive Jean-Moulin-des-Ormes.
+
+Mme Moreau-Dupont a également évoqué les difficultés de santé de sa mère, Madame Monique Moreau, née Bernard le 4 avril 1959.
+
+Mme Monique Moreau réside au 6, impasse des Glycines, 87000 Limoges.
+
+Elle est joignable au 06.00.00.00.44.
+
+Sophie Le Gall a proposé la mise en place d'un accompagnement individuel et un entretien avec le médecin du travail.
+
+## 9. Éléments médicaux
+
+Le 16 avril 2025, Émilie Moreau-Dupont a consulté le docteur Hélène Marchand, médecin généraliste.
+
+Le cabinet médical est situé au 31, rue des Cerisiers, 31000 Toulouse.
+
+Le Dr Marchand a prescrit un arrêt de travail de sept jours.
+
+Le certificat médical mentionne un état de fatigue important, des troubles du sommeil et une anxiété persistante.
+
+Le 29 avril, Mme Moreau-Dupont a rencontré le docteur Olivier Besson, médecin du travail au sein du Service Interentreprises de Santé Professionnelle Occitanie.
+
+Le Dr Besson a recommandé une limitation temporaire de la charge de travail et l'absence de sollicitations professionnelles après 18 heures.
+
+Le compte rendu a été transmis à Sophie Le Gall.
+
+Il ne comportait aucune information relative au diagnostic médical.
+
+Le 12 mai 2025, Émilie a informé le docteur Marchand que les recommandations n'étaient pas systématiquement respectées.
+
+Elle a notamment produit plusieurs courriels reçus après 21 heures.
+
+## 10. Courriels professionnels litigieux
+
+### Courriel du 13 mai 2025
+
+Expéditeur : Thomas Petit  
+Destinataire : Émilie Moreau-Dupont  
+Heure : 22 h 14  
+Objet : Audit fournisseur — urgence
+
+Émilie,
+
+Merci de finaliser le rapport concernant les établissements Bréval Mécanique avant demain 8 heures.
+
+Jean-Baptiste souhaite disposer des conclusions avant le comité de direction.
+
+Thomas
+
+### Courriel du 14 mai 2025
+
+Expéditeur : Émilie Moreau-Dupont  
+Destinataire : Thomas Petit  
+Copie : Sophie Le Gall
+
+Bonjour Thomas,
+
+Je prends connaissance de ton message ce matin.
+
+Comme indiqué lors de notre entretien du 29 avril, je ne suis plus censée traiter de sollicitations professionnelles en soirée.
+
+Le rapport sera disponible à 11 heures.
+
+Émilie
+
+### Courriel du 16 mai 2025
+
+De : J.-B. Lefèvre  
+À : T. Petit ; S. Le Gall
+
+Thomas,
+
+Merci de faire un point avec E. Moreau-Dupont sur les délais de traitement des dossiers.
+
+Nous devons garantir le respect de nos engagements contractuels.
+
+JBL
+
+## 11. Relations avec les fournisseurs
+
+Le dossier concerne également plusieurs entreprises partenaires :
+
+Bréval Mécanique SAS, représentée par Monsieur Laurent Chevalier, 12, rue des Ateliers, 82000 Montauban.
+
+Orphéon Composites SARL, représentée par Madame Audrey Noël, 8, avenue des Forges, 65000 Tarbes.
+
+Sélénis Équipements SA, représentée par Monsieur Patrick Blanc, 45, boulevard de l'Industrie, 69000 Lyon.
+
+Nacre Précision SAS, représentée par Madame Maëlle Le Goff, 19, rue des Compagnons, 35000 Rennes.
+
+Les interlocuteurs techniques sont respectivement Hugo Perrin, Céline André, Mathieu Garcia et Anaïs Dubois.
+
+Coordonnées communiquées :
+
+laurent.chevalier@breval.example.invalid  
+audrey.noel@orpheon.example.invalid  
+p.blanc@selenis.example.invalid  
+maelle.legoff@nacre.example.invalid  
+h.perrin@breval.example.invalid  
+celine.andre@orpheon.example.invalid
+
+M. Chevalier est joignable au +33 (0)6 00 00 00 45.
+
+Mme Noël utilise le numéro 0600000046.
+
+M. Blanc dispose du numéro 06-00-00-00-47.
+
+Mme Le Goff peut être contactée au 06 00 00 00 48.
+
+Le 3 juin 2025, Laurent Chevalier a écrit à Mme Moreau-Dupont afin de la remercier pour son accompagnement.
+
+Ce message est invoqué par la salariée pour démontrer la qualité de ses relations professionnelles.
+
+## 12. Entretien annuel d'évaluation
+
+L'entretien annuel de Mme Moreau-Dupont s'est déroulé le 18 juin 2025.
+
+Il a été conduit par Thomas Petit en présence de Sophie Le Gall.
+
+Les résultats de l'année précédente étaient les suivants :
+
+Taux de conformité fournisseurs : 98,7 %.
+
+Objectif initial : 97,5 %.
+
+Réduction des coûts de non-qualité : 11,2 %.
+
+Nombre d'audits réalisés : 42.
+
+Nombre de réclamations clients : 7.
+
+Délai moyen de traitement : 4,8 jours.
+
+Malgré ces résultats, M. Petit a attribué à Émilie une note globale de 2 sur 5.
+
+Le commentaire figurant dans le formulaire était le suivant :
+
+« Mme Moreau-Dupont présente de solides compétences techniques, mais son positionnement vis-à-vis des orientations stratégiques doit évoluer. »
+
+Émilie a refusé de signer le document sans ajouter ses observations.
+
+Sophie Le Gall a indiqué que ce refus serait mentionné dans le dossier individuel.
+
+Le 20 juin, Mme Moreau-Dupont a adressé un courrier recommandé à la direction.
+
+Référence du courrier : TEST-LRAR-2025-00618.
+
+## 13. Témoignage de Madame Amélie Fontaine
+
+Je soussignée, Amélie Louise Fontaine, née le 7 février 1991 à Pau, demeurant au 22, chemin des Lavandes, 31170 Tournefeuille, déclare avoir travaillé sous la responsabilité de Madame Émilie Moreau-Dupont depuis septembre 2020.
+
+Émilie a toujours entretenu des relations professionnelles respectueuses avec les membres de son équipe.
+
+À partir de janvier 2025, j'ai constaté une modification du comportement de Monsieur Thomas Petit à son égard.
+
+Lors de plusieurs réunions, Thomas a interrompu Émilie alors qu'elle présentait des résultats techniques.
+
+Le 11 mars, en présence de Romain Mercier et de Yasmine Benali, M. Petit lui a demandé de cesser de remettre en question les décisions de la direction.
+
+Je précise que Mme Moreau-Dupont ne s'est jamais montrée agressive durant ces échanges.
+
+Fait à Tournefeuille, le 4 septembre 2025.
+
+Amélie Fontaine
+
+Contact : amelie.fontaine@example.invalid  
+Téléphone : 06 00 00 00 49.
+
+## 14. Témoignage de Monsieur Romain Mercier
+
+Je soussigné Romain Alexandre Mercier, né le 26 août 1993 à Albi, domicilié au 4, résidence des Amandiers, bâtiment C, 31700 Colomiers, atteste des faits suivants.
+
+Le 17 février 2025, Émilie Moreau-Dupont m'a demandé de reprendre une partie des contrôles initialement confiés à un prestataire externe.
+
+Elle m'a expliqué que Thomas Petit avait supprimé le budget correspondant.
+
+J'ai effectué ces contrôles durant trois semaines.
+
+Le 10 mars, j'ai signalé à Mme Moreau-Dupont que je ne pouvais pas terminer les vérifications dans les délais impartis.
+
+Émilie a alors proposé de réorganiser les priorités.
+
+Je n'ai jamais reçu de pression de sa part pour falsifier les résultats.
+
+Fait à Colomiers, le 8 septembre 2025.
+
+Romain Mercier
+
+Courriel : r.mercier@example.invalid.
+
+## 15. Témoignage de Madame Yasmine Benali
+
+Madame Yasmine Benali, née le 3 décembre 1989 à Montpellier, réside au 16, avenue des Peupliers, 31500 Toulouse.
+
+Mme Benali indique avoir participé à la réunion du 11 mars 2025.
+
+Elle confirme les déclarations de Mme Fontaine.
+
+Yasmine précise toutefois que Thomas Petit avait lui-même reçu des instructions strictes de Jean-Baptiste Lefèvre concernant la réduction des dépenses.
+
+Elle considère que la situation résulte principalement de difficultés organisationnelles.
+
+Mme Benali ne souhaite pas que ses coordonnées personnelles soient communiquées à l'employeur.
+
+Adresse électronique personnelle : yasmine.benali@example.invalid.
+
+Numéro de téléphone : 06 00 00 00 50.
+
+## 16. Convocation à un entretien préalable
+
+Par courrier du 25 août 2025, la société Altéris Solutions Industrielles a convoqué Mme Émilie Moreau-Dupont à un entretien préalable à une éventuelle mesure de licenciement.
+
+L'entretien était fixé au 5 septembre 2025 à 10 heures.
+
+Le courrier était signé par Sophie Le Gall.
+
+La salariée a choisi de se faire assister par Monsieur Michel Delaunay, représentant du personnel.
+
+M. Delaunay est salarié de l'entreprise depuis le 14 octobre 2008.
+
+Il exerce les fonctions de technicien supérieur.
+
+Son adresse professionnelle est michel.delaunay@alteris.example.invalid.
+
+Le 5 septembre, l'entretien s'est tenu dans la salle de réunion Atlas.
+
+Étaient présents Mme Le Gall, M. Petit, Mme Moreau-Dupont et M. Delaunay.
+
+La salle Atlas ne doit pas être confondue avec la société Atlas Gestion Patrimoniale, qui intervient dans un autre dossier du cabinet Valmont & Associés.
+
+## 17. Notification du licenciement
+
+Le 15 septembre 2025, Mme Moreau-Dupont a reçu une lettre de licenciement pour insuffisance professionnelle.
+
+La société Altéris Solutions Industrielles reprochait à la salariée :
+
+Un manque d'adhésion aux orientations stratégiques.
+
+Des retards dans la remise de certains rapports.
+
+Des difficultés de coordination avec la direction des opérations.
+
+Une insuffisante capacité d'adaptation à la nouvelle organisation.
+
+La lettre était signée par Jean-Baptiste Lefèvre.
+
+Émilie Moreau-Dupont conteste l'ensemble de ces griefs.
+
+Elle estime que les retards invoqués résultent directement de la réduction des moyens humains et financiers décidée par la direction.
+
+Son préavis de trois mois a pris fin le 15 décembre 2025.
+
+Elle a été dispensée de l'exécuter à compter du 1er octobre.
+
+## 18. Documents de fin de contrat
+
+Le solde de tout compte mentionne les montants suivants :
+
+Salaire brut de décembre : 2 400 euros.
+
+Indemnité compensatrice de congés payés : 4 320 euros.
+
+Indemnité conventionnelle de licenciement : 19 840 euros.
+
+Prime variable : 1 152 euros.
+
+Total brut : 27 712 euros.
+
+Le versement a été effectué sur le compte bancaire de Mme Moreau-Dupont.
+
+Titulaire : Émilie Jeanne Moreau-Dupont.
+
+Établissement bancaire fictif : Banque des Rives Occitanes.
+
+IBAN volontairement invalide : FR00 00000 00000 00000000000 00.
+
+BIC de test : TESTFR00XXX.
+
+Référence du virement : VIR-ALTERIS-2025-1218-004872.
+
+Mme Moreau-Dupont a contesté le montant de la prime variable par courrier du 22 décembre 2025.
+
+## 19. Premier rendez-vous au cabinet
+
+Le 7 janvier 2026, Émilie Moreau-Dupont a rencontré Maître Caroline de Saint-Clair.
+
+Le rendez-vous a duré une heure et quarante-cinq minutes.
+
+Nicolas Dupont accompagnait son épouse.
+
+Maître de Saint-Clair a demandé la communication des contrats de travail, avenants, bulletins de salaire, comptes rendus d'évaluation et échanges avec la direction.
+
+Lucie Bernard a ouvert le dossier SOC-2026-0847.
+
+Les documents ont été transmis depuis l'adresse emilie.moreau-dupont@example.invalid.
+
+Le 9 janvier, Mme Bernard a accusé réception de 47 fichiers représentant un volume total de 18,6 Mo.
+
+Trois pièces étaient illisibles.
+
+Maître Caroline de Saint-Clair a demandé une nouvelle numérisation.
+
+## 20. Tentative de règlement amiable
+
+Le 21 janvier 2026, Maître de Saint-Clair a adressé une proposition transactionnelle à Maître Antoine Delmas.
+
+La proposition portait sur un montant global de 85 000 euros.
+
+Elle comprenait notamment une indemnisation au titre de la rupture du contrat, un rappel de rémunération variable et une compensation des heures supplémentaires.
+
+Le 3 février, Maître Delmas a proposé une indemnité transactionnelle de 22 000 euros.
+
+Cette proposition a été rejetée par Mme Moreau-Dupont.
+
+Le 12 février, une nouvelle offre de 35 000 euros a été formulée.
+
+Émilie a indiqué qu'elle pourrait envisager un accord à partir de 65 000 euros, sous réserve de la rédaction des clauses de confidentialité.
+
+Maître Inès El Mansouri a proposé l'organisation d'une réunion entre les conseils.
+
+La réunion s'est tenue le 26 février 2026 à Bordeaux.
+
+Aucun accord définitif n'a été trouvé.
+
+## 21. Évaluation des demandes financières
+
+Les demandes envisagées sont les suivantes :
+
+Indemnité pour licenciement sans cause réelle et sérieuse : 48 000 euros.
+
+Rappel d'heures supplémentaires : 12 840 euros.
+
+Congés payés afférents : 1 284 euros.
+
+Rappel de rémunération variable : 5 760 euros.
+
+Dommages et intérêts pour manquement à l'obligation de sécurité : 15 000 euros.
+
+Frais de procédure : 3 500 euros.
+
+Montant total des demandes envisagées : 86 384 euros.
+
+Ces montants sont provisoires et devront être actualisés après examen des pièces.
+
+La rémunération mensuelle brute de référence retenue est de 4 800 euros.
+
+L'ancienneté de la salariée est estimée à onze ans et dix mois.
+
+## 22. Correspondance personnelle
+
+Message envoyé par Nicolas Dupont à Émilie Moreau-Dupont le 16 septembre 2025 :
+
+Émilie,
+
+J'ai bien reçu ton message. Je passerai chercher Gabriel à 17 h 30 et Louise à 18 heures.
+
+Ta mère m'a appelé ce matin. Monique souhaite savoir si tu viendras à Limoges ce week-end.
+
+Appelle Caroline demain pour prendre rendez-vous.
+
+Nicolas
+
+Réponse d'Émilie :
+
+Merci Nico. Je vais également demander à Amélie si elle accepte de témoigner.
+
+Je ne veux pas que Julien Moreau soit impliqué par erreur dans cette affaire.
+
+À ce soir.
+
+## 23. Notes internes du cabinet
+
+Note rédigée par C. de Saint-Clair le 17 mars 2026.
+
+Vérifier la cohérence des déclarations d'A. Fontaine, R. Mercier et Y. Benali.
+
+Demander à E. Moreau-Dupont les relevés horaires de janvier à septembre 2025.
+
+Contacter M. Delaunay uniquement après autorisation de la cliente.
+
+Ne pas confondre Sophie Le Gall avec Maëlle Le Goff.
+
+Vérifier si les documents signés EMD correspondent systématiquement à Émilie Moreau-Dupont.
+
+Les initiales TP semblent désigner Thomas Petit.
+
+Les initiales JBL correspondent vraisemblablement à Jean-Baptiste Lefèvre.
+
+Le sigle RH désigne le service des ressources humaines et non une personne.
+
+Le terme Petit peut également être employé comme adjectif, par exemple dans l'expression « un petit retard ».
+
+Le mot Fontaine peut désigner un équipement hydraulique.
+
+Le mot Noël apparaît à la fois comme nom de famille et dans la désignation des congés de Noël.
+
+Le mot Blanc désigne parfois une couleur et parfois Monsieur Patrick Blanc.
+
+## 24. Extrait d'un procès-verbal technique
+
+Le 4 juin 2025, Patrick Blanc a demandé à Mathieu Garcia de procéder à un contrôle du revêtement blanc appliqué sur la pièce référencée BLANC-0042.
+
+Un petit défaut a été constaté sur la surface.
+
+Thomas Petit a été informé de cette anomalie.
+
+Une fontaine de nettoyage a été installée à proximité du poste de contrôle.
+
+Amélie Fontaine a validé cette installation.
+
+La société Orphéon Composites prévoit une fermeture annuelle pendant les vacances de Noël.
+
+Audrey Noël a confirmé cette information.
+
+Le niveau de mercure mesuré était inférieur au seuil réglementaire.
+
+Le projet Mercure reste néanmoins suspendu.
+
+Le rapport a été transmis à Pierre-Louis de Villeneuve.
+
+## 25. Données administratives complémentaires
+
+Adresse actuelle d'Émilie Moreau-Dupont :
+
+18 bis rue des Tilleuls  
+Appartement B12  
+31000 TOULOUSE  
+FRANCE
+
+Ancienne adresse :
+
+7, passage des Lilas  
+87000 LIMOGES
+
+Adresse professionnelle de Nicolas Dupont :
+
+Atelier Dupont Architecture  
+3, rue des Verriers  
+31000 Toulouse
+
+Courriel : nicolas.dupont@architecture.example.invalid.
+
+Identifiant client de test : CLI-2026-000847.
+
+Numéro de passeport volontairement fictif : XX0000000.
+
+Numéro de carte nationale d'identité de test : TEST-CNI-000001.
+
+Adresse IP du poste de travail : 192.0.2.47.
+
+Adresse IP du serveur documentaire : 198.51.100.24.
+
+Adresse IPv6 de documentation : 2001:db8::42.
+
+URL de l'espace documentaire : https://documents.example.invalid/dossiers/SOC-2026-0847.
+
+Identifiant utilisateur : emoreau.
+
+Identifiant secondaire : emilie.md.
+
+## 26. Échanges avec un expert-comptable
+
+Le 4 avril 2026, Maître de Saint-Clair a sollicité Monsieur Benoît Caron, expert-comptable au sein du cabinet Méridien Expertise.
+
+Le cabinet est situé au 11, avenue des Platanes, 82000 Montauban.
+
+M. Caron a été chargé de vérifier les calculs relatifs aux heures supplémentaires.
+
+Il a reçu les bulletins de salaire de Mme Moreau-Dupont couvrant la période du 1er janvier 2023 au 15 décembre 2025.
+
+Benoît Caron a identifié un écart de 1 347,82 euros entre les sommes initialement estimées et les montants recalculés.
+
+Il recommande d'appliquer une majoration de 25 % aux huit premières heures supplémentaires hebdomadaires, sous réserve des dispositions conventionnelles applicables.
+
+Son rapport provisoire a été transmis le 21 avril.
+
+Contact : benoit.caron@meridien.example.invalid.
+
+## 27. Échanges avec les anciens salariés
+
+Maître Caroline de Saint-Clair a également recueilli les déclarations de deux anciens salariés.
+
+Monsieur Étienne Masson, ancien directeur industriel, a quitté Altéris Solutions Industrielles le 31 août 2024.
+
+Madame Véronique Lemaître, ancienne responsable des ressources humaines, a quitté l'entreprise le 30 novembre 2023.
+
+M. Masson indique avoir travaillé avec Jean-Baptiste Lefèvre pendant neuf ans.
+
+Mme Lemaître indique avoir participé au recrutement de Sophie Le Gall.
+
+Les deux témoins résident désormais en région Nouvelle-Aquitaine.
+
+Étienne Masson : etienne.masson@example.invalid.
+
+Véronique Lemaître : veronique.lemaitre@example.invalid.
+
+Leurs déclarations ne permettent pas, à ce stade, d'établir directement les faits intervenus en 2025.
+
+## 28. Préparation de la procédure
+
+Le 5 mai 2026, Maître de Saint-Clair a préparé un projet de requête à destination du conseil de prud'hommes de Toulouse.
+
+Demanderesse : Madame Émilie Jeanne Moreau-Dupont.
+
+Défenderesse : Altéris Solutions Industrielles SAS.
+
+Conseil de la demanderesse : Maître Caroline de Saint-Clair.
+
+Conseils de la défenderesse : Maître Antoine Delmas et Maître Inès El Mansouri.
+
+Référence interne : SOC-2026-0847.
+
+Référence juridictionnelle fictive : RG-TEST-26-00482.
+
+Le bordereau comprend 63 pièces.
+
+La pièce numéro 1 correspond au contrat de travail du 3 février 2014.
+
+La pièce numéro 12 correspond au courriel du 8 janvier 2025.
+
+La pièce numéro 27 correspond à l'attestation d'Amélie Fontaine.
+
+La pièce numéro 28 correspond à l'attestation de Romain Mercier.
+
+La pièce numéro 29 correspond à l'attestation de Yasmine Benali.
+
+La pièce numéro 41 correspond au rapport de Benoît Caron.
+
+## 29. Variantes d'identification relevées dans les pièces
+
+Les documents comportent les formes suivantes pour désigner la salariée :
+
+Émilie Jeanne Moreau-Dupont  
+Emilie Moreau-Dupont  
+Émilie Moreau Dupont  
+MOREAU-DUPONT Émilie  
+Mme MOREAU-DUPONT  
+Madame Moreau-Dupont  
+E. Moreau-Dupont  
+É. Moreau  
+Emilie M.  
+Émilie  
+EMD
+
+Les formes suivantes désignent le président :
+
+Jean-Baptiste Lefèvre  
+Jean Baptiste Lefevre  
+J.-B. Lefèvre  
+J.B. Lefevre  
+Monsieur Lefèvre  
+M. LEFÈVRE  
+Jean-Baptiste  
+JBL
+
+Les formes suivantes désignent la directrice des ressources humaines :
+
+Sophie Le Gall  
+Sophie LEGALL  
+S. Le Gall  
+Mme Le Gall  
+Sophie  
+SLG
+
+Les formes suivantes désignent l'avocate :
+
+Caroline de Saint-Clair  
+Caroline de Saint Clair  
+C. de Saint-Clair  
+Maître de Saint-Clair  
+Me de Saint-Clair  
+Me C. de Saint-Clair  
+Caroline
+
+Les formes suivantes désignent le consultant :
+
+François-Xavier Le Roux  
+Francois Xavier Leroux  
+F.-X. Le Roux  
+FX Le Roux  
+Monsieur Le Roux
+
+## 30. Éléments à vérifier avant l'audience
+
+Maître Caroline de Saint-Clair souhaite obtenir une confirmation écrite de Madame Émilie Moreau-Dupont concernant les demandes financières.
+
+Lucie Bernard doit vérifier que les pièces 14, 18 et 32 ne comportent pas de doublons.
+
+Benoît Caron doit finaliser son rapport comptable.
+
+Amélie Fontaine et Romain Mercier doivent transmettre une version signée de leurs attestations.
+
+Yasmine Benali doit confirmer son accord pour la production de son témoignage.
+
+Michel Delaunay doit communiquer ses notes prises lors de l'entretien préalable.
+
+Maître Antoine Delmas doit préciser si la société Altéris Solutions Industrielles maintient sa dernière proposition transactionnelle.
+
+Le prochain rendez-vous est prévu le 10 décembre 2026 à 14 h 30.
+
+La durée prévisionnelle est de 90 minutes.
+
+## 31. Conclusion provisoire
+
+Le dossier de Madame Émilie Moreau-Dupont contre la société Altéris Solutions Industrielles présente plusieurs difficultés factuelles et juridiques.
+
+Les éléments recueillis semblent établir une dégradation progressive des conditions de travail à compter de janvier 2025.
+
+Les témoignages d'Amélie Fontaine, de Romain Mercier et de Yasmine Benali apportent des informations concordantes sur certains événements.
+
+Les responsabilités respectives de Thomas Petit, Sophie Le Gall et Jean-Baptiste Lefèvre devront toutefois être examinées avec précision.
+
+Maître Caroline de Saint-Clair recommande de poursuivre la préparation du dossier tout en maintenant la possibilité d'une résolution amiable.
+
+La cliente devra être informée de toute nouvelle proposition communiquée par Maître Antoine Delmas ou Maître Inès El Mansouri.
+
+Document établi le 27 novembre 2026.
+
+Valmont & Associés  
+Maître Caroline de Saint-Clair
+
+FIN DU DOCUMENT DE TEST

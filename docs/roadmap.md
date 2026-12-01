@@ -2,6 +2,8 @@
 
 **Gate produit actuel.** Terminer l’acceptation M4 du TXT Windows sur le package exact, avec la [qualification C01E](milestones/C01E-qualification.md). M0 est accepté, M1 a établi le workspace et le démarrage de la démo, M2 a qualifié le backend CPU, M2B a évalué la détection et M3A/M3B ont établi le TXT headless et intégré. Les [preuves et mesures historiques](PROJECT_STATE.md) et la [checklist M4](milestones/M4-tasks.md) restent en vigueur. M4A/M4B/M4C étaient des projets et deviennent C09/C10/C11. La persistance prévue en M5 passe à C01. La consolidation M6 devient C17. [Roadmap historique](https://github.com/XavBertrand/pseudocraft/blob/162161406641a011d716ea36b0a19b1e02b3311d/docs/roadmap.md)
 
+**M4E TXT.** M4E.1 terminé sur les captures A/B figées. [Baseline et mesures](benchmarks/M4E-txt-baseline.md)
+
 C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
 | Jalon et dépendances | Objectif, périmètre et livrable | Code concerné et risque | Tests et critères d’acceptation | Hors périmètre |
