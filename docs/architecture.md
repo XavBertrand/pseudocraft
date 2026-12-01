@@ -1,57 +1,50 @@
-# PseudoCraft architecture
+# Architecture de PseudoCraft
 
-## Status and scope
+**État vérifié au 1er décembre 2026.** Le point de départ est le commit `1621614`. Le moteur TXT est opérationnel. L’acceptation M4 du package Windows reste ouverte. Les choix ci-dessous constituent l’architecture cible. Les [jalons et mesures historiques](PROJECT_STATE.md), la [traçabilité](requirements-traceability.md) et les [écarts avec Python](migration-from-python.md) conservent leurs preuves.
 
-**Approved.** Build a standalone Windows 11 x64 application with a Cargo workspace, platform-independent Rust core, Tauri v2 and React/TypeScript/Vite/TailwindCSS v4. Develop in WSL Ubuntu using RustRover and Codex, with native Windows compilation and distribution. Bundle local CPU inference and assets for offline operation. The runtime has no Python dependency, application HTTP server, cloud services or telemetry. Persist session state in SQLite with sensitive reversible mapping data protected by current-user Windows DPAPI, subject to M5 implementation and security validation.
+## Audit du workspace actuel
 
-**Initial release.** TXT, DOCX, XLSX and PPTX are required. Python supports only TXT. Qualify Office formats independently in M4A–M4C, starting with DOCX after TXT. Production-ready claims require the applicable formatting, hidden-content and confidentiality checks to pass. The supported feature profile inside each Office format remains open. Release exclusions include PDF/OCR, binary Office formats, macro-enabled or encrypted Office files, classic and Ollama engines, GPU inference, web/CLI compatibility, plaintext dictionary exchange and automatic migration of Python storage. Cross-device workflows and full case-management history remain deferred.
+| Surface | Implémentation et vérification | Frontière à faire évoluer |
+| --- | --- | --- |
+| [Workspace](../Cargo.toml) et [core](../crates/anonym-core/src/lib.rs) | Trois membres, Rust 2024, MSRV déclaré 1.88. Le core est indépendant de Tauri et de Windows. Le module racine contient aussi le contrat et l’état du mock. Les types de fichier du mock incluent Office. | Conserver les DTO historiques pendant la migration TXT. L’éligibilité d’un vrai fichier vient de l’adaptateur et de son profil qualifié. |
+| [Inférence](../crates/anonym-core/src/inference.rs) et [backend](../crates/anonym-core/src/inference/direct.rs) | `InferenceEngine` reçoit texte, labels et seuil et rend des `EntitySpan` typés. Le feature `native` active ORT dynamique et Hugging Face tokenizers. Modèle épinglé, auto-test, CPU quatre threads, limite encodeur 384, découpage initial à 800 caractères puis contexte recouvrant et reprise selon le budget. Les erreurs remontent jusqu’au refus. | Garder le contrat et les paramètres. Construire les fenêtres documentaires en amont et préserver les offsets lors des fusions. |
+| [Détection et règles](../crates/anonym-core/src/txt/detection.rs) | `DetectionReport`, catégories et provenance des spans. Règles structurées, arbitrage des recouvrements et propagation contextualisée. Bornes UTF-8 demi-ouvertes vérifiées. Certaines règles lisent le voisinage, les sauts de ligne ou les en-têtes de tableaux. | Extraire les opérations sur texte UTF-8 et préserver les séparateurs/contextes dont dépendent les règles. Garder décodage BOM et fichier dans TXT. |
+| [Génération et restauration](../crates/anonym-core/src/txt/pseudonyms.rs) | `TxtSession` utilise une graine, normalise les clés, associe formes et alias corroborés, réserve les valeurs, contrôle les collisions et génère selon catégorie, forme et genre reconnu. Le rewrite clone l’état de travail, vérifie l’inverse et le round-trip avant de publier la révision. La restauration cherche les plus longues clés exactes aux frontières valides, en un passage sans cascade. Les occurrences exactes du document et la restauration de texte libre ont des garanties distinctes. | Séparer la réservation et la vérification métier du rendu TXT, puis confirmer l’émission effective via le validateur documentaire. |
+| [Workspace réel](../apps/desktop/src-tauri/src/experimental/workspace.rs) et [commandes](../apps/desktop/src-tauri/src/experimental/mod.rs) | Brouillon unique avec jeton, validation native des ajouts/exclusions, révision du dictionnaire liée à l’artefact, identifiant et bail de sélection. Une approbation crée une session par document, réinitialisable. Chargement du modèle et opérations bloquantes hors UI, garde exclusive et états de progression par étape. Picker/revue annulables. L’inférence ONNX lancée se termine avant la prochaine importation. | Service headless pour la garde, la progression, les états, l’annulation coopérative et les dossiers multiformats. Aucune reprise durable de cas, base SQLite ou DPAPI de mapping implémentée. |
+| [React](../apps/desktop/src/App.tsx), [revue](../apps/desktop/src/components/ReviewDialog.tsx) et [capabilités](../apps/desktop/src-tauri/capabilities/main.json) | Revue par ajout/exclusion et conversion explicite entre indices UTF-16 UI et offsets UTF-8 natifs. Restauration débouncée, abandon des résultats périmés et effacement à la sélection/réinitialisation. Fenêtre locale et commandes étroites. Démo native et preview Vite synthétiques. | Garder une UI qui référence des segments et des révisions plutôt que des objets Craft. |
+| [Fichiers](../apps/desktop/src-tauri/src/experimental/files.rs) | TXT UTF-8 jusqu’à 1 MiB, lecture bornée en lecture seule, BOM/CRLF préservés. Restrictions Windows sur chemins et identité, staging et vérification des octets. Save As refuse les alias de sources connues et exige confirmation pour remplacer un TXT existant. Révélation et copie revérifient identité et octets exportés. | Partager l’autorité sur l’entrée et la publication avec le service. Conserver les tests Windows et qualifier les courses de répertoire encore ouvertes. |
+| [Cache modèle](../apps/desktop/src-tauri/src/experimental/model_cache.rs), [CI](../.github/workflows) et [assemblage](../tools/m3b/assemble-experimental.ps1) | Tests headless par fixtures et test GLiNER avec actifs explicites. Trois workflows historiques pour benchmark, démo et build réel. Windows MSVC via stable, portable ZIP et NSIS avec DLLs CPU et inventaire. Cache vérifié du modèle persisté séparément, téléchargé depuis la release épinglée si nécessaire. Le poids du modèle est absent des bundles actuels. | L’autonomie à la première utilisation sur poste vierge réclame un kit offline avec actifs préinstallables. Elle est distincte du démarrage avec cache valide déjà démontré. |
+| Mémoire | TXT et sortie matérialisés avec brouillon, rapport et dictionnaires en mémoire. La limite par entrée ne borne pas la mémoire cumulée des sessions ni celle d’ORT/WebView2. M3A a mesuré environ 1 883 MiB de RSS headless sur la machine de développement. Pas de preuve de capacité sur un poste 8 Go pour les futurs moteurs. | Budgets cumulés, traitement de pages et désallocation à la demande. [Mesures à produire](testing-strategy.md). |
 
-**UI reference.** [reference-ui.png](design/reference-ui.png) is present and was inspected during the M0 decision update. The reference image retains the original mockup title. The current app title is PseudoCraft. Use its light single-window layout, left recent-document sidebar, upper drop area and result actions, and paired paste/restoration fields below. Keep the active dictionary visible in that layout. Use no extra dashboard, navigation or settings. Adapt result copy to distinguish completed processing from detection completeness, and apply each format’s production-readiness gate to the selection copy.
+Le [gate M4](milestones/M4-tasks.md) distingue les anciens tests natifs, un parcours automatisé sur le package, et les vérifications manuelles encore ouvertes. Les tests de démonstration Office couvrent seulement la sélection simulée ou les refus. PDF, DOCX, XLSX, PPTX et OCR sont absents du backend réel.
 
-## Component boundaries
+## Dépendances cibles
 
-| Component | Ownership |
-| --- | --- |
-| `anonym-core` | Platform-independent Rust spans, detection post-processing, pseudonym assignment, session dictionary rules, restoration, and document transformations. Test with supplied detections independently of any model. |
-| Native inference adapter | Load pinned local model/tokenizer through the M2-selected implementation. Return typed raw detections and explicit failures. Keep ONNX Runtime FFI outside the pure Rust core. One CPU model session reused across jobs, with bounded work off the UI thread. |
-| Tauri application | Job orchestration, trusted native file selection, Windows storage and clipboard integration, narrow DTOs and sanitized results. An active dictionary is addressed by native session ID and revision. |
-| Frontend | One simple, polished French-language window, recent sessions on the left, document selection/processing/export above, live response restoration below, and a visible active dictionary. Keep pasted text and previews transient. No detector, dictionary persistence, filesystem API or direct model access in JavaScript. |
+```mermaid
+flowchart TD
+    D[Desktop Tauri] --> S[anonym-service]
+    C[CLI future] --> S
+    M[MCP local futur] --> S
+    S --> K[anonym-core]
+    S --> T[Adaptateur TXT]
+    S --> P[Adaptateur PDF optionnel]
+    S --> O[Adaptateurs Office optionnels]
+    S --> B[Stockage natif SQLite et DPAPI]
+    P --> L[PDFCraft et craft-pdf]
+    O --> A[Craft-libs Office]
+    P --> R[OCR transversal optionnel]
+    O --> R
+    I[Adaptateur image futur] --> R
+    S --> I
+```
 
-Keep the inference boundary callable with fixture detections. Begin with a concrete TXT path and add the Office adapters in M4A–M4C. A common document representation should only carry the text, validated positions and structural context that the implemented adapters need. Use immutable UTF-8 source slices and half-open byte offsets inside the core. Convert Python code points, tokenizer offsets and UI UTF-16 indices explicitly at their boundaries.
+- **`anonym-core`** conserve l’inférence via le feature existant et possède les types métier, la génération, les révisions logiques et la restauration. Les bibliothèques documentaires restent dans leurs adaptateurs. Déplacer le backend ONNX uniquement si un besoin de compilation ou de distribution le justifie.
+- **`anonym-service`** devient la seule nouvelle crate de produit nécessaire pour partager l’orchestration avec plusieurs hôtes. Ses modules portent le contrat documentaire, TXT, le stockage et les vérificateurs de publication. Au premier jalon de persistance, extraire uniquement le référentiel de dossiers et les points d’intégration nécessaires. DPAPI est un module `cfg(windows)` avec faux protecteur réservé aux tests et échec explicite hors Windows en mode durable. Les tests headless n’exigent ni Tauri ni DPAPI.
+- **PDF, Office et OCR** démarrent en modules à features distincts derrière le contrat. Extraire une crate par famille seulement si les graphes de compilation, les consommateurs ou l’isolation le justifient. Factoriser OPC dès le deuxième profil Office si les préconditions sont identiques. Une crate `anonym-craft` commune créerait aujourd’hui un point de couplage entre révisions indépendantes.
+- **Desktop** conserve dialogues, presse-papiers, sélection et IPC. CLI et MCP seront des hôtes fins. MCP utilisera stdio local et des capacités explicites, sans listener. Un processus OCR borné peut être ajouté après mesure. Il est lancé à la demande, reçoit des pixels et rend des résultats structurés par IPC borné. Le magasin et le dictionnaire restent dans le parent.
 
-## M1 implementation
-
-`crates/anonym-core` owns the typed contracts and in-memory synthetic workspace. The Tauri app uses managed Rust state, session-scoped commands and Rust-side native file selection and drop events. Its Windows file actions materialize a labelled synthetic TXT artifact in an app-owned temporary directory and use Explorer or `CF_HDROP`. The source file is never opened and only its leaf name is held in session memory.
-
-The Vite preview explicitly selects a TypeScript mock in development. Both mocks share fixtures and the restoration contract under `tests/fixtures`. The bundled frontend requires native IPC. Native invocation errors stay visible, and the reserved production mode is unavailable. See [M1 verification](milestones/M1-tasks.md) for the browser checks, successful Windows startup and remaining individual Windows checks.
-
-## M2 inference decision
-
-The benchmark uses a headless workspace member alongside the desktop. Direct CPU ONNX Runtime through `ort` and Hugging Face `tokenizers` is the selected adapter design based on confidence parity and explicit control of Unicode alignment. The inference trait and checked byte spans live in `anonym-core`, and the adapter and runtime dependencies are outside it. M3A moved direct inference into the optional native feature of `anonym-core`. M3B uses that feature only in the experimental desktop build. [Quantitative evaluation](benchmarks/M2-gliner-evaluation.md)
-
-## Session and operation flow
-
-1. Select or create a document session and show the active dictionary. Propose a case-like session that can hold multiple documents so repeated entities retain the same pseudonym. An unrelated document can begin a separate session.
-2. Open the original read-only, preflight the format and collect contextual text. Require successful GLiNER inference, combine it with deterministic rules and resolve spans. Reserve stable, collision-free session pseudonyms before rewriting. Any mandatory inference failure blocks processing and export.
-3. Stage the rewritten output privately. Verify output integrity and confirm that the active dictionary reverses every emitted pseudonym to its intended source. Commit the dictionary revision and artifact association coherently, leaving prior state usable on failure. Serialize session writes or reject stale revisions.
-4. Debounce live restoration over pasted input with the selected dictionary revision. Run locally in Rust, ignore stale requests after text or session changes, and preserve unmatched text with a clear match count. Restoration can run with a valid dictionary and an unavailable detector.
-5. Export only verified output to an explicitly selected new file and preserve the original. Failed or incomplete jobs cannot present an original or staged file as protected. The UI reports technical processing success separately from PII detection coverage and prompts review before sharing. Keep original occurrences if needed for exact structural restoration tests. Free-form text restores canonical originals for recognized pseudonyms and approved variants, without reconstructing arbitrary LLM paraphrases.
-
-For restoration, propose a single pass over the supplied input with longest boundary-valid matches and no cascade through restored text. Match exact pseudonyms first and allow only normalized variants that resolve uniquely. Treat altered or ambiguous mentions conservatively. For generation, retain the French lexical pools and useful shape rules where licensed, use per-session randomness or a keyed seed, and provision reserved/synthetic contact values. The actual historical dictionary controls consistency when a session reopens. See [the migration audit](migration-from-python.md) for deliberate differences.
+Le [contrat documentaire](document-abstraction.md) définit les responsabilités et le graphe des états. Les [choix Craft](craft-integration.md) détaillent PDF, OCR et Office. La [politique de confidentialité](security-policy.md) lie validation, stockage et export.
 
 ## Office profiles for M4A–M4C
 
-Use targeted OOXML ZIP/XML edits. Inventory all ZIP entries, OPC part types, namespaces and relationships before rewriting. Coalesce text across adjacent inline runs within a paragraph or cell while preserving a map to the original XML nodes. Apply changes back to those nodes with preserved surrounding styles and valid XML whitespace. Define and test how replacement text takes the first covered run's style across mixed formatting. Preserve surrounding layout, styles, numbering and supported structures. Longer replacements can change wrapping and pagination.
-
-- **M4A DOCX:** include body, tables, headers and footers, footnotes/endnotes where validated. Include drawing text and alternate/accessibility text only through an explicit tested handler. Strip custom properties and scrub core/extended properties. Detect comments, tracked changes, field instructions/caches, custom XML and document variables. Remove only with a validated relationship-aware policy or reject.
-- **M4B XLSX:** inventory shared strings, inline/rich strings, sheet names, hidden sheets/rows/columns, comments, defined names, formula literals/caches, hyperlinks, pivots, connections and embedded objects. Shared-string updates must account for all consumers. Reject workbooks where a rewrite would invalidate formulas, cached content or references.
-- **M4C PPTX:** inventory slides and hidden slides, notes, layouts/masters, comments, shape text and alternative text, charts, multimedia and embedded content. Handle approved parts and reject unsupported structures.
-- **Across formats:** classify every part as handled, safely stripped or rejected, including thumbnails, author names, relationship targets, digital signatures, custom XML and opaque payloads. Plain images or logos can contain PII. Require a proven policy or reject them in the initial profile. Never resolve external relationships. Reject unknown content with a specific reason and publish no output. Validate package integrity and inspect the ZIP again after transformation.
-
-Office acceptance requires package-level leakage inspection with planted synthetic markers, structural comparisons and real Windows Office open checks. OOXML parsing alone certifies neither confidentiality nor rendering fidelity. [ECMA-376](https://ecma-international.org/publications-and-standards/standards/ecma-376/)
-
-See [security](security.md) for trust boundaries and [development](development.md) for Windows packaging.
-
-## M3B experimental desktop workflow
-
-The build flag selects the Rust command registry at compile time. The experimental registry owns one asynchronously loaded CPU model. An exclusive native operation guard serializes imports and native file actions. The app retains the original TXT snapshot and source identity through a single pending review token. Approval validates the edited ranges, generates an output and commits one in-memory document session with the immutable M3A dictionary revision. Save As only publishes the approved bytes. A changing native selection lease scopes restoration, exports and clipboard actions to the active session. [M3B lifecycle and acceptance](milestones/M3B-tasks.md)
+Les profils historiques M4A–M4C sont reportés aux jalons C09–C11. Leurs critères de fidélité et de confidentialité sont repris par la [matrice des formats](supported-formats.md). La comparaison transformation ciblée et reconstruction figure dans la [stratégie Craft](craft-integration.md#office).

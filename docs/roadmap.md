@@ -1,90 +1,26 @@
-# Milestones and acceptance gates
+# Roadmap et critères d’acceptation
 
-Each gate requires reproducible evidence and recorded deviations. M0 is accepted. This document records the approved decisions and future gates. All application work starts in M1 or later.
+**Gate produit actuel.** Terminer l’acceptation M4 du TXT Windows sur le package exact, en parallèle de la préparation C01. M0 est accepté, M1 a établi le workspace et le démarrage de la démo, M2 a qualifié le backend CPU, M2B a évalué la détection et M3A/M3B ont établi le TXT headless et intégré. Les [preuves et mesures historiques](PROJECT_STATE.md) et la [checklist M4](milestones/M4-tasks.md) restent en vigueur. M4A/M4B/M4C étaient des projets et deviennent C09/C10/C11. La persistance prévue en M5 passe à C01. La consolidation M6 devient C17. [Roadmap historique](https://github.com/XavBertrand/pseudocraft/blob/162161406641a011d716ea36b0a19b1e02b3311d/docs/roadmap.md)
 
-## M0 — Architecture and migration audit
+C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
-- **Scope and dependencies.** Inspect the read-only Python source, specifications, tests, lockfile and configuration; review upstream model and Windows documentation.
-- **Deliverables.** Seven requested Markdown files, with evidence, design proposals, exclusions and unresolved questions.
-- **Acceptance and automated checks.** Verify requested paths, local links, Python source/test references, workspace diff scope and unchanged Python Git status/HEAD. Record the inspected visual reference and limits of source-only analysis.
-- **Risks.** Tests with stubs and old specs can overstate current capabilities. Upstream graph interface evidence alone cannot establish parity.
-- **Gate.** Audit cross-referenced and verified. Application implementation and Python execution are outside M0.
-
-## M1 — Workspace, interactive mock UI and native Tauri smoke
-
-- **Scope and dependencies.** M0 and Windows build tooling. Create the workspace, platform-independent Rust core boundary and Tauri v2 shell with React, TypeScript, Vite and TailwindCSS v4. Support sidebar/session selection, document selection and progress, active dictionary and live restoration using synthetic states. Use the inspected [UI reference](design/reference-ui.png) as the primary visual guide and include clear active dictionary selection.
-- **Deliverables.** WSL browser preview and a Windows-native Tauri smoke build with explicit mock status, realistic synthetic scenarios, errors and empty states.
-- **Acceptance and automated tests.** Frontend interaction tests cover selection, file flow, clipboard UI, rapid edits/session switching, keyboard navigation and stale response suppression. Native smoke verifies window startup and rendering on Windows. The manual checklist records the native IPC and desktop integration checks separately. Mock uses synthetic-only inputs and separate state.
-- **Risks.** Browser/native capability drift, inaccessible interactions and loss of visual fidelity.
-- **Gate.** Demonstrate both previews and successful native startup, with production closed to mock fallback.
-- **M1 status.** The developer confirmed the native GitHub Actions x64 release, startup of the downloaded demonstration on Windows 11 and visual approval. The M1 startup and visual gate is complete. Record the remaining individual native checks separately. See [M1 evidence and build configuration](milestones/M1-tasks.md).
-
-## M2 — Native PII inference feasibility
-
-**Accepted.** Both candidates ran on native Windows x64 and WSL. The developer confirmed a disconnected Windows run of direct `ort`. The selected production backend is direct `ort` plus Hugging Face `tokenizers`, using the pinned GLiNER checkpoint and four CPU threads initially. See the [M2 evaluation](benchmarks/M2-gliner-evaluation.md) and [checklist](milestones/M2-tasks.md).
-
-- **Gate.** Verify pinned assets, native disconnected CPU inference, labels and UTF-8 offsets on the benchmark corpus, and typed failure propagation. Record observed latency and headless memory. This gate establishes backend feasibility.
-- **Deferred.** Broader parity and detection quality move to M2B, full application memory to M3, and office PC performance to M6. Quantization and further inference performance optimization are optional.
-
-## M2B — PII detection quality assessment and optimization
-
-- **Scope.** Extend synthetic French legal coverage and compare exact spans with sensitive-character coverage. Analyze false negatives and false positives and measure per-category precision and recall.
-- **Deliverables.** Broader parity checks, threshold and label configuration tuned on a separate dataset, independent holdout results, and evidence-based recommendations for deterministic rules in M3.
-- **Gate.** Review the holdout metrics, remaining gaps and proposed configuration and rules before M3. See the [M2B checklist](milestones/M2B-tasks.md).
-
-## M3 — TXT engine
-
-- **Scope and dependencies.** M2 native backend and completed M2B review. Integrate regex, overlap resolution, generator, session dictionary and restoration using TXT.
-- **Milestones.** M3A implements and evaluates the headless TXT engine. M3B integrates the engine, review and export into the Windows desktop workflow and owns native acceptance. [M3A checklist](milestones/M3A-tasks.md)
-- **Deliverables.** Production TXT workflow with active dictionary selection, robust reverse lookup and explicit export. Keep session state transient until M5.
-- **Acceptance and automated tests.** UTF-8 and invalid-input cases, CRLF/BOM decisions, span/order stability, collisions and exhausted pools, repeated/overlapping entities, exact text segments outside spans, occurrence and canonical restore, no cascading, no regex-only export on inference failure and input file identity unchanged. Measure peak process-tree memory with Tauri, WebView2 and inference active.
-- **Risks.** Contextual false negatives, misleading structured values and parity trade-offs around normalizing aliases.
-- **Gate.** Before export, every emitted pseudonym resolves uniquely through the session dictionary and the staged output passes integrity checks. Failure cases expose neither the original nor partial output as a successful result. Success copy describes processing status and leaves detection completeness unclaimed.
-
-## M4 — Stabilize the standalone TXT MVP
-
-- **Scope.** Complete the native TXT workflow on Windows 11 x64. Fix operation ownership, review recovery, Save As defaults, case reset and stale UI state. Keep the case dictionary transient.
-- **Release gate.** Exercise the exact corrected portable build with pinned assets. Record an interactive standard-user run covering import, review and correction, export, restoration, reset and an isolated second case, including a disconnected run and failure checks. Require regression tests, Clippy, release build and package inventory evidence. [Audit](milestones/M4-audit.md) · [M4 acceptance](milestones/M4-tasks.md)
-- **Dependencies.** New document formats and major features remain gated on M4. PDF, OCR, MCP, multilingual expansion and ecosystem integration are outside this milestone.
-
-## M4A — DOCX processing
-
-- **Scope and dependencies.** Deliver the DOCX profile after the M4 TXT gate, using its session, inference and export contracts. Define supported Word parts and safe stripping or rejection behavior.
-- **Deliverables.** Targeted DOCX transformer, supported-part matrix and synthetic Word packages for body, tables, headers, footers and other claimed content.
-- **Acceptance and automated tests.** Verify cross-run pseudonymization, preserved styles and surrounding structure, no planted leaks in comments/revisions/properties or other retained parts, treatment of unsupported relationships and original-file integrity. Open outputs in Word without repair and review formatting.
-- **Risks.** Hidden tracked changes, field codes, text boxes and mixed formatting.
-- **Gate.** DOCX earns production-ready status only when formatting, hidden-content and confidentiality tests pass for its documented profile.
-
-## M4B — XLSX processing
-
-- **Scope and dependencies.** Reuse shared package preflight and M3 replacement rules after DOCX is prioritized. Define the supported workbook profile and safe handling of formula, relationship and hidden-content surfaces.
-- **Deliverables.** XLSX transformer, supported-part matrix and synthetic spreadsheets with shared/inline strings, styles and hidden structures.
-- **Acceptance and automated tests.** Assert correct rewrites across shared-string consumers, preserved styles and supported formulas/references, no planted leaks in hidden sheets/rows/columns, comments, cached or named content, and safe refusal of unsupported books. Open accepted outputs in Excel without repair and review formatting.
-- **Risks.** Shared-string aliasing, formula and reference breakage, cached data and external connections.
-- **Gate.** XLSX earns production-ready status only when its workbook formatting, hidden-content and confidentiality tests pass independently.
-
-## M4C — PPTX processing
-
-- **Scope and dependencies.** Reuse shared package preflight and M3 replacement rules after DOCX is prioritized. Define the supported slide, notes, master and relationship profile.
-- **Deliverables.** PPTX transformer, supported-part matrix and synthetic presentations with styled shapes, hidden slides and notes.
-- **Acceptance and automated tests.** Verify text replacement across runs, preserved slide structure and style, no planted leaks in retained notes, masters, alternate text or hidden slides, and safe refusal of unsupported embedded content. Open accepted outputs in PowerPoint without repair and review formatting.
-- **Risks.** Text stored outside slides, opaque media or embeddings, and layout changes.
-- **Gate.** PPTX earns production-ready status only when its presentation formatting, hidden-content and confidentiality tests pass independently.
-
-For all three Office milestones, test malformed and oversized packages, original file integrity, output validation, inference failure and refusal to expose unverified output. See [Office profiles](architecture.md#office-profiles-for-m4am4c).
-
-## M5 — Secure persistence and Windows integration
-
-- **Scope and dependencies.** M3 and M4A–M4C session/artifact contracts and native Windows APIs.
-- **Deliverables.** LocalAppData SQLite storage and recovery with current-user DPAPI for sensitive reversible mapping data, restartable recent sessions, scoped dialogs and text/file clipboard integration.
-- **Acceptance and automated tests.** Restart and concurrent-revision cases, corrupt ciphertext and different-user isolation, fault injection during commit/export, checks for plaintext in SQLite pages, indexes, WAL, journals, temporary files, backups and logs, output alias/permission cases, explicit clipboard operations and session switching.
-- **Risks.** Crash mismatch across files, implicit clipboard exposure and Windows protected-file recovery constraints.
-- **Gate.** Native tests confirm session isolation and consistent recovery, and no confidential dictionary plaintext appears in persisted app or WebView data.
-
-## M6 — Distribution and offline acceptance
-
-- **Scope and dependencies.** M2, M3, all three Office gates and M5, plus pinned resource inventory, Windows signing and clean test machines.
-- **Deliverables.** Signed offline installer, candidate portable package if qualified, notices/SBOM and acceptance evidence.
-- **Acceptance and automated tests.** CI builds on native Windows, verifies imports/hashes and runs disconnected end-to-end workflows. Network-enabled monitoring confirms no app egress/listener. Standard-user installation, startup, real-model processing, export, reboot/restart, update, uninstall and model/DLL failure all have verifiable outcomes. Qualify shell, restoration, inference and memory performance on the [reference 8 GB office PC](development.md#provisional-performance-objectives). Use a separate Office test VM for structure and rendering.
-- **Risks.** WebView2 servicing, native dependency omissions, model/installer size and degraded CPU performance.
-- **Gate.** Every advertised package passes [clean-machine acceptance](development.md#clean-machine-acceptance), including first use offline without manual prerequisites. The initial release requires TXT, DOCX, XLSX and PPTX with all format gates passed. Publish only independently passing distribution packages.
+| Jalon et dépendances | Objectif, périmètre et livrable | Code concerné et risque | Tests et critères d’acceptation | Hors périmètre |
+| --- | --- | --- | --- | --- |
+| C00 Audit · S · état réel + sources Craft | Audit sourcé, contrats, politique, profils et roadmap. | Docs. Risque de confondre API lue et intégration validée. | Liens et références aux commits, régression TXT, diff documentaire. | Dépendances et moteur de production. |
+| C01 Dossiers durables · M · C00, M4 pour validation desktop | Identifiant stable, historique minimal, SQLite, révisions et reprise TXT. | Core et mince couche service/stockage. Risque de crash entre base et export. | Matrice DPAPI natif, autre utilisateur, dossiers concurrents, reprise à chaque frontière, zéro marqueur en clair et aucune publication orpheline. | Office, batch, migration Python. |
+| C02 Faisabilité Craft · M · C00 | Harnais isolés pour PDF/COS, OCR et I/O Office. Inventaires, pins, comparaison de features et coûts. | Workspace de sondes. MSRV, patches, bibliothèques natives, graphes et notices. | Compiler sur Windows MSVC et WSL hors build produit, exécuter des probes synthétiques et consigner résultat ou incompatibilité par famille, taille et empreintes des ressources. | Fusion de dépendances en production. |
+| C03 Contrat et TXT · M · C01, C02 | Isoler orchestration, ancres, adaptateur TXT et publication sous le contrat. | Core, service, desktop. Risque de changements de voisinage et d’offsets. | Résultats TXT identiques à graine fixée, revue, sélection, export, restauration, reprise et mêmes refus. Tests headless et Windows. | PDF, moteur OCR, redesign UI. |
+| C04 PDF natif vers TXT · M · C02, C03 | Extraire texte natif, géométrie, ordre de lecture, révision, export TXT. | Service PDF, PDFCraft ou craft-pdf. Ligatures, rotations et couches invisibles. | Ancres et corpus validés, pertes listées, scans hors profil refusés, 100 % des clés émises inversibles. | Export PDF, OCR. |
+| C05 OCR mutualisé · M · C02, C03 | Service headless OCRS, essai Tesseract et fusion, ressources offline, carte inverse. | Module OCR, worker éventuel. RAM, temp et confiance non comparable. | Corpus français avec CER/WER et géométrie vérifiée, paramètres et seuils consignés, aucun fichier confidentiel persistant, chargement borné et échec fermé. | Exports et OCR Office intégré. |
+| C06 PDF scanné et mixte vers TXT · M · C04, C05 | Classification par page/région, fusion natif/OCR, revue et TXT. | PDF et OCR. Dédoublonnage des spans, doublons physiques, pages illisibles. | Positions oracle, aucune troncature silencieuse, corpus 50 pages et essais profils mixtes, export contrôlé. | Sortie PDF. |
+| C07 PDF natif vers PDF · L · C04, C06 pour cohérence de profils | Suppression physique, insertion, traitement explicite des pertes, réécriture complète et preuve. | PDF redaction, edit, render, COS. XObjects, encodages et vieux octets. | Deux lecteurs, aucune révision historique ou marqueur ciblé, vérification de chaque pseudonyme, refus des structures hors profil. | Reconstruction scans et PDF protégés. |
+| C08 PDF scanné/mixte sécurisé · L · C06, C07 | Nettoyage des pixels, couche texte éventuelle et mode de reconstruction complexe. | PDF, image, OCR. Pixels et masques partagés, perte de fidélité. | Segments et surfaces raster vérifiés, OCR sur sortie, aucune surface de contenu hors profil, bilan de pertes et budgets mesurés. | Modification native de toutes les structures PDF. |
+| C09 DOCX · L · C02, C03 · après PDF en priorité | Profil Word, paquet OPC, runs et parties validées. | Adaptateur Word avec Craft-libs. Runs, révisions et XML conservé. | Corpus body/table/header/footer, perte et confidentialité testées, ouverture Word sans réparation. | DOC binaire, macros et OCR d’images. |
+| C10 XLSX · L · C02, C03 · réutilise OPC C09 si disponible | Chaînes partagées, inline, références et profils formules. | Adaptateur tableur. Alias, noms, AST/caches et connexions. | Cas partagés/multiples usages, cachés et caches, Excel sans réparation. Formules hors profil refusées. | Calcul, formats historiques, OCR. |
+| C11 PPTX · L · C02, C03 · réutilise OPC C09 si disponible | Slides, notes, masters et formes dans un profil borné. | Adaptateur slides et DrawingML. Médias et caches de graphiques. | Notes, modèles, slides masquées, alt text, PowerPoint sans réparation et marqueurs absents. | PPT binaire, OCR et vidéo. |
+| C12 OCR des images Office · L · C05 et le gate de chaque format activé | Images décodées, transformées et réinsérées avec relations gérées. | Office, codecs, OCR. Médias partagés et EXIF. | OCR de sortie, aucune ancienne image ou métadonnée sensible, exécution bornée et offline. | Audio/vidéo, formats non qualifiés. |
+| C13 Batch multiformat · M · C01, C03 et au moins un profil PDF/Office | File bornée, revue, progression, annulation et reprise par document. | Service et desktop. Cache, conflits de révision et partialité. | 20 documents synthétiques, clés interformats cohérentes, arrêt/reprise et concurrence sans artefacts orphelins. | Multiposte et publication automatique hors choix utilisateur. |
+| C14 CLI · M · C03, C13 pour commandes batch | Commandes locales avec statuts, revue et export contrôlé. | Hôte CLI. Arguments et stdout potentiellement sensibles. | Mêmes contrats et refus, stdin contrôlé, tests offline et commandes sans traces. | Compatibilité CLI Python, API réseau. |
+| C15 MCP local · M · C14 | Adaptateur stdio à outils métier bornés, accès autorisés et revue. | Hôte MCP, framing Craft si qualifié. Fuite via client et appels détournés. | Aucune écoute, limites JSON, contrôle des droits et aucune donnée brute dans les réponses par défaut. | HTTP, cloud, accès arbitraire au système de fichiers. |
+| C16 Formats supplémentaires · L par famille · C03 et faisabilité dédiée | Un profil à la fois, images autonomes puis formats textuels/historiques selon besoin. | Adaptateurs et codecs retenus. Maturité et actifs variables. | Même matrice par format, validation native, aucune annonce prématurée. | Couverture universelle ou prise en charge automatique par extension. |
+| C17 Consolidation · L · M4, C01, C08–C11 et gates des options distribuées | Release signée, SBOM, notices, installateur et portable si qualifié, ressources offline. | Workspace, CI et distribution. Taille, RSS, récupération et WebView2. | Clean-machine Windows 11 x64 8 Gio, premier traitement offline, upgrades/rollback, performances et validation de chaque profil annoncé. | Les hôtes et formats optionnels non distribués. |
