@@ -1,0 +1,621 @@
+{
+  "alias_review_spans": [
+    [
+      {
+        "category": "person",
+        "column": 36,
+        "line": 67,
+        "surface": "Moreau"
+      },
+      {
+        "category": "person",
+        "column": 20,
+        "line": 114,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 54,
+        "line": 114,
+        "surface": "Petit"
+      },
+      {
+        "category": "person",
+        "column": 67,
+        "line": 128,
+        "surface": "Amélie"
+      },
+      {
+        "category": "person",
+        "column": 1,
+        "line": 132,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 18,
+        "line": 134,
+        "surface": "Petit"
+      },
+      {
+        "category": "person",
+        "column": 11,
+        "line": 178,
+        "surface": "Amélie"
+      },
+      {
+        "category": "person",
+        "column": 68,
+        "line": 178,
+        "surface": "Thomas"
+      },
+      {
+        "category": "person",
+        "column": 17,
+        "line": 184,
+        "surface": "Fontaine"
+      },
+      {
+        "category": "person",
+        "column": 17,
+        "line": 234,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 45,
+        "line": 234,
+        "surface": "Marchand"
+      },
+      {
+        "category": "person",
+        "column": 26,
+        "line": 339,
+        "surface": "Petit"
+      },
+      {
+        "category": "person",
+        "column": 45,
+        "line": 339,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 1,
+        "line": 345,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 68,
+        "line": 363,
+        "surface": "Petit"
+      },
+      {
+        "category": "person",
+        "column": 39,
+        "line": 402,
+        "surface": "Fontaine"
+      },
+      {
+        "category": "person",
+        "column": 34,
+        "line": 432,
+        "surface": "Petit"
+      },
+      {
+        "category": "person",
+        "column": 1,
+        "line": 522,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 9,
+        "line": 564,
+        "surface": "Caroline"
+      },
+      {
+        "category": "person",
+        "column": 11,
+        "line": 568,
+        "surface": "Émilie"
+      },
+      {
+        "category": "person",
+        "column": 42,
+        "line": 570,
+        "surface": "Amélie"
+      },
+      {
+        "category": "person",
+        "column": 55,
+        "line": 580,
+        "surface": "R. Mercier"
+      },
+      {
+        "category": "person",
+        "column": 1,
+        "line": 767,
+        "surface": "Sophie"
+      }
+    ],
+    [
+      {
+        "category": "person",
+        "column": 45,
+        "line": 173,
+        "surface": "Fontaine"
+      },
+      {
+        "category": "person",
+        "column": 30,
+        "line": 183,
+        "surface": "Émilie"
+      }
+    ]
+  ],
+  "alias_values_kept_on_review": [
+    23,
+    2
+  ],
+  "annotated_code_points": 253,
+  "annotated_mentions": [
+    {
+      "covered": 27,
+      "exact_replacement": true,
+      "line": 738,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.8889304399490356,
+          "start_relative": 0
+        }
+      ],
+      "width": 27
+    },
+    {
+      "covered": 20,
+      "exact_replacement": true,
+      "line": 739,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.9002330899238586,
+          "start_relative": 0
+        }
+      ],
+      "width": 20
+    },
+    {
+      "covered": 20,
+      "exact_replacement": true,
+      "line": 740,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.5840928554534912,
+          "start_relative": 0
+        }
+      ],
+      "width": 20
+    },
+    {
+      "covered": 20,
+      "exact_replacement": true,
+      "line": 741,
+      "model_overlaps": [],
+      "width": 20
+    },
+    {
+      "covered": 13,
+      "exact_replacement": true,
+      "line": 742,
+      "model_overlaps": [],
+      "width": 13
+    },
+    {
+      "covered": 13,
+      "exact_replacement": true,
+      "line": 743,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.7143742442131042,
+          "start_relative": -7
+        }
+      ],
+      "width": 13
+    },
+    {
+      "covered": 16,
+      "exact_replacement": true,
+      "line": 744,
+      "model_overlaps": [],
+      "width": 16
+    },
+    {
+      "covered": 9,
+      "exact_replacement": true,
+      "line": 745,
+      "model_overlaps": [],
+      "width": 9
+    },
+    {
+      "covered": 9,
+      "exact_replacement": true,
+      "line": 746,
+      "model_overlaps": [],
+      "width": 9
+    },
+    {
+      "covered": 6,
+      "exact_replacement": true,
+      "line": 747,
+      "model_overlaps": [],
+      "width": 6
+    },
+    {
+      "covered": 3,
+      "exact_replacement": true,
+      "line": 748,
+      "model_overlaps": [],
+      "width": 3
+    },
+    {
+      "covered": 21,
+      "exact_replacement": true,
+      "line": 752,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.9682526588439941,
+          "start_relative": 0
+        }
+      ],
+      "width": 21
+    },
+    {
+      "covered": 21,
+      "exact_replacement": true,
+      "line": 753,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.8860203623771667,
+          "start_relative": 0
+        }
+      ],
+      "width": 21
+    },
+    {
+      "covered": 13,
+      "exact_replacement": true,
+      "line": 754,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.612175703048706,
+          "start_relative": 0
+        }
+      ],
+      "width": 13
+    },
+    {
+      "covered": 12,
+      "exact_replacement": true,
+      "line": 755,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.5721648931503296,
+          "start_relative": 0
+        }
+      ],
+      "width": 12
+    },
+    {
+      "covered": 7,
+      "exact_replacement": true,
+      "line": 756,
+      "model_overlaps": [
+        {
+          "end_relative": 0,
+          "label": "person",
+          "score": 0.6088680028915405,
+          "start_relative": -9
+        }
+      ],
+      "width": 7
+    },
+    {
+      "covered": 7,
+      "exact_replacement": true,
+      "line": 757,
+      "model_overlaps": [],
+      "width": 7
+    },
+    {
+      "covered": 13,
+      "exact_replacement": true,
+      "line": 758,
+      "model_overlaps": [],
+      "width": 13
+    },
+    {
+      "covered": 3,
+      "exact_replacement": true,
+      "line": 759,
+      "model_overlaps": [],
+      "width": 3
+    }
+  ],
+  "covered_code_points": 253,
+  "cross_document": {
+    "consistent": 3,
+    "evaluable": 3,
+    "pairs": 4
+  },
+  "cross_document_boundaries": [
+    {
+      "documents": [
+        {
+          "line": 7,
+          "model": [
+            {
+              "label": "organization",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "score": 0.9951090216636658
+            }
+          ],
+          "selected": [
+            {
+              "category": "organization",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        },
+        {
+          "line": 3,
+          "model": [
+            {
+              "label": "organization",
+              "relative_bytes": [
+                -8,
+                0
+              ],
+              "score": 0.9870170950889587
+            }
+          ],
+          "selected": [
+            {
+              "category": "organization",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        }
+      ],
+      "surface": "Valmont & Associés"
+    },
+    {
+      "documents": [
+        {
+          "line": 708,
+          "model": [
+            {
+              "label": "person",
+              "relative_bytes": [
+                -7,
+                0
+              ],
+              "score": 0.9730249643325806
+            },
+            {
+              "label": "person",
+              "relative_bytes": [
+                -7,
+                0
+              ],
+              "score": 0.9871563911437988
+            }
+          ],
+          "selected": [
+            {
+              "category": "person",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        },
+        {
+          "line": 131,
+          "model": [
+            {
+              "label": "person",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "score": 0.819614052772522
+            }
+          ],
+          "selected": [
+            {
+              "category": "person",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        }
+      ],
+      "surface": "Émilie Jeanne Moreau-Dupont"
+    },
+    {
+      "documents": [
+        {
+          "line": 824,
+          "model": [
+            {
+              "label": "organization",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "score": 0.9407300353050232
+            }
+          ],
+          "selected": [
+            {
+              "category": "organization",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        },
+        {
+          "line": 10,
+          "model": [
+            {
+              "label": "organization",
+              "relative_bytes": [
+                -8,
+                0
+              ],
+              "score": 0.922676682472229
+            }
+          ],
+          "selected": [
+            {
+              "category": "organization",
+              "relative_bytes": [
+                -8,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        }
+      ],
+      "surface": "Valmont & Associés"
+    },
+    {
+      "documents": [
+        {
+          "line": 825,
+          "model": [
+            {
+              "label": "person",
+              "relative_bytes": [
+                -8,
+                0
+              ],
+              "score": 0.9809874296188354
+            }
+          ],
+          "selected": [
+            {
+              "category": "person",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "model"
+            }
+          ]
+        },
+        {
+          "line": 187,
+          "model": [],
+          "selected": [
+            {
+              "category": "person",
+              "relative_bytes": [
+                0,
+                0
+              ],
+              "source": "propagation"
+            }
+          ]
+        }
+      ],
+      "surface": "Caroline de Saint-Clair"
+    }
+  ],
+  "identifier_values_kept_on_review": [
+    2,
+    2
+  ],
+  "incorrect_substitution_anchors": 0,
+  "mentions_full_partial_residual": [
+    19,
+    0,
+    0
+  ],
+  "negative_anchors": 8,
+  "residual_code_points": 0,
+  "restored_from_final_dictionary": [
+    true,
+    true
+  ],
+  "snapshot_versions": [
+    4,
+    4
+  ],
+  "structure": [
+    {
+      "artifact_sha256": "63f1ec0d7f877813d80a6c47e7f1747b75d42e61acb0d8951533e99d906493be",
+      "blank_line_positions_preserved": true,
+      "crlf_preserved": 826,
+      "euro_literals_preserved": 24,
+      "numbered_headings_preserved": 31
+    },
+    {
+      "artifact_sha256": "7647ec253139e4c5eabbf7508b8fa9a438c0b8df160fb8b1da1880822ee95a4a",
+      "blank_line_positions_preserved": true,
+      "crlf_preserved": 189,
+      "euro_literals_preserved": 13,
+      "numbered_headings_preserved": 10
+    }
+  ],
+  "substitutions": [
+    364,
+    78
+  ],
+  "titled_surnames": {
+    "consistent": 3,
+    "evaluable": 3,
+    "pairs": 3
+  },
+  "verified_round_trip": [
+    true,
+    true
+  ]
+}

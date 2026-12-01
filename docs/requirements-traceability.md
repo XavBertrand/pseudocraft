@@ -95,3 +95,9 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 | R13, R14, R21 | GLiNER initialization deferred to import. Active and historical revisions are loaded on demand. | Offline and monitored package runs and end-to-end performance on the reference PC. |
 
 See the [C01D implementation evidence](milestones/C01-tasks.md#c01d--intégration-desktop), the [C01E qualification report](milestones/C01E-qualification.md) and the [Windows acceptance checklist](milestones/C01E-validation.md).
+
+### M4E.5 durable TXT identity evidence
+
+| Requirements | Verified | Remaining acceptance |
+| --- | --- | --- |
+| R03–R06, R08, R11, R16 | Revision-scoped alias evidence, explicit conflict review, additive exact reverse keys, historical artifact restoration and isolation across cases. Linux and native Windows service tests cover stale and failed operations. The pinned sample and its unresolved alias ownership are documented. [M4E.5 evidence](benchmarks/M4E.5-cross-document.md) | Exact Windows package qualification and broader independent annotation. |

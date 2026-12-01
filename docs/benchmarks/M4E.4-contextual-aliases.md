@@ -32,7 +32,7 @@ Credible ambiguous person or organization spans use the existing mandatory revie
 
 The final harness ran M4E.3 from an isolated build of `483b138` and M4E.4 against the same pinned CPU model and Linux runtime. Both runs processed A and then B in one session with the original fixed seed. The harness kept all explicitly flagged values literal and measured the unchanged 19 annotations and eight negative anchors. It verified restoration for both documents before saving the fresh synthetic outputs to separate directories.
 
-Run the [live harness](../../crates/anonym-core/examples/m4e_identity.rs) with the pinned asset directory and runtime. Supply an existing empty output directory to retain the two fresh captures. Omit the directory for metrics alone. For an M4E.3 rerun, copy this harness into an isolated checkout of `483b138` and use a separate Cargo target directory.
+Run the live harness from an isolated checkout of `6865a27` with the pinned asset directory and runtime. Supply an existing empty output directory to retain the two fresh captures. Omit the directory for metrics alone. For an M4E.3 rerun, copy this harness into an isolated checkout of `483b138` and use a separate Cargo target directory.
 
 ```sh
 cargo run --locked --release -p anonym-core --features native --example m4e_identity -- "$PSEUDOCRAFT_MODEL_DIR" "$PSEUDOCRAFT_RUNTIME" "$OUTPUT_DIR"
