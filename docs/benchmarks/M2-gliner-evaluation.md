@@ -104,7 +104,7 @@ The ORT library above was sourced from a wheel in the isolated development envir
 
 ### Native Windows benchmark
 
-The separate [Windows benchmark workflow](../../.github/workflows/m2-gliner-bench.yml) builds and tests on native MSVC and stages the pinned CPU DLLs and their licenses. Publish the branch, then use its push run or select **M2 GLiNER benchmark executable → Run workflow** after the workflow reaches the default branch. Download **PseudoCraft-M2-GLiNER-Windows-x64**. The workflow performs release build checks and headless tests. Its runner is outside the performance reference.
+The separate [Windows benchmark workflow](../../.github/workflows/m2-gliner-bench.yml) builds and tests on native MSVC and stages the pinned CPU DLLs and their licenses. Select **M2 GLiNER benchmark executable → Run workflow** and record the selected commit. This benchmark workflow runs on manual dispatch. Download **PseudoCraft-M2-GLiNER-Windows-x64**. The workflow performs release build checks and headless tests. Its runner is outside the performance reference.
 
 Copy the graph directory produced above to the Windows machine and extract the workflow artifact separately. Run from the extracted directory in PowerShell. Use the same PC as WSL and close other CPU-intensive jobs where practical.
 

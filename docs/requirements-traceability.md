@@ -94,4 +94,4 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 | R08–R11, R16 | Durable TXT publication, exact source and preview binding, protected history, and recovery states surfaced through the service. File actions verify the published file under a native handle. | C01E restart, interruption, two-account DPAPI, ACL and WebView2 residue checks on both final distributions. |
 | R13, R14, R21 | GLiNER initialization deferred to import. Active and historical revisions are loaded on demand. | Offline and monitored package runs and end-to-end performance on the reference PC. |
 
-See the [C01 evidence and procedure](milestones/C01-tasks.md#c01d--intégration-desktop).
+See the [C01D implementation evidence](milestones/C01-tasks.md#c01d--intégration-desktop), the [C01E qualification report](milestones/C01E-qualification.md) and the [Windows acceptance checklist](milestones/C01E-validation.md).

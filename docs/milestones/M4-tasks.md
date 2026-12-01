@@ -1,6 +1,6 @@
 # M4 — Standalone TXT acceptance
 
-**Release gate open.** The checks below record the preceding TXT candidate. For the persistent desktop, use the C01E procedure for export destinations, restart and deletion. M4 still requires clean-machine ZIP and Setup validation, offline and monitored runs, and the remaining acceptance checks. [C01D and C01E](C01-tasks.md#c01d--intégration-desktop)
+**Release gate open.** The current persistent TXT candidate and its verification status are recorded in the [C01E qualification report](C01E-qualification.md). Use the [C01E Windows checklist](C01E-validation.md) for user acceptance of both distributions, including clean-machine offline and monitored runs. The remaining M4 notes record earlier candidates.
 
 See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabilize-txt-mvp/tasks.md).
 
@@ -16,7 +16,7 @@ See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabil
 - Manual span addition passed the React offset and review tests and the Rust rewrite tests. The desktop automation could not reliably select the target text range, so pointer-based addition on the Windows package remains a manual check.
 - A copy of the exact package was reverified in `Downloads\PseudoCraft-Windows-x64-TXT-M4-GENRE`. The clean-machine disconnected run, network observation, and remaining matrix rows still gate release.
 
-## Manual Windows acceptance
+## Historical manual checks before durable dossiers
 
 Record Windows and WebView2 versions, package checksum, user privilege level, network conditions and pass/fail for each row. Use a fresh Windows 11 x64 standard-user environment and the same extracted package throughout. Use synthetic input such as `Contact : essai@bureau.invalid.` plus an invented name and a manually marked identifier. Keep an independent second fixture with distinct text.
 
@@ -35,7 +35,7 @@ Record Windows and WebView2 versions, package checksum, user privilege level, ne
 | Delete or corrupt one file in a disposable model cache. Interrupt the download and retry. Remove a runtime DLL from a disposable package copy. | Missing or corrupt cache files are repaired before import is enabled. A missing runtime DLL blocks import until the full package is restored. |
 | Repeat with networking available while observing PseudoCraft and its WebView2 process tree. Search app-managed files for planted markers. | Record egress, listeners and traces. A disconnected run demonstrates functional autonomy. |
 
-## Remaining limitations
+## Limitations of the earlier candidate
 
 - TXT is UTF-8, at most 1 MiB, from a supported local directory. Dictionaries last for the lifetime of a case in the current process. Model detection can miss entities. Restoration uses exact, case-scoped pseudonyms.
 - Given-name classification uses French honorifics and a curated local list. It supports lexical and grammatical consistency on recognized cases. Unknown names, ambiguous names and conflicting honorifics use the unisex pool.
@@ -50,6 +50,6 @@ The original GLiNER revision `1fcf13e85f4eef5394e1fcd406cf2ca9ea82351d` publishe
 
 Verification covered 32 native Windows Rust tests, including extraction from an archive reproduced byte for byte from the pinned M2 files. Cache reuse skipped the download callback, and fixture tests exercised missing and corrupt files, failure and retry. The 29 frontend tests covered progress and retry. The Windows release build, Clippy, formatting and Tauri version check passed. The assembled application package verified all 14 inventory entries and contained both ONNX Runtime DLLs. The model files were absent from the application package.
 
-The repository is public and the pinned release tag returned HTTP 404 during verification. Publish the exact archive under the tag and filename in the manifest, then confirm the anonymous download before running the Windows workflow. The cache regression checks reuse after a restart and after changing release metadata while keeping the same inference hashes. A networked first launch and the clean-VM installer upgrade remain acceptance checks. [Model publication steps](M3B-tasks.md#publier-une-fois-les-ressources-m2) · [Windows workflow](../../.github/workflows/windows-experimental.yml)
+The earlier verification received HTTP 404 before the model release was published. C01E confirmed anonymous access and matching release metadata. The cache regression checks reuse after a restart and after changing release metadata while keeping the same inference hashes. A networked first launch and the clean-VM installer upgrade remain acceptance checks. [Model publication steps](M3B-tasks.md#publier-une-fois-les-ressources-m2) · [Windows workflow](../../.github/workflows/windows-experimental.yml)
 
 Local distribution verification passed for the Windows portable ZIP and the Tauri NSIS installer built from WSL. The portable ZIP passed all 14 inventory hashes. The 13 application files extracted from Setup matched the corresponding portable files byte for byte, including the executable and all six application runtime DLLs. Both bundles excluded GLiNER weights. The 32 native Windows Rust tests and 29 frontend tests passed. Running the installer and the public workflow remain acceptance steps.
