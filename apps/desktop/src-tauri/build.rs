@@ -14,6 +14,7 @@ fn main() {
             "pick_txt_review",
             "get_txt_review",
             "approve_txt_review",
+            "resume_txt_review",
             "cancel_txt_review",
             "export_txt",
             "initialize_cases",

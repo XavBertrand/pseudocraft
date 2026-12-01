@@ -1,7 +1,7 @@
 use super::{
     AssignmentConflicts, Category, Detection, DetectionReport, Dictionary, Form, Identity, Key,
     TxtError, TxtSession, assign, canonical, decode, fold_name, given_name, given_name_gender,
-    name, random, render_name, separate_owner, set_date_shift, surname,
+    name, name_attempt, random, render_name, separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
     IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
@@ -27,27 +27,28 @@ impl TxtSession {
         }
         self.check_inspection(report)?;
         complete_review_ranges(text, report);
+        report.review_prepared = true;
         let prior = &self.revision.dictionary;
         let mut staged = prior.clone();
         let original = canonical(text);
         let mut conflicts = AssignmentConflicts {
             collect: true,
+            review: true,
             spans: Vec::new(),
         };
-        let has_dates = report
-            .entities
-            .iter()
-            .any(|item| item.category == Category::Date);
         // Date allocation can retry during the verified preview. Probe names even
         // when a date would need a later attempt or a user correction.
-        let mut names = report.entities.clone();
-        names.retain(|item| item.category != Category::Date);
+        let (automatic, date_source): (Vec<_>, Vec<_>) = report
+            .entities
+            .iter()
+            .cloned()
+            .partition(|item| item.category != Category::Date);
         assign(
             &self.seed,
             &mut staged,
             text,
             &original,
-            &names,
+            &automatic,
             &mut conflicts,
         )?;
         let conflicts: BTreeSet<_> = conflicts.spans.into_iter().collect();
@@ -60,16 +61,6 @@ impl TxtSession {
             }
         });
         report.identifier_reviews.sort_by_key(Detection::span);
-        let date_source: Vec<_> = if has_dates {
-            report
-                .entities
-                .iter()
-                .filter(|item| item.category == Category::Date)
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
         if !date_source.is_empty() {
             let attempts = if prior.date_shift.is_some() { 1 } else { 128 };
             for attempt in 0..attempts {
@@ -324,7 +315,8 @@ pub(super) fn assign_reviewed(
         {
             continue;
         }
-        let emitted = render_name(category, &base, form, surface, attempt, saved.is_some());
+        let (attempt, allocated) = name_attempt(&base, form, attempt, saved.is_some(), true);
+        let emitted = render_name(category, &base, form, surface, attempt, allocated);
         let folded = canonical(&emitted);
         if emitted.is_empty() || original.contains(&folded) || !reserved.insert(folded) {
             continue;

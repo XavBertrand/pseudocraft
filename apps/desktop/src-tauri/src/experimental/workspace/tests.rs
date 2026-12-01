@@ -339,3 +339,116 @@ fn desktop_reopens_case_and_inspects_alias_only_txt_against_its_revision() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires an assembled experimental assets directory"]
+fn m4f_pinned_documents_follow_the_desktop_review_export_and_restore_contract() {
+    const A: &str = include_str!("../../../../../../tests/fixtures/m4e/document_A.txt");
+    const B: &str = include_str!("../../../../../../tests/fixtures/m4e/document_B.txt");
+    let assets = PathBuf::from(std::env::var_os("PSEUDOCRAFT_ASSETS_TEST").unwrap());
+    let mut model = super::super::load_model(&assets, &assets).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("m4f.sqlite3");
+    let mut workspace = open(&db);
+    let mut scope = workspace.create("Dossier M4F").unwrap().selection;
+    let mut artifacts = Vec::new();
+
+    for (index, input) in [A, B].into_iter().enumerate() {
+        let path = root.path().join(format!("document-{index}.txt"));
+        fs::write(&path, input).unwrap();
+        let inspection = workspace.import_revision(&scope).unwrap();
+        let revision = inspection.revision_id().to_owned();
+        let draft = inspection.inspect_txt(&path, &mut model).unwrap();
+        let review = workspace.begin(&scope, revision, draft).unwrap();
+        assert!(!review.identifier_reviews.is_empty());
+        assert!(matches!(
+            workspace.approve(&scope, &review.token, ReviewEdits::default()),
+            Err(Error::IdentifierReviewRequired)
+        ));
+        let view = serde_json::to_value(&review).unwrap();
+        let pending = view["identifierReviews"].as_array().unwrap();
+        assert!(
+            pending
+                .iter()
+                .any(|item| item["reason"] == "identity_conflict")
+        );
+        let mut reused = false;
+        let decisions: Vec<_> = review
+            .identifier_reviews
+            .iter()
+            .map(|item| {
+                let category = item.entity.category;
+                if !matches!(category, Category::Person | Category::Organization) {
+                    return ReviewDecision::Substitute;
+                }
+                let surface = &review.text[item.entity.start..item.entity.end];
+                let preferred = match surface {
+                    "Émilie" => Some("Moreau-Dupont"),
+                    "Fontaine" | "Amélie" => Some("Fontaine"),
+                    "Petit" | "Thomas" => Some("Thomas Petit"),
+                    "Marchand" => Some("Hélène Marchand"),
+                    "Caroline" => Some("Saint-Clair"),
+                    "Sophie" => Some("Le Gall"),
+                    _ => None,
+                };
+                let candidate = item.pending.candidates.iter().position(|candidate| {
+                    preferred.is_some_and(|expected| candidate.original.contains(expected))
+                        && (index == 0 || candidate.saved)
+                });
+                match candidate {
+                    Some(candidate) => {
+                        reused = true;
+                        ReviewDecision::Link { candidate }
+                    }
+                    None => ReviewDecision::Separate,
+                }
+            })
+            .collect();
+        assert!(reused);
+        let decide = || ReviewEdits {
+            decisions: decisions.clone(),
+            ..ReviewEdits::default()
+        };
+        let approved = workspace.approve(&scope, &review.token, decide()).unwrap();
+        workspace.resume_review(&scope, &review.token).unwrap();
+        assert!(matches!(
+            workspace.export(&scope, &review.token, root.path(), &approved.filename),
+            Err(Error::ReviewPending)
+        ));
+        let confirmed = workspace.approve(&scope, &review.token, decide()).unwrap();
+        assert_eq!(confirmed.text, approved.text);
+        let published = workspace
+            .export(&scope, &review.token, root.path(), &confirmed.filename)
+            .unwrap();
+        let output = fs::read_to_string(root.path().join(&confirmed.filename)).unwrap();
+        assert_eq!(output, confirmed.text);
+        assert_eq!(fs::read_to_string(path).unwrap(), input);
+        artifacts.push((
+            published.id,
+            published.details.unwrap().revision_id,
+            output,
+            input,
+        ));
+    }
+
+    drop(workspace);
+    let mut workspace = open(&db);
+    scope = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap()
+        .selection;
+    for (operation, revision, output, input) in artifacts {
+        let target = RestoreTarget {
+            revision_id: revision,
+            operation_id: Some(operation),
+        };
+        assert_eq!(
+            workspace
+                .restore(&scope, &target, &output)
+                .unwrap()
+                .plain_text,
+            input
+        );
+    }
+}

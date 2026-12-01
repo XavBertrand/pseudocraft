@@ -109,17 +109,7 @@ impl DetectionReport {
                         .identity
                         .clone(),
                 )),
-                ReviewDecision::Separate if name => {
-                    let mut digest = Sha256::new();
-                    digest.update(self.source_digest);
-                    digest.update(self.dictionary_digest.ok_or(TxtError::StaleReport)?);
-                    digest.update((item.span.start as u64).to_le_bytes());
-                    digest.update((item.span.end as u64).to_le_bytes());
-                    Some(IdentityChoice::Separate(format!(
-                        "{SEPARATE_PREFIX}{:x}",
-                        digest.finalize()
-                    )))
-                }
+                ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 _ => return Err(TxtError::InvalidSpan),
             };
             selected.push(Detection::manual(item.span, item.category));
@@ -147,6 +137,37 @@ impl DetectionReport {
         self.identifier_reviews
             .get(index)
             .is_some_and(|item| item.span.start < span.end)
+    }
+
+    /// Explicitly split a selected name whose automatic assignment failed preview.
+    pub fn separate_occurrence(
+        &mut self,
+        span: ByteSpan,
+        category: Category,
+    ) -> Result<(), TxtError> {
+        if !identity_category(category)
+            || !self
+                .entities
+                .iter()
+                .any(|item| item.span == span && item.category == category)
+        {
+            return Err(TxtError::InvalidSpan);
+        }
+        self.review_choices
+            .insert(span, self.separate_choice(span)?);
+        Ok(())
+    }
+
+    fn separate_choice(&self, span: ByteSpan) -> Result<IdentityChoice, TxtError> {
+        let mut digest = Sha256::new();
+        digest.update(self.source_digest);
+        digest.update(self.dictionary_digest.ok_or(TxtError::StaleReport)?);
+        digest.update((span.start as u64).to_le_bytes());
+        digest.update((span.end as u64).to_le_bytes());
+        Ok(IdentityChoice::Separate(format!(
+            "{SEPARATE_PREFIX}{:x}",
+            digest.finalize()
+        )))
     }
 }
 

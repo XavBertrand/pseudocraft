@@ -160,6 +160,7 @@ pub(super) fn detect_with_history(
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),
+        review_prepared: false,
         source_digest: Sha256::digest(input).into(),
         dictionary_digest: None,
     })

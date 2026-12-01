@@ -331,7 +331,12 @@ impl TxtSession {
             .keys()
             .map(|key| canonical(key))
             .collect();
-        if reserved.iter().any(|key| original.contains(key)) {
+        let collides = if report.review_prepared {
+            retained_key_collision(text, &report.entities, &reserved)?
+        } else {
+            reserved.iter().any(|key| original.contains(key))
+        };
+        if collides {
             return Err(TxtError::PseudonymCollision);
         }
         let has_dates = report
@@ -347,7 +352,10 @@ impl TxtSession {
         for attempt in 0..choices {
             let mut staged = dictionary.clone();
             set_date_shift(&self.seed, &mut staged, has_dates, attempt);
-            let mut conflicts = AssignmentConflicts::default();
+            let mut conflicts = AssignmentConflicts {
+                review: report.review_prepared,
+                ..Default::default()
+            };
             let result = assign_report(
                 &self.seed,
                 &mut staged,
@@ -381,13 +389,17 @@ impl TxtSession {
                         digest: OnceLock::new(),
                     });
                     let restored = revision.restore(&output);
-                    if restored.plain_text != text
-                        || !restored
-                            .segments
-                            .iter()
-                            .filter_map(|segment| segment.original_pseudonym.as_deref())
-                            .eq(replacements.iter().map(String::as_str))
-                    {
+                    let mut keys = restored
+                        .segments
+                        .iter()
+                        .filter_map(|segment| segment.original_pseudonym.as_deref());
+                    let mismatch = replacements
+                        .iter()
+                        .position(|key| keys.next() != Some(key.as_str()));
+                    if let Some(position) = mismatch {
+                        *conflict = Some(report.entities[position].span);
+                    }
+                    if mismatch.is_some() || keys.next().is_some() || restored.plain_text != text {
                         return Err(TxtError::Integrity);
                     }
                     let mut bytes = Vec::with_capacity(output.len() + usize::from(bom) * 3);
@@ -417,6 +429,35 @@ impl TxtSession {
     }
 }
 
+// A historical key in a passage being replaced cannot be mistaken for an
+// emitted key. A historical key left in the output must still block export.
+fn retained_key_collision(
+    text: &str,
+    detections: &[Detection],
+    reserved: &BTreeSet<String>,
+) -> Result<bool, TxtError> {
+    if reserved.is_empty() {
+        return Ok(false);
+    }
+    let matcher = AhoCorasick::new(reserved).map_err(|_| TxtError::Integrity)?;
+    let mut start = 0;
+    for (end, next) in detections
+        .iter()
+        .map(|item| (item.span.start, item.span.end))
+        .chain([(text.len(), text.len())])
+    {
+        let gap = canonical(&text[start..end]);
+        if matcher
+            .find_overlapping_iter(&gap)
+            .any(|item| restoration_boundary(&gap, item.start(), item.end()))
+        {
+            return Ok(true);
+        }
+        start = next;
+    }
+    Ok(false)
+}
+
 fn set_date_shift(seed: &[u8; 32], dictionary: &mut Dictionary, has_dates: bool, attempt: u32) {
     if has_dates && dictionary.date_shift.is_none() {
         let random = random(seed, Category::Date, "", attempt);
@@ -432,6 +473,7 @@ fn set_date_shift(seed: &[u8; 32], dictionary: &mut Dictionary, has_dates: bool,
 #[derive(Default)]
 struct AssignmentConflicts {
     collect: bool,
+    review: bool,
     spans: Vec<ByteSpan>,
 }
 
@@ -673,14 +715,9 @@ fn assign(
                         }
                         new_base = Some(base.clone());
                     }
-                    render_name(
-                        detection.category,
-                        &base,
-                        form,
-                        surface,
-                        attempt,
-                        existing.is_some(),
-                    )
+                    let (attempt, allocated) =
+                        name_attempt(&base, form, attempt, existing.is_some(), conflicts.review);
+                    render_name(detection.category, &base, form, surface, attempt, allocated)
                 }
                 Category::Date => {
                     let shifted = parse_date(surface)
@@ -1056,6 +1093,25 @@ fn render_name(
             surface,
             &name_variant(base, form, surface, attempt, allocated),
         )
+    }
+}
+
+fn name_attempt(
+    base: &str,
+    form: Form,
+    attempt: u32,
+    allocated: bool,
+    review: bool,
+) -> (u32, bool) {
+    // “M. <surname>” can also be a title followed by a substituted surname.
+    // Use the existing marked rendering for new initials that look like titles.
+    if review
+        && matches!(form, Form::Initial | Form::PartialSurnameInitial)
+        && base.starts_with('M')
+    {
+        (256 + attempt % 256, true)
+    } else {
+        (attempt, allocated)
     }
 }
 

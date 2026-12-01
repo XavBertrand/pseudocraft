@@ -127,6 +127,8 @@ struct ReviewItem {
 #[cfg_attr(test, derive(Default))]
 pub struct ReviewEdits {
     excluded: Vec<usize>,
+    #[serde(default)]
+    separated: Vec<usize>,
     added: Vec<ManualSpan>,
     #[serde(default)]
     decisions: Vec<ReviewDecision>,
@@ -137,6 +139,8 @@ struct ManualSpan {
     start: usize,
     end: usize,
     category: Category,
+    #[serde(default)]
+    separate: bool,
 }
 
 #[derive(Serialize)]
@@ -152,14 +156,24 @@ pub struct Approved {
 #[serde(untagged)]
 pub enum Approval {
     Approved(Approved),
-    Conflict { conflict: ByteSpan },
+    Conflict {
+        conflict: ByteSpan,
+        issue: ReviewIssue,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewIssue {
+    Identity,
+    Reversal,
 }
 
 struct ReviewOperation {
     revision_id: String,
     draft: TxtDraft,
     plan: ReviewPlan,
-    approved: bool,
+    approved: Option<TxtDraft>,
 }
 
 #[derive(Default)]
@@ -386,7 +400,7 @@ impl Workspace {
             revision_id,
             draft,
             plan,
-            approved: false,
+            approved: None,
         });
         Ok(review)
     }
@@ -400,7 +414,7 @@ impl Workspace {
         let pending = self
             .operation
             .as_ref()
-            .filter(|operation| !operation.approved);
+            .filter(|operation| operation.approved.is_none());
         match (pending, token) {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
@@ -424,6 +438,13 @@ impl Workspace {
         Ok(())
     }
 
+    pub fn resume_review(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
+        self.operation(selection, token)?;
+        let operation = self.operation.as_mut().expect("checked operation");
+        operation.approved = None;
+        Ok(())
+    }
+
     #[cfg(test)]
     fn approve(
         &mut self,
@@ -444,7 +465,7 @@ impl Workspace {
         edits: ReviewEdits,
     ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
-        if operation.approved {
+        if operation.approved.is_some() {
             return Err(Error::ReviewExpired);
         }
         let mut draft = operation.draft.clone();
@@ -457,10 +478,22 @@ impl Workspace {
             &mut draft,
             &mut conflict,
         );
-        if let (Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)), Some(span)) =
-            (&preview, conflict)
-        {
-            return Ok(Approval::Conflict { conflict: span });
+        if let Some(span) = conflict {
+            let issue = match &preview {
+                Err(ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict)) => {
+                    Some(ReviewIssue::Identity)
+                }
+                Err(ExportError::Txt(anonym_core::txt::TxtError::Integrity)) => {
+                    Some(ReviewIssue::Reversal)
+                }
+                _ => None,
+            };
+            if let Some(issue) = issue {
+                return Ok(Approval::Conflict {
+                    conflict: span,
+                    issue,
+                });
+            }
         }
         if matches!(
             preview,
@@ -473,8 +506,7 @@ impl Workspace {
         }
         let preview = preview?;
         let operation = self.operation.as_mut().expect("preview succeeded");
-        operation.draft = draft;
-        operation.approved = true;
+        operation.approved = Some(draft);
         Ok(Approval::Approved(Approved {
             token: token.to_owned(),
             filename,
@@ -485,7 +517,7 @@ impl Workspace {
 
     pub fn export_directory(&self, selection: &Selection, token: &str) -> Result<PathBuf, Error> {
         let operation = self.operation(selection, token)?;
-        if !operation.approved {
+        if operation.approved.is_none() {
             return Err(Error::ReviewPending);
         }
         operation
@@ -512,7 +544,8 @@ impl Workspace {
         }
         self.export_directory(selection, token)?;
         let operation = self.operation(selection, token)?;
-        let (revision, draft) = (operation.revision_id.clone(), operation.draft.clone());
+        let draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
+        let revision = operation.revision_id.clone();
         let store = self.write_store()?;
         match store.export_txt(
             &selection.case_id,
@@ -698,13 +731,21 @@ fn apply_edits(
 ) -> Result<DetectionReport, Error> {
     let count = draft.report().entities.len();
     let excluded: BTreeSet<_> = edits.excluded.iter().copied().collect();
+    let separated: BTreeSet<_> = edits.separated.iter().copied().collect();
     if excluded.len() != edits.excluded.len()
         || excluded.last().is_some_and(|&index| index >= count)
+        || separated.len() != edits.separated.len()
+        || separated.last().is_some_and(|&index| index >= count)
+        || !separated.is_disjoint(&excluded)
         || edits.added.len() > MAX_INPUT
     {
         return Err(Error::InvalidReview);
     }
     let mut report = draft.report().clone();
+    for index in separated {
+        let entity = &draft.report().entities[index];
+        report.separate_occurrence(entity.span(), entity.category())?;
+    }
     let mut index = 0;
     report.entities.retain(|_| {
         let keep = !excluded.contains(&index);
@@ -722,6 +763,9 @@ fn apply_edits(
         report
             .entities
             .push(Detection::manual(span, added.category));
+        if added.separate {
+            report.separate_occurrence(span, added.category)?;
+        }
     }
     report.resolve_review(plan, &edits.decisions)?;
     report.entities.sort_by_key(Detection::span);

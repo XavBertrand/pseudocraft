@@ -6,6 +6,8 @@
 
 **M4F.1 Résolution des conflits TXT.** La revue présente l’occurrence, son contexte et les identités compatibles avec leurs pseudonymes. Chaque passage en conflit exige une décision explicite avant l’aperçu. Les dictionnaires précédents restent lisibles. Un dictionnaire enrichi par une nouvelle affectation explicite requiert un lecteur prenant en charge la version 5. [Critères M4](milestones/M4-tasks.md)
 
+**M4F.2–M4F.3 Revue et validation TXT.** L’espace de revue français et anglais priorise les décisions, regroupe les suggestions et conserve les choix au retour de l’aperçu. Le parcours A puis B a été validé dans WebView2 sur un build Windows de développement isolé avec GLiNER et DPAPI, jusqu’au redémarrage et à la restauration exacte des deux exports. La validation manuelle et la qualification des distributions Windows du candidat restent au gate M4. [Validation M4F](milestones/M4-tasks.md#m4f--desktop-txt-review)
+
 C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
 | Jalon et dépendances | Objectif, périmètre et livrable | Code concerné et risque | Tests et critères d’acceptation | Hors périmètre |

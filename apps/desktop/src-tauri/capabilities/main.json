@@ -18,6 +18,7 @@
     "allow-pick-txt-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",
+    "allow-resume-txt-review",
     "allow-cancel-txt-review",
     "allow-export-txt",
     "allow-initialize-cases",

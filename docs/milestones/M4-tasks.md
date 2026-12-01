@@ -2,6 +2,20 @@
 
 **Release gate open.** The current persistent TXT candidate and its verification status are recorded in the [C01E qualification report](C01E-qualification.md). Use the [C01E Windows checklist](C01E-validation.md) for user acceptance of both distributions, including clean-machine offline and monitored runs. The remaining M4 notes record earlier candidates.
 
+## M4F — Desktop TXT review
+
+The pinned GLiNER run reproduced the Document A failure when every ambiguous name used the old Boolean substitute action. Repeated spellings such as `Amélie`, `Émilie` and `Petit` reached the rewrite without an owner decision. The core refused to assign one reversible key to those occurrences. The previous window reduced that refusal to one generic message. A second regression reproduced a generated initial such as `M.` combining with a substituted surname across a title boundary and shadowing a longer restoration key.
+
+The review shows the original occurrence and competing identities, with a choice to link to a named identity, create a separate identity, or explicitly leave the source text visible. Exact spellings that identify different people can now have distinct reversible keys. Dictionary snapshots 1–4 remain readable. Snapshot 5 records additional assignments and retains the old reverse keys. SQLite storage and current-user DPAPI keep the same schema and protection. The TXT rewrite still verifies every emitted key and the full round trip before preview or export.
+
+The dedicated review and preview use one scroll area and fixed access to the primary action. The review counts proposed substitutions and open decisions, keeps automatic groups collapsed, and offers a bulk link only for the compatible excerpts shown to the reviewer. Preview uses the verified output. Returning to the decisions revokes export approval until the user previews again.
+
+The Windows desktop integration imports the original A and B fixtures with the pinned model. It checks blocked export before review, an explicit link to a saved identity in B, preview revocation and regeneration, original-file integrity, reopened case history and exact restoration. Run `cargo test --locked -p anonymapp --features experimental m4f_pinned_documents -- --ignored` with `PSEUDOCRAFT_ASSETS_TEST` set to the verified local test assets. The Linux native core test reruns the same inputs with seeds that reproduced the restoration failures. The benchmark assertions cover the SHA-256 of all four frozen fixtures. The rerun of the M4E.5 harness reproduced its recorded JSON results. [M4E.5 measurements](../benchmarks/m4e5/results.json)
+
+An automated run on Windows 11 build `26300.10075` with WebView2 `158.0.4370.45` used an isolated development build and case database. It completed 25 decisions for A, returned from preview to review, then published A. It completed four decisions for B, including two links to saved identities, and published B. It used the real native file and destination dialogs, verified both input hashes, restarted the app, reopened the case and recovered both source texts exactly through paste and copy, including the CRLF line endings.
+
+For M4 acceptance, follow the C01E checklist on the exact Windows MSVC portable and Setup distributions. Include the M4F A/B sequence using a new case and the native open and destination dialogs. Review the highlighted context and saved identities, inspect an automatic group, exercise a bulk link and an explicit keep warning, and return from preview before exporting. Restart PseudoCraft and restore both exports against their producing dictionaries. Record keyboard navigation, selection and clipboard behavior in WebView2, as well as clean-machine, offline, packaged runtime, and second-account DPAPI results. [C01E Windows checklist](C01E-validation.md)
+
 See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabilize-txt-mvp/tasks.md).
 
 ## Verification on the development machine

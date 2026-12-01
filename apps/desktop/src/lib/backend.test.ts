@@ -50,11 +50,13 @@ describe("backend bridge", () => {
     await backend.cases.initialize(false);
     await backend.cases.open(selection.caseId);
     await backend.cases.restore(selection, target, "Réponse");
+    await backend.cases.resumeReview(selection, "operation-id");
     await backend.cases.exportFile(selection, "operation-id", "source.anon.txt");
     await backend.cases.copyText(selection, target, "Réponse");
     expect(invoke).toHaveBeenCalledWith("initialize_cases", { recover: false });
     expect(invoke).toHaveBeenCalledWith("open_case", { caseId: "case-a" });
     expect(invoke).toHaveBeenCalledWith("deanonymize_text", { selection, target, text: "Réponse" });
+    expect(invoke).toHaveBeenCalledWith("resume_txt_review", { selection, token: "operation-id" });
     expect(invoke).toHaveBeenCalledWith("export_txt", { selection, token: "operation-id", filename: "source.anon.txt" });
     expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { selection, target, text: "Réponse" });
     expect("pickFile" in backend).toBe(false);

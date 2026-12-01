@@ -1,0 +1,486 @@
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, FileText, ShieldAlert } from "lucide-react";
+import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
+import { messageFor } from "../lib/backend";
+import type {
+  ApprovedReview, ManualSpan, PendingOccurrence, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ServiceError,
+} from "../types/workspace";
+
+type Range = Pick<ManualSpan, "start" | "end">;
+type Copy = typeof reviewStrings[ReviewLanguage];
+type Occurrence = PendingOccurrence & { index: number; line: number; value: string };
+type Automatic = ReviewDraft["entities"][number];
+
+const priority = { identity_conflict: 0, ambiguous_identity: 1, identifier: 2 };
+
+function positions(text: string) {
+  const bytes = new Uint32Array(text.length + 1);
+  const units = new Uint32Array(text.length * 3 + 1);
+  let offset = 0;
+  let index = 0;
+  for (const character of text) {
+    units[offset] = index;
+    bytes[index] = offset + 1; // zero marks the middle of a surrogate pair
+    const value = character.codePointAt(0)!;
+    offset += value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+    index += character.length;
+  }
+  units[offset] = index;
+  bytes[index] = offset + 1;
+  return { bytes, units };
+}
+
+function selectedUnits(root: HTMLElement) {
+  const selected = window.getSelection();
+  if (!selected || selected.rangeCount !== 1 || selected.isCollapsed) return null;
+  const range = selected.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(root);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = prefix.toString().length;
+  return [start, start + range.toString().length] as const;
+}
+
+function locateLine(lines: number[], index: number) {
+  let first = 0;
+  let last = lines.length;
+  while (first + 1 < last) {
+    const middle = Math.floor((first + last) / 2);
+    if (lines[middle] <= index) first = middle;
+    else last = middle;
+  }
+  return first + 1;
+}
+
+function Excerpt({ text, start, end }: Range & { text: string }) {
+  const lineStart = start === 0 ? 0 : text.lastIndexOf("\n", start - 1) + 1;
+  const lineEnd = text.indexOf("\n", end);
+  const first = Math.max(start - 90, lineStart);
+  const last = Math.min(end + 90, lineEnd < 0 ? text.length : lineEnd);
+  const before = `${first > lineStart ? "…" : ""}${text.slice(first, start)}`;
+  const value = end - start <= 200 ? text.slice(start, end)
+    : `${text.slice(start, start + 135)}…${text.slice(end - 54, end)}`;
+  const after = `${text.slice(end, last)}${last < (lineEnd < 0 ? text.length : lineEnd) ? "…" : ""}`;
+  return <blockquote className="review-excerpt">{before}<mark>{value}</mark>{after}</blockquote>;
+}
+
+function matchingPassages(current: Occurrence, occurrences: Occurrence[], decisions: Record<number, ReviewDecision>) {
+  if (!current.candidates.length || !current.candidates.every((candidate) => candidate.compatible)) return [];
+  return occurrences.filter((item) =>
+    item.index !== current.index && !decisions[item.index] && item.reason === current.reason
+      && item.category === current.category && item.value === current.value
+      && item.candidates.length === current.candidates.length
+      && item.candidates.every((candidate, i) => candidate.compatible && candidate.id === current.candidates[i].id));
+}
+
+function ReviewError({ text }: { text: string | null }) {
+  return text && <p className="feedback error" role="alert">{text}</p>;
+}
+
+function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoose, onLinkAll }: {
+  item: Occurrence;
+  choices: Occurrence[];
+  decision?: ReviewDecision;
+  text: string;
+  units: Uint32Array;
+  copy: Copy;
+  busy: boolean;
+  onChoose(decision: ReviewDecision): void;
+  onLinkAll(id: number): void;
+}) {
+  const isIdentifier = item.reason === "identifier";
+  const reason = isIdentifier ? copy.identifier : item.reason === "identity_conflict" ? copy.conflict : copy.ambiguous;
+  return <section className="review-card" aria-labelledby="review-decision-heading">
+    <div className="review-card-meta">
+      <span>{reason} · {copy.categories[item.category]} · {copy.line(item.line)}</span>
+      {decision && <span className="review-decided"><Check size={15} aria-hidden="true" />{copy.resolved}</span>}
+    </div>
+    <h2 id="review-decision-heading">{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
+    <Excerpt text={text} start={units[item.start]} end={units[item.end]} />
+    <div className="review-candidates">
+      {item.candidates.map((candidate, index) => <button key={candidate.id} type="button" className="review-choice"
+        aria-pressed={decision?.action === "link" && decision.candidate === index} disabled={busy}
+        onClick={() => onChoose({ action: "link", candidate: index })}>
+        <strong>{copy.link(candidate.original)}</strong>
+        <span>{copy.pseudonym(candidate.pseudonym)}</span>
+        {candidate.saved && <small>{copy.saved}</small>}
+      </button>)}
+      <button type="button" className="review-choice" disabled={busy}
+        aria-pressed={decision?.action === (isIdentifier ? "substitute" : "separate")}
+        onClick={() => onChoose({ action: isIdentifier ? "substitute" : "separate" })}>
+        <strong>{isIdentifier ? copy.substitute : copy.separate}</strong>
+      </button>
+    </div>
+    {choices.length > 0 && <details className="review-disclosure">
+      <summary>{copy.related(choices.length + 1)}</summary>
+      <p>{copy.relatedHint}</p>
+      <ul className="review-occurrences">
+        {[item, ...choices].sort((a, b) => a.start - b.start).map((other) => <li key={other.start}>
+          <small>{copy.line(other.line)}</small>
+          <Excerpt text={text} start={units[other.start]} end={units[other.end]} />
+        </li>)}
+      </ul>
+      <div className="review-controls">
+        {item.candidates.map((candidate) => <button key={candidate.id} type="button" className="button" disabled={busy}
+          onClick={() => onLinkAll(candidate.id)}>{copy.applyAll(candidate.original, choices.length + 1)}</button>)}
+      </div>
+    </details>}
+    {decision?.action === "keep" ? <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
+      : <details className="review-disclosure">
+        <summary>{copy.keep}</summary>
+        <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
+        <button type="button" className="button" disabled={busy} onClick={() => onChoose({ action: "keep" })}>
+          {copy.confirmKeep}
+        </button>
+      </details>}
+  </section>;
+}
+
+function AutomaticList({ groups, draft, excluded, separated, offsets, lines, copy, busy, onToggle }: {
+  groups: Automatic[][];
+  draft: ReviewDraft;
+  excluded: ReadonlySet<number>;
+  separated: readonly number[];
+  offsets: Uint32Array;
+  lines: number[];
+  copy: Copy;
+  busy: boolean;
+  onToggle(index: number, include: boolean): void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details className="review-card review-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>{copy.automatic} <span className="review-meta">{copy.occurrences(draft.entities.length)}</span></summary>
+    {open && <ul className="review-automatic">
+      {groups.map((group) => {
+        const sample = group[0];
+        const description = draft.text.slice(offsets[sample.start], offsets[sample.end]);
+        return <li key={sample.index}>
+          <details className="review-disclosure">
+            <summary><strong>{description}</strong> {sample.pseudonym && <span>→ {sample.pseudonym}</span>}
+              {" "}<span className="review-meta">{copy.occurrences(group.length)}</span></summary>
+            <ul className="review-occurrences">
+              {group.map((item) => {
+                const start = offsets[item.start];
+                const end = offsets[item.end];
+                const line = locateLine(lines, start);
+                const name = copy.include(draft.text.slice(start, end), line);
+                return <li key={item.index}>
+                  <label className="review-check"><input type="checkbox" checked={!excluded.has(item.index)} disabled={busy}
+                    onChange={(event) => onToggle(item.index, event.target.checked)} />
+                    <span>{name}{item.pseudonym && !separated.includes(item.index) && <> → {item.pseudonym}</>}</span></label>
+                  <Excerpt text={draft.text} start={start} end={end} />
+                  {excluded.has(item.index) && <p className="review-privacy">{copy.keepWarning}</p>}
+                </li>;
+              })}
+            </ul>
+          </details>
+        </li>;
+      })}
+    </ul>}
+  </details>;
+}
+
+export function ReviewWorkspace({ draft, approved, filename, busy, exporting, error, conflict, context,
+  exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue,
+}: {
+  draft: ReviewDraft;
+  approved: ApprovedReview | null;
+  filename: string;
+  busy: boolean;
+  exporting: boolean;
+  exportCancelled: boolean;
+  error: unknown;
+  conflict: ReviewConflict | null;
+  context?: string;
+  language: ReviewLanguage;
+  onLanguage(language: ReviewLanguage): void;
+  onClose(): void;
+  onApprove(edits: ReviewEdits): void;
+  onBack(): void;
+  onFilename(name: string): void;
+  onExport(): void;
+  onResolveIssue(): void;
+}) {
+  const copy = reviewStrings[language];
+  const body = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const source = useRef<HTMLPreElement>(null);
+  const savedSelection = useRef<readonly [number, number] | null>(null);
+  const [view, setView] = useState<"decisions" | "text">("decisions");
+  const [excluded, setExcluded] = useState<number[]>([]);
+  const [added, setAdded] = useState<ReviewEdits["added"]>([]);
+  const [separated, setSeparated] = useState<number[]>([]);
+  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>({});
+  const [index, setIndex] = useState<number>();
+  const [category, setCategory] = useState<ManualSpan["category"]>("person");
+  const [localError, setLocalError] = useState<"noSelection" | "invalidSelection" | null>(null);
+  const offsets = useMemo(() => positions(draft.text), [draft.text]);
+  const lines = useMemo(() => [0, ...Array.from(draft.text.matchAll(/\n/g), ({ index }) => index + 1)], [draft.text]);
+  const groups = useMemo(() => {
+    const byIdentity = new Map<string, Automatic[]>();
+    for (const entity of draft.entities) {
+      const key = entity.group === undefined ? `item-${entity.index}` : `group-${entity.group}`;
+      const group = byIdentity.get(key) ?? [];
+      group.push(entity);
+      byIdentity.set(key, group);
+    }
+    return [...byIdentity.values()];
+  }, [draft.entities]);
+  const pending = draft.identifierReviews ?? [];
+  const occurrences = useMemo(() => (draft.identifierReviews ?? []).map((item, index) => ({
+    ...item, index, line: locateLine(lines, offsets.units[item.start]),
+    value: draft.text.slice(offsets.units[item.start], offsets.units[item.end]),
+  })).sort((a, b) => priority[a.reason] - priority[b.reason] || a.start - b.start),
+  [draft.identifierReviews, draft.text, lines, offsets]);
+  const unresolved = occurrences.filter((item) => !decisions[item.index]);
+  const current = occurrences.find((item) => item.index === index) ?? occurrences[0];
+  const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
+  const omitted = new Set(excluded);
+  const automatic = draft.entities.filter(({ index }) => !omitted.has(index));
+  const active = [...automatic, ...pending.filter((_, i) => decisions[i] && decisions[i].action !== "keep"), ...added];
+  const range = conflict?.conflict;
+  const affected = (item: ManualSpan) => item.start === range?.start && item.end === range.end;
+  const issueAdded = added.findIndex(affected);
+  const issueAutomatic = automatic.find(affected);
+  const issuePending = occurrences.find(affected);
+  const issueCategory = added[issueAdded]?.category ?? issueAutomatic?.category;
+  const canSeparate = issueCategory === "person" || issueCategory === "organization";
+  const showIssue = range && (issueAdded >= 0 || issueAutomatic || issuePending);
+  const stage = approved ? "preview" : view;
+  useLayoutEffect(() => {
+    title.current?.focus();
+    if (body.current) body.current.scrollTop = 0;
+  }, [stage]);
+  const cardAnchor = useRef<HTMLDivElement>(null);
+
+  function jumpTo(index: number) {
+    setIndex(index);
+    setLocalError(null);
+    setView("decisions");
+    cardAnchor.current?.scrollIntoView?.({ block: "start" });
+  }
+
+  function go(direction: -1 | 1) {
+    const position = occurrences.indexOf(current);
+    const ordered = direction === 1
+      ? [...occurrences.slice(position + 1), ...occurrences.slice(0, position)]
+      : [...occurrences.slice(0, position).reverse(), ...occurrences.slice(position + 1).reverse()];
+    const target = ordered.find((item) => !decisions[item.index]);
+    if (target) jumpTo(target.index);
+  }
+
+  function clearSelection() {
+    savedSelection.current = null;
+    window.getSelection()?.removeAllRanges();
+    setLocalError(null);
+  }
+
+  function addSelection() {
+    const range = (source.current && selectedUnits(source.current)) ?? savedSelection.current;
+    if (!range) {
+      setLocalError("noSelection");
+      return;
+    }
+    const [first, last] = range;
+    const value = draft.text.slice(first, last);
+    const start = offsets.bytes[first] - 1;
+    const end = offsets.bytes[last] - 1;
+    if (start < 0 || end <= start || value.trim() !== value
+      || [...active, ...pending].some((item) => item.start < end && start < item.end)) {
+      setLocalError("invalidSelection");
+      return;
+    }
+    setAdded([...added, { start, end, category }]);
+    clearSelection();
+  }
+
+  function toggleAutomatic(index: number, include: boolean) {
+    const entity = draft.entities.find((item) => item.index === index)!;
+    if (include && added.some((item) => item.start < entity.end && entity.start < item.end)) {
+      setLocalError("invalidSelection");
+      return;
+    }
+    setExcluded(include ? excluded.filter((item) => item !== index) : [...excluded, index]);
+    if (!include) setSeparated(separated.filter((item) => item !== index));
+    clearSelection();
+  }
+
+  function submit() {
+    setLocalError(null);
+    onApprove({ excluded, added, ...(separated.length > 0 && { separated }),
+      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i]) }) });
+  }
+
+  function editIssue() {
+    if (issueAdded >= 0) setAdded(added.filter((_, index) => index !== issueAdded));
+    else if (issueAutomatic) toggleAutomatic(issueAutomatic.index, false);
+    else if (issuePending) {
+      const next = { ...decisions };
+      delete next[issuePending.index];
+      setDecisions(next);
+      jumpTo(issuePending.index);
+    }
+    onResolveIssue();
+  }
+
+  function separateIssue() {
+    if (issueAdded >= 0) setAdded(added.map((item, index) => index === issueAdded ? { ...item, separate: true } : item));
+    else if (issueAutomatic && !separated.includes(issueAutomatic.index)) setSeparated([...separated, issueAutomatic.index]);
+    onResolveIssue();
+  }
+
+  function renderSource() {
+    let cursor = 0;
+    const spans = [...active, ...unresolved].sort((a, b) => a.start - b.start);
+    const highlights = spans.map((item) => {
+      const start = offsets.units[item.start];
+      const end = offsets.units[item.end];
+      const before = draft.text.slice(cursor, start);
+      cursor = end;
+      return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]}>{draft.text.slice(start, end)}</mark></Fragment>;
+    });
+    return <pre ref={source} className="review-preview" aria-label={copy.source} tabIndex={0}
+      onMouseUp={() => { savedSelection.current = selectedUnits(source.current!); }}
+      onKeyUp={() => { savedSelection.current = selectedUnits(source.current!); }}>
+      {highlights}{draft.text.slice(cursor)}
+    </pre>;
+  }
+
+  const fallback = approved ? copy.retryExport : copy.retryPreview;
+  const errorText = error == null ? null : language === "fr" ? messageFor(error, fallback, true)
+    : englishReviewErrors[error as ServiceError] ?? fallback;
+
+  return <main className="review-workspace" aria-labelledby="review-title" lang={language}
+    onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
+    <header className="review-header">
+      <div className="review-frame">
+        <div className="review-title-row">
+          <div className="review-doc-heading">
+            <FileText size={23} aria-hidden="true" />
+            <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
+              <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
+            </div>
+          </div>
+          <label className="review-language"><span className="sr-only">{copy.language}</span>
+            <select value={language} onChange={(event) => onLanguage(event.target.value as ReviewLanguage)}>
+              <option value="fr">Français</option><option value="en">English</option>
+            </select>
+          </label>
+        </div>
+        <div className="review-summary">
+          <div className="review-counts" role="status">
+            <span>{approved ? copy.confirmed(approved.substitutions) : copy.proposed(active.length + unresolved.length)}</span>
+            {!approved && <span className={unresolved.length > 0 ? "review-count-pending" : "review-decided"}>{copy.remaining(unresolved.length)}</span>}
+          </div>
+          {!approved && <nav aria-label={copy.review} className="review-tabs">
+            <button type="button" aria-pressed={view === "decisions"} onClick={() => { setView("decisions"); clearSelection(); }}>{copy.decisions}</button>
+            <button type="button" aria-pressed={view === "text"} onClick={() => { setView("text"); clearSelection(); }}>{copy.original}</button>
+          </nav>}
+        </div>
+      </div>
+    </header>
+
+    <div className="review-scroll" ref={body}>
+      <div className="review-frame review-content">
+        {approved ? <>
+          <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
+          <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
+            <label>{copy.filename}<input required autoComplete="off" spellCheck={false} value={filename} disabled={busy}
+              onChange={(event) => onFilename(event.target.value)} /></label>
+            <p>{copy.destination}</p>
+          </form>
+          <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
+        </> : view === "text" ? <>
+          <p>{copy.inspectSource}</p>
+          <div className="review-add">
+            <label>{copy.selectCategory} <select value={category} disabled={busy}
+              onChange={(event) => setCategory(event.target.value as ManualSpan["category"])}>
+              {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <button type="button" className="button" disabled={busy}
+              onMouseDown={(event) => event.preventDefault()} onClick={addSelection}>{copy.add}</button>
+          </div>
+          {renderSource()}
+        </> : <>
+          {current ? <>
+            <div ref={cardAnchor} className="review-navigator">
+              <label>{copy.jump}
+                <select value={current.index} disabled={busy} onChange={(event) => jumpTo(Number(event.target.value))}>
+                  {occurrences.map((item) => <option key={item.index} value={item.index}>
+                    {copy.line(item.line)} · {item.value}{decisions[item.index] ? ` · ${copy.resolved}` : ""}
+                  </option>)}
+                </select>
+              </label>
+              <div className="review-controls">
+                <button type="button" className="button" disabled={busy || unresolved.length === 0 || (unresolved.length === 1 && unresolved[0] === current)}
+                  onClick={() => go(-1)}><ArrowUp size={16} aria-hidden="true" />{copy.previous}</button>
+                <button type="button" className="button" disabled={busy || unresolved.length === 0 || (unresolved.length === 1 && unresolved[0] === current)}
+                  onClick={() => go(1)}>{copy.next}<ArrowDown size={16} aria-hidden="true" /></button>
+              </div>
+            </div>
+            <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
+              text={draft.text} units={offsets.units} copy={copy} busy={busy}
+              onChoose={(decision) => setDecisions({ ...decisions, [current.index]: decision })}
+              onLinkAll={(id) => {
+                const next = { ...decisions };
+                for (const item of [current, ...compatible]) {
+                  next[item.index] = { action: "link", candidate: item.candidates.findIndex((candidate) => candidate.id === id) };
+                }
+                setDecisions(next);
+              }} />
+            {unresolved.length === 0 && <p className="review-decided">{copy.allResolved}</p>}
+          </> : <p>{copy.noDecisions}</p>}
+          {groups.length > 0 && <AutomaticList groups={groups} draft={draft} excluded={omitted} separated={separated}
+            offsets={offsets.units} lines={lines} copy={copy} busy={busy} onToggle={toggleAutomatic} />}
+          {added.length > 0 && <section className="review-card" aria-label={copy.manual}><h2>{copy.manual}</h2>
+            <ul className="review-occurrences">
+              {added.map((item, i) => <li key={item.start}>
+                <Excerpt text={draft.text} start={offsets.units[item.start]} end={offsets.units[item.end]} />
+                <button type="button" className="button" disabled={busy}
+                  onClick={() => { setAdded(added.filter((_, index) => index !== i)); setLocalError(null); }}>
+                  {copy.removeAdded}
+                </button>
+              </li>)}
+            </ul>
+          </section>}
+        </>}
+      </div>
+    </div>
+
+    <footer className="review-footer">
+      <div className="review-frame">
+        <ReviewError text={localError ? copy[localError] : errorText} />
+        {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
+        {showIssue && <div className="feedback error" role="alert">
+          <p>{conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
+          <Excerpt text={draft.text} start={offsets.units[range.start]} end={offsets.units[range.end]} />
+          {!issuePending && conflict.issue === "reversal" && <p>{copy.keepWarning}</p>}
+          <div className="review-controls">
+            {canSeparate && <button type="button" className="button" disabled={busy} onClick={separateIssue}>{copy.separate}</button>}
+            <button type="button" className="button" disabled={busy} onClick={editIssue}>
+              {issueAdded >= 0 ? copy.removeConflict : issuePending ? copy.jump : copy.keep}
+            </button>
+          </div>
+        </div>}
+        <div className="review-footer-actions">
+          <div className="review-controls">
+            <button type="button" className="button" disabled={busy} onClick={onClose}>{copy.cancel}</button>
+            {approved && <button type="button" className="button" disabled={busy} onClick={onBack}>
+              <ArrowLeft size={17} aria-hidden="true" />{copy.back}
+            </button>}
+          </div>
+          <div className="review-controls">
+            <p className="review-meta">{!approved && unresolved.length === 0 && active.length === 0
+              ? copy.needSubstitution : copy.experimental}</p>
+            {approved ? <button className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
+              {exporting ? copy.exporting : copy.export}
+            </button> : <button className="button primary" type="button" disabled={busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0} onClick={submit}>
+              {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
+            </button>}
+          </div>
+        </div>
+      </div>
+    </footer>
+  </main>;
+}

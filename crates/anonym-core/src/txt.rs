@@ -127,6 +127,8 @@ pub struct DetectionReport {
     #[serde(skip)]
     review_choices: BTreeMap<ByteSpan, review::IdentityChoice>,
     #[serde(skip)]
+    review_prepared: bool,
+    #[serde(skip)]
     source_digest: [u8; 32],
     #[serde(skip)]
     dictionary_digest: Option<[u8; 32]>,

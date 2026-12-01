@@ -43,6 +43,7 @@ export type ServiceError =
   | "model_download" | "model_cache"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
   | "invalid_review" | "identifier_review_required" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
+  | "pseudonym_collision"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
@@ -99,7 +100,8 @@ export interface ReviewDraft {
 
 export interface ReviewEdits {
   excluded: number[];
-  added: ManualSpan[];
+  added: (ManualSpan & { separate?: boolean })[];
+  separated?: number[];
   decisions?: ReviewDecision[];
 }
 
@@ -166,7 +168,12 @@ export interface ApprovedReview {
   text: string;
 }
 
-export type ReviewApproval = ApprovedReview | { conflict: Pick<ManualSpan, "start" | "end"> };
+export interface ReviewConflict {
+  conflict: Pick<ManualSpan, "start" | "end">;
+  issue: "identity" | "reversal";
+}
+
+export type ReviewApproval = ApprovedReview | ReviewConflict;
 
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
@@ -189,6 +196,7 @@ export interface CaseBackend {
   pickReview(selection: CaseSelection): Promise<CaseReview | null>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
+  resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;

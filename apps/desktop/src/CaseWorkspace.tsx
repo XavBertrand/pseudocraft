@@ -2,13 +2,14 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
 import { CaseHistory, revisionLabel } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
-import { ReviewDialog } from "./components/ReviewDialog";
+import { ReviewWorkspace } from "./components/ReviewWorkspace";
+import type { ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
 import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ManualSpan, ModelStatus, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ModelStatus, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -27,6 +28,14 @@ function expired(error: unknown) {
     || error === "stale_selection" || error === "review_expired";
 }
 
+function sourceOffset(text: string, textareaOffset: number) {
+  let index = 0;
+  for (let units = 0; units < textareaOffset && index < text.length; units++) {
+    index += text[index] === "\r" && text[index + 1] === "\n" ? 2 : 1;
+  }
+  return index;
+}
+
 export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: BackendInfo }) {
   const [startup, setStartup] = useState<CaseStartup | null>(null);
   const [storageReady, setStorageReady] = useState(false);
@@ -43,10 +52,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [deleting, setDeleting] = useState<CaseSummary | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [draft, setDraft] = useState<CaseReview | null>(null);
-  const [reviewError, setReviewError] = useState<string | null>(null);
-  const [reviewConflict, setReviewConflict] = useState<Pick<ManualSpan, "start" | "end"> | null>(null);
+  const [reviewError, setReviewError] = useState<unknown>(null);
+  const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
+  const [reviewConflict, setReviewConflict] = useState<ReviewConflict | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
   const [filename, setFilename] = useState("");
+  const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState("");
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
@@ -257,27 +268,51 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     await run("review", async () => {
       setReviewError(null);
       setReviewConflict(null);
+      setExportCancelled(false);
       try {
         if (edits) {
           const result = await backend.approve(draft.selection, draft.token, edits);
           if ("conflict" in result) {
-            setReviewConflict(result.conflict);
+            setReviewConflict(result);
             return;
           }
           setApproved(result);
           setFilename(result.filename);
         } else {
           await backend.cancel(draft.selection, draft.token);
+          setApproved(null);
+          setDraft(null);
           setNotice({ text: "Revue annulée." });
         }
-        setDraft(null);
       } catch (error) {
         if (expired(error)) {
+          setDraft(null);
+          setApproved(null);
+          failure(error, "Cette revue est arrivée à expiration.");
+          await refreshAfter(draft.selection);
+        } else {
+          setReviewError(error);
+        }
+      }
+    });
+  }
+
+  async function resumeReview() {
+    if (!draft || !approved || !sameSelection(selectionRef.current, draft.selection)) return;
+    await run("review", async () => {
+      setReviewError(null);
+      setExportCancelled(false);
+      try {
+        await backend.resumeReview(draft.selection, draft.token);
+        setApproved(null);
+      } catch (error) {
+        if (expired(error)) {
+          setApproved(null);
           setDraft(null);
           failure(error, "Cette revue est arrivée à expiration.");
           await refreshAfter(draft.selection);
         } else {
-          setReviewError(messageFor(error, "Impossible de valider la revue.", true));
+          setReviewError(error);
         }
       }
     });
@@ -286,13 +321,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   async function exportFile() {
     if (!selection || !approved) return;
     await run("export", async () => {
+      setReviewError(null);
+      setExportCancelled(false);
       try {
         const record = await backend.exportFile(selection, approved.token, filename);
         if (!record) {
-          setNotice({ text: "Export annulé." });
+          setExportCancelled(true);
           return;
         }
         setApproved(null);
+        setDraft(null);
         if (record.state !== "published") throw "recovery_required";
         setNotice({ text: "Fichier TXT exporté." });
         try {
@@ -303,9 +341,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       } catch (error) {
         if (expired(error) || error === "recovery_required" || error === "intervention_required") {
           setApproved(null);
+          setDraft(null);
           await refreshAfter(selection);
+          failure(error, "Impossible d’exporter le fichier.");
+        } else {
+          setReviewError(error);
         }
-        failure(error, "Impossible d’exporter le fichier.");
       }
     });
   }
@@ -325,6 +366,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }
 
   const modelBusy = model.state === "loading" || model.state === "downloading";
+  if (draft) return <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
+    language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
+    exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
+    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)}
+    onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
+    onResolveIssue={() => setReviewConflict(null)} />;
+
   return (
     <div className="shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
       <Sidebar entries={(startup?.cases ?? []).map((item) => ({
@@ -385,27 +433,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
                 : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT</strong><small>ou cliquer pour parcourir</small></span></>}
             </button>
-            {approved && <div className="result-card">
-              <strong>{approved.substitutions} substitutions validées</strong>
-              <details><summary>Aperçu du TXT pseudonymisé</summary>
-                <pre className="review-preview" tabIndex={0}>{approved.text}</pre>
-              </details>
-              <p className="result-note">Choisissez un nouveau fichier sur un disque NTFS local. Si le nom existe déjà, changez-le ou choisissez un autre dossier.</p>
-              <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void exportFile(); }}>
-                <label>Nom du fichier exporté <input required autoComplete="off" spellCheck={false} value={filename} disabled={blocked}
-                  onChange={(event) => setFilename(event.target.value)} /></label>
-                <button className="button primary" disabled={!filename || !storageReady || blocked || hasInterrupted}>Exporter le TXT</button>
-                <button className="button" type="button" disabled={blocked || !storageReady} onClick={() => void run("review", async () => {
-                  try {
-                    await backend.cancel(active.selection, approved.token);
-                    setApproved(null);
-                  } catch (error) {
-                    failure(error, "Impossible d’annuler le document en cours.");
-                  }
-                })}>Annuler ce document</button>
-              </form>
-            </div>}
-            {work === "export" && <p role="status">Export en cours… Attendez la confirmation avant de fermer PseudoCraft.</p>}
           </section>
           <Feedback notice={notice} />
           <CaseHistory documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
@@ -415,8 +442,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         </>}
         {!active && <Feedback notice={notice} />}
       </main>
-      {draft && <ReviewDialog key={draft.token} draft={draft} busy={work === "review"} error={reviewError} conflict={reviewConflict}
-        context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)} />}
       {deleting && <ConfirmDelete name={deleting.name} durable busy={blocked} error={deleteError}
         onClose={() => setDeleting(null)} onConfirm={() => void deleteConfirmed(deleting)} />}
     </div>
@@ -475,6 +500,18 @@ function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, d
         <label className="sr-only" htmlFor="llm-response">Réponse IA</label>
         <textarea id="llm-response" value={input} disabled={!revision} readOnly={copying || disabled} autoComplete="off" spellCheck={false}
           placeholder="Coller la réponse de ChatGPT, Claude ou Gemini…"
+          onPaste={(event) => {
+            if (!revision || copying || disabled || !event.clipboardData.types.includes("text/plain")) return;
+            event.preventDefault();
+            const element = event.currentTarget;
+            const first = sourceOffset(input, element.selectionStart);
+            const last = sourceOffset(input, element.selectionEnd);
+            const pasted = event.clipboardData.getData("text/plain");
+            const caret = element.selectionStart + pasted.replaceAll("\r\n", "\n").length;
+            setInput(input.slice(0, first) + pasted + input.slice(last));
+            setCopy(null);
+            requestAnimationFrame(() => { if (element === document.activeElement) element.setSelectionRange(caret, caret); });
+          }}
           onChange={(event) => { setInput(event.target.value); setCopy(null); }} />
         <div className="inline-actions"><button disabled={!input || copying} onClick={() => { setInput(""); setCopy(null); }}>Effacer</button></div>
       </div>

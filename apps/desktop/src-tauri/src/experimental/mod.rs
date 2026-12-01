@@ -60,6 +60,7 @@ enum Error {
     InvalidReview,
     IdentifierReviewRequired,
     IdentityConflict,
+    PseudonymCollision,
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
@@ -83,6 +84,7 @@ impl From<TxtError> for Error {
             TxtError::InvalidSpan => Self::InvalidReview,
             TxtError::ReviewRequired => Self::IdentifierReviewRequired,
             TxtError::IdentityConflict => Self::IdentityConflict,
+            TxtError::PseudonymCollision => Self::PseudonymCollision,
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(_) => Self::InferenceFailed,
@@ -400,6 +402,18 @@ async fn approve_txt_review(
 }
 
 #[tauri::command]
+async fn resume_txt_review(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+) -> Result<(), Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.resume_review(&selection, &token)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn cancel_txt_review(
     app: AppHandle,
     selection: Selection,
@@ -679,6 +693,7 @@ pub fn run() {
             pick_txt_review,
             get_txt_review,
             approve_txt_review,
+            resume_txt_review,
             cancel_txt_review,
             export_txt,
             verify_case_export,

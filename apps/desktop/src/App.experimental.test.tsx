@@ -45,6 +45,7 @@ function backend(): CaseBackend {
     pickReview: vi.fn().mockResolvedValue(draft),
     review: vi.fn().mockResolvedValue(draft),
     approve: vi.fn().mockResolvedValue({ token: draft.token, filename: "synthétique.anon.txt", substitutions: 1, text: "📎 Léo" }),
+    resumeReview: vi.fn().mockResolvedValue(undefined),
     cancel: vi.fn().mockResolvedValue(undefined),
     async onDrop(handler) { drop = handler; return () => {}; },
     exportFile: vi.fn().mockResolvedValue(published),
@@ -72,8 +73,8 @@ async function openFirst(cases: CaseBackend) {
 
 async function approveByPicker() {
   fireEvent.click(button(/Glisser un fichier TXT/));
-  await screen.findByRole("dialog");
-  fireEvent.click(button("Confirmer les substitutions"));
+  await screen.findByRole("main", { name: "Vérifier le document" });
+  fireEvent.click(button("Aperçu avant export"));
   await screen.findByRole("button", { name: "Exporter le TXT" });
 }
 
@@ -152,21 +153,29 @@ describe("persistent TXT desktop workspace", () => {
     act(() => drop({ status: "started", selection }));
     expect(button(second.name).disabled).toBe(true);
     act(() => drop({ status: "finished", selection, result: { Ok: draft.token } }));
-    const dialog = await screen.findByRole("dialog");
-    expect(button(second.name).disabled).toBe(true);
-    const preview = within(dialog).getByLabelText("Texte original");
+    const review = await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
+    fireEvent.click(button("Texte original"));
+    let preview = within(review).getByLabelText("Texte original du document");
     expect(preview.textContent).toBe(text);
     expect(preview.querySelector("mark")?.textContent).toBe("Éloïse");
     expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
-    fireEvent.click(within(dialog).getByRole("checkbox"));
-    expect(button("Confirmer les substitutions").disabled).toBe(true);
+    fireEvent.click(button("Décisions"));
+    const automatic = screen.getByText("Substitutions proposées automatiquement");
+    expect(automatic.closest("details")?.open).toBe(false);
+    fireEvent.click(automatic);
+    fireEvent.click((await screen.findByText("Éloïse", { selector: "strong" })).closest("summary")!);
+    fireEvent.click(within(review).getByRole("checkbox"));
+    expect(button("Aperçu avant export").disabled).toBe(true);
+    fireEvent.click(button("Texte original"));
+    preview = within(review).getByLabelText("Texte original du document");
     const range = document.createRange();
     const node = preview.lastChild!;
     range.setStart(node, node.textContent!.indexOf("Valeur"));
     range.setEnd(node, node.textContent!.length);
     window.getSelection()!.addRange(range);
     fireEvent.click(button("Ajouter la sélection"));
-    fireEvent.click(button("Confirmer les substitutions"));
+    fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("button", { name: "Exporter le TXT" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [0], added: [{ start: 15, end: 21, category: "person" }],
@@ -203,14 +212,15 @@ describe("persistent TXT desktop workspace", () => {
     });
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    const review = within(await screen.findByRole("group", { name: "Passages à vérifier" }));
-    const [iban, card] = review.getAllByRole("combobox");
-    const approve = button("Confirmer les substitutions");
+    await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
+    const approve = button("Aperçu avant export");
     expect(approve.disabled).toBe(true);
-    fireEvent.change(iban, { target: { value: "keep" } });
+    fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
+    fireEvent.click(button("Confirmer la conservation"));
     expect(approve.disabled).toBe(true);
     expect(service.approve).not.toHaveBeenCalled();
-    fireEvent.change(card, { target: { value: "substitute" } });
+    fireEvent.click(button("Décision suivante"));
+    fireEvent.click(button("Remplacer cette valeur"));
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
@@ -233,22 +243,104 @@ describe("persistent TXT desktop workspace", () => {
     });
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    const review = within(await screen.findByRole("group", { name: "Passages à vérifier" }));
-    expect(review.getAllByText("Petit", { selector: "mark" })).toHaveLength(3);
-    const [first, second, third] = review.getAllByRole("combobox");
-    expect(within(first).getByRole("option", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
-    expect(within(first).getByRole("option", { name: /Sara Petit.*Lise Lenoir/ })).toBeTruthy();
-    fireEvent.change(first, { target: { value: "0" } });
-    fireEvent.change(second, { target: { value: "separate" } });
-    expect(button("Confirmer les substitutions").disabled).toBe(true);
-    fireEvent.change(third, { target: { value: "keep" } });
-    expect(review.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
-    fireEvent.click(button("Confirmer les substitutions"));
+    const review = within(await screen.findByRole("region", { name: "À qui appartient ce passage ?" }));
+    expect(review.getByText("Petit", { selector: "mark" })).toBeTruthy();
+    expect(review.getByRole("button", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
+    expect(review.getByRole("button", { name: /Sara Petit.*Lise Lenoir/ })).toBeTruthy();
+    fireEvent.click(review.getByRole("button", { name: /Associer à Anne Petit/ }));
+    fireEvent.click(button("Décision suivante"));
+    fireEvent.click(button("Créer une identité distincte"));
+    expect(button("Aperçu avant export").disabled).toBe(true);
+    fireEvent.click(button("Décision suivante"));
+    fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
+    expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
+    expect(button("Aperçu avant export").disabled).toBe(true);
+    fireEvent.click(button("Confirmer la conservation"));
+    fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("button", { name: "Exporter le TXT" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [],
       decisions: [{ action: "link", candidate: 0 }, { action: "separate" }, { action: "keep" }],
     });
+  });
+
+  it("applies a link only to shown compatible occurrences and reopens the same choices from preview", async () => {
+    const service = backend();
+    const text = "Identifiant : 12345678. Mme Petit écrit. Mme Petit répond. Mme Petit signe.";
+    const a = { id: 8, original: "Anne Petit", pseudonym: "Léna Valin", saved: true, compatible: true };
+    const b = { id: 9, original: "Sara Petit", pseudonym: "Lise Lenoir", saved: false, compatible: true };
+    const identifierStart = text.indexOf("12345678");
+    vi.mocked(service.pickReview).mockResolvedValueOnce({
+      ...draft, text, entities: [],
+      identifierReviews: [
+        { start: identifierStart, end: identifierStart + 8, category: "bank_account", reason: "identifier", candidates: [] },
+        ...[...text.matchAll(/Petit/g)].map((match, index) => {
+          const start = new TextEncoder().encode(text.slice(0, match.index)).length;
+          return {
+            start, end: start + 5, category: "person" as const, reason: "identity_conflict" as const,
+            candidates: index === 2 ? [b] : [a, b],
+          };
+        }),
+      ],
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("heading", { name: "À qui appartient ce passage ?" });
+    expect(screen.getByText("4 décisions restantes")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Langue de la revue" }), { target: { value: "en" } });
+    expect(screen.getByRole("heading", { name: "Who does this passage refer to?" })).toBeTruthy();
+    fireEvent.click(screen.getByText("View the 2 compatible occurrences", { selector: "summary" }));
+    expect(screen.getAllByText("Petit", { selector: "mark" })).toHaveLength(3);
+    fireEvent.click(button("Link all 2 occurrences to Anne Petit"));
+    expect(screen.getByText("2 decisions remaining")).toBeTruthy();
+    fireEvent.click(button("Next decision"));
+    expect(button(/Link to Sara Petit/)).toBeTruthy();
+    fireEvent.click(button("Create a separate identity"));
+    fireEvent.click(button("Next decision"));
+    expect(screen.getByRole("heading", { name: "Should this passage be masked?" })).toBeTruthy();
+    fireEvent.click(button("Replace this value"));
+    fireEvent.click(button("Preview before export"));
+    await screen.findByRole("heading", { name: "Preview before export" });
+    const firstDecisions = {
+      added: [], excluded: [], decisions: [
+        { action: "substitute" }, { action: "link", candidate: 0 },
+        { action: "link", candidate: 0 }, { action: "separate" },
+      ],
+    };
+    expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, firstDecisions);
+    fireEvent.click(button("Edit decisions"));
+    await screen.findByRole("heading", { name: "Review the document" });
+    expect(service.resumeReview).toHaveBeenCalledWith(selection, draft.token);
+    expect(screen.getByText("0 decisions remaining")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Export TXT" })).toBeNull();
+    fireEvent.click(button("Preview before export"));
+    await screen.findByRole("button", { name: "Export TXT" });
+    expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, firstDecisions);
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("locates a late assignment conflict and removes the conflicting manual selection", async () => {
+    const service = backend();
+    vi.mocked(service.approve).mockResolvedValueOnce({ conflict: { start: 15, end: 21 }, issue: "identity" });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("heading", { name: "Vérifier le document" });
+    fireEvent.click(button("Texte original"));
+    const preview = screen.getByLabelText("Texte original du document");
+    const range = document.createRange();
+    const node = preview.lastChild!;
+    range.setStart(node, node.textContent!.indexOf("Valeur"));
+    range.setEnd(node, node.textContent!.length);
+    window.getSelection()!.addRange(range);
+    fireEvent.click(button("Ajouter la sélection"));
+    fireEvent.click(button("Aperçu avant export"));
+    const warning = await screen.findByRole("alert");
+    expect(within(warning).getByText("Valeur", { selector: "mark" })).toBeTruthy();
+    fireEvent.click(button("Retirer cet ajout en conflit"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(button("Aperçu avant export"));
+    await screen.findByRole("button", { name: "Exporter le TXT" });
+    expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, { added: [], excluded: [] });
   });
 
   it("recovers a review after an IPC error and permits cancellation after invalid edits", async () => {
@@ -257,12 +349,12 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.approve).mockRejectedValueOnce("invalid_review");
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    const dialog = await screen.findByRole("dialog");
+    const review = await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.review).toHaveBeenCalledWith(selection, null);
-    fireEvent.click(button("Confirmer les substitutions"));
-    expect((await within(dialog).findByRole("alert")).textContent).toContain("sans espace");
+    fireEvent.click(button("Aperçu avant export"));
+    expect((await within(review).findByRole("alert")).textContent).toContain("sans espace");
     fireEvent.click(button("Annuler la revue"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull());
     expect(service.cancel).toHaveBeenCalledWith(selection, draft.token);
   });
 
@@ -287,9 +379,10 @@ describe("persistent TXT desktop workspace", () => {
     await openFirst(service);
     await approveByPicker();
     fireEvent.click(button("Exporter le TXT"));
-    fireEvent.click(button("Exporter le TXT"));
+    expect(button("Export en cours…").disabled).toBe(true);
+    fireEvent.click(button("Export en cours…"));
     expect(service.exportFile).toHaveBeenCalledTimes(1);
-    expect(button(second.name).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
     expect(screen.queryByText("Fichier TXT exporté.")).toBeNull();
     await act(async () => finish());
     await screen.findByText("Export annulé.");
@@ -311,6 +404,25 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
     expect(screen.queryByText("Fichier TXT exporté.")).toBeNull();
     expect(service.history).toHaveBeenCalledWith(selection);
+  });
+
+  it("preserves pasted BOM and CRLF in the text sent for restoration", async () => {
+    const service = backend();
+    await openFirst(service);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" });
+    fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "\uFEFFPremière ligne\r\nDeuxième ligne\r\n" } });
+    input.setSelectionRange("\uFEFFPremière ligne\n".length, "\uFEFFPremière ligne\n".length);
+    fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "Ajout\r\n" } });
+    const exact = "\uFEFFPremière ligne\r\nAjout\r\nDeuxième ligne\r\n";
+    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
+      selection, { revisionId: first.activeRevision, operationId: null }, exact,
+    ));
+    const copy = await screen.findByRole("button", { name: "Copier le résultat" });
+    fireEvent.click(copy);
+    await screen.findByText("Résultat copié.");
+    expect(service.copyText).toHaveBeenCalledWith(
+      selection, { revisionId: first.activeRevision, operationId: null }, exact,
+    );
   });
 
   it("displays published, interrupted, abandoned and ambiguous entries and verifies the current file", async () => {
