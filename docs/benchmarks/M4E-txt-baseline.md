@@ -22,7 +22,7 @@ The live engine regressions in [txt.rs](../../crates/anonym-core/tests/txt.rs) u
 - M4E.2A protects numbered heading prefixes, recognized field and speaker labels, and monetary literals in original UTF-8 coordinates. Automatic candidates and propagation cannot replace a protected range. The explicit cabinet role can be removed from a covering organization prediction so its value remains detectable. Reviewed manual selections retain their existing behavior.
 - M4E.2B emits each generated component once and keeps literal bytes outside the selected span. Within the span, tabs, line breaks and non-ASCII whitespace take priority over ordinary spaces. If the replacement has fewer gaps than the source has structural separators, surplus separators share the last gap, or follow a single component. The dictionary reserves and verifies the entire emitted string, including those separators. Existing dictionary assignments retain the spelling originally emitted.
 
-The frozen captures still show their original defects. M4E.2C addresses the invalid IBAN in the live workflow. Recovery of missed short forms and cross-document alias seeding remain open for M4E.4 and M4E.5. Fresh Windows package captures are part of the open release qualification.
+The frozen captures still show their original defects. M4E.2C addresses the invalid IBAN in the live workflow. Recovery of missed short forms is measured in M4E.4. Cross-document alias seeding remains open for M4E.5. [M4E.4 report](M4E.4-contextual-aliases.md) Fresh Windows package captures are part of the open release qualification.
 
 Validation passed on Linux with 44 core and service tests, including the monetary and alias regressions. Two service benchmarks were skipped. All three native TXT tests passed with the pinned GLiNER model and ONNX Runtime 1.24.3.
 
@@ -80,3 +80,8 @@ The controlled before run uses the same harness against `ebbe672`. Both runs pro
 The fourth live cross-document pair has a boundary disagreement. Both live runs restored A and B exactly. Substitution counts changed from 351 to 351 in A and from 79 to 80 in B. These selected anchors characterize specific regressions. Corpus-wide precision, recall and identity consistency require broader annotation.
 
 Validation also passed 57 core and service tests, 3 native TXT tests with the pinned assets, 31 desktop tests, the production frontend build, and the Windows GNU Tauri cross-check. Two service benchmarks were skipped. Native Windows package and DPAPI execution remain open.
+
+
+### Live M4E.4 comparison
+
+Using the pinned model and the same 19 annotations, M4E.4 covered 253/253 sensitive code points compared with 186/253 in the fresh M4E.3 run. All seven residual mentions were replaced at their exact source ranges. Negative anchors remained at 0/8 incorrect substitutions. Titled-surname consistency reached 3/3 and cross-document exact-form consistency remained 3/3 among the evaluable pairs. Both outputs restored byte for byte. The per-mention audit and review counts are recorded with the validation results. [M4E.4 report](M4E.4-contextual-aliases.md)

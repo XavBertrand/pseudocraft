@@ -108,6 +108,27 @@ impl TxtSession {
             end = detection.span.end;
         }
 
+        if !report.reviewed_aliases.is_empty() {
+            let mut surfaces = BTreeMap::<_, (usize, bool)>::new();
+            for item in &report.entities {
+                let key = (item.category, canonical(item.span.slice(text)?));
+                let (count, reviewed) = surfaces.entry(key).or_default();
+                *count += 1;
+                *reviewed |= report
+                    .reviewed_aliases
+                    .binary_search(&(item.span, item.category))
+                    .is_ok();
+            }
+            if surfaces
+                .values()
+                .any(|&(count, reviewed)| count > 1 && reviewed)
+            {
+                // A manual substitute decision recognizes sensitivity. It does
+                // not confirm that repeated ambiguous spellings share an owner.
+                return Err(TxtError::IdentityConflict);
+            }
+        }
+
         let original = canonical(text);
         let dictionary = &self.revision.dictionary;
         let reserved: BTreeSet<_> = dictionary
@@ -218,7 +239,6 @@ fn assign(
     let mut historical_alias_owners = BTreeMap::<_, BTreeSet<_>>::new();
     for item in detections {
         if let Some(identity) = &item.identity
-            && identity.form != Form::Full
             && let Some(bound) = dictionary
                 .alias_owners
                 .get(&(item.category, item.span.slice(text)?.to_owned()))
@@ -284,11 +304,13 @@ fn assign(
         if form == Form::Full
             && let Some(existing) = existing
         {
-            if dictionary.alias_owners.contains_key(&key) {
+            if !dictionary.alias_owners.contains_key(&key) {
+                replacements.push(existing.clone());
+                continue;
+            }
+            if identity.is_none() {
                 return Err(TxtError::IdentityConflict);
             }
-            replacements.push(existing.clone());
-            continue;
         }
         let owner = if let Some(identity) = identity {
             match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
@@ -729,7 +751,7 @@ fn render_name(
     attempt: u32,
     allocated: bool,
 ) -> String {
-    if category == Category::Organization && form == Form::Full {
+    if category == Category::Organization && matches!(form, Form::Full | Form::OrganizationLegal) {
         let name = super::identity::organization_name(surface);
         let styled = name_variant(base, form, name.body, attempt, allocated);
         format!(
@@ -756,7 +778,14 @@ fn name_variant(
     let first = base.split_whitespace().next().expect("name");
     let last = surname(base);
     let mut value = match form {
-        Form::Full => base.to_owned(),
+        Form::Full | Form::OrganizationLegal => base.to_owned(),
+        Form::OrganizationShort => {
+            if original.split_whitespace().count() == 1 {
+                first.to_owned()
+            } else {
+                base.to_owned()
+            }
+        }
         Form::Surname => last.to_owned(),
         Form::Given => first.to_owned(),
         Form::Reversed => format!("{last} {first}"),

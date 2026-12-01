@@ -1,12 +1,12 @@
-//! Live metrics for the immutable synthetic M4E sample. Emits counts only.
+//! Live metrics for the immutable synthetic M4E sample. Standard output contains counts and offsets only.
 use anonym_core::{
     inference::{
         EntitySpan, InferenceEngine, InferenceError, InferenceInput, direct::ProductionModel,
     },
-    txt::{ByteSpan, DetectionReport, TxtSession, detect},
+    txt::{ByteSpan, Category, DetectionReport, TxtSession, detect},
 };
 use serde_json::json;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::Path};
 
 const A: &str = include_str!("../../../tests/fixtures/m4e/document_A.txt");
 const B: &str = include_str!("../../../tests/fixtures/m4e/document_B.txt");
@@ -81,8 +81,10 @@ impl InferenceEngine for RecordingModel {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [root, runtime] = &args[..] else {
-        return Err("usage: m4e_identity MODEL_DIR RUNTIME".into());
+    let (root, runtime, output) = match &args[..] {
+        [root, runtime] => (root, runtime, None),
+        [root, runtime, dir] => (root, runtime, Some(Path::new(dir))),
+        _ => return Err("usage: m4e_identity MODEL_DIR RUNTIME [OUTPUT_DIR]".into()),
     };
     let mut model = RecordingModel {
         model: ProductionModel::load(Path::new(root), Path::new(runtime))?,
@@ -91,19 +93,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut active = TxtSession::with_seed([0x31; 32]);
     let mut reports = Vec::new();
     let mut reviews = Vec::new();
+    let mut alias_reviews = Vec::new();
     let mut sample_spans = Vec::new();
     let mut documents = Vec::new();
-    for input in [A, B] {
+    for (input, file) in [(A, "document_A.anon.txt"), (B, "document_B.anon.txt")] {
         let mut report = detect(input.as_bytes(), &mut model)?;
         if reports.is_empty() {
             sample_spans = std::mem::take(&mut model.spans);
         }
-        reviews.push(report.identifier_reviews().len());
-        // Explicit sample policy. Leave flagged values literal for this benchmark.
+        let aliases = report
+            .identifier_reviews()
+            .iter()
+            .filter(|item| matches!(item.category(), Category::Person | Category::Organization))
+            .count();
+        alias_reviews.push(aliases);
+        reviews.push(report.identifier_reviews().len() - aliases);
+        // Keep flagged ranges literal to measure automatic recovery before manual intervention.
         report.resolve_identifier_reviews(&vec![false; report.identifier_reviews().len()])?;
         let result = active.rewrite(input.as_bytes(), report)?;
-        let output = std::str::from_utf8(&result.bytes)?;
-        assert_eq!(result.restore(output).plain_text, input);
+        let emitted_text = std::str::from_utf8(&result.bytes)?;
+        assert_eq!(
+            result.restore(emitted_text).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+        if let Some(dir) = output {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(file))?
+                .write_all(&result.bytes)?;
+        }
         documents.push(result.substitution_count);
         reports.push(result.detections);
     }
@@ -207,6 +226,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "verified_round_trip": [true, true],
             "substitutions": documents,
             "identifier_values_kept_on_review": reviews,
+            "alias_values_kept_on_review": alias_reviews,
             "covered_code_points": coverage, "annotated_code_points": codepoints,
             "residual_code_points": codepoints - coverage,
             "mentions_full_partial_residual": residual,

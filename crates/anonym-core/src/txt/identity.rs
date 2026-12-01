@@ -367,6 +367,27 @@ pub(super) fn organization_name(surface: &str) -> OrganizationName<'_> {
     name
 }
 
+impl OrganizationName<'_> {
+    pub fn legal_forms(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.prefix
+            .split_whitespace()
+            .chain(self.suffix.split_whitespace())
+            .filter_map(legal_form)
+    }
+
+    pub fn has_uppercase_legal_form(&self) -> bool {
+        self.prefix
+            .chars()
+            .chain(self.suffix.chars())
+            .any(char::is_uppercase)
+            && !self
+                .prefix
+                .chars()
+                .chain(self.suffix.chars())
+                .any(char::is_lowercase)
+    }
+}
+
 fn organization_spelling(body: &str) -> Option<String> {
     if !body.chars().all(|ch| {
         ch.is_alphanumeric()
@@ -401,7 +422,9 @@ fn organization_spelling(body: &str) -> Option<String> {
 pub(super) fn organization_seed(surface: &str) -> bool {
     let name = organization_name(surface);
     name.body.starts_with(char::is_uppercase)
-        && organization_spelling(name.body).is_some_and(|name| name.contains(' '))
+        && organization_spelling(name.body).is_some_and(|body| {
+            body.contains(' ') || !name.prefix.is_empty() || !name.suffix.is_empty()
+        })
 }
 
 pub(super) fn organization_owners(text: &str, seeds: &[Detection]) -> BTreeMap<String, String> {
@@ -423,12 +446,7 @@ pub(super) fn organization_owners(text: &str, seeds: &[Detection]) -> BTreeMap<S
     for (spelling, members) in groups {
         let forms: BTreeSet<_> = members
             .iter()
-            .flat_map(|(_, _, name)| {
-                name.prefix
-                    .split_whitespace()
-                    .chain(name.suffix.split_whitespace())
-                    .filter_map(legal_form)
-            })
+            .flat_map(|(_, _, name)| name.legal_forms())
             .collect();
         if forms.len() > 1
             || (forms.is_empty() && !spelling.contains(' '))

@@ -7,7 +7,7 @@ use super::{
         same_person_spelling, surname_particle,
     },
     rules,
-    surface::{boundary, canonical, fold_grapheme, name_hyphen},
+    surface::{boundary, canonical, fold_grapheme, name_hyphen, word},
 };
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
@@ -30,6 +30,8 @@ pub(super) enum Form {
     Reversed,
     GivenSurnameInitial,
     PersonInitialism,
+    OrganizationShort,
+    OrganizationLegal,
     PartialSurnameInitial,
 }
 
@@ -131,6 +133,7 @@ pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<Detection
     Ok(DetectionReport {
         entities,
         identifier_reviews,
+        reviewed_aliases: Vec::new(),
         source_digest: Sha256::digest(input).into(),
     })
 }
@@ -283,6 +286,9 @@ fn person_coordination(surface: &str) -> bool {
         .split(|c: char| !c.is_alphabetic())
         .any(|token| token.eq_ignore_ascii_case("et") || token.eq_ignore_ascii_case("ou"))
         || surface.contains('&')
+        || surface.split_once(',').is_some_and(|(left, right)| {
+            person_name(left.trim()).is_some() && person_name(right.trim()).is_some()
+        })
 }
 
 /// Keep the ordinary resolver for crossing spans. Reconsider containment only
@@ -487,16 +493,100 @@ fn person_aliases(claims: &mut Claims, given: &str, middle: &str, surname: &str,
     }
 }
 
+fn organization_aliases(claims: &mut Claims, surface: &str, owner: &str, tail: &str) {
+    static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)^(?:[\p{Zs}\t]*\([\p{Zs}\t]*ci-après(?:[\p{Zs}\t]+(?:dénommée?|appelée?))?|[\p{Zs}\t]*,[\p{Zs}\t]*(?:dite?|dénommée?|appelée?))[\p{Zs}\t]+(?:«([^»\r\n]{2,64})»|"([^"\r\n]{2,64})")"#).unwrap()
+    });
+    let name = organization_name(surface);
+    let body = name.body;
+    if let Some(alias) = DECLARATION
+        .captures(tail)
+        .and_then(|item| item.get(1).or_else(|| item.get(2)))
+        .map(|matched| matched.as_str().trim())
+    {
+        if (2..=8).contains(&alias.len()) && alias.bytes().all(|ch| ch.is_ascii_uppercase()) {
+            claims.alias(alias, Category::Organization, Form::Acronym, owner);
+        } else if let Some(stem) = alias.split_whitespace().next()
+            && organization_stem(stem)
+            && canonical(body)
+                .strip_prefix(&canonical(alias))
+                .is_some_and(|tail| tail.starts_with(char::is_whitespace))
+        {
+            claims.alias(
+                alias,
+                Category::Organization,
+                Form::OrganizationShort,
+                owner,
+            );
+        }
+    }
+    if let Some(stem) = body.split_whitespace().next()
+        && organization_stem(stem)
+    {
+        claims.alias(stem, Category::Organization, Form::OrganizationShort, owner);
+    }
+
+    let folded = canonical(body);
+    let alternative_join = if folded.contains(" & ") {
+        folded.replace(" & ", " et ")
+    } else {
+        folded.replace(" et ", " & ")
+    };
+    let spaced = body.replace(name_hyphen, " ");
+    for legal in name.legal_forms() {
+        let dotted: String = legal.chars().flat_map(|initial| [initial, '.']).collect();
+        for body in [body, spaced.as_str(), alternative_join.as_str()] {
+            if body != surface {
+                claims.alias(body, Category::Organization, Form::OrganizationShort, owner);
+            }
+            for legal in [legal, dotted.as_str()] {
+                for variant in [
+                    format!("{legal} {body}"),
+                    format!("{body} {legal}"),
+                    format!("{body}, {legal}"),
+                    format!("{body} ({legal})"),
+                ] {
+                    claims.alias(
+                        &variant,
+                        Category::Organization,
+                        Form::OrganizationLegal,
+                        owner,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn organization_stem(stem: &str) -> bool {
+    let folded = canonical(stem);
+    folded.chars().count() >= 4
+        && stem.chars().all(|ch| word(ch) || name_hyphen(ch))
+        && !matches!(
+            folded.as_str(),
+            "groupe"
+                | "cabinet"
+                | "société"
+                | "association"
+                | "banque"
+                | "entreprise"
+                | "institut"
+                | "service"
+                | "direction"
+                | "centre"
+                | "agence"
+                | "établissement"
+                | "sarl"
+                | "sasu"
+                | "eurl"
+        )
+}
+
 fn propagate(
     text: &str,
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
 ) -> Result<(Vec<Detection>, Vec<Detection>), TxtError> {
-    static DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"^(?:[ \t]*\([ \t]*ci-après|[ \t]*,[ \t]*dite?)[ \t]+«[ \t\x{a0}]*(?-i:([A-Z]{2,8}))[ \t\x{a0}]*»"
-    ).unwrap()
-    });
     let lists = AliasLists::find(text);
     let people = person_owners(text, &seeds, &lists);
     let organizations = organization_owners(text, &seeds);
@@ -544,24 +634,17 @@ fn propagate(
                 );
             }
         }
-        if seed.category == Category::Organization
-            && let Some(owner) = organizations.get(&key)
-            && owner != &key
-        {
-            seed.identity = Some(Identity {
-                canonical: owner.clone(),
-                form: Form::Full,
-            });
-        }
-        if seed.category == Category::Organization
-            && seed.confidence.0 >= 0.90
-            && organization_seed(surface)
-            && let Some(alias) = DECLARATION
-                .captures(&text[seed.span.end..])
-                .and_then(|m| m.get(1))
-        {
-            let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
-            claims.alias(alias.as_str(), Category::Organization, Form::Acronym, owner);
+        if seed.category == Category::Organization {
+            let owner = organizations.get(&key).unwrap_or(&key);
+            if owner != &key {
+                seed.identity = Some(Identity {
+                    canonical: owner.clone(),
+                    form: Form::Full,
+                });
+            }
+            if organization_seed(surface) {
+                organization_aliases(&mut claims, surface, owner, &text[seed.span.end..]);
+            }
         }
     }
 
@@ -699,7 +782,11 @@ fn propagate(
         if !has_strong_owner {
             continue;
         }
-        if ambiguous {
+        if ambiguous
+            || (*category == Category::Organization
+                && identity.form != Form::Full
+                && overlaps().any(|seed| seed.category != Category::Organization))
+        {
             reviews.push(Detection {
                 span,
                 category: *category,
@@ -710,9 +797,13 @@ fn propagate(
             continue;
         }
         if *category == Category::Organization
-            && identity.form == Form::Full
-            && organization_name(&text[start..end]).suffix.is_empty()
-            && (following_legal_form(&text[end..]).is_some()
+            && matches!(identity.form, Form::Full | Form::OrganizationShort)
+            && organization_name(&text[start..end])
+                .legal_forms()
+                .next()
+                .is_none()
+            && (following_legal_form(&text[end..])
+                .is_some_and(|width| bounded_end(text, end + width))
                 || preceding_legal_form(&text[..start]).is_some())
         {
             continue;
@@ -842,6 +933,14 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
     static GIVEN_CUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
     });
+    static ORGANIZATION_CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:société|cabinet|entreprise|association|groupe|raison sociale|dénomination|établissement)(?:[\p{Zs}\t]*:[\p{Zs}\t]*|[\p{Zs}\t]+)$").unwrap()
+    });
+    static SHORT_DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?:\([\p{Zs}\t]*ci-après(?:[\p{Zs}\t]+(?:dénommée?|appelée?))?|,[\p{Zs}\t]*(?:dite?|dénommée?|appelée?))[\p{Zs}\t]+[«"][\p{Zs}\t]*$"#).unwrap()
+    });
+    static ORGANIZATION_CONTINUATION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[\p{Zs}\t]+(?:&|et[\p{Zs}\t]+\p{Lu})").unwrap());
     let surface = &text[start..end];
     let capitalized_last = || {
         surface
@@ -854,9 +953,27 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
             .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'))
             .starts_with(char::is_uppercase)
     };
+    let organization_boundary = || {
+        no_name_continuation()
+            && !ORGANIZATION_CONTINUATION.is_match(&text[end..])
+            && !text[end..]
+                .trim_start_matches([' ', '\t', '\u{a0}', '\u{202f}'])
+                .starts_with(':')
+    };
     match form {
         Form::Full => true,
-        Form::Acronym => surface.bytes().all(|b| b.is_ascii_uppercase()),
+        Form::Acronym => surface.bytes().all(|b| b.is_ascii_uppercase()) && organization_boundary(),
+        Form::OrganizationShort => {
+            surface.starts_with(char::is_uppercase)
+                && organization_boundary()
+                && (in_list
+                    || ORGANIZATION_CUE.is_match(&text[..start])
+                    || (text[end..].trim_start().starts_with(['»', '"'])
+                        && SHORT_DECLARATION.is_match(&text[..start])))
+        }
+        Form::OrganizationLegal => {
+            organization_name(surface).has_uppercase_legal_form() && organization_boundary()
+        }
         Form::PersonInitialism => in_list && surface.chars().all(char::is_uppercase),
         Form::Given => {
             surface.starts_with(char::is_uppercase)

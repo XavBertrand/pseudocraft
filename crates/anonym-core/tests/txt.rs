@@ -1455,6 +1455,14 @@ fn coordinated_people_and_conflicting_list_owners_stay_separate() {
             .iter()
             .all(|item| &source[item.span().start..item.span().end] == "Camille")
     );
+    let mut substitute_both = report.clone();
+    substitute_both
+        .resolve_identifier_reviews(&[true, true])
+        .unwrap();
+    assert!(matches!(
+        active.rewrite(source.as_bytes(), substitute_both),
+        Err(TxtError::IdentityConflict)
+    ));
     report.resolve_identifier_reviews(&[false, false]).unwrap();
     let result = active.rewrite(source.as_bytes(), report).unwrap();
     assert_eq!(
@@ -1506,4 +1514,127 @@ fn persisted_alias_ownership_blocks_reassignment_and_keeps_historical_restoratio
             .plain_text,
         first
     );
+}
+
+#[test]
+fn organization_alias_competitors_and_generic_roles_do_not_merge() {
+    let source = concat!(
+        "SAS Vitrail Argenté (ci-après dénommée « VIA »). ",
+        "SARL Vitrail Boréal (ci-après « VIA »). ",
+        "La société Vitrail a répondu. La société Vitrail Bleu reste indépendante. ",
+        "Le groupe a répondu. Un vitrail intact.\r\nVIA : note de contrôle\r\n",
+        "VIA reçoit le courrier."
+    );
+    let predictions = [
+        ("SAS Vitrail Argenté", "organization", 0.99),
+        ("SARL Vitrail Boréal", "organization", 0.65),
+    ];
+    let mut active = session(60);
+    let mut report = detect(source.as_bytes(), &mut Fixture(&predictions)).unwrap();
+    let flagged: Vec<_> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| &source[item.span().start..item.span().end])
+        .collect();
+    assert_eq!(flagged, ["VIA", "VIA", "Vitrail", "VIA"]);
+    assert_eq!(
+        spans(source, &report)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        ["SAS Vitrail Argenté", "SARL Vitrail Boréal"]
+    );
+    report
+        .resolve_identifier_reviews(&[false, false, false, false])
+        .unwrap();
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("VIA : note de contrôle"));
+    assert!(output.contains("La société Vitrail Bleu reste indépendante"));
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn recovered_legal_variants_preserve_their_forms_and_full_name_base() {
+    let source = concat!(
+        "SAS Verrière & Associés (ci-après « VEA »). ",
+        "Verrière et Associés, S.A.S. ; S.A.S.\u{202f}Verrière & Associés ; ",
+        "Verrière & Associés (SAS). La société Verrière a écrit. ",
+        "SARL Verrière & Associés reste indépendante."
+    );
+    let mut active = session(61);
+    let result = process(
+        source.as_bytes(),
+        &mut Fixture(&[("SAS Verrière & Associés", "organization", 0.98)]),
+        &mut active,
+    )
+    .unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    for (original, begin, end) in [
+        ("SAS Verrière & Associés", "SAS ", ""),
+        ("Verrière et Associés, S.A.S.", "", ", S.A.S."),
+        ("S.A.S.\u{202f}Verrière & Associés", "S.A.S.\u{202f}", ""),
+        ("Verrière & Associés (SAS)", "", " (SAS)"),
+    ] {
+        let pseudonym = &mappings[original];
+        assert!(pseudonym.starts_with(begin) && pseudonym.ends_with(end));
+        assert_eq!(result.restore(pseudonym).plain_text, original);
+    }
+    assert!(mappings.contains_key("Verrière"));
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("SARL Verrière & Associés reste indépendante."));
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn explicitly_declared_multiword_organization_short_name_uses_the_same_base() {
+    let source = concat!(
+        "Verrière Azurée Services (ci-après « Verrière Azurée »). ",
+        "La société Verrière Azurée a répondu. L'entreprise Verrière Azurée Conseil a décliné."
+    );
+    let mut active = session(62);
+    let result = process(
+        source.as_bytes(),
+        &mut Fixture(&[("Verrière Azurée Services", "organization", 0.98)]),
+        &mut active,
+    )
+    .unwrap();
+    assert_eq!(
+        spans(source, &result.detections)
+            .into_iter()
+            .map(|(_, value)| value)
+            .collect::<Vec<_>>(),
+        [
+            "Verrière Azurée Services",
+            "Verrière Azurée",
+            "Verrière Azurée"
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(active.snapshot()).unwrap()["name_bases"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("Verrière Azurée Conseil"));
+    assert_eq!(result.restore(output).plain_text, source);
 }

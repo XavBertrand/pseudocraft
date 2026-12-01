@@ -116,6 +116,8 @@ pub struct DetectionReport {
     pub entities: Vec<Detection>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
+    reviewed_aliases: Vec<(ByteSpan, Category)>,
+    #[serde(skip)]
     source_digest: [u8; 32],
 }
 
@@ -149,6 +151,15 @@ impl DetectionReport {
             return Err(TxtError::InvalidSpan);
         }
         self.entities = selected;
+        self.reviewed_aliases.extend(
+            self.identifier_reviews
+                .iter()
+                .zip(replace)
+                .filter(|(item, replace)| {
+                    **replace && matches!(item.category, Category::Person | Category::Organization)
+                })
+                .map(|(item, _)| (item.span, item.category)),
+        );
         self.identifier_reviews.clear();
         Ok(())
     }

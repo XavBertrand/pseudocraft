@@ -789,3 +789,72 @@ fn pending_identifier_blocks_preview_and_publication_until_explicitly_resolved()
         input
     );
 }
+
+#[test]
+fn ambiguous_alias_gates_publication_and_confirmed_alias_survives_reopen() {
+    use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+
+    struct People;
+    impl InferenceEngine for People {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Zoé Varenne", "Aline Varenne"]
+                .into_iter()
+                .map(|name| {
+                    let start = input.text.find(name).unwrap();
+                    EntitySpan {
+                        start,
+                        end: start + name.len(),
+                        label: "person".into(),
+                        score: 0.99,
+                    }
+                })
+                .collect())
+        }
+    }
+
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let head = &setup.old.revision_id;
+    let input = "Zoé Varenne et Aline Varenne. Bonjour Zoé, je vous écoute. Mme Varenne confirme.";
+    let source = setup.root.path().join("aliases.txt");
+    let destination = setup.root.path().join("aliases-out.txt");
+    fs::write(&source, input).unwrap();
+    let mut draft = inspect_txt(&source, &mut People).unwrap();
+    assert_eq!(draft.report().identifier_reviews().len(), 1);
+    let flagged = draft.report().identifier_reviews()[0].span();
+    assert_eq!(&input[flagged.start..flagged.end], "Varenne");
+    assert!(matches!(
+        store.preview_txt(&setup.case_id, head, &mut draft),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(matches!(
+        store.export_txt(&setup.case_id, head, draft.clone(), &destination),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(!destination.exists());
+    assert_eq!(store.case(&setup.case_id).unwrap().active_revision, *head);
+
+    draft
+        .report_mut()
+        .resolve_identifier_reviews(&[false])
+        .unwrap();
+    let export = store
+        .export_txt(&setup.case_id, head, draft, &destination)
+        .unwrap();
+    drop(store);
+    let store = setup.store();
+    let emitted = fs::read_to_string(destination).unwrap();
+    assert!(emitted.contains("Mme Varenne confirme."));
+    assert!(!emitted.contains("Bonjour Zoé,"));
+    assert_eq!(fs::read(source).unwrap(), input.as_bytes());
+    assert_eq!(
+        store
+            .revision(&setup.case_id, &export.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&emitted)
+            .plain_text,
+        input
+    );
+    setup.assert_history(&store);
+}
