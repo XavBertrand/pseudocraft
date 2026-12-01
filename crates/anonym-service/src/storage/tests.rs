@@ -8,7 +8,7 @@ use std::fs;
 const NAME: &str = "C01-confidentiel-titre";
 const ORIGINAL: &str = "C01-confidentiel-original@preuve.invalid";
 
-struct Fixture;
+pub(super) struct Fixture;
 
 impl InferenceEngine for Fixture {
     fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
@@ -17,7 +17,7 @@ impl InferenceEngine for Fixture {
 }
 
 // Deterministic test envelope with corruption detection. Only compiled in this test module.
-struct TestProtector;
+pub(super) struct TestProtector;
 
 impl Protector for TestProtector {
     fn protect(&self, bytes: &[u8]) -> Result<Vec<u8>, StoreError> {
@@ -43,7 +43,7 @@ impl Protector for TestProtector {
     }
 }
 
-fn open(path: &Path) -> Store {
+pub(super) fn open(path: &Path) -> Store {
     Store::open_with(path, Box::new(TestProtector)).unwrap()
 }
 
@@ -233,12 +233,12 @@ fn no_plaintext_in_sqlite_main_database_wal_shm_or_rollback_journal() {
 }
 
 #[cfg(not(windows))]
-fn read_sqlite_file(path: &Path) -> Vec<u8> {
+pub(super) fn read_sqlite_file(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap()
 }
 
 #[cfg(windows)]
-fn read_sqlite_file(path: &Path) -> Vec<u8> {
+pub(super) fn read_sqlite_file(path: &Path) -> Vec<u8> {
     use std::{os::windows::io::AsRawHandle, ptr::null, slice};
     use windows_sys::Win32::{
         Foundation::CloseHandle,

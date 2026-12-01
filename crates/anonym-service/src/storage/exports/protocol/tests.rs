@@ -1,0 +1,734 @@
+use super::*;
+use crate::storage::tests::{Fixture, read_sqlite_file};
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+};
+
+const FIRST: &str = "first-confidential@c01.invalid";
+const SECOND: &str = "second-confidential@c01.invalid";
+const SOURCE: &str = "second-confidential-title.txt";
+const TARGET: &str = "second-confidential-destination.txt";
+const DB: &str = "cases.db";
+
+fn open(path: &Path) -> Store {
+    #[cfg(windows)]
+    return Store::open_test_native(path).unwrap();
+    #[cfg(not(windows))]
+    return crate::storage::tests::open(path);
+}
+
+fn export(
+    store: &mut Store,
+    case: &str,
+    head: &str,
+    root: &Path,
+) -> Result<ExportRecord, ExportError> {
+    store.export_txt(
+        case,
+        head,
+        inspect_txt(&root.join(SOURCE), &mut Fixture)?,
+        &root.join(TARGET),
+    )
+}
+
+struct Setup {
+    root: tempfile::TempDir,
+    case_id: String,
+    old: ExportRecord,
+    old_bytes: Vec<u8>,
+}
+
+impl Setup {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open(&root.path().join(DB));
+        let case = store.create_case("Synthetic C01C").unwrap();
+        let source = root.path().join("first.txt");
+        fs::write(&source, FIRST).unwrap();
+        fs::write(root.path().join(SOURCE), SECOND).unwrap();
+        let target = root.path().join("first-out.txt");
+        let old = store
+            .export_txt(
+                &case.id,
+                &case.active_revision,
+                inspect_txt(&source, &mut Fixture).unwrap(),
+                &target,
+            )
+            .unwrap();
+        let old_bytes = fs::read(target).unwrap();
+        Self {
+            root,
+            case_id: case.id,
+            old,
+            old_bytes,
+        }
+    }
+
+    fn store(&self) -> Store {
+        open(&self.root.path().join(DB))
+    }
+
+    fn extra(&self, store: &Store) -> Option<String> {
+        store
+            .list_exports(&self.case_id)
+            .unwrap()
+            .into_iter()
+            .find(|id| id != &self.old.id)
+    }
+
+    fn assert_history(&self, store: &Store) {
+        assert_eq!(
+            fs::read(self.root.path().join("first.txt")).unwrap(),
+            FIRST.as_bytes()
+        );
+        assert_eq!(
+            fs::read(self.root.path().join(SOURCE)).unwrap(),
+            SECOND.as_bytes()
+        );
+        assert_eq!(
+            fs::read(&self.old.document.destination_path).unwrap(),
+            self.old_bytes
+        );
+        store.verify_export(&self.old.id).unwrap();
+        assert_eq!(
+            store
+                .revision(&self.case_id, &self.old.revision_id)
+                .unwrap()
+                .dictionary
+                .restore(std::str::from_utf8(&self.old_bytes).unwrap())
+                .plain_text,
+            FIRST,
+        );
+        let root = store
+            .revision(&self.case_id, &self.old.revision_id)
+            .unwrap()
+            .previous
+            .unwrap();
+        store.revision(&self.case_id, &root).unwrap();
+    }
+
+    fn assert_export(&self, store: &Store, id: &str) {
+        let record = store.export_record(id).unwrap();
+        let bytes = fs::read(self.root.path().join(TARGET)).unwrap();
+        assert_eq!(
+            store
+                .revision(&self.case_id, &record.revision_id)
+                .unwrap()
+                .dictionary
+                .restore(std::str::from_utf8(&bytes).unwrap())
+                .plain_text,
+            SECOND,
+        );
+        assert_eq!(record.document.statistics["substitutions"], 1);
+        assert_eq!(record.document.source_name, SOURCE);
+        assert_eq!(record.document.destination_name, TARGET);
+        assert_eq!(record.document.source_size, SECOND.len() as u64);
+        assert_eq!(
+            record.document.source_sha256,
+            <[u8; 32]>::from(Sha256::digest(SECOND))
+        );
+        assert_eq!(
+            record.document.export_sha256,
+            <[u8; 32]>::from(Sha256::digest(bytes))
+        );
+        if record.state == ExportState::Published {
+            store
+                .use_verified_export(id, |path| {
+                    assert_eq!(path, record.document.destination_path);
+                    Ok(())
+                })
+                .unwrap();
+        }
+    }
+
+    fn worker(&self, boundary: Boundary) -> Child {
+        let name = format!(
+            "{}::interrupted_worker",
+            module_path!().split_once("::").unwrap().1
+        );
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env("PC_C01C_ROOT", self.root.path())
+            .env("PC_C01C_CASE", &self.case_id)
+            .env("PC_C01C_HEAD", &self.old.revision_id)
+            .env("PC_C01C_PHASE", (boundary as u32).to_string())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        let (ready, checkpoint) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in reader.lines().map_while(Result::ok) {
+                if line.trim() == "C01C checkpoint" {
+                    let _ = ready.send(());
+                    break;
+                }
+            }
+        });
+        if checkpoint
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .is_err()
+        {
+            let _ = child.kill();
+            let status = child.wait().unwrap();
+            panic!("worker did not reach injection boundary: {status}");
+        }
+        child
+    }
+
+    fn crash(&self, boundary: Boundary) {
+        kill(self.worker(boundary));
+    }
+}
+
+fn kill(mut child: Child) {
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+}
+
+#[test]
+fn interrupted_worker() {
+    let Some(root) = std::env::var_os("PC_C01C_ROOT").map(PathBuf::from) else {
+        return;
+    };
+    let phase: u32 = std::env::var("PC_C01C_PHASE").unwrap().parse().unwrap();
+    let fault = |point: Boundary| {
+        if point as u32 == phase {
+            println!("C01C checkpoint");
+            std::io::stdout().flush().unwrap();
+            loop {
+                std::thread::park();
+            }
+        }
+    };
+    let mut store = open(&root.join(DB));
+    if phase == Boundary::Recovering as u32 {
+        store.recover_exports_at(fault).unwrap();
+    } else {
+        store
+            .export_txt_at(
+                &std::env::var("PC_C01C_CASE").unwrap(),
+                &std::env::var("PC_C01C_HEAD").unwrap(),
+                inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
+                &root.join(TARGET),
+                fault,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn killed_process_at_each_boundary_recovers_idempotently() {
+    use Boundary::*;
+    use ExportState::{Aborted, Attention};
+    for (boundary, expected) in [
+        (BeforeTransaction, None),
+        (InTransaction, None),
+        (Committed, Some(Aborted)),
+        (Created, Some(Attention)),
+        (Writing, Some(Attention)),
+        (Written, Some(ExportState::Published)),
+        (Ready, Some(ExportState::Published)),
+        (BeforePublish, Some(ExportState::Published)),
+        (Published, Some(ExportState::Published)),
+        (BeforeSuccess, Some(ExportState::Published)),
+    ] {
+        let setup = Setup::new();
+        setup.crash(boundary);
+        let mut store = setup.store();
+        setup.assert_history(&store);
+        let id = setup.extra(&store);
+        if matches!(boundary, Published | BeforeSuccess) {
+            setup.assert_export(&store, id.as_deref().unwrap());
+        } else {
+            assert!(!setup.root.path().join(TARGET).exists());
+        }
+        if boundary == Ready {
+            setup.crash(Recovering);
+        }
+        let results = store.recover_exports().unwrap();
+        assert_eq!(results.len(), usize::from(expected.is_some()));
+        if let Some(expected) = expected {
+            let id = id.unwrap();
+            assert_eq!(results[0].outcome, Ok(expected));
+            let record = store.export_record(&id).unwrap();
+            assert_eq!(record.state, expected);
+            store.revision(&setup.case_id, &record.revision_id).unwrap();
+            if expected == ExportState::Published {
+                setup.assert_export(&store, &id);
+            } else {
+                assert!(!setup.root.path().join(TARGET).exists());
+            }
+        } else {
+            assert!(id.is_none());
+            assert_eq!(
+                store.open_case(&setup.case_id).unwrap().revision.id,
+                setup.old.revision_id
+            );
+        }
+        let again = store.recover_exports().unwrap();
+        if expected == Some(Attention) {
+            assert_eq!(again, results);
+        } else {
+            assert!(again.is_empty());
+        }
+        setup.assert_history(&store);
+    }
+}
+
+#[test]
+fn external_missing_and_modified_files_are_never_reported_as_success() {
+    for mode in [
+        "external",
+        "identical",
+        "foreign-temp",
+        "removed",
+        "changed",
+        "source-changed",
+        "corrupt",
+        "corrupt-dictionary",
+    ] {
+        let setup = Setup::new();
+        setup.crash(if matches!(mode, "removed" | "changed") {
+            Boundary::Published
+        } else {
+            Boundary::Ready
+        });
+        let mut store = setup.store();
+        let id = setup.extra(&store).unwrap();
+        let record = store.export_record(&id).unwrap();
+        let temp = temporary_path(&record).unwrap();
+        let target = setup.root.path().join(TARGET);
+        let source = setup.root.path().join(SOURCE);
+        match mode {
+            "external" => fs::write(&target, b"external").unwrap(),
+            "identical" => {
+                fs::copy(&temp, &target).unwrap();
+            }
+            "foreign-temp" => {
+                let bytes = fs::read(&temp).unwrap();
+                fs::rename(&temp, temp.with_extension("other")).unwrap();
+                fs::write(&temp, bytes).unwrap();
+            }
+            "removed" => fs::remove_file(&target).unwrap(),
+            "changed" => fs::write(&target, b"changed").unwrap(),
+            "source-changed" => fs::write(&source, b"different").unwrap(),
+            "corrupt" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE exports SET state = 'published' WHERE id = ?1",
+                        [&id],
+                    )
+                    .unwrap();
+            }
+            "corrupt-dictionary" => {
+                store
+                    .connection
+                    .execute_batch("DROP TRIGGER immutable_revision")
+                    .unwrap();
+                store
+                    .connection
+                    .execute(
+                        "UPDATE revisions SET protected = x'00' WHERE id = ?1",
+                        [&record.revision_id],
+                    )
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let originals = [&target, &temp].map(|path| fs::read(path).ok());
+        let results = store.recover_exports().unwrap();
+        if mode.starts_with("corrupt") {
+            assert!(results[0].outcome.is_err());
+            assert!(store.delete_case(&setup.case_id).is_err());
+        } else {
+            assert_eq!(results[0].outcome, Ok(ExportState::Attention));
+            assert_eq!(
+                store.delete_case(&setup.case_id),
+                Err(StoreError::ExportPending)
+            );
+        }
+        assert_eq!(store.recover_exports().unwrap(), results);
+        assert_eq!([&target, &temp].map(|path| fs::read(path).ok()), originals);
+        if mode != "source-changed" {
+            setup.assert_history(&store);
+        }
+    }
+}
+
+#[test]
+fn recovery_keeps_the_exact_revision_even_if_the_case_head_has_advanced() {
+    let setup = Setup::new();
+    setup.crash(Boundary::Ready);
+    let mut store = setup.store();
+    let id = setup.extra(&store).unwrap();
+    let historical = store.export_record(&id).unwrap().revision_id;
+    let mut loaded = store.open_case(&setup.case_id).unwrap();
+    anonym_core::txt::process(
+        b"Contact additionnel: future@c01.invalid.",
+        &mut Fixture,
+        &mut loaded.revision.dictionary,
+    )
+    .unwrap();
+    // Normal C01C writers refuse to advance an active export. Simulate an already
+    // superseded head to exercise the journal's independent historical reference.
+    let next = random_id().unwrap();
+    let tx = store.connection.transaction().unwrap();
+    let date = now().unwrap();
+    insert_revision(
+        &tx,
+        &*store.protector,
+        &setup.case_id,
+        &next,
+        Some(&historical),
+        &loaded.revision.dictionary,
+        date,
+    )
+    .unwrap();
+    loaded.case.active_revision.clone_from(&next);
+    update_case(&tx, &*store.protector, &loaded.case).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(
+        store.recover_exports().unwrap()[0].outcome,
+        Ok(ExportState::Published)
+    );
+    assert_eq!(store.export_record(&id).unwrap().revision_id, historical);
+    assert_eq!(store.open_case(&setup.case_id).unwrap().revision.id, next);
+    setup.assert_export(&store, &id);
+    setup.assert_history(&store);
+}
+
+#[test]
+fn independent_process_and_case_writers_observe_active_export() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let other = store.create_case("Second synthetic case").unwrap();
+    let child = setup.worker(Boundary::Committed);
+    assert!(matches!(
+        store.recover_exports(),
+        Err(ExportError::Store(StoreError::Busy))
+    ));
+    assert!(matches!(
+        export(
+            &mut store,
+            &other.id,
+            &other.active_revision,
+            setup.root.path()
+        ),
+        Err(ExportError::Store(StoreError::Busy))
+    ));
+    assert_eq!(
+        store.delete_case(&setup.case_id),
+        Err(StoreError::ExportPending)
+    );
+    let current = store.open_case(&setup.case_id).unwrap().revision;
+    assert!(matches!(
+        export(&mut store, &setup.case_id, &current.id, setup.root.path()),
+        Err(ExportError::Store(StoreError::Busy))
+    ));
+    assert_eq!(
+        store.commit_dictionary(&setup.case_id, &current.id, &current.dictionary),
+        Err(StoreError::ExportPending)
+    );
+    let mut independent = store
+        .revision(&other.id, &other.active_revision)
+        .unwrap()
+        .dictionary;
+    anonym_core::txt::process(SECOND.as_bytes(), &mut Fixture, &mut independent).unwrap();
+    let other_head = store
+        .commit_dictionary(&other.id, &other.active_revision, &independent)
+        .unwrap();
+    assert_ne!(other_head, other.active_revision);
+    kill(child);
+    assert_eq!(
+        store.recover_exports().unwrap()[0].outcome,
+        Ok(ExportState::Aborted)
+    );
+    assert!(matches!(
+        export(
+            &mut store,
+            &setup.case_id,
+            &setup.old.revision_id,
+            setup.root.path()
+        ),
+        Err(ExportError::Store(StoreError::Conflict))
+    ));
+    let record = export(&mut store, &setup.case_id, &current.id, setup.root.path()).unwrap();
+    assert!(matches!(
+        export(&mut store, &other.id, &other_head, setup.root.path()),
+        Err(ExportError::DestinationOccupied)
+    ));
+    setup.assert_export(&store, &record.id);
+    setup.assert_history(&store);
+    store.delete_case(&setup.case_id).unwrap();
+    assert!(store.list_exports(&other.id).unwrap().is_empty());
+    assert!(setup.root.path().join(TARGET).exists());
+}
+
+#[test]
+fn separate_databases_racing_to_one_destination_cannot_clobber_the_winner() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let root = setup.root.path();
+    let second_db = root.join("independent.db");
+    let winner = std::cell::OnceCell::new();
+    let error = store.export_txt_at(
+        &setup.case_id,
+        &setup.old.revision_id,
+        inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
+        &root.join(TARGET),
+        |boundary| {
+            if boundary == Boundary::BeforePublish {
+                let mut other = open(&second_db);
+                let case = other.create_case("Synthetic independent case").unwrap();
+                let record = export(&mut other, &case.id, &case.active_revision, root).unwrap();
+                winner.set(record.id).unwrap();
+            }
+        },
+    );
+    assert!(matches!(error, Err(ExportError::FileSystem)));
+    let output = fs::read(root.join(TARGET)).unwrap();
+    let other = open(&second_db);
+    let id = winner.get().unwrap();
+    other.verify_export(id).unwrap();
+    assert_eq!(
+        store.recover_exports().unwrap()[0].outcome,
+        Ok(ExportState::Attention)
+    );
+    assert_eq!(fs::read(root.join(TARGET)).unwrap(), output);
+    other.verify_export(id).unwrap();
+    setup.assert_history(&store);
+}
+
+#[test]
+fn destination_and_source_controls_and_final_verification() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let source = setup.root.path().join(SOURCE);
+    let alias = setup.root.path().join("alias.txt");
+    fs::hard_link(&source, &alias).unwrap();
+    for path in [&source, &alias] {
+        assert!(matches!(
+            store.export_txt(
+                &setup.case_id,
+                &setup.old.revision_id,
+                inspect_txt(&source, &mut Fixture).unwrap(),
+                path,
+            ),
+            Err(ExportError::File(files::Error::OriginalDestination))
+        ));
+    }
+    let draft = inspect_txt(&source, &mut Fixture).unwrap();
+    fs::write(&source, b"different").unwrap();
+    assert!(matches!(
+        store.export_txt(
+            &setup.case_id,
+            &setup.old.revision_id,
+            draft,
+            &setup.root.path().join(TARGET),
+        ),
+        Err(ExportError::SourceChanged)
+    ));
+    fs::write(&source, SECOND).unwrap();
+    let record = export(
+        &mut store,
+        &setup.case_id,
+        &setup.old.revision_id,
+        setup.root.path(),
+    )
+    .unwrap();
+    setup.assert_export(&store, &record.id);
+    fs::write(&record.document.destination_path, b"changed").unwrap();
+    assert_eq!(
+        store.verify_export(&record.id),
+        Err(ExportError::InterventionRequired)
+    );
+    fs::remove_file(&record.document.destination_path).unwrap();
+    assert_eq!(
+        store.verify_export(&record.id),
+        Err(ExportError::InterventionRequired)
+    );
+}
+
+#[test]
+fn v1_migrates_with_history_and_rolls_back_on_invalid_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB);
+    let mut store = open(&path);
+    let case = store.create_case("Old case").unwrap();
+    store
+        .connection
+        .execute_batch(
+            "DROP TRIGGER case_with_unresolved_export;
+         DROP TABLE exports; DROP TABLE documents; PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    drop(store);
+    let store = open(&path);
+    assert!(store.list_exports(&case.id).unwrap().is_empty());
+    store.revision(&case.id, &case.active_revision).unwrap();
+    store
+        .connection
+        .execute_batch(
+            "DROP TRIGGER case_with_unresolved_export;
+         DROP TABLE exports; DROP TABLE documents;
+         CREATE TABLE exports (old INTEGER); PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    drop(store);
+    let raw = Connection::open(&path).unwrap();
+    #[cfg(windows)]
+    let protection = Box::new(crate::storage::windows::Dpapi);
+    #[cfg(not(windows))]
+    let protection = Box::new(crate::storage::tests::TestProtector);
+    assert!(Store::open_with(&path, protection).is_err());
+    let version: i64 = raw
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 1);
+    let created: i64 = raw
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'documents'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(created, 0);
+}
+
+#[test]
+fn confidential_metadata_and_original_markers_stay_out_of_artifacts() {
+    for mode in ["DELETE", "WAL"] {
+        let setup = Setup::new();
+        let mut store = setup.store();
+        let chosen: String = store
+            .connection
+            .pragma_update_and_check(None, "journal_mode", mode, |r| r.get(0))
+            .unwrap();
+        assert_eq!(chosen.to_ascii_uppercase(), mode);
+        let check = |path: &Path| {
+            let bytes = read_sqlite_file(path);
+            for marker in [FIRST, SECOND, SOURCE, TARGET, "Synthetic C01C"] {
+                assert!(
+                    !bytes
+                        .windows(marker.len())
+                        .any(|window| window == marker.as_bytes())
+                );
+            }
+        };
+        let root = setup.root.path();
+        store
+            .export_txt_at(
+                &setup.case_id,
+                &setup.old.revision_id,
+                inspect_txt(&root.join(SOURCE), &mut Fixture).unwrap(),
+                &root.join(TARGET),
+                |boundary| {
+                    if boundary == Boundary::InTransaction {
+                        check(&root.join(DB));
+                        if mode == "WAL" {
+                            check(&root.join("cases.db-wal"));
+                            check(&root.join("cases.db-shm"));
+                        } else {
+                            check(&root.join("cases.db-journal"));
+                        }
+                    }
+                    if boundary == Boundary::Written {
+                        for entry in fs::read_dir(root).unwrap() {
+                            let path = entry.unwrap().path();
+                            if path.extension().is_some_and(|ext| ext == "tmp") {
+                                check(&path);
+                            }
+                        }
+                    }
+                },
+            )
+            .unwrap();
+        check(&root.join(DB));
+        check(&root.join("cases.exports-lock"));
+        if mode == "WAL" {
+            check(&root.join("cases.db-wal"));
+        }
+    }
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_durable_txt() {
+    use std::{hint::black_box, time::Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join(DB);
+    let source = root.path().join("input.txt");
+    let input = format!(
+        "Contact {SECOND}.\n{}",
+        "Texte synthétique de mesure.\n".repeat(9000)
+    );
+    fs::write(&source, &input).unwrap();
+    let mode = std::env::var("PC_C01C_BENCHMARK").unwrap_or_else(|_| "both".into());
+    let mut store = (mode != "legacy").then(|| open(&db));
+    let mut legacy = Vec::new();
+    let mut durable = Vec::new();
+    for run in 0..15 {
+        if mode != "durable" {
+            let destination = root.path().join(format!("legacy-{run}.txt"));
+            let start = Instant::now();
+            let (source_ref, bytes) = files::read_source(&source).unwrap();
+            let mut session = TxtSession::new().unwrap();
+            let output = anonym_core::txt::process(&bytes, &mut Fixture, &mut session).unwrap();
+            let target =
+                files::inspect_destination(&destination, std::iter::once(&source_ref)).unwrap();
+            black_box(files::publish(target, std::iter::once(&source_ref), &output.bytes).unwrap());
+            legacy.push(start.elapsed());
+        }
+        if let Some(store) = &mut store {
+            let case = store.create_case("Benchmark").unwrap();
+            let start = Instant::now();
+            let draft = inspect_txt(&source, &mut Fixture).unwrap();
+            black_box(
+                store
+                    .export_txt(
+                        &case.id,
+                        &case.active_revision,
+                        draft,
+                        &root.path().join(format!("durable-{run}.txt")),
+                    )
+                    .unwrap(),
+            );
+            durable.push(start.elapsed());
+        }
+    }
+    let wal = fs::metadata(root.path().join("cases.db-wal")).map_or(0, |info| info.len());
+    let shm = fs::metadata(root.path().join("cases.db-shm")).map_or(0, |info| info.len());
+    drop(store);
+    let db = fs::metadata(db).map_or(0, |info| info.len());
+    for (name, mut samples) in [("legacy", legacy), ("durable", durable)] {
+        if !samples.is_empty() {
+            samples.sort();
+            println!(
+                "path={name} bytes={} median_ms={:.3} database_bytes={db} open_wal_bytes={wal} open_shm_bytes={shm}",
+                input.len(),
+                samples[7].as_secs_f64() * 1000.0
+            );
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::GetCurrentProcess,
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        counters.cb = std::mem::size_of_val(&counters) as u32;
+        assert_ne!(
+            unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) },
+            0
+        );
+        println!(
+            "peak_working_set_kib={}",
+            counters.PeakWorkingSetSize / 1024
+        );
+    }
+}

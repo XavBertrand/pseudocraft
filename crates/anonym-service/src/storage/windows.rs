@@ -110,6 +110,7 @@ pub(super) fn prepare_directory(local: &Path, directory: &Path) -> Result<(), St
         "cases.sqlite3-journal",
         "cases.sqlite3-wal",
         "cases.sqlite3-shm",
+        "cases.exports-lock",
     ] {
         match fs::symlink_metadata(directory.join(name)) {
             Ok(info) if info.is_file() && info.file_attributes() & REPARSE_POINT == 0 => {}

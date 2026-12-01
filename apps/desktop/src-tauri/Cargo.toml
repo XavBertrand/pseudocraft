@@ -9,12 +9,13 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
-experimental = ["anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:time", "dep:ureq", "dep:zip"]
+experimental = ["dep:anonym-service", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:time", "dep:ureq", "dep:zip"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
 
 [dependencies]
+anonym-service = { path = "../../../crates/anonym-service", optional = true }
 anonym-core = { path = "../../../crates/anonym-core" }
 tauri = { version = "=2.11.6", features = [] }
 tauri-plugin-dialog = "=2.7.3"

@@ -1,0 +1,602 @@
+use super::*;
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::Path,
+};
+
+mod platform;
+use platform::{Directory, Stamp};
+
+const PAYLOAD_VERSION: u32 = 1;
+const TXT_ADAPTER_VERSION: u32 = 1;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    version: u32,
+    document_id: String,
+    revision_id: String,
+    state: ExportState,
+    source: files::Identity,
+    directory: Stamp,
+    temporary: Option<Stamp>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentPayload {
+    version: u32,
+    operation_id: String,
+    revision_id: String,
+    details: DocumentDetails,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Boundary {
+    BeforeTransaction,
+    InTransaction,
+    Committed,
+    Created,
+    Writing,
+    Written,
+    Ready,
+    BeforePublish,
+    Published,
+    BeforeSuccess,
+    Recovering,
+}
+
+impl Store {
+    /// Apply a reviewed draft against the expected case head, and publish to a new local TXT.
+    /// On error after the initial commit, use recovery and the case's export history.
+    pub fn export_txt(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: TxtDraft,
+        destination: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        self.export_txt_at(case_id, expected, draft, destination, |_| {})
+    }
+
+    fn export_txt_at(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: TxtDraft,
+        destination: &Path,
+        fault: impl Fn(Boundary),
+    ) -> Result<ExportRecord, ExportError> {
+        let (source, bytes) = files::read_source(&draft.source.path)?;
+        let bytes = Zeroizing::new(bytes);
+        if source.identity != draft.source.identity
+            || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != draft.digest
+        {
+            return Err(ExportError::SourceChanged);
+        }
+        let destination = files::inspect_destination(destination, std::iter::once(&source))?;
+        if destination.exists() {
+            return Err(ExportError::DestinationOccupied);
+        }
+        let mut dictionary = self.revision(case_id, expected)?.dictionary;
+        let output = dictionary.rewrite(&bytes, draft.report)?;
+        if output.substitution_count == 0 {
+            return Err(ExportError::NoSubstitutions);
+        }
+        let document = DocumentDetails {
+            format: "txt".into(),
+            source_name: file_name(&source.path)?,
+            source_path: source.path.clone(),
+            source_sha256: draft.digest,
+            source_size: bytes.len() as u64,
+            destination_name: file_name(&destination.path)?,
+            destination_path: destination.path,
+            export_sha256: Sha256::digest(&output.bytes).into(),
+            export_size: output.bytes.len() as u64,
+            processed_at: now()?,
+            adapter_version: TXT_ADAPTER_VERSION,
+            engine_version: DICTIONARY_ENGINE_VERSION,
+            statistics: [("substitutions".into(), output.substitution_count as u64)].into(),
+        };
+        drop(bytes);
+
+        let _lock = export_lock(&self.export_lock)?;
+        let directory = pin_destination(&document)?;
+        let _source_guard = verified_source(&document, source.identity)?;
+        ensure_missing(&document.destination_path)?;
+
+        let operation_id = random_id()?;
+        let document_id = random_id()?;
+        let directory_stamp = directory.stamp().map_err(fs_error)?;
+        fault(Boundary::BeforeTransaction);
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision_id =
+            advance_dictionary(&tx, &*self.protector, case_id, expected, &dictionary)?;
+        let mut intent = Intent {
+            version: PAYLOAD_VERSION,
+            document_id: document_id.clone(),
+            revision_id: revision_id.clone(),
+            state: ExportState::Pending,
+            source: source.identity,
+            directory: directory_stamp,
+            temporary: None,
+        };
+        let payload = DocumentPayload {
+            version: PAYLOAD_VERSION,
+            operation_id: operation_id.clone(),
+            revision_id: revision_id.clone(),
+            details: document,
+        };
+        let metadata = seal(
+            &*self.protector,
+            "document",
+            case_id,
+            &document_id,
+            &payload,
+        )?;
+        tx.execute(
+            "INSERT INTO documents VALUES (?1, ?2, ?3, ?4)",
+            params![document_id, case_id, revision_id, metadata],
+        )?;
+        let journal = seal(&*self.protector, "export", case_id, &operation_id, &intent)?;
+        tx.execute(
+            "INSERT INTO exports VALUES (?1, ?2, 'pending', ?3)",
+            params![operation_id, document_id, journal],
+        )?;
+        fault(Boundary::InTransaction);
+        tx.commit()?;
+        fault(Boundary::Committed);
+
+        let mut record = ExportRecord {
+            id: operation_id,
+            case_id: case_id.into(),
+            document_id,
+            revision_id,
+            state: ExportState::Pending,
+            document: payload.details,
+        };
+        let temporary = temporary_path(&record)?;
+        let mut file = platform::open_stage(&temporary, true).map_err(fs_error)?;
+        fault(Boundary::Created);
+        intent.temporary = Some(platform::stamp(&file).map_err(fs_error)?);
+        self.save_intent(&mut record, &mut intent, ExportState::Pending)?;
+
+        let (first, rest) = output.bytes.split_at(output.bytes.len().div_ceil(2));
+        file.write_all(first).map_err(fs_error)?;
+        fault(Boundary::Writing);
+        file.write_all(rest).map_err(fs_error)?;
+        file.sync_all().map_err(fs_error)?;
+        verify_stage(&temporary, &record.document, &intent)?;
+        fault(Boundary::Written);
+        self.save_intent(&mut record, &mut intent, ExportState::Ready)?;
+        fault(Boundary::Ready);
+        self.finish_export(
+            &mut record,
+            &mut intent,
+            file,
+            &temporary,
+            &directory,
+            &fault,
+        )?;
+        Ok(record)
+    }
+
+    /// Reconcile interrupted operations. Code-only failures for individual records are returned
+    /// alongside the successfully reconciled operations.
+    pub fn recover_exports(&mut self) -> Result<Vec<RecoveryResult>, ExportError> {
+        self.recover_exports_at(|_| {})
+    }
+
+    fn recover_exports_at(
+        &mut self,
+        fault: impl Fn(Boundary),
+    ) -> Result<Vec<RecoveryResult>, ExportError> {
+        let _lock = export_lock(&self.export_lock)?;
+        // Read all IDs so a SQL state changed independently of the sealed record is detected.
+        let ids = {
+            let mut query = self
+                .connection
+                .prepare("SELECT id FROM exports ORDER BY id")?;
+            query
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut results = Vec::new();
+        for operation_id in ids {
+            let outcome = match load_export(&self.connection, &*self.protector, &operation_id) {
+                Ok((mut record, mut intent)) => match record.state {
+                    ExportState::Aborted | ExportState::Published => continue,
+                    ExportState::Attention => Ok(record.state),
+                    ExportState::Pending | ExportState::Ready => self
+                        .recover_one(&mut record, &mut intent, &fault)
+                        .map(|()| record.state),
+                },
+                Err(error) => Err(error),
+            };
+            results.push(RecoveryResult {
+                operation_id,
+                outcome,
+            });
+        }
+        Ok(results)
+    }
+
+    pub fn export_record(&self, id: &str) -> Result<ExportRecord, ExportError> {
+        load_export(&self.connection, &*self.protector, id).map(|(record, _)| record)
+    }
+
+    pub fn list_exports(&self, case_id: &str) -> Result<Vec<String>, ExportError> {
+        read_case(&self.connection, &*self.protector, case_id)?;
+        let mut query = self.connection.prepare(
+            "SELECT e.id FROM exports e JOIN documents d ON e.document_id = d.id
+             WHERE d.case_id = ?1 ORDER BY e.id",
+        )?;
+        Ok(query
+            .query_map([case_id], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Check a previously published record against the file as it exists now.
+    pub fn verify_export(&self, id: &str) -> Result<(), ExportError> {
+        self.use_verified_export(id, |_| Ok(()))
+    }
+
+    /// Keep a verified file open while the host starts a native action on its path.
+    pub fn use_verified_export<T>(
+        &self,
+        id: &str,
+        action: impl FnOnce(&Path) -> Result<T, ExportError>,
+    ) -> Result<T, ExportError> {
+        let (record, intent) = load_export(&self.connection, &*self.protector, id)?;
+        if record.state != ExportState::Published {
+            return Err(ExportError::InterventionRequired);
+        }
+        self.revision(&record.case_id, &record.revision_id)?;
+        let directory = pin_destination(&record.document)?;
+        check_directory(&directory, &intent)?;
+        let _final_guard =
+            hold_final(&record.document, &intent)?.ok_or(ExportError::InterventionRequired)?;
+        action(&record.document.destination_path)
+    }
+
+    fn recover_one(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        fault: &impl Fn(Boundary),
+    ) -> Result<(), ExportError> {
+        // A missing or unreadable dictionary blocks all filesystem changes for this record.
+        self.revision(&record.case_id, &record.revision_id)?;
+        fault(Boundary::Recovering);
+        let result = self.reconcile_files(record, intent, fault);
+        match result {
+            Err(
+                ExportError::InterventionRequired
+                | ExportError::FileSystem
+                | ExportError::SourceChanged,
+            ) => self.save_intent(record, intent, ExportState::Attention),
+            result => result,
+        }
+    }
+
+    fn reconcile_files(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        fault: &impl Fn(Boundary),
+    ) -> Result<(), ExportError> {
+        let directory = pin_destination(&record.document)?;
+        check_directory(&directory, intent)?;
+        let temporary = temporary_path(record)?;
+        if let Some(_final_guard) = hold_final(&record.document, intent)? {
+            // A successful rename consumes the temporary name. Its presence makes this ambiguous.
+            if record.state != ExportState::Ready || !missing(&temporary)? {
+                return Err(ExportError::InterventionRequired);
+            }
+            fault(Boundary::BeforeSuccess);
+            return self.save_intent(record, intent, ExportState::Published);
+        }
+        if missing(&temporary)? {
+            return if record.state == ExportState::Pending {
+                self.save_intent(record, intent, ExportState::Aborted)
+            } else {
+                Err(ExportError::InterventionRequired)
+            };
+        }
+        if intent.temporary.is_none() {
+            return Err(ExportError::InterventionRequired);
+        }
+        let file = platform::open_stage(&temporary, false).map_err(fs_error)?;
+        if Some(platform::stamp(&file).map_err(fs_error)?) != intent.temporary {
+            return Err(ExportError::InterventionRequired);
+        }
+        verify_stage(&temporary, &record.document, intent)?;
+        let _source_guard = verified_source(&record.document, intent.source)?;
+        if record.state == ExportState::Pending {
+            file.sync_all().map_err(fs_error)?;
+            self.save_intent(record, intent, ExportState::Ready)?;
+            fault(Boundary::Ready);
+        }
+        self.finish_export(record, intent, file, &temporary, &directory, fault)
+    }
+
+    fn finish_export(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        file: File,
+        temporary: &Path,
+        directory: &Directory,
+        fault: &impl Fn(Boundary),
+    ) -> Result<(), ExportError> {
+        fault(Boundary::BeforePublish);
+        platform::publish(
+            &file,
+            temporary,
+            &record.document.destination_path,
+            directory,
+        )
+        .map_err(fs_error)?;
+        fault(Boundary::Published);
+        drop(file);
+        let _final_guard =
+            hold_final(&record.document, intent)?.ok_or(ExportError::InterventionRequired)?;
+        fault(Boundary::BeforeSuccess);
+        self.save_intent(record, intent, ExportState::Published)
+    }
+
+    fn save_intent(
+        &mut self,
+        record: &mut ExportRecord,
+        intent: &mut Intent,
+        state: ExportState,
+    ) -> Result<(), ExportError> {
+        let previous = intent.state;
+        if !matches!(
+            (previous, state),
+            (
+                ExportState::Pending,
+                ExportState::Pending
+                    | ExportState::Ready
+                    | ExportState::Aborted
+                    | ExportState::Attention
+            ) | (
+                ExportState::Ready,
+                ExportState::Published | ExportState::Attention
+            )
+        ) {
+            return Err(StoreError::Integrity.into());
+        }
+        intent.state = state;
+        let block = seal(
+            &*self.protector,
+            "export",
+            &record.case_id,
+            &record.id,
+            &*intent,
+        )?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let updated = tx.execute(
+            "UPDATE exports SET state = ?1, protected = ?2 WHERE id = ?3 AND state = ?4",
+            params![state.sql(), block, record.id, previous.sql()],
+        )?;
+        if updated != 1 {
+            return Err(StoreError::Conflict.into());
+        }
+        tx.commit()?;
+        record.state = state;
+        Ok(())
+    }
+}
+
+pub(super) fn guard_case_deletion(
+    connection: &Connection,
+    protector: &dyn Protector,
+    case_id: &str,
+) -> Result<(), StoreError> {
+    let mut query = connection.prepare(
+        "SELECT e.id FROM documents d JOIN exports e ON e.document_id = d.id WHERE d.case_id = ?1",
+    )?;
+    let ids = query.query_map([case_id], |row| row.get::<_, String>(0))?;
+    for id in ids {
+        let (record, _) =
+            load_export(connection, protector, &id?).map_err(|error| match error {
+                ExportError::Store(error) => error,
+                _ => StoreError::Integrity,
+            })?;
+        if !matches!(record.state, ExportState::Aborted | ExportState::Published) {
+            return Err(StoreError::ExportPending);
+        }
+    }
+    Ok(())
+}
+
+fn load_export(
+    connection: &Connection,
+    protector: &dyn Protector,
+    id: &str,
+) -> Result<(ExportRecord, Intent), ExportError> {
+    let row: (String, String, String, String, Vec<u8>, Vec<u8>) = connection
+        .query_row(
+            "SELECT e.document_id, d.case_id, d.revision_id, e.state, e.protected, d.protected
+         FROM exports e LEFT JOIN documents d ON d.id = e.document_id WHERE e.id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(ExportError::OperationNotFound)?;
+    let (document_id, case_id, revision_id, state, journal, metadata) = row;
+    let intent: Intent = unseal(protector, "export", &case_id, id, &journal)?;
+    let payload: DocumentPayload =
+        unseal(protector, "document", &case_id, &document_id, &metadata)?;
+    if intent.version != PAYLOAD_VERSION || payload.version != PAYLOAD_VERSION {
+        return Err(StoreError::UnsupportedPayload.into());
+    }
+    if intent.document_id != document_id
+        || intent.revision_id != revision_id
+        || payload.operation_id != id
+        || payload.revision_id != revision_id
+        || intent.state.sql() != state
+        || matches!(intent.state, ExportState::Ready | ExportState::Published)
+            && intent.temporary.is_none()
+    {
+        return Err(StoreError::Integrity.into());
+    }
+    Ok((
+        ExportRecord {
+            id: id.into(),
+            case_id,
+            document_id,
+            revision_id,
+            state: intent.state,
+            document: payload.details,
+        },
+        intent,
+    ))
+}
+
+fn fs_error(_: io::Error) -> ExportError {
+    ExportError::FileSystem
+}
+
+fn file_name(path: &Path) -> Result<String, ExportError> {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .ok_or(files::Error::InvalidSelection.into())
+}
+
+fn export_lock(path: &Path) -> Result<File, ExportError> {
+    platform::acquire_lock(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock
+            || cfg!(windows) && error.raw_os_error() == Some(32)
+        {
+            StoreError::Busy.into()
+        } else {
+            fs_error(error)
+        }
+    })
+}
+
+fn pin_destination(document: &DocumentDetails) -> Result<Directory, ExportError> {
+    let parent = document
+        .destination_path
+        .parent()
+        .ok_or(StoreError::Integrity)?;
+    Directory::pin(parent).map_err(fs_error)
+}
+
+fn temporary_path(record: &ExportRecord) -> Result<PathBuf, ExportError> {
+    if record.id.len() != 32 || !record.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(StoreError::Integrity.into());
+    }
+    Ok(record
+        .document
+        .destination_path
+        .with_file_name(format!(".pseudocraft-{}.tmp", record.id)))
+}
+
+fn check_directory(directory: &Directory, intent: &Intent) -> Result<(), ExportError> {
+    if directory.stamp().map_err(fs_error)? != intent.directory {
+        return Err(ExportError::InterventionRequired);
+    }
+    Ok(())
+}
+
+fn missing(path: &Path) -> Result<bool, ExportError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(fs_error(error)),
+    }
+}
+
+fn ensure_missing(path: &Path) -> Result<(), ExportError> {
+    if !missing(path)? {
+        return Err(ExportError::DestinationOccupied);
+    }
+    Ok(())
+}
+
+fn verified_source(
+    document: &DocumentDetails,
+    identity: files::Identity,
+) -> Result<File, ExportError> {
+    files::validate_local(&document.source_path, false).map_err(|_| ExportError::SourceChanged)?;
+    let mut file =
+        files::open_read(&document.source_path).map_err(|_| ExportError::SourceChanged)?;
+    if files::identity(&file).map_err(fs_error)? != identity {
+        return Err(ExportError::SourceChanged);
+    }
+    verify_content(&mut file, document.source_size, &document.source_sha256)
+        .map_err(|_| ExportError::SourceChanged)?;
+    Ok(file)
+}
+
+fn hold_final(document: &DocumentDetails, intent: &Intent) -> Result<Option<File>, ExportError> {
+    let Some(mut file) = platform::open_final(&document.destination_path).map_err(fs_error)? else {
+        return Ok(None);
+    };
+    check_file(&mut file, document, intent)?;
+    Ok(Some(file))
+}
+
+fn verify_stage(
+    path: &Path,
+    document: &DocumentDetails,
+    intent: &Intent,
+) -> Result<(), ExportError> {
+    let mut reader = platform::open_stage_read(path).map_err(fs_error)?;
+    check_file(&mut reader, document, intent)
+}
+
+fn check_file(
+    file: &mut File,
+    document: &DocumentDetails,
+    intent: &Intent,
+) -> Result<(), ExportError> {
+    if !file.metadata().map_err(fs_error)?.is_file()
+        || Some(platform::stamp(file).map_err(fs_error)?) != intent.temporary
+    {
+        return Err(ExportError::InterventionRequired);
+    }
+    verify_content(file, document.export_size, &document.export_sha256)
+}
+
+fn verify_content(file: &mut File, size: u64, digest: &[u8; 32]) -> Result<(), ExportError> {
+    if file.metadata().map_err(fs_error)?.len() != size {
+        return Err(ExportError::InterventionRequired);
+    }
+    file.rewind().map_err(fs_error)?;
+    let mut reader = file.take(size.checked_add(1).ok_or(StoreError::Integrity)?);
+    let mut hasher = Sha256::new();
+    let mut buffer = Zeroizing::new([0u8; 8192]);
+    loop {
+        let count = reader.read(buffer.as_mut()).map_err(fs_error)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    if <[u8; 32]>::from(hasher.finalize()) != *digest {
+        return Err(ExportError::InterventionRequired);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

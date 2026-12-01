@@ -79,6 +79,7 @@ dependencies = [
  "anonym-core",
  "dirs",
  "getrandom 0.3.4",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
@@ -93,6 +94,7 @@ name = "anonymapp"
 version = "0.1.0"
 dependencies = [
  "anonym-core",
+ "anonym-service",
  "clipboard-win",
  "dirs",
  "serde",

@@ -1,6 +1,10 @@
-//! Headless persistence for pseudonymization cases.
+//! Headless persistence and durable export for pseudonymization cases.
+pub mod files;
 mod storage;
 
+pub use storage::exports::{
+    DocumentDetails, ExportError, ExportRecord, ExportState, RecoveryResult, TxtDraft, inspect_txt,
+};
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,
 };

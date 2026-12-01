@@ -10,7 +10,9 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 mod windows;
 
-pub const STORAGE_SCHEMA_VERSION: i64 = 1;
+pub const STORAGE_SCHEMA_VERSION: i64 = 2;
+
+pub(crate) mod exports;
 #[cfg(any(windows, test))]
 const APPLICATION_ID: i64 = 0x5053_4352;
 const ENVELOPE_VERSION: u32 = 1;
@@ -32,6 +34,7 @@ pub enum StoreError {
     RevisionNotFound,
     InvalidName,
     LocalEnvironment,
+    ExportPending,
 }
 
 impl std::fmt::Display for StoreError {
@@ -55,6 +58,8 @@ impl From<rusqlite::Error> for StoreError {
 pub struct Store {
     connection: Connection,
     protector: Box<dyn Protector>,
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    export_lock: std::path::PathBuf,
 }
 
 trait Protector: Send {
@@ -117,9 +122,10 @@ impl Store {
     #[cfg(windows)]
     pub fn open_local() -> Result<Self, StoreError> {
         let local = dirs::data_local_dir().ok_or(StoreError::LocalEnvironment)?;
+        crate::files::validate_local(&local, false).map_err(|_| StoreError::LocalEnvironment)?;
         let directory = local.join("PseudoCraft").join("Cases");
         windows::prepare_directory(&local, &directory)?;
-        Self::open_with(&directory.join("cases.sqlite3"), Box::new(windows::Dpapi))
+        Self::open_durable(&directory.join("cases.sqlite3"))
     }
 
     #[cfg(not(windows))]
@@ -130,7 +136,21 @@ impl Store {
     /// Native DPAPI with a caller-owned, isolated path for qualification.
     #[cfg(all(windows, test))]
     fn open_test_native(path: &Path) -> Result<Self, StoreError> {
-        Self::open_with(path, Box::new(windows::Dpapi))
+        Self::open_durable(path)
+    }
+
+    #[cfg(windows)]
+    fn open_durable(path: &Path) -> Result<Self, StoreError> {
+        let store = Self::open_with(path, Box::new(windows::Dpapi))?;
+        // WAL synchronizes each commit without a rollback-journal unlink on the Windows VFS.
+        let mode: String =
+            store
+                .connection
+                .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError::Storage);
+        }
+        Ok(store)
     }
 
     #[cfg(any(windows, test))]
@@ -142,14 +162,14 @@ impl Store {
              PRAGMA recursive_triggers = ON;
              PRAGMA trusted_schema = OFF;
              PRAGMA temp_store = MEMORY;
-             PRAGMA synchronous = FULL;
+             PRAGMA synchronous = EXTRA;
              PRAGMA secure_delete = ON;",
         )?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let application: i64 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
         match (application, version) {
-            (APPLICATION_ID, STORAGE_SCHEMA_VERSION) => {}
+            (APPLICATION_ID, 1 | STORAGE_SCHEMA_VERSION) => {}
             (0, 0) => {
                 let schema_count: i64 =
                     tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
@@ -158,15 +178,19 @@ impl Store {
                 }
                 tx.execute_batch(include_str!("storage.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-                tx.pragma_update(None, "user_version", STORAGE_SCHEMA_VERSION)?;
             }
             _ => return Err(StoreError::UnsupportedSchema),
         }
+        if version < STORAGE_SCHEMA_VERSION {
+            tx.execute_batch(include_str!("storage-v2.sql"))?;
+            tx.pragma_update(None, "user_version", STORAGE_SCHEMA_VERSION)?;
+        }
         tx.commit()?;
-        // New databases use SQLite's rollback journal. Even in WAL mode all SQL payloads are sealed.
         Ok(Self {
             connection,
             protector,
+            #[cfg(any(windows, all(test, target_os = "linux")))]
+            export_lock: path.with_extension("exports-lock"),
         })
     }
 
@@ -264,6 +288,7 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         read_case(&tx, &*self.protector, id)?;
+        exports::guard_case_deletion(&tx, &*self.protector, id)?;
         tx.execute("DELETE FROM cases WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(())
@@ -283,37 +308,51 @@ impl Store {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut case = read_case(&tx, &*self.protector, case_id)?;
-        if case.active_revision != expected {
-            return Err(StoreError::Conflict);
-        }
-        let prior = read_revision(&tx, &*self.protector, case_id, expected)?;
-        if !dictionary.preserves(&prior.dictionary) {
-            return Err(StoreError::Integrity);
-        }
-        if prior.dictionary.preserves(dictionary) {
-            return Ok(case.active_revision);
-        }
-        let created_at = now()?
-            .max(case.details.modified_at)
-            .max(case.details.last_used_at);
-        let id = random_id()?;
-        insert_revision(
-            &tx,
-            &*self.protector,
-            case_id,
-            &id,
-            Some(expected),
-            dictionary,
-            created_at,
-        )?;
-        case.active_revision.clone_from(&id);
-        case.details.modified_at = created_at;
-        case.details.last_used_at = created_at;
-        update_case(&tx, &*self.protector, &case)?;
+        let id = advance_dictionary(&tx, &*self.protector, case_id, expected, dictionary)?;
         tx.commit()?;
         Ok(id)
     }
+}
+
+fn advance_dictionary(
+    connection: &Connection,
+    protector: &dyn Protector,
+    case_id: &str,
+    expected: &str,
+    dictionary: &TxtSession,
+) -> Result<String, StoreError> {
+    let mut case = read_case(connection, protector, case_id)?;
+    if case.active_revision != expected {
+        return Err(StoreError::Conflict);
+    }
+    if exports::case_has_active_export(connection, case_id)? {
+        return Err(StoreError::ExportPending);
+    }
+    let prior = read_revision(connection, protector, case_id, expected)?;
+    if !dictionary.preserves(&prior.dictionary) {
+        return Err(StoreError::Integrity);
+    }
+    if prior.dictionary.preserves(dictionary) {
+        return Ok(case.active_revision);
+    }
+    let created_at = now()?
+        .max(case.details.modified_at)
+        .max(case.details.last_used_at);
+    let id = random_id()?;
+    insert_revision(
+        connection,
+        protector,
+        case_id,
+        &id,
+        Some(expected),
+        dictionary,
+        created_at,
+    )?;
+    case.active_revision.clone_from(&id);
+    case.details.modified_at = created_at;
+    case.details.last_used_at = created_at;
+    update_case(connection, protector, &case)?;
+    Ok(id)
 }
 
 fn now() -> Result<i64, StoreError> {

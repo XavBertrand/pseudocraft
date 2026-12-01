@@ -80,4 +80,7 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 
 ## C01 protected storage evidence
 
-R06, R08, R11 and R16 have headless coverage for dictionary reconstruction, historical restoration, case isolation, optimistic revision checks and confidential storage. End-to-end desktop persistence and crash-safe export remain open. [C01 verification](milestones/C01-tasks.md#vérification)
+| Requirements | Verified | Pending |
+| --- | --- | --- |
+| R06, R08, R11, R16 | C01A/B headless tests cover dictionary reconstruction, historical restoration, case isolation, optimistic revision checks and confidential storage. [C01 verification](milestones/C01-tasks.md#vérification) | End-to-end desktop persistence. |
+| R05, R10, R12, R16 | C01C links published artifacts to immutable revisions and protected document records. Tests terminate independent processes and exercise destination races, changed files and corrupt records. [C01C protocol](milestones/C01-tasks.md#publication-durable-du-txt) | Desktop integration and package qualification. |
