@@ -71,3 +71,8 @@ Document-wide matching uses boundary-safe canonical spelling and corroborated al
 ## M4 given-name substitution
 
 Rust preserves the reference behavior of using a recognized honorific or French given name to select a matching pseudonym pool. Consistent explicit honorifics take priority. Rust uses a unisex pool for names outside the curated list, ambiguous names without an honorific and conflicting honorifics. This replaces the reference suffix guess and its fixed assignment for ambiguous names. Gender clues are gathered before allocation so corroborated aliases share the same assignment. The restoration dictionary still reverses the exact emitted spelling. [M4 acceptance](milestones/M4-tasks.md)
+
+
+## Parcours TXT durable C01D
+
+Le dossier sélectionné fournit les correspondances après redémarrage. Un document publié peut sélectionner sa propre révision de restauration. Le parcours Tauri précédent gardait un dictionnaire en mémoire par fichier et autorisait le remplacement confirmé d’une cible. Le parcours durable utilise un nouveau chemin sur NTFS local et vérifie l’export avant de confirmer la publication. [Contrats et qualification C01](milestones/C01-tasks.md#c01d--intégration-desktop)

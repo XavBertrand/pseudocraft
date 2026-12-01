@@ -71,6 +71,7 @@ try {
     }
     Copy-Verified $exe.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe'
     Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/M3B-tasks.md') 'M3B-tasks.md'
+    Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/C01-tasks.md') 'C01-tasks.md'
     foreach ($path in @('PseudoCraft-TXT-EXPERIMENTAL.exe',
                          'assets/onnxruntime.dll', 'assets/onnxruntime_providers_shared.dll',
                          'assets/LICENSE', 'assets/ThirdPartyNotices.txt')) {

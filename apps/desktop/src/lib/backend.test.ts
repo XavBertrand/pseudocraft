@@ -15,6 +15,7 @@ describe("backend bridge", () => {
     vi.mocked(isTauri).mockReturnValue(false);
     const backend = await connectBackend();
     expect(backend.info.mode).toBe("browser_preview");
+    if ("cases" in backend) throw new Error("Expected synthetic backend");
     expect(await backend.listSessions()).toEqual(sessions.map(({ summary }) => summary));
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -41,17 +42,22 @@ describe("backend bridge", () => {
       reveal_mock_file: false, copy_mock_file: false, copy_text: true,
     };
     vi.mocked(isTauri).mockReturnValue(true);
-    vi.mocked(invoke).mockResolvedValueOnce(info).mockResolvedValueOnce(42);
+    vi.mocked(invoke).mockResolvedValueOnce(info);
     const backend = await connectBackend();
-    const selection = await backend.experimental!.select("txt-1");
-    await backend.deanonymize("txt-1", "Réponse", selection);
-    await backend.experimental!.exportFile("txt-1", selection);
-    await backend.copyText("txt-1", "Réponse", selection);
-    expect(invoke).toHaveBeenCalledWith("select_txt_session", { sessionId: "txt-1" });
-    expect(invoke).toHaveBeenCalledWith("deanonymize_text", { sessionId: "txt-1", selection: 42, text: "Réponse" });
-    expect(invoke).toHaveBeenCalledWith("export_txt", { sessionId: "txt-1", selection: 42 });
-    expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { sessionId: "txt-1", selection: 42, text: "Réponse" });
-    expect(backend.pickFile).toBeUndefined();
+    if (!("cases" in backend)) throw new Error("Expected persistent backend");
+    const selection = { caseId: "case-a", generation: 42 };
+    const target = { revisionId: "revision-historical", operationId: "published-id" };
+    await backend.cases.initialize(false);
+    await backend.cases.open(selection.caseId);
+    await backend.cases.restore(selection, target, "Réponse");
+    await backend.cases.exportFile(selection, "operation-id", "source.anon.txt");
+    await backend.cases.copyText(selection, target, "Réponse");
+    expect(invoke).toHaveBeenCalledWith("initialize_cases", { recover: false });
+    expect(invoke).toHaveBeenCalledWith("open_case", { caseId: "case-a" });
+    expect(invoke).toHaveBeenCalledWith("deanonymize_text", { selection, target, text: "Réponse" });
+    expect(invoke).toHaveBeenCalledWith("export_txt", { selection, token: "operation-id", filename: "source.anon.txt" });
+    expect(invoke).toHaveBeenCalledWith("copy_text_to_clipboard", { selection, target, text: "Réponse" });
+    expect("pickFile" in backend).toBe(false);
   });
 
   it("passes explicit session IDs through the native bridge", async () => {
@@ -62,6 +68,7 @@ describe("backend bridge", () => {
     vi.mocked(isTauri).mockReturnValue(true);
     vi.mocked(invoke).mockResolvedValueOnce(info);
     const backend = await connectBackend();
+    if ("cases" in backend) throw new Error("Expected synthetic backend");
     await backend.deanonymize("contrat", "Camille Laurent");
     await backend.deleteSession("contrat");
     await backend.reveal("contrat");

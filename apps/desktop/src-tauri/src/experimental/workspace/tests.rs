@@ -1,0 +1,253 @@
+use super::*;
+use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+use anonym_service::inspect_txt;
+use std::fs;
+
+const FIRST: &str = "Contact : premier@bureau.invalid.";
+const SECOND: &str = "Contact : premier@bureau.invalid. Copie : second@autre.invalid.";
+
+struct Fixture;
+
+impl InferenceEngine for Fixture {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Ok(Vec::new())
+    }
+}
+
+fn open(path: &Path) -> Workspace {
+    let mut workspace = Workspace {
+        store: Some(Store::open_test_native(path).unwrap()),
+        ..Workspace::default()
+    };
+    workspace.initialize(false).unwrap();
+    workspace
+}
+
+fn analyze(workspace: &mut Workspace, selection: &Selection, path: &Path) -> Review {
+    let revision = workspace.import_revision(selection).unwrap();
+    let draft = inspect_txt(path, &mut Fixture).unwrap();
+    workspace.begin(selection, revision, draft).unwrap()
+}
+
+fn active_target(revision: &str) -> RestoreTarget {
+    RestoreTarget {
+        revision_id: revision.into(),
+        operation_id: None,
+    }
+}
+
+#[test]
+fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("premier.txt");
+    let later = root.path().join("second.txt");
+    fs::write(&source, FIRST).unwrap();
+    fs::write(&later, SECOND).unwrap();
+
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier A").unwrap();
+    let scope = &case.selection;
+    assert_eq!(case.mapping_count, 0);
+    let review = analyze(&mut workspace, scope, &source);
+    assert_eq!(review.revision_id, case.case.active_revision);
+    assert_eq!(review.text, FIRST);
+    assert_eq!(
+        workspace
+            .review(scope, Some(&review.token))
+            .unwrap()
+            .unwrap()
+            .token,
+        review.token
+    );
+    assert!(matches!(
+        workspace.delete(&scope.case_id),
+        Err(Error::ReviewPending)
+    ));
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "a.txt"),
+        Err(Error::ReviewPending)
+    ));
+    let approved = workspace
+        .approve(scope, &review.token, ReviewEdits::default())
+        .unwrap();
+    assert_eq!(approved.filename, "premier.anon.txt");
+    assert_eq!(approved.substitutions, 1);
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "premier.txt"),
+        Err(Error::OriginalDestination)
+    ));
+    let occupied = root.path().join("occupied.txt");
+    fs::write(&occupied, b"unchanged").unwrap();
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "occupied.txt"),
+        Err(Error::DestinationOccupied)
+    ));
+    let exported = workspace
+        .export(scope, &review.token, root.path(), &approved.filename)
+        .unwrap();
+    assert_eq!(exported.id, review.token);
+    let first_revision = exported.details.unwrap().revision_id;
+    let first_output = fs::read_to_string(root.path().join(&approved.filename)).unwrap();
+    assert_eq!(first_output, approved.text);
+    assert_eq!(fs::read_to_string(&source).unwrap(), FIRST);
+    assert_eq!(fs::read(&occupied).unwrap(), b"unchanged");
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "duplicate.txt"),
+        Err(Error::ReviewExpired)
+    ));
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let case = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap();
+    let scope = &case.selection;
+    assert_eq!(case.mapping_count, 1);
+    assert_eq!(case.documents.len(), 1);
+    assert!(workspace.verify(scope, &review.token).is_ok());
+    assert_eq!(
+        workspace
+            .restore(scope, &active_target(&first_revision), &first_output)
+            .unwrap()
+            .plain_text,
+        FIRST
+    );
+    let next = analyze(&mut workspace, scope, &later);
+    let approved_next = workspace
+        .approve(scope, &next.token, ReviewEdits::default())
+        .unwrap();
+    assert!(approved_next.text.starts_with(&first_output));
+    workspace
+        .export(scope, &next.token, root.path(), &approved_next.filename)
+        .unwrap();
+    assert_eq!(workspace.snapshot(scope).unwrap().documents.len(), 2);
+    assert!(matches!(
+        workspace.restore(scope, &active_target(&first_revision), &first_output),
+        Err(Error::StaleRestoreRevision)
+    ));
+    let historical = RestoreTarget {
+        revision_id: first_revision,
+        operation_id: Some(review.token),
+    };
+    assert_eq!(
+        workspace
+            .restore(scope, &historical, &first_output)
+            .unwrap()
+            .plain_text,
+        FIRST
+    );
+    let renamed = workspace.rename(scope, "A — archivé").unwrap();
+    assert_eq!(renamed.details.name, "A — archivé");
+
+    let other = workspace.create("Dossier B").unwrap();
+    assert_eq!(other.mapping_count, 0);
+    assert!(matches!(
+        workspace.restore(&other.selection, &historical, &first_output),
+        Err(Error::RevisionNotFound)
+    ));
+    assert!(matches!(
+        workspace.restore(scope, &historical, &first_output),
+        Err(Error::StaleSelection)
+    ));
+    workspace.delete(&other.case.id).unwrap();
+    let cases = workspace.initialize(false).unwrap().cases;
+    assert_eq!(cases.len(), 1);
+    assert_eq!(cases[0].details.name, "A — archivé");
+}
+
+#[test]
+fn stale_case_selection_revision_and_source_invalidate_review() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("source.txt");
+    let competing_source = root.path().join("competing.txt");
+    fs::write(&source, FIRST).unwrap();
+    fs::write(&competing_source, SECOND).unwrap();
+    let mut workspace = open(&database);
+    let first = workspace.create("A").unwrap();
+    let second = workspace.create("B").unwrap();
+
+    let old = inspect_txt(&source, &mut Fixture).unwrap();
+    assert!(matches!(
+        workspace.begin(&first.selection, first.case.active_revision, old),
+        Err(Error::StaleSelection)
+    ));
+    let review = analyze(&mut workspace, &second.selection, &source);
+    let first = workspace.open(Some(first.case.id)).unwrap().unwrap();
+    assert!(matches!(
+        workspace.approve(&second.selection, &review.token, ReviewEdits::default()),
+        Err(Error::StaleSelection)
+    ));
+    let scope = &first.selection;
+    let review = analyze(&mut workspace, scope, &source);
+    workspace
+        .approve(scope, &review.token, ReviewEdits::default())
+        .unwrap();
+
+    let mut competing = Store::open_test_native(&database).unwrap();
+    competing
+        .export_txt(
+            &scope.case_id,
+            &review.revision_id,
+            inspect_txt(&competing_source, &mut Fixture).unwrap(),
+            &root.path().join("competing.anon.txt"),
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "stale.txt"),
+        Err(Error::StaleRevision)
+    ));
+    assert!(!root.path().join("stale.txt").exists());
+    assert_eq!(workspace.snapshot(scope).unwrap().documents.len(), 1);
+
+    let review = analyze(&mut workspace, scope, &source);
+    fs::write(&source, SECOND).unwrap();
+    assert!(matches!(
+        workspace.approve(scope, &review.token, ReviewEdits::default()),
+        Err(Error::SourceChanged)
+    ));
+    assert!(workspace.review(scope, None).unwrap().is_none());
+}
+
+#[test]
+#[ignore = "requires an assembled experimental assets directory"]
+fn pinned_model_detects_and_exports_with_durable_review() {
+    let assets = PathBuf::from(std::env::var_os("PSEUDOCRAFT_ASSETS_TEST").unwrap());
+    let mut model = super::super::load_model(&assets, &assets).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let scope = workspace.create("Dossier GLiNER").unwrap().selection;
+    let input =
+        "Mme Élise d’Aubrecourt a écrit à Mme Zoé Vandel.\r\nContact : test@bureau.invalid.";
+    let original = root.path().join("synthétique.txt");
+    fs::write(&original, input).unwrap();
+    let draft = inspect_txt(&original, &mut model).unwrap();
+    let revision = workspace.import_revision(&scope).unwrap();
+    let review = workspace.begin(&scope, revision, draft).unwrap();
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|entity| entity.source == DetectionSource::Model)
+    );
+    let approved = workspace
+        .approve(&scope, &review.token, ReviewEdits::default())
+        .unwrap();
+    let published = workspace
+        .export(&scope, &review.token, root.path(), &approved.filename)
+        .unwrap();
+    let output = fs::read_to_string(root.path().join(&approved.filename)).unwrap();
+    assert_eq!(output, approved.text);
+    assert!(!output.contains("test@bureau.invalid"));
+    let target = active_target(&published.details.unwrap().revision_id);
+    assert_eq!(
+        workspace
+            .restore(&scope, &target, &output)
+            .unwrap()
+            .plain_text,
+        input
+    );
+    assert_eq!(fs::read_to_string(original).unwrap(), input);
+}

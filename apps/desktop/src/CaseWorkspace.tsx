@@ -1,0 +1,493 @@
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
+import { CaseHistory, revisionLabel } from "./components/CaseHistory";
+import { ConfirmDelete } from "./components/ConfirmDelete";
+import { ReviewDialog } from "./components/ReviewDialog";
+import { Sidebar } from "./components/Sidebar";
+import { useRestoration } from "./hooks/useRestoration";
+import { messageFor } from "./lib/backend";
+import type {
+  ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
+  CaseStartup, CaseSummary, CaseView, ModelStatus, ReviewEdits,
+} from "./types/workspace";
+
+type Notice = { text: string; error?: boolean };
+type Work = "storage" | "case" | "import" | "review" | "export" | "file" | "model";
+
+function Feedback({ notice }: { notice: Notice | null }) {
+  return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>{notice.text}</p>;
+}
+
+function sameSelection(a: CaseSelection | undefined, b: CaseSelection) {
+  return a?.caseId === b.caseId && a.generation === b.generation;
+}
+
+function expired(error: unknown) {
+  return error === "stale_revision" || error === "source_changed" || error === "case_not_found"
+    || error === "stale_selection" || error === "review_expired";
+}
+
+export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: BackendInfo }) {
+  const [startup, setStartup] = useState<CaseStartup | null>(null);
+  const [storageReady, setStorageReady] = useState(false);
+  const [active, setActive] = useState<CaseView | null>(null);
+  const selectionRef = useRef<CaseSelection | undefined>(undefined);
+  const [work, setWork] = useState<Work | null>(null);
+  const running = useRef(false);
+  const [dropping, setDropping] = useState(false);
+  const dropRunning = useRef(false);
+  const [model, setModel] = useState<ModelStatus>({ state: "idle" });
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [nameForm, setNameForm] = useState<"create" | "rename" | null>(null);
+  const [name, setName] = useState("");
+  const [deleting, setDeleting] = useState<CaseSummary | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CaseReview | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [approved, setApproved] = useState<ApprovedReview | null>(null);
+  const [filename, setFilename] = useState("");
+  const [historicalId, setHistoricalId] = useState("");
+  const [checks, setChecks] = useState<Record<string, string>>({});
+  const blocked = Boolean(work || dropping);
+  const selection = active?.selection;
+  const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
+
+  function failure(error: unknown, fallback: string) {
+    setNotice({ text: messageFor(error, fallback, true), error: true });
+  }
+
+  async function run(kind: Work, action: () => Promise<void>) {
+    if (running.current || dropRunning.current) return;
+    running.current = true;
+    setWork(kind);
+    setNotice(null);
+    try {
+      await action();
+    } finally {
+      running.current = false;
+      setWork(null);
+    }
+  }
+
+  function updateSummary(item: CaseSummary, first = false) {
+    setStartup((current) => {
+      if (!current) return current;
+      const others = current.cases.filter(({ id }) => id !== item.id);
+      if (first) return { ...current, cases: [item, ...others] };
+      return { ...current, cases: current.cases.map((entry) => entry.id === item.id ? item : entry) };
+    });
+  }
+
+  function setCase(view: CaseView | null) {
+    selectionRef.current = view?.selection;
+    setActive(view);
+    setDraft(null);
+    setApproved(null);
+    setNameForm(null);
+    setHistoricalId("");
+    setChecks({});
+    if (view) updateSummary(view.case, true);
+  }
+
+  async function refreshHistory(scope: CaseSelection) {
+    const view = await backend.history(scope);
+    if (!sameSelection(selectionRef.current, view.selection)) return;
+    updateSummary(view.case);
+    // Keep the scope identity stable for restoration while refreshing metadata.
+    setActive({ ...view, selection: scope });
+  }
+
+  async function refreshAfter(scope: CaseSelection) {
+    try {
+      await refreshHistory(scope);
+    } catch (error) {
+      if (error === "case_not_found") {
+        setCase(null);
+        setStartup((current) => current && ({ ...current, cases: current.cases.filter(({ id }) => id !== scope.caseId) }));
+      }
+    }
+  }
+
+  async function initialize(recover: boolean) {
+    await run("storage", async () => {
+      try {
+        const data = await backend.initialize(recover);
+        setStartup(data);
+        setStorageReady(true);
+        if (selectionRef.current) {
+          if (data.cases.some(({ id }) => id === selectionRef.current?.caseId)) await refreshHistory(selectionRef.current);
+          else setCase(null);
+        }
+      } catch (error) {
+        setStorageReady(false);
+        failure(error, "Impossible d’ouvrir les dossiers locaux.");
+      }
+    });
+  }
+
+  const start = useEffectEvent(() => { void initialize(false); });
+  useEffect(() => { start(); }, [backend]);
+
+  function showReview(review: CaseReview) {
+    if (!sameSelection(selectionRef.current, review.selection)) return;
+    setReviewError(null);
+    setDraft(review);
+  }
+
+  const receiveDrop = useEffectEvent(async (event: CaseDropEvent) => {
+    if (!sameSelection(selectionRef.current, event.selection)) return;
+    if (event.status === "started") {
+      dropRunning.current = true;
+      setDropping(true);
+      setNotice(null);
+      return;
+    }
+    try {
+      if ("Ok" in event.result) {
+        const scope = event.selection;
+        const review = await backend.review(scope, event.result.Ok).catch(() => backend.review(scope, null));
+        if (review) showReview(review);
+      } else if (event.result.Err !== "review_pending" && !running.current) {
+        failure(event.result.Err, "Impossible d’analyser le fichier déposé.");
+      }
+    } catch (error) {
+      if (sameSelection(selectionRef.current, event.selection)) failure(error, "Impossible d’ouvrir la revue du fichier déposé.");
+    } finally {
+      if (sameSelection(selectionRef.current, event.selection)) {
+        dropRunning.current = false;
+        setDropping(false);
+      }
+    }
+  });
+
+  const listenerFailed = useEffectEvent(() => failure(undefined, "Le glisser-déposer natif est indisponible. Utilisez Parcourir."));
+  useEffect(() => {
+    let watching = true;
+    const listener = backend.onDrop((event) => { if (watching) void receiveDrop(event); });
+    void listener.catch(() => { if (watching) listenerFailed(); });
+    return () => { watching = false; void listener.then((unlisten) => unlisten(), () => {}); };
+  }, [backend]);
+
+  const modelWorking = work === "import" || work === "model" || dropping;
+  useEffect(() => {
+    if (!storageReady) return;
+    let watching = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function readModel() {
+      try {
+        const status = await backend.modelStatus();
+        if (watching) setModel(status);
+      } catch {
+        if (watching) setModel({ state: "failed", error: "model_initialization" });
+      }
+      if (watching && modelWorking) timer = setTimeout(readModel, 200);
+    }
+    void readModel();
+    return () => { watching = false; clearTimeout(timer); };
+  }, [backend, modelWorking, storageReady]);
+
+  async function open(id: string | null) {
+    await run("case", async () => {
+      try {
+        setCase(await backend.open(id));
+      } catch (error) {
+        failure(error, "Impossible d’ouvrir ce dossier.");
+      }
+    });
+  }
+
+  async function saveName() {
+    await run("case", async () => {
+      try {
+        if (nameForm === "create") {
+          setCase(await backend.create(name.trim()));
+        } else if (selection) {
+          const updated = await backend.rename(selection, name.trim());
+          updateSummary(updated);
+          setActive((current) => current && { ...current, case: updated });
+          setNameForm(null);
+        }
+      } catch (error) {
+        failure(error, "Impossible d’enregistrer le nom du dossier.");
+      }
+    });
+  }
+
+  async function deleteConfirmed(item: CaseSummary) {
+    await run("case", async () => {
+      setDeleteError(null);
+      try {
+        await backend.delete(item.id);
+        if (selectionRef.current?.caseId === item.id) setCase(null);
+        setStartup((current) => current && ({ ...current, cases: current.cases.filter(({ id }) => id !== item.id) }));
+        setDeleting(null);
+        setNotice({ text: "Dossier supprimé. Les fichiers exportés sont conservés." });
+      } catch (error) {
+        setDeleteError(messageFor(error, "Impossible de supprimer ce dossier.", true));
+      }
+    });
+  }
+
+  async function pick() {
+    if (!selection) return;
+    await run("import", async () => {
+      try {
+        const review = await backend.pickReview(selection).catch(async (error: unknown) => {
+          const pending = await backend.review(selection, null).catch(() => null);
+          if (pending) return pending;
+          throw error;
+        });
+        if (!sameSelection(selectionRef.current, selection)) return;
+        if (review) {
+          showReview(review);
+        } else {
+          setNotice({ text: "Import annulé." });
+        }
+      } catch (error) {
+        failure(error, "Impossible d’analyser le fichier.");
+        if (expired(error)) await refreshAfter(selection);
+      }
+    });
+  }
+
+  async function finishReview(edits?: ReviewEdits) {
+    if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
+    await run("review", async () => {
+      setReviewError(null);
+      try {
+        if (edits) {
+          const result = await backend.approve(draft.selection, draft.token, edits);
+          setApproved(result);
+          setFilename(result.filename);
+        } else {
+          await backend.cancel(draft.selection, draft.token);
+          setNotice({ text: "Revue annulée." });
+        }
+        setDraft(null);
+      } catch (error) {
+        if (expired(error)) {
+          setDraft(null);
+          failure(error, "Cette revue est arrivée à expiration.");
+          await refreshAfter(draft.selection);
+        } else {
+          setReviewError(messageFor(error, "Impossible de valider la revue.", true));
+        }
+      }
+    });
+  }
+
+  async function exportFile() {
+    if (!selection || !approved) return;
+    await run("export", async () => {
+      try {
+        const record = await backend.exportFile(selection, approved.token, filename);
+        if (!record) {
+          setNotice({ text: "Export annulé." });
+          return;
+        }
+        setApproved(null);
+        if (record.state !== "published") throw "recovery_required";
+        setNotice({ text: "Fichier TXT exporté." });
+        try {
+          await refreshHistory(selection);
+        } catch {
+          setNotice({ text: "Fichier TXT exporté. L’historique n’a pas pu être actualisé.", error: true });
+        }
+      } catch (error) {
+        if (expired(error) || error === "recovery_required" || error === "intervention_required") {
+          setApproved(null);
+          await refreshAfter(selection);
+        }
+        failure(error, "Impossible d’exporter le fichier.");
+      }
+    });
+  }
+
+  async function fileAction(action: "reveal" | "verify" | "copyFile", id: string) {
+    if (!selection) return;
+    await run("file", async () => {
+      let text: string;
+      try {
+        await backend[action](selection, id);
+        text = action === "verify" ? "Fichier vérifié." : action === "reveal" ? "Dossier d’export ouvert." : "Fichier TXT copié dans le presse-papiers.";
+      } catch (error) {
+        text = messageFor(error, "Le fichier exporté n’a pas pu être vérifié.", true);
+      }
+      setChecks((current) => ({ ...current, [id]: text }));
+    });
+  }
+
+  const modelBusy = model.state === "loading" || model.state === "downloading";
+  return (
+    <div className="shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
+      <Sidebar entries={(startup?.cases ?? []).map((item) => ({
+        id: item.id, name: item.name, date: item.lastUsedAt, kind: "folder",
+      }))} selectedId={active?.case.id ?? ""} info={info}
+        disabled={blocked || Boolean(draft || deleting) || !storageReady}
+        onSelect={(id) => void open(id)} onDelete={(id) => {
+          setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
+          setDeleteError(null);
+        }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
+      <main className="workspace">
+        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> TXT expérimental — utilisez uniquement des documents synthétiques, sans données client.</p>
+        <section className="document-panel" aria-labelledby="case-heading">
+          <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
+          {active && <div className="result-actions">
+            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => {
+              setName(active.case.name);
+              setNameForm("rename");
+            }}>Renommer</button>
+            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => void open(null)}>Fermer le dossier</button>
+          </div>}
+          {nameForm && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+            <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
+              value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <button className="button primary" disabled={!name.trim() || blocked || !storageReady}>{nameForm === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
+            <button type="button" className="button" disabled={blocked} onClick={() => setNameForm(null)}>Annuler</button>
+          </form>}
+          {active && <p className="result-note">{active.documents.filter((entry) => entry.state === "published").length} document(s) exporté(s) · {active.mappingCount} correspondance(s)</p>}
+          {work === "storage" && <p role="status">Ouverture des dossiers et vérification des exports…</p>}
+          {(storageReady || (work !== "storage" && !storageReady)) && <button className="button" disabled={blocked || Boolean(draft || deleting)}
+            onClick={() => void initialize(true)}>{storageReady ? "Vérifier les exports interrompus" : "Réessayer l’ouverture des dossiers"}</button>}
+          {startup && startup.issues.length > 0 && <div className="feedback error" role="status">
+            <strong>Des exports nécessitent une intervention.</strong>
+            <ul>{startup.issues.map(({ operationId, error }) => <li key={operationId}>
+              {messageFor(error, "Cette opération n’a pas pu être vérifiée.", true)} <small>Opération {operationId}</small>
+            </li>)}</ul>
+          </div>}
+          {!active && storageReady && !nameForm && <p>Sélectionnez un dossier ou créez-en un pour commencer.</p>}
+        </section>
+
+        {active && <>
+          <section className="document-panel" aria-labelledby="protect">
+            <h2 id="protect">1. Pseudonymiser un TXT</h2>
+            {model.state === "failed" && <>
+              <p className="feedback error" role="alert">{messageFor(model.error, "Impossible de charger le moteur.", true)}</p>
+              <button className="button" disabled={!storageReady || blocked} onClick={() => void run("model", async () => {
+                try { await backend.retryModel(); } catch { /* The model status carries the error. */ }
+              })}>Réessayer le chargement</button>
+            </>}
+            {model.state === "downloading" && <>
+              <p role="status">Téléchargement de GLiNER…</p>
+              <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />
+            </>}
+            {model.state === "loading" && <p role="status">Vérification et chargement du moteur local…</p>}
+            {model.state === "ready" && <p className="result-note">Moteur local prêt · CPU</p>}
+            <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
+              onClick={() => void pick()}>
+              {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
+                : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT</strong><small>ou cliquer pour parcourir</small></span></>}
+            </button>
+            {approved && <div className="result-card">
+              <strong>{approved.substitutions} substitutions validées</strong>
+              <details><summary>Aperçu du TXT pseudonymisé</summary>
+                <pre className="review-preview" tabIndex={0}>{approved.text}</pre>
+              </details>
+              <p className="result-note">Choisissez un nouveau fichier sur un disque NTFS local. Si le nom existe déjà, changez-le ou choisissez un autre dossier.</p>
+              <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void exportFile(); }}>
+                <label>Nom du fichier exporté <input required autoComplete="off" spellCheck={false} value={filename} disabled={blocked}
+                  onChange={(event) => setFilename(event.target.value)} /></label>
+                <button className="button primary" disabled={!filename || !storageReady || blocked || hasInterrupted}>Exporter le TXT</button>
+                <button className="button" type="button" disabled={blocked || !storageReady} onClick={() => void run("review", async () => {
+                  try {
+                    await backend.cancel(active.selection, approved.token);
+                    setApproved(null);
+                  } catch (error) {
+                    failure(error, "Impossible d’annuler le document en cours.");
+                  }
+                })}>Annuler ce document</button>
+              </form>
+            </div>}
+            {work === "export" && <p role="status">Export en cours… Attendez la confirmation avant de fermer PseudoCraft.</p>}
+          </section>
+          <Feedback notice={notice} />
+          <CaseHistory documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
+            onAction={(action, id) => void fileAction(action, id)} onRestore={setHistoricalId} />
+          <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
+            onRevision={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+        </>}
+        {!active && <Feedback notice={notice} />}
+      </main>
+      {draft && <ReviewDialog key={draft.token} draft={draft} busy={work === "review"} error={reviewError}
+        context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)} />}
+      {deleting && <ConfirmDelete name={deleting.name} durable busy={blocked} error={deleteError}
+        onClose={() => setDeleting(null)} onConfirm={() => void deleteConfirmed(deleting)} />}
+    </div>
+  );
+}
+
+function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, disabled }: {
+  active: CaseView;
+  backend: CaseBackend;
+  historicalId: string;
+  onRevision: (id: string) => void;
+  canCopy: boolean;
+  disabled: boolean;
+}) {
+  const [input, setInput] = useState("");
+  const [copy, setCopy] = useState<Notice | null>(null);
+  const [copying, setCopying] = useState(false);
+  const copyingRef = useRef(false);
+  const revisions = active.documents.filter((record) => record.error === null).filter((record) => record.state === "published");
+  const historic = revisions.find(({ id }) => id === historicalId);
+  const revision = historicalId ? historic?.revisionId : active.case.activeRevision;
+  const selection = active.selection;
+  const operationId = historic?.id ?? null;
+  const restore = useCallback((text: string) =>
+    backend.restore(selection, { revisionId: revision!, operationId }, text),
+  [backend, selection, revision, operationId]);
+  const { result, error, pending } = useRestoration(revision ? restore : null, input, true);
+
+  async function copyResult() {
+    if (!revision || !result || copyingRef.current) return;
+    copyingRef.current = true;
+    setCopying(true);
+    setCopy(null);
+    try {
+      await backend.copyText(selection, { revisionId: revision, operationId }, input);
+      setCopy({ text: "Résultat copié." });
+    } catch (error) {
+      setCopy({ text: messageFor(error, "Impossible de copier le texte restauré.", true), error: true });
+    } finally {
+      copyingRef.current = false;
+      setCopying(false);
+    }
+  }
+
+  return <section className="restore-panel" aria-labelledby="restore">
+    <h2 id="restore">2. Restaurer une réponse IA</h2>
+    <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
+    <label className="revision-choice">Dictionnaire de restauration <select value={historicalId} disabled={disabled || copying}
+      onChange={(event) => { setCopy(null); onRevision(event.target.value); }}>
+      <option value="">Actif · {revisionLabel(active.case.activeRevision)}</option>
+      {historicalId && !historic && <option value={historicalId}>Révision historique indisponible</option>}
+      {revisions.map((record) => <option key={record.id} value={record.id}>{record.sourceName} · {revisionLabel(record.revisionId)}</option>)}
+    </select></label>
+    <div className="text-grid">
+      <div className="text-column">
+        <label className="sr-only" htmlFor="llm-response">Réponse IA</label>
+        <textarea id="llm-response" value={input} disabled={!revision} readOnly={copying || disabled} autoComplete="off" spellCheck={false}
+          placeholder="Coller la réponse de ChatGPT, Claude ou Gemini…"
+          onChange={(event) => { setInput(event.target.value); setCopy(null); }} />
+        <div className="inline-actions"><button disabled={!input || copying} onClick={() => { setInput(""); setCopy(null); }}>Effacer</button></div>
+      </div>
+      <div className="text-column">
+        <div className="text-output" role="region" aria-label="Texte restauré" aria-busy={pending} tabIndex={0}>
+          {result ? result.segments.map((segment, index) => segment.is_restored
+            ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>
+            : <span key={index}>{segment.text}</span>)
+            : <p className={error ? "error" : "placeholder"} role={error ? "alert" : undefined}>
+              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Sélectionnez une révision disponible.")}
+            </p>}
+        </div>
+        <p className="occurrence-count" role="status">{result && `${result.restored_count} occurrence(s) restaurée(s)`}</p>
+      </div>
+    </div>
+    <div className="copy-row">
+      <Feedback notice={copy} />
+      <button className="button primary" disabled={!canCopy || !result?.plain_text || disabled || copying} onClick={() => void copyResult()}>
+        <Clipboard size={17} aria-hidden="true" /> Copier le résultat
+      </button>
+    </div>
+  </section>;
+}

@@ -15,8 +15,14 @@ fn main() {
             "get_txt_review",
             "approve_txt_review",
             "cancel_txt_review",
-            "select_txt_session",
             "export_txt",
+            "initialize_cases",
+            "create_case",
+            "open_case",
+            "rename_case",
+            "delete_case",
+            "case_history",
+            "verify_case_export",
         ]),
     ))
     .expect("valid PseudoCraft Tauri configuration");

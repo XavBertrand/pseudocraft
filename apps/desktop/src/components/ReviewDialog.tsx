@@ -30,10 +30,11 @@ function selectedUnits(root: HTMLElement) {
   return [start, start + range.toString().length] as const;
 }
 
-export function ReviewDialog({ draft, busy, error, onClose, onApprove }: {
+export function ReviewDialog({ draft, busy, error, context, onClose, onApprove }: {
   draft: ReviewDraft;
   busy: boolean;
   error: string | null;
+  context?: string;
   onClose(): void;
   onApprove(edits: ReviewEdits): void;
 }) {
@@ -99,7 +100,7 @@ export function ReviewDialog({ draft, busy, error, onClose, onApprove }: {
     <dialog ref={dialog} className="review-dialog" aria-labelledby="review-title"
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
       <h2 id="review-title">Vérifier les substitutions</h2>
-      <p className="review-filename">{draft.filename}</p>
+      <p className="review-filename">{context && `${context} · `}{draft.filename}</p>
       <p>Vérifiez tout le document. Même après cette revue, des informations sensibles peuvent subsister.</p>
       <pre ref={preview} className="review-preview" aria-label="Texte original" tabIndex={0}
         onMouseUp={() => { savedSelection.current = selectedUnits(preview.current!); }}

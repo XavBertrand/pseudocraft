@@ -1,9 +1,8 @@
 import { useEffect, useRef } from "react";
-import type { SessionSummary } from "../types/workspace";
 
-export function ConfirmDelete({ session, experimental, busy, error, onClose, onConfirm }: {
-  session: SessionSummary;
-  experimental: boolean;
+export function ConfirmDelete({ name, durable = false, busy, error, onClose, onConfirm }: {
+  name: string;
+  durable?: boolean;
   busy: boolean;
   error: string | null;
   onClose: () => void;
@@ -21,7 +20,7 @@ export function ConfirmDelete({ session, experimental, busy, error, onClose, onC
   return (
     <dialog ref={dialog} aria-labelledby="delete-title" aria-busy={busy} onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
       <h2 id="delete-title">Supprimer ce dossier ?</h2>
-      <p>{experimental ? "La suppression retire définitivement le dictionnaire de ce dossier. Les fichiers déjà exportés sont conservés." : `${session.original_filename} sera retiré de la démonstration.`}</p>
+      <p>{durable ? `La suppression de « ${name} » retire définitivement son historique et ses dictionnaires. Les fichiers exportés seront conservés, mais PseudoCraft ne pourra plus restaurer leurs pseudonymes.` : `${name} sera retiré de la démonstration.`}</p>
       {error && <p className="feedback error" role="alert">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         <button ref={cancel} type="button" className="button" disabled={busy} onClick={onClose}>Annuler</button>

@@ -23,6 +23,7 @@ pub const MAX_INPUT: usize = 1024 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Identity(u64, u64);
 
+#[derive(Clone)]
 pub struct Source {
     pub(crate) path: PathBuf,
     pub(crate) identity: Identity,

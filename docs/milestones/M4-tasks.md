@@ -1,6 +1,8 @@
 # M4 — Standalone TXT acceptance
 
-**Release gate open.** See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabilize-txt-mvp/tasks.md).
+**Release gate open.** The checks below record the preceding TXT candidate. For the persistent desktop, use the C01E procedure for export destinations, restart and deletion. M4 still requires clean-machine ZIP and Setup validation, offline and monitored runs, and the remaining acceptance checks. [C01D and C01E](C01-tasks.md#c01d--intégration-desktop)
+
+See the [baseline audit](M4-audit.md) and [SpecKit tasks](../../specs/001-stabilize-txt-mvp/tasks.md).
 
 ## Verification on the development machine
 

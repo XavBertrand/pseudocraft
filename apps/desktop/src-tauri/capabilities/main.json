@@ -19,7 +19,13 @@
     "allow-get-txt-review",
     "allow-approve-txt-review",
     "allow-cancel-txt-review",
-    "allow-select-txt-session",
-    "allow-export-txt"
+    "allow-export-txt",
+    "allow-initialize-cases",
+    "allow-create-case",
+    "allow-open-case",
+    "allow-rename-case",
+    "allow-delete-case",
+    "allow-case-history",
+    "allow-verify-case-export"
   ]
 }

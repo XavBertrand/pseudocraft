@@ -121,6 +121,18 @@ impl Store {
     /// Production storage under the current Windows user's LocalAppData.
     #[cfg(windows)]
     pub fn open_local() -> Result<Self, StoreError> {
+        let probe = b"PseudoCraft DPAPI";
+        let protected = windows::Dpapi
+            .protect(probe)
+            .map_err(|_| StoreError::ProtectionUnavailable)?;
+        if windows::Dpapi
+            .unprotect(&protected)
+            .as_deref()
+            .map(Vec::as_slice)
+            != Ok(probe.as_slice())
+        {
+            return Err(StoreError::ProtectionUnavailable);
+        }
         let local = dirs::data_local_dir().ok_or(StoreError::LocalEnvironment)?;
         crate::files::validate_local(&local, false).map_err(|_| StoreError::LocalEnvironment)?;
         let directory = local.join("PseudoCraft").join("Cases");
@@ -134,8 +146,8 @@ impl Store {
     }
 
     /// Native DPAPI with a caller-owned, isolated path for qualification.
-    #[cfg(all(windows, test))]
-    fn open_test_native(path: &Path) -> Result<Self, StoreError> {
+    #[cfg(all(windows, any(test, feature = "native-test-support")))]
+    pub fn open_test_native(path: &Path) -> Result<Self, StoreError> {
         Self::open_durable(path)
     }
 
@@ -255,6 +267,10 @@ impl Store {
                 .then_with(|| a.id.cmp(&b.id))
         });
         Ok(cases)
+    }
+
+    pub fn case(&self, id: &str) -> Result<Case, StoreError> {
+        read_case(&self.connection, &*self.protector, id)
     }
 
     pub fn open_case(&mut self, id: &str) -> Result<LoadedCase, StoreError> {

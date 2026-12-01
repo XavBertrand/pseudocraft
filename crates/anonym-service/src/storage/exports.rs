@@ -6,7 +6,7 @@ use anonym_core::{
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
@@ -22,6 +22,8 @@ pub enum ExportError {
     OperationNotFound,
     FileSystem,
     InterventionRequired,
+    ArtifactMissing,
+    ArtifactChanged,
 }
 
 impl From<StoreError> for ExportError {
@@ -60,19 +62,40 @@ impl std::fmt::Display for ExportError {
 
 impl std::error::Error for ExportError {}
 
+#[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
+    operation_id: String,
     digest: [u8; 32],
+    input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
+    preview_digest: Option<[u8; 32]>,
 }
 
 impl TxtDraft {
+    pub fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.source.path
+    }
+
+    pub fn text(&self) -> &str {
+        let bytes = self
+            .input
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(&self.input);
+        std::str::from_utf8(bytes).expect("TXT detection validated UTF-8")
+    }
+
     pub fn report(&self) -> &DetectionReport {
         &self.report
     }
 
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
+        self.preview_digest = None;
         &mut self.report
     }
 }
@@ -83,9 +106,67 @@ pub fn inspect_txt(path: &Path, model: &mut dyn InferenceEngine) -> Result<TxtDr
     let report = detect(&bytes, model)?;
     Ok(TxtDraft {
         source,
+        operation_id: random_id()?,
         digest: Sha256::digest(bytes.as_slice()).into(),
+        input: Arc::new(bytes),
         report,
+        preview_digest: None,
     })
+}
+
+pub struct TxtPreview {
+    pub substitutions: usize,
+    pub text: String,
+}
+
+impl Store {
+    /// Validate the edited replacement plan against the expected head without writing anything.
+    pub fn preview_txt(
+        &self,
+        case_id: &str,
+        expected: &str,
+        draft: &mut TxtDraft,
+    ) -> Result<TxtPreview, ExportError> {
+        if self.case(case_id)?.active_revision != expected {
+            return Err(StoreError::Conflict.into());
+        }
+        let (_, bytes) = draft.read_verified_source()?;
+        let (_, output) = self.rewrite_txt(case_id, expected, draft, &bytes)?;
+        let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
+        draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
+        Ok(TxtPreview {
+            substitutions: output.substitution_count,
+            text,
+        })
+    }
+
+    fn rewrite_txt(
+        &self,
+        case_id: &str,
+        expected: &str,
+        draft: &TxtDraft,
+        bytes: &[u8],
+    ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
+        let mut dictionary = self.revision(case_id, expected)?.dictionary;
+        let output = dictionary.rewrite(bytes, draft.report.clone())?;
+        if output.substitution_count == 0 {
+            return Err(ExportError::NoSubstitutions);
+        }
+        Ok((dictionary, output))
+    }
+}
+
+impl TxtDraft {
+    fn read_verified_source(&self) -> Result<(files::Source, Zeroizing<Vec<u8>>), ExportError> {
+        let (source, bytes) = files::read_source(&self.source.path)?;
+        let bytes = Zeroizing::new(bytes);
+        if source.identity != self.source.identity
+            || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != self.digest
+        {
+            return Err(ExportError::SourceChanged);
+        }
+        Ok((source, bytes))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]

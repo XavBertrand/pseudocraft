@@ -84,3 +84,14 @@ References point to the adjacent read-only Python checkout audited at `6634e5ab5
 | --- | --- | --- |
 | R06, R08, R11, R16 | C01A/B headless tests cover dictionary reconstruction, historical restoration, case isolation, optimistic revision checks and confidential storage. [C01 verification](milestones/C01-tasks.md#vérification) | End-to-end desktop persistence. |
 | R05, R10, R12, R16 | C01C links published artifacts to immutable revisions and protected document records. Tests terminate independent processes and exercise destination races, changed files and corrupt records. [C01C protocol](milestones/C01-tasks.md#publication-durable-du-txt) | Desktop integration and package qualification. |
+
+
+### C01D desktop evidence
+
+| Requirements | Implementation | Remaining acceptance |
+| --- | --- | --- |
+| R01, R06, R12 | Persistent case navigation and review, history and revision-specific restoration through native IPC. Frontend coverage includes pending responses, stale reviews, failure feedback and delete confirmation. | Interactive release packages on a clean Windows standard-user VM. |
+| R08–R11, R16 | Durable TXT publication, exact source and preview binding, protected history, and recovery states surfaced through the service. File actions verify the published file under a native handle. | C01E restart, interruption, two-account DPAPI, ACL and WebView2 residue checks on both final distributions. |
+| R13, R14, R21 | GLiNER initialization deferred to import. Active and historical revisions are loaded on demand. | Offline and monitored package runs and end-to-end performance on the reference PC. |
+
+See the [C01 evidence and procedure](milestones/C01-tasks.md#c01d--intégration-desktop).

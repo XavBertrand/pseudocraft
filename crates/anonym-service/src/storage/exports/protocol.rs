@@ -68,21 +68,18 @@ impl Store {
         destination: &Path,
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
-        let (source, bytes) = files::read_source(&draft.source.path)?;
-        let bytes = Zeroizing::new(bytes);
-        if source.identity != draft.source.identity
-            || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != draft.digest
-        {
-            return Err(ExportError::SourceChanged);
-        }
+        let (source, bytes) = draft.read_verified_source()?;
         let destination = files::inspect_destination(destination, std::iter::once(&source))?;
         if destination.exists() {
             return Err(ExportError::DestinationOccupied);
         }
-        let mut dictionary = self.revision(case_id, expected)?.dictionary;
-        let output = dictionary.rewrite(&bytes, draft.report)?;
-        if output.substitution_count == 0 {
-            return Err(ExportError::NoSubstitutions);
+        let (dictionary, output) = self.rewrite_txt(case_id, expected, &draft, &bytes)?;
+        let export_sha256 = Sha256::digest(&output.bytes).into();
+        if draft
+            .preview_digest
+            .is_some_and(|digest| digest != export_sha256)
+        {
+            return Err(TxtError::Integrity.into());
         }
         let document = DocumentDetails {
             format: "txt".into(),
@@ -92,7 +89,7 @@ impl Store {
             source_size: bytes.len() as u64,
             destination_name: file_name(&destination.path)?,
             destination_path: destination.path,
-            export_sha256: Sha256::digest(&output.bytes).into(),
+            export_sha256,
             export_size: output.bytes.len() as u64,
             processed_at: now()?,
             adapter_version: TXT_ADAPTER_VERSION,
@@ -106,7 +103,7 @@ impl Store {
         let _source_guard = verified_source(&document, source.identity)?;
         ensure_missing(&document.destination_path)?;
 
-        let operation_id = random_id()?;
+        let operation_id = draft.operation_id;
         let document_id = random_id()?;
         let directory_stamp = directory.stamp().map_err(fs_error)?;
         fault(Boundary::BeforeTransaction);
@@ -257,8 +254,12 @@ impl Store {
         self.revision(&record.case_id, &record.revision_id)?;
         let directory = pin_destination(&record.document)?;
         check_directory(&directory, &intent)?;
-        let _final_guard =
-            hold_final(&record.document, &intent)?.ok_or(ExportError::InterventionRequired)?;
+        let _final_guard = match hold_final(&record.document, &intent) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Err(ExportError::ArtifactMissing),
+            Err(ExportError::InterventionRequired) => return Err(ExportError::ArtifactChanged),
+            Err(error) => return Err(error),
+        };
         action(&record.document.destination_path)
     }
 

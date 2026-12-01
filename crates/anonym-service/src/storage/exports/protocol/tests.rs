@@ -543,12 +543,12 @@ fn destination_and_source_controls_and_final_verification() {
     fs::write(&record.document.destination_path, b"changed").unwrap();
     assert_eq!(
         store.verify_export(&record.id),
-        Err(ExportError::InterventionRequired)
+        Err(ExportError::ArtifactChanged)
     );
     fs::remove_file(&record.document.destination_path).unwrap();
     assert_eq!(
         store.verify_export(&record.id),
-        Err(ExportError::InterventionRequired)
+        Err(ExportError::ArtifactMissing)
     );
 }
 

@@ -2,7 +2,7 @@
 
 **État vérifié au 1er décembre 2026.** Le point de départ est le commit `1621614`. Le moteur TXT est opérationnel. L’acceptation M4 du package Windows reste ouverte. Les choix ci-dessous constituent l’architecture cible. Les [jalons et mesures historiques](PROJECT_STATE.md), la [traçabilité](requirements-traceability.md) et les [écarts avec Python](migration-from-python.md) conservent leurs preuves.
 
-## Audit du workspace actuel
+## Audit du workspace avant C01
 
 | Surface | Implémentation et vérification | Frontière à faire évoluer |
 | --- | --- | --- |
@@ -18,9 +18,9 @@
 
 Le [gate M4](milestones/M4-tasks.md) distingue les anciens tests natifs, un parcours automatisé sur le package, et les vérifications manuelles encore ouvertes. Les tests de démonstration Office couvrent seulement la sélection simulée ou les refus. PDF, DOCX, XLSX, PPTX et OCR sont absents du backend réel.
 
-## Socle de persistance C01A–C01B
+## Persistance et intégration desktop C01
 
-`anonym-service` contient le référentiel de dossiers, le schéma SQLite et la protection native Windows. Le service consomme un instantané métier versionné fourni par `anonym-core`. La reconstruction rétablit les index de collision et l’automate de restauration en mémoire. L’instantané ne contient ni document complet, ni objet de l’adaptateur, ni identité de fichier native. Le code TXT intégré à Tauri reste sur le parcours M4 jusqu’à ce que le journal d’export et sa récupération soient disponibles. [Schéma et périmètre C01](milestones/C01-tasks.md)
+`anonym-service` contient le référentiel de dossiers, le schéma SQLite et la protection native Windows. Le service consomme un instantané métier versionné fourni par `anonym-core`. La reconstruction rétablit les index de collision et l’automate de restauration en mémoire. L’instantané ne contient ni document complet, ni objet de l’adaptateur, ni identité de fichier native. Le desktop expérimental utilise le service pour le journal, la publication, la récupération et l’historique. Tauri conserve une seule revue et la génération de sélection de la fenêtre. React affiche les états et choisit la révision de restauration. Le moteur charge GLiNER à l’import après la sélection du dossier. [Schéma et périmètre C01](milestones/C01-tasks.md)
 
 ## Dépendances cibles
 

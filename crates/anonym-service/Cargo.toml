@@ -4,6 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+native-test-support = []
+
 [dependencies]
 anonym-core = { path = "../anonym-core" }
 getrandom = "0.3"

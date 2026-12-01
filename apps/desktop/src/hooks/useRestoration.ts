@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { messageFor } from "../lib/backend";
-import type { DeanonymizeResult, WorkspaceBackend } from "../types/workspace";
+import type { DeanonymizeResult } from "../types/workspace";
 
-export function useRestoration(backend: WorkspaceBackend | null, sessionId: string, input: string, selection?: number) {
-  const request = useMemo(
-    () => backend && sessionId && input && (!backend.experimental || selection !== undefined) ? { backend, sessionId, input, selection } : null,
-    [backend, sessionId, input, selection],
-  );
+export function useRestoration(restore: ((text: string) => Promise<DeanonymizeResult>) | null, input: string, durable = false) {
+  const request = useMemo(() => restore && input ? { restore, input } : null, [restore, input]);
   const [response, setResponse] = useState<{
     request: typeof request;
     result?: DeanonymizeResult;
@@ -19,17 +16,17 @@ export function useRestoration(backend: WorkspaceBackend | null, sessionId: stri
     let active = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await request.backend.deanonymize(request.sessionId, request.input, request.selection);
+        const result = await request.restore(request.input);
         if (active) setResponse({ request, result });
       } catch (error) {
-        if (active) setResponse({ request, error: messageFor(error, "La restauration locale a échoué.", Boolean(request.backend.experimental)) });
+        if (active) setResponse({ request, error: messageFor(error, "La restauration locale a échoué.", durable) });
       }
     }, 140);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [request]);
+  }, [request, durable]);
 
   const current = request && response?.request === request ? response : null;
   return { result: current?.result, error: current?.error, pending: Boolean(request && !current) };

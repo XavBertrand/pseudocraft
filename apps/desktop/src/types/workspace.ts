@@ -17,7 +17,6 @@ export interface SessionSummary {
   created_at: string;
   masked_count: number;
   file_kind: FileKind;
-  exported?: boolean;
 }
 
 export interface DeanonymizeSegment {
@@ -45,14 +44,17 @@ export type ServiceError =
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
   | "invalid_review" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
-  | "export_failed" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed";
+  | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
+  | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
+  | "stale_restore_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
+  | "export_failed" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
   | { status: "started" }
   | { status: "finished"; result: { Ok: T } | { Err: ServiceError } };
 
 export type ModelStatus =
-  | { state: "loading" | "ready" }
+  | { state: "idle" | "loading" | "ready" }
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
@@ -82,28 +84,98 @@ export interface ReviewEdits {
   added: ManualSpan[];
 }
 
-export interface ExperimentalBackend {
-  modelStatus(): Promise<ModelStatus>;
-  retryModel(): Promise<void>;
-  pickReview(): Promise<string | null>;
-  review(token: string | null): Promise<ReviewDraft | null>;
-  approve(token: string, edits: ReviewEdits): Promise<SessionSummary>;
-  cancel(token: string): Promise<void>;
-  onDrop(handler: (result: NativeDropEvent<string>) => void): Promise<() => void>;
-  select(sessionId: string | null): Promise<number>;
-  exportFile(sessionId: string, selection: number): Promise<SessionSummary | null>;
-}
-
 export interface WorkspaceBackend {
   info: BackendInfo;
-  experimental?: ExperimentalBackend;
   listSessions(): Promise<SessionSummary[]>;
   pickFile?(): Promise<SessionSummary | null>;
   processFileName?(filename: string): Promise<SessionSummary>;
   onNativeDrop?(handler: (result: NativeDropEvent) => void): Promise<() => void>;
-  deanonymize(sessionId: string, text: string, selection?: number): Promise<DeanonymizeResult>;
+  deanonymize(sessionId: string, text: string): Promise<DeanonymizeResult>;
   deleteSession(sessionId: string): Promise<void>;
-  reveal(sessionId: string, selection?: number): Promise<void>;
-  copyFile(sessionId: string, selection?: number): Promise<void>;
-  copyText(sessionId: string, input: string, selection?: number): Promise<void>;
+  reveal(sessionId: string): Promise<void>;
+  copyFile(sessionId: string): Promise<void>;
+  copyText(sessionId: string, input: string): Promise<void>;
 }
+
+export interface CaseSelection {
+  caseId: string;
+  generation: number;
+}
+
+export interface CaseSummary {
+  id: string;
+  name: string;
+  activeRevision: string;
+  lastUsedAt: number;
+}
+
+export type DocumentRecord =
+  | { id: string; error: ServiceError; state?: never }
+  | {
+    id: string;
+    error: null;
+    revisionId: string;
+    state: "pending" | "ready" | "published" | "attention" | "aborted";
+    sourceName: string;
+    destinationPath: string;
+    processedAt: number;
+    format: string;
+    substitutions: number | null;
+  };
+
+export interface CaseView {
+  selection: CaseSelection;
+  case: CaseSummary;
+  mappingCount: number;
+  documents: DocumentRecord[];
+}
+
+export interface CaseStartup {
+  cases: CaseSummary[];
+  issues: { operationId: string; error: ServiceError }[];
+}
+
+export interface CaseReview extends ReviewDraft {
+  selection: CaseSelection;
+  revisionId: string;
+}
+
+export interface ApprovedReview {
+  token: string;
+  filename: string;
+  substitutions: number;
+  text: string;
+}
+
+export type CaseDropEvent =
+  | { status: "started"; selection: CaseSelection }
+  | { status: "finished"; selection: CaseSelection; result: { Ok: string } | { Err: ServiceError } };
+
+export interface RestoreTarget {
+  revisionId: string;
+  operationId: string | null;
+}
+
+export interface CaseBackend {
+  initialize(recover: boolean): Promise<CaseStartup>;
+  create(name: string): Promise<CaseView>;
+  open(caseId: string | null): Promise<CaseView | null>;
+  rename(selection: CaseSelection, name: string): Promise<CaseSummary>;
+  delete(caseId: string): Promise<void>;
+  history(selection: CaseSelection): Promise<CaseView>;
+  modelStatus(): Promise<ModelStatus>;
+  retryModel(): Promise<void>;
+  pickReview(selection: CaseSelection): Promise<CaseReview | null>;
+  review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
+  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ApprovedReview>;
+  cancel(selection: CaseSelection, token: string): Promise<void>;
+  onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
+  exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
+  verify(selection: CaseSelection, operationId: string): Promise<void>;
+  reveal(selection: CaseSelection, operationId: string): Promise<void>;
+  copyFile(selection: CaseSelection, operationId: string): Promise<void>;
+  restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
+  copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;
+}
+
+export type BackendConnection = WorkspaceBackend | { info: BackendInfo; cases: CaseBackend };

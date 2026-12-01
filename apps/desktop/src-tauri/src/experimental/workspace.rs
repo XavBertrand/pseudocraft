@@ -1,58 +1,99 @@
-use super::{
-    Error,
-    files::{Destination, Exported, MAX_INPUT, Source, inspect_destination, publish, read_source},
-};
+use super::Error;
 use anonym_core::{
-    DeanonymizeResult, FileKind, SessionSummary,
-    inference::InferenceEngine,
-    txt::{
-        ByteSpan, Category, Detection, DetectionReport, DetectionSource, ProcessingResult,
-        TxtSession, detect,
-    },
+    DeanonymizeResult,
+    txt::{ByteSpan, Category, Detection, DetectionReport, DetectionSource},
+};
+use anonym_service::{
+    Case, ExportError, ExportRecord, ExportState, Store, StoreError, TxtDraft, files::MAX_INPUT,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    collections::BTreeSet,
+    path::{Component, Path, PathBuf},
 };
-use time::OffsetDateTime;
 
-pub struct Draft {
-    filename: String,
-    source: Source,
-    bytes: Vec<u8>,
-    report: DetectionReport,
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Selection {
+    pub case_id: String,
+    generation: u32,
 }
 
-impl Draft {
-    pub fn detect(path: &Path, model: &mut dyn InferenceEngine) -> Result<Self, Error> {
-        let (source, bytes) = read_source(path)?;
-        let report = detect(&bytes, model)?;
-        let filename = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(Error::InvalidSelection)?
-            .to_owned();
-        Ok(Self {
-            filename,
-            source,
-            bytes,
-            report,
-        })
-    }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreTarget {
+    revision_id: String,
+    operation_id: Option<String>,
+}
 
-    fn text(&self) -> &str {
-        let body = self
-            .bytes
-            .strip_prefix(b"\xef\xbb\xbf")
-            .unwrap_or(&self.bytes);
-        std::str::from_utf8(body).expect("detector checked the input")
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Startup {
+    cases: Vec<Case>,
+    issues: Vec<RecoveryIssue>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecoveryIssue {
+    operation_id: String,
+    error: Error,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaseView {
+    selection: Selection,
+    case: Case,
+    mapping_count: usize,
+    documents: Vec<DocumentView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentView {
+    id: String,
+    #[serde(flatten)]
+    details: Option<DocumentViewDetails>,
+    error: Option<Error>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentViewDetails {
+    revision_id: String,
+    state: ExportState,
+    source_name: String,
+    destination_path: PathBuf,
+    processed_at: i64,
+    format: String,
+    substitutions: Option<u64>,
+}
+
+impl From<ExportRecord> for DocumentView {
+    fn from(record: ExportRecord) -> Self {
+        Self {
+            id: record.id,
+            details: Some(DocumentViewDetails {
+                revision_id: record.revision_id,
+                state: record.state,
+                source_name: record.document.source_name,
+                destination_path: record.document.destination_path,
+                processed_at: record.document.processed_at,
+                format: record.document.format,
+                substitutions: record.document.statistics.get("substitutions").copied(),
+            }),
+            error: None,
+        }
     }
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Review {
-    token: String,
+    pub token: String,
+    selection: Selection,
+    revision_id: String,
     filename: String,
     text: String,
     entities: Vec<ReviewEntity>,
@@ -74,22 +115,6 @@ pub struct ReviewEdits {
     added: Vec<ManualSpan>,
 }
 
-#[cfg(test)]
-impl ReviewEdits {
-    pub(super) fn unmodified(report: &Review) -> Self {
-        assert!(
-            report
-                .entities
-                .iter()
-                .any(|entity| entity.source == DetectionSource::Model)
-        );
-        Self {
-            excluded: vec![],
-            added: vec![],
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct ManualSpan {
     start: usize,
@@ -97,246 +122,505 @@ struct ManualSpan {
     category: Category,
 }
 
-struct Session {
-    summary: SessionSummary,
-    source: Source,
-    // ProcessingResult owns the dictionary revision used to generate these exact bytes.
-    artifact: ProcessingResult,
-    exported: Option<Exported>,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Approved {
+    token: String,
+    filename: String,
+    substitutions: usize,
+    text: String,
 }
 
-#[derive(Serialize)]
-pub struct SessionView {
-    #[serde(flatten)]
-    summary: SessionSummary,
-    exported: bool,
+struct ReviewOperation {
+    revision_id: String,
+    draft: TxtDraft,
+    approved: bool,
 }
 
 #[derive(Default)]
 pub struct Workspace {
-    sequence: u32,
-    selection: u32,
-    active: Option<String>,
-    pending: Option<(String, Draft)>,
-    sessions: BTreeMap<String, Session>,
+    store: Option<Store>,
+    recovered: bool,
+    issues: Vec<RecoveryIssue>,
+    generation: u32,
+    active: Option<Selection>,
+    operation: Option<ReviewOperation>,
 }
 
 impl Workspace {
-    pub fn begin(&mut self, draft: Draft) -> Result<String, Error> {
-        self.ensure_available()?;
-        self.sequence = self
-            .sequence
-            .checked_add(1)
-            .ok_or(Error::ProcessingFailed)?;
-        let token = format!("txt-{:08x}", self.sequence);
-        self.pending = Some((token.clone(), draft));
-        Ok(token)
-    }
-
-    pub fn ensure_available(&self) -> Result<(), Error> {
-        if self.pending.is_some() {
-            Err(Error::ReviewPending)
-        } else {
-            Ok(())
+    pub fn initialize(&mut self, recover: bool) -> Result<Startup, Error> {
+        if self.store.is_none() {
+            self.store = Some(Store::open_local()?);
         }
-    }
-
-    pub fn review(&self, token: Option<&str>) -> Result<Option<Review>, Error> {
-        let Some((key, draft)) = self.pending.as_ref() else {
-            return if token.is_some() {
-                Err(Error::ReviewExpired)
-            } else {
-                Ok(None)
-            };
-        };
-        if token.is_some_and(|token| token != key) {
-            return Err(Error::ReviewExpired);
-        }
-        Ok(Some(Review {
-            token: key.clone(),
-            filename: draft.filename.clone(),
-            text: draft.text().to_owned(),
-            entities: draft
-                .report
-                .entities
-                .iter()
-                .enumerate()
-                .map(|(index, entity)| {
-                    let ByteSpan { start, end } = entity.span();
-                    ReviewEntity {
-                        index,
-                        start,
-                        end,
-                        category: entity.category(),
-                        source: entity.source(),
-                    }
+        let should_recover = recover || !self.recovered;
+        self.recovered = false;
+        let store = self.store.as_mut().expect("opened store");
+        if should_recover {
+            self.issues = store
+                .recover_exports()?
+                .into_iter()
+                .filter_map(|result| {
+                    let error = match result.outcome {
+                        Ok(ExportState::Attention | ExportState::Pending | ExportState::Ready) => {
+                            Error::InterventionRequired
+                        }
+                        Err(error) => error.into(),
+                        Ok(_) => return None,
+                    };
+                    Some(RecoveryIssue {
+                        operation_id: result.operation_id,
+                        error,
+                    })
                 })
-                .collect(),
-        }))
-    }
-
-    pub fn cancel(&mut self, token: &str) -> Result<(), Error> {
-        self.require_review(token)?;
-        self.pending = None;
-        Ok(())
-    }
-
-    pub fn approve(&mut self, token: &str, edits: ReviewEdits) -> Result<SessionView, Error> {
-        self.require_review(token)?;
-        let (_, draft) = self.pending.as_ref().expect("checked review");
-        let report = apply_edits(draft, edits)?;
-        let result = TxtSession::new()?.rewrite(&draft.bytes, report)?;
-        // A successful rewrite with zero edits must never export the original.
-        if result.substitution_count == 0 || result.bytes == draft.bytes {
-            return Err(Error::NoSubstitutions);
+                .collect();
         }
-        let (id, draft) = self.pending.take().expect("checked review");
-        let (stem, _) = draft.filename.rsplit_once('.').expect("validated TXT name");
-        let anonymized_filename = format!("{stem}.anon.txt");
-        let summary = SessionSummary {
-            id: id.clone(),
-            original_filename: draft.filename,
-            anonymized_filename,
-            created_at: OffsetDateTime::now_utc(),
-            masked_count: result.substitution_count,
-            file_kind: FileKind::Txt,
+        let cases = store.list_cases()?;
+        self.recovered = true;
+        Ok(Startup {
+            cases,
+            issues: self.issues.clone(),
+        })
+    }
+
+    fn store(&self) -> Result<&Store, Error> {
+        self.store
+            .as_ref()
+            .filter(|_| self.recovered)
+            .ok_or(Error::StorageUnavailable)
+    }
+
+    fn write_store(&mut self) -> Result<&mut Store, Error> {
+        self.store
+            .as_mut()
+            .filter(|_| self.recovered)
+            .ok_or(Error::StorageUnavailable)
+    }
+
+    pub fn create(&mut self, name: &str) -> Result<CaseView, Error> {
+        let generation = self.next_selection()?;
+        let case = self.write_store()?.create_case(name)?;
+        let selection = Selection {
+            case_id: case.id.clone(),
+            generation,
         };
-        let session = Session {
-            summary,
-            source: draft.source,
-            artifact: result,
-            exported: None,
-        };
-        let view = session.view();
-        self.sessions.insert(id, session);
+        self.activate(generation, Some(selection.clone()));
+        Ok(CaseView {
+            selection,
+            case,
+            mapping_count: 0,
+            documents: Vec::new(),
+        })
+    }
+
+    pub fn open(&mut self, id: Option<String>) -> Result<Option<CaseView>, Error> {
+        self.store()?;
+        let generation = self.next_selection()?;
+        let view = id
+            .map(|case_id| {
+                let loaded = self.write_store()?.open_case(&case_id)?;
+                self.make_view(
+                    Selection {
+                        case_id,
+                        generation,
+                    },
+                    loaded.case,
+                    loaded.revision.dictionary.mappings().count(),
+                )
+            })
+            .transpose()?;
+        self.activate(generation, view.as_ref().map(|view| view.selection.clone()));
         Ok(view)
     }
 
-    fn require_review(&self, token: &str) -> Result<(), Error> {
-        if self.pending.as_ref().is_some_and(|(key, _)| token == key) {
-            Ok(())
-        } else {
-            Err(Error::ReviewExpired)
-        }
-    }
-
-    pub fn sessions(&self) -> Vec<SessionView> {
-        self.sessions.values().rev().map(Session::view).collect()
-    }
-
-    pub fn select(&mut self, id: Option<String>) -> Result<u32, Error> {
-        if id
-            .as_ref()
-            .is_some_and(|id| !self.sessions.contains_key(id))
-        {
-            return Err(Error::SessionNotFound);
-        }
-        self.selection = self
-            .selection
+    fn next_selection(&self) -> Result<u32, Error> {
+        self.generation
             .checked_add(1)
-            .ok_or(Error::ProcessingFailed)?;
-        self.active = id;
-        Ok(self.selection)
+            .ok_or(Error::ProcessingFailed)
+    }
+
+    fn activate(&mut self, generation: u32, selection: Option<Selection>) {
+        self.generation = generation;
+        self.active = selection;
+        self.operation = None;
+    }
+
+    pub fn rename(&mut self, selection: &Selection, name: &str) -> Result<Case, Error> {
+        self.require_selection(selection)?;
+        self.write_store()?.rename_case(&selection.case_id, name)?;
+        Ok(self.store()?.case(&selection.case_id)?)
     }
 
     pub fn delete(&mut self, id: &str) -> Result<(), Error> {
-        if self.sessions.remove(id).is_none() {
-            return Err(Error::SessionNotFound);
+        if self.operation.is_some()
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.case_id == id)
+        {
+            return Err(Error::ReviewPending);
         }
-        if self.active.as_deref() == Some(id) {
+        self.write_store()?.delete_case(id)?;
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.case_id == id)
+        {
             self.active = None;
+            self.operation = None;
         }
         Ok(())
     }
 
-    pub fn needs_close_confirmation(&self) -> bool {
-        self.pending.is_some() || !self.sessions.is_empty()
+    pub fn snapshot(&self, selection: &Selection) -> Result<CaseView, Error> {
+        self.require_selection(selection)?;
+        let store = self.store()?;
+        let case = store.case(&selection.case_id)?;
+        let count = store
+            .revision(&case.id, &case.active_revision)?
+            .dictionary
+            .mappings()
+            .count();
+        self.make_view(selection.clone(), case, count)
     }
 
-    pub fn restore(
+    fn make_view(
         &self,
-        id: &str,
-        selection: u32,
-        text: &str,
-    ) -> Result<DeanonymizeResult, Error> {
-        if text.len() > MAX_INPUT {
-            return Err(Error::TextTooLarge);
+        selection: Selection,
+        case: Case,
+        mapping_count: usize,
+    ) -> Result<CaseView, Error> {
+        let store = self.store()?;
+        let mut documents: Vec<_> = store
+            .list_exports(&case.id)?
+            .into_iter()
+            .map(|id| match store.export_record(&id) {
+                Ok(record) => record.into(),
+                Err(error) => DocumentView {
+                    id,
+                    details: None,
+                    error: Some(error.into()),
+                },
+            })
+            .collect();
+        documents.sort_by_key(|document| {
+            std::cmp::Reverse(
+                document
+                    .details
+                    .as_ref()
+                    .map(|details| details.processed_at),
+            )
+        });
+        Ok(CaseView {
+            selection,
+            case,
+            mapping_count,
+            documents,
+        })
+    }
+
+    pub fn active(&self) -> Result<Selection, Error> {
+        self.active.clone().ok_or(Error::CaseNotFound)
+    }
+
+    fn require_selection(&self, selection: &Selection) -> Result<(), Error> {
+        if self.active.as_ref() != Some(selection) {
+            return Err(Error::StaleSelection);
         }
-        Ok(self.active_session(id, selection)?.artifact.restore(text))
+        Ok(())
     }
 
-    pub fn export_proposal(&self, id: &str, selection: u32) -> Result<(PathBuf, String), Error> {
-        self.ensure_available()?;
-        let session = self.active_session(id, selection)?;
-        Ok((
-            session.source.directory().to_owned(),
-            session.summary.anonymized_filename.clone(),
-        ))
+    pub fn import_revision(&self, selection: &Selection) -> Result<String, Error> {
+        self.require_selection(selection)?;
+        if self.operation.is_some() {
+            return Err(Error::ReviewPending);
+        }
+        let store = self.store()?;
+        let revision = store.case(&selection.case_id)?.active_revision;
+        store.revision(&selection.case_id, &revision)?;
+        Ok(revision)
     }
 
-    pub fn export_destination(
+    pub fn begin(
+        &mut self,
+        selection: &Selection,
+        revision_id: String,
+        draft: TxtDraft,
+    ) -> Result<Review, Error> {
+        self.require_selection(selection)?;
+        if self.operation.is_some() {
+            return Err(Error::ReviewPending);
+        }
+        if self.store()?.case(&selection.case_id)?.active_revision != revision_id {
+            return Err(Error::StaleRevision);
+        }
+        let review = review_view(selection, &revision_id, &draft)?;
+        self.operation = Some(ReviewOperation {
+            revision_id,
+            draft,
+            approved: false,
+        });
+        Ok(review)
+    }
+
+    pub fn review(
         &self,
-        id: &str,
-        selection: u32,
-        path: &Path,
-    ) -> Result<Destination, Error> {
-        self.ensure_available()?;
-        self.active_session(id, selection)?;
-        inspect_destination(path, self.sessions.values().map(|session| &session.source))
+        selection: &Selection,
+        token: Option<&str>,
+    ) -> Result<Option<Review>, Error> {
+        self.require_selection(selection)?;
+        let pending = self
+            .operation
+            .as_ref()
+            .filter(|operation| !operation.approved);
+        match (pending, token) {
+            (Some(operation), token)
+                if token.is_none_or(|token| operation.draft.operation_id() == token) =>
+            {
+                review_view(selection, &operation.revision_id, &operation.draft).map(Some)
+            }
+            (_, Some(_)) => Err(Error::ReviewExpired),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn cancel(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
+        self.operation(selection, token)?;
+        self.operation = None;
+        Ok(())
+    }
+
+    pub fn approve(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        edits: ReviewEdits,
+    ) -> Result<Approved, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved {
+            return Err(Error::ReviewExpired);
+        }
+        let mut draft = operation.draft.clone();
+        *draft.report_mut() = apply_edits(&draft, edits)?;
+        let filename = export_name(&draft)?;
+        let preview =
+            self.store()?
+                .preview_txt(&selection.case_id, &operation.revision_id, &mut draft);
+        if matches!(
+            preview,
+            Err(
+                ExportError::Store(StoreError::Conflict | StoreError::CaseNotFound)
+                    | ExportError::SourceChanged
+            )
+        ) {
+            self.operation = None;
+        }
+        let preview = preview?;
+        let operation = self.operation.as_mut().expect("preview succeeded");
+        operation.draft = draft;
+        operation.approved = true;
+        Ok(Approved {
+            token: token.to_owned(),
+            filename,
+            substitutions: preview.substitutions,
+            text: preview.text,
+        })
+    }
+
+    pub fn export_directory(&self, selection: &Selection, token: &str) -> Result<PathBuf, Error> {
+        let operation = self.operation(selection, token)?;
+        if !operation.approved {
+            return Err(Error::ReviewPending);
+        }
+        operation
+            .draft
+            .path()
+            .parent()
+            .map(Path::to_owned)
+            .ok_or(Error::InvalidSelection)
     }
 
     pub fn export(
         &mut self,
-        id: &str,
-        selection: u32,
-        destination: Destination,
-    ) -> Result<SessionView, Error> {
-        self.ensure_available()?;
-        let session = self.active_session(id, selection)?;
-        let exported = publish(
-            destination,
-            self.sessions.values().map(|session| &session.source),
-            &session.artifact.bytes,
-        )?;
-        let session = self.sessions.get_mut(id).ok_or(Error::SessionNotFound)?;
-        session.exported = Some(exported);
-        Ok(session.view())
+        selection: &Selection,
+        token: &str,
+        directory: &Path,
+        filename: &str,
+    ) -> Result<DocumentView, Error> {
+        let mut components = Path::new(filename).components();
+        if filename.len() > 1024
+            || !matches!(components.next(), Some(Component::Normal(name)) if name == filename)
+            || components.next().is_some()
+        {
+            return Err(Error::InvalidSelection);
+        }
+        self.export_directory(selection, token)?;
+        let operation = self.operation(selection, token)?;
+        let (revision, draft) = (operation.revision_id.clone(), operation.draft.clone());
+        let store = self.write_store()?;
+        match store.export_txt(
+            &selection.case_id,
+            &revision,
+            draft,
+            &directory.join(filename),
+        ) {
+            Ok(record) if record.state == ExportState::Published => {
+                self.operation = None;
+                Ok(record.into())
+            }
+            Ok(_) => {
+                self.operation = None;
+                Err(Error::RecoveryRequired)
+            }
+            Err(error) => {
+                // A failed return can follow a durable commit. Only a proven absent intent
+                // permits retrying the same approved operation.
+                if !matches!(
+                    store.export_record(token),
+                    Err(ExportError::OperationNotFound)
+                ) {
+                    self.operation = None;
+                    return Err(Error::RecoveryRequired);
+                }
+                if matches!(
+                    error,
+                    ExportError::Store(
+                        StoreError::Conflict | StoreError::CaseNotFound | StoreError::ExportPending
+                    ) | ExportError::SourceChanged
+                ) {
+                    self.operation = None;
+                }
+                Err(error.into())
+            }
+        }
     }
 
-    pub fn use_export<T>(
-        &self,
-        id: &str,
-        selection: u32,
-        action: impl FnOnce(&Path) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.ensure_available()?;
-        let session = self.active_session(id, selection)?;
-        session
-            .exported
+    fn operation(&self, selection: &Selection, token: &str) -> Result<&ReviewOperation, Error> {
+        self.require_selection(selection)?;
+        self.operation
             .as_ref()
-            .ok_or(Error::NotExported)?
-            .use_verified(&session.artifact.bytes, action)
+            .filter(|operation| operation.draft.operation_id() == token)
+            .ok_or(Error::ReviewExpired)
     }
 
-    fn active_session(&self, id: &str, selection: u32) -> Result<&Session, Error> {
-        if self.active.as_deref() != Some(id) || self.selection != selection {
-            return Err(Error::StaleSelection);
+    pub fn restore(
+        &self,
+        selection: &Selection,
+        target: &RestoreTarget,
+        text: &str,
+    ) -> Result<DeanonymizeResult, Error> {
+        self.require_selection(selection)?;
+        if text.len() > MAX_INPUT {
+            return Err(Error::TextTooLarge);
         }
-        self.sessions.get(id).ok_or(Error::SessionNotFound)
+        let store = self.store()?;
+        let revision = match &target.operation_id {
+            Some(id) => {
+                let record = store.export_record(id)?;
+                if record.case_id != selection.case_id
+                    || record.state != ExportState::Published
+                    || record.revision_id != target.revision_id
+                {
+                    return Err(Error::RevisionNotFound);
+                }
+                record.revision_id
+            }
+            None => {
+                let latest = store.case(&selection.case_id)?.active_revision;
+                if latest != target.revision_id {
+                    return Err(Error::StaleRestoreRevision);
+                }
+                latest
+            }
+        };
+        Ok(store
+            .revision(&selection.case_id, &revision)?
+            .dictionary
+            .restore(text))
+    }
+
+    fn export_store(&self, selection: &Selection, operation_id: &str) -> Result<&Store, Error> {
+        self.require_selection(selection)?;
+        let store = self.store()?;
+        let record = store.export_record(operation_id)?;
+        if record.case_id != selection.case_id || record.state != ExportState::Published {
+            return Err(Error::NotExported);
+        }
+        Ok(store)
+    }
+
+    pub fn verify(&self, selection: &Selection, operation_id: &str) -> Result<(), Error> {
+        Ok(self
+            .export_store(selection, operation_id)?
+            .verify_export(operation_id)?)
+    }
+
+    pub fn use_export(
+        &self,
+        selection: &Selection,
+        operation_id: &str,
+        action: impl FnOnce(&Path) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut result = Ok(());
+        self.export_store(selection, operation_id)?
+            .use_verified_export(operation_id, |path| {
+                result = action(path);
+                Ok(())
+            })?;
+        result
+    }
+
+    pub fn needs_close_confirmation(&self) -> bool {
+        self.operation.is_some()
     }
 }
 
-impl Session {
-    fn view(&self) -> SessionView {
-        SessionView {
-            summary: self.summary.clone(),
-            exported: self.exported.is_some(),
-        }
-    }
+fn review_view(
+    selection: &Selection,
+    revision_id: &str,
+    draft: &TxtDraft,
+) -> Result<Review, Error> {
+    let filename = draft
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::InvalidSelection)?
+        .to_owned();
+    Ok(Review {
+        token: draft.operation_id().to_owned(),
+        selection: selection.clone(),
+        revision_id: revision_id.to_owned(),
+        filename,
+        text: draft.text().to_owned(),
+        entities: draft
+            .report()
+            .entities
+            .iter()
+            .enumerate()
+            .map(|(index, entity)| {
+                let ByteSpan { start, end } = entity.span();
+                ReviewEntity {
+                    index,
+                    start,
+                    end,
+                    category: entity.category(),
+                    source: entity.source(),
+                }
+            })
+            .collect(),
+    })
 }
 
-fn apply_edits(draft: &Draft, edits: ReviewEdits) -> Result<DetectionReport, Error> {
-    let count = draft.report.entities.len();
+fn export_name(draft: &TxtDraft) -> Result<String, Error> {
+    let stem = draft
+        .path()
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::InvalidSelection)?;
+    Ok(format!("{stem}.anon.txt"))
+}
+
+fn apply_edits(draft: &TxtDraft, edits: ReviewEdits) -> Result<DetectionReport, Error> {
+    let count = draft.report().entities.len();
     let excluded: BTreeSet<_> = edits.excluded.iter().copied().collect();
     if excluded.len() != edits.excluded.len()
         || excluded.last().is_some_and(|&index| index >= count)
@@ -344,7 +628,7 @@ fn apply_edits(draft: &Draft, edits: ReviewEdits) -> Result<DetectionReport, Err
     {
         return Err(Error::InvalidReview);
     }
-    let mut report = draft.report.clone();
+    let mut report = draft.report().clone();
     let mut index = 0;
     report.entities.retain(|_| {
         let keep = !excluded.contains(&index);
@@ -381,218 +665,5 @@ fn apply_edits(draft: &Draft, edits: ReviewEdits) -> Result<DetectionReport, Err
     Ok(report)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use anonym_core::inference::{EntitySpan, InferenceError, InferenceInput};
-    use std::fs;
-
-    struct Fixture;
-    impl InferenceEngine for Fixture {
-        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
-            Ok(vec![])
-        }
-    }
-
-    fn edits() -> ReviewEdits {
-        ReviewEdits {
-            excluded: vec![],
-            added: vec![],
-        }
-    }
-
-    #[test]
-    fn review_gates_export_and_binds_original_dictionary_and_artifact() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("source.TXT");
-        let output = root.path().join("output.txt");
-        let input = "\u{feff}Éloïse 📎\r\nContact synthetic@bureau.invalid.";
-        fs::write(&source, input).unwrap();
-        let mut workspace = Workspace::default();
-        assert!(!workspace.needs_close_confirmation());
-        let draft = Draft::detect(&source, &mut Fixture).unwrap();
-        let token = workspace.begin(draft).unwrap();
-        let review = workspace.review(Some(&token)).unwrap().unwrap();
-        assert!(review.text.starts_with("Éloïse 📎\r\n"));
-        assert_eq!(review.entities.len(), 1);
-        assert!(workspace.needs_close_confirmation());
-        assert!(workspace.sessions().is_empty());
-        assert_eq!(
-            workspace.export_proposal(&token, 0).unwrap_err(),
-            Error::ReviewPending
-        );
-        assert!(matches!(
-            workspace.approve("old", edits()),
-            Err(Error::ReviewExpired)
-        ));
-        let span = |start, end| ManualSpan {
-            start,
-            end,
-            category: Category::Person,
-        };
-        let invalid = |added| ReviewEdits {
-            excluded: vec![],
-            added,
-        };
-        assert!(matches!(
-            workspace.approve(&token, invalid(vec![span(1, 7)])),
-            Err(Error::InvalidReview)
-        ));
-        assert!(matches!(
-            workspace.approve(&token, invalid(vec![span(0, 8), span(0, 8)])),
-            Err(Error::InvalidReview)
-        ));
-        assert!(matches!(
-            workspace.approve(
-                &token,
-                ReviewEdits {
-                    excluded: vec![0],
-                    added: vec![]
-                }
-            ),
-            Err(Error::NoSubstitutions)
-        ));
-        let approved = workspace
-            .approve(
-                &token,
-                ReviewEdits {
-                    excluded: vec![0],
-                    added: vec![span(0, "Éloïse".len())],
-                },
-            )
-            .unwrap();
-        assert_eq!(approved.summary.masked_count, 1);
-        assert!(matches!(
-            workspace.approve(&token, edits()),
-            Err(Error::ReviewExpired)
-        ));
-        let selection = workspace.select(Some(token.clone())).unwrap();
-        assert_eq!(
-            workspace
-                .use_export(&token, selection, |_| Ok(()))
-                .unwrap_err(),
-            Error::NotExported
-        );
-        assert!(matches!(
-            workspace.export_destination(&token, selection, &source),
-            Err(Error::OriginalDestination)
-        ));
-        let alias = root.path().join("alias.txt");
-        fs::hard_link(&source, &alias).unwrap();
-        assert!(matches!(
-            workspace.export_destination(&token, selection, &alias),
-            Err(Error::OriginalDestination)
-        ));
-        let destination = workspace
-            .export_destination(&token, selection, &output)
-            .unwrap();
-        assert!(
-            workspace
-                .export(&token, selection, destination)
-                .unwrap()
-                .exported
-        );
-        let emitted = fs::read_to_string(&output).unwrap();
-        assert!(emitted.contains("synthetic@bureau.invalid"));
-        assert!(!emitted.contains("Éloïse"));
-        assert_eq!(
-            workspace
-                .restore(&token, selection, &emitted)
-                .unwrap()
-                .plain_text,
-            input
-        );
-        workspace.use_export(&token, selection, |_| Ok(())).unwrap();
-        // Dropping and recreating a file with identical bytes invalidates its identity.
-        let original_output = root.path().join("published.txt");
-        fs::rename(&output, original_output).unwrap();
-        fs::write(&output, &emitted).unwrap();
-        assert_eq!(
-            workspace
-                .use_export(&token, selection, |_| Ok(()))
-                .unwrap_err(),
-            Error::ArtifactChanged
-        );
-        assert_eq!(fs::read_to_string(&source).unwrap(), input);
-        workspace.delete(&token).unwrap();
-        assert!(!workspace.needs_close_confirmation());
-        assert!(matches!(
-            workspace.restore(&token, selection, &emitted),
-            Err(Error::StaleSelection)
-        ));
-    }
-
-    #[test]
-    fn separate_sessions_reject_stale_selection_leases() {
-        let root = tempfile::tempdir().unwrap();
-        let mut workspace = Workspace::default();
-        let mut entries = Vec::new();
-        for (index, address) in ["synthetic@first.invalid", "synthetic@second.invalid"]
-            .iter()
-            .enumerate()
-        {
-            let file = root.path().join(format!("{index}.txt"));
-            fs::write(&file, format!("Contact : {address}.")).unwrap();
-            let token = workspace
-                .begin(Draft::detect(&file, &mut Fixture).unwrap())
-                .unwrap();
-            workspace.approve(&token, edits()).unwrap();
-            entries.push(token);
-        }
-        let old = workspace.select(Some(entries[0].clone())).unwrap();
-        let output = root.path().join("export.txt");
-        let emitted = workspace
-            .sessions
-            .get(&entries[0])
-            .unwrap()
-            .artifact
-            .bytes
-            .clone();
-        let current = workspace.select(Some(entries[1].clone())).unwrap();
-        let emitted = std::str::from_utf8(&emitted).unwrap();
-        assert!(matches!(
-            workspace.export_destination(&entries[0], old, &output),
-            Err(Error::StaleSelection)
-        ));
-        assert!(!output.exists());
-        assert!(matches!(
-            workspace.restore(&entries[0], old, emitted),
-            Err(Error::StaleSelection)
-        ));
-        assert_eq!(
-            workspace
-                .restore(&entries[1], current, emitted)
-                .unwrap()
-                .restored_count,
-            0
-        );
-    }
-
-    #[test]
-    fn unsupported_invalid_and_failed_inference_create_no_review() {
-        let root = tempfile::tempdir().unwrap();
-        let office = root.path().join("synthetic.docx");
-        fs::write(&office, b"test").unwrap();
-        assert!(matches!(
-            Draft::detect(&office, &mut Fixture),
-            Err(Error::UnsupportedFile)
-        ));
-        let bytes = root.path().join("synthetic.txt");
-        fs::write(&bytes, b"\xff\xfe").unwrap();
-        assert!(matches!(
-            Draft::detect(&bytes, &mut Fixture),
-            Err(Error::InvalidEncoding)
-        ));
-        struct Fail;
-        impl InferenceEngine for Fail {
-            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
-                Err(InferenceError::Execution)
-            }
-        }
-        fs::write(&bytes, b"Contact : synthetic@exemple.invalid.").unwrap();
-        assert!(matches!(
-            Draft::detect(&bytes, &mut Fail),
-            Err(Error::InferenceFailed)
-        ));
-    }
-}
+#[cfg(all(test, windows))]
+mod tests;

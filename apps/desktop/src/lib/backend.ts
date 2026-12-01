@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BackendInfo, NativeDropEvent, ServiceError, WorkspaceBackend } from "../types/workspace";
+import type { BackendConnection, BackendInfo, CaseDropEvent, NativeDropEvent, ServiceError } from "../types/workspace";
 
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
@@ -34,13 +34,28 @@ const messages: Record<ServiceError, string> = {
   destination_changed: "Le fichier de destination a changé. Relancez l’export pour vérifier la destination.",
   original_destination: "Le fichier original est protégé. Choisissez une autre destination.",
   not_exported: "Exportez d’abord le fichier TXT validé.",
-  artifact_changed: "Le fichier exporté a été déplacé, remplacé ou modifié. Exportez de nouveau le résultat.",
+  artifact_changed: "Le fichier exporté a été remplacé ou modifié. L’historique est conservé.",
+  artifact_missing: "Le fichier exporté est manquant à sa destination. L’historique est conservé.",
+  case_not_found: "Ce dossier n’est plus disponible. Actualisez la liste des dossiers.",
+  revision_not_found: "La révision demandée est indisponible. Actualisez l’historique.",
+  storage_unavailable: "Le stockage local des dossiers est indisponible. Vérifiez les droits d’accès et l’espace disque, puis réessayez.",
+  storage_schema: "Cette version de PseudoCraft ne peut pas ouvrir la base de dossiers. Vérifiez la version installée.",
+  protection_unavailable: "La protection des données du compte Windows (DPAPI) est indisponible. Ouvrez PseudoCraft sous votre compte Windows habituel.",
+  protected_data_unreadable: "Des données protégées sont illisibles. Vérifiez que vous utilisez le compte Windows qui a créé le dossier.",
+  invalid_name: "Saisissez un nom de dossier de 1 à 200 caractères.",
+  stale_revision: "Le dictionnaire de ce dossier a changé. Analysez de nouveau le fichier et validez une nouvelle revue.",
+  stale_restore_revision: "Le dictionnaire actif a changé. Actualisez le dossier pour utiliser sa nouvelle révision.",
+  source_changed: "Le fichier source a changé. Analysez de nouveau le fichier.",
+  destination_occupied: "Ce fichier existe déjà. Choisissez un autre nom ou un autre dossier de destination.",
+  intervention_required: "Un export interrompu nécessite une intervention. Le fichier temporaire ou la destination n’a pas pu être vérifié.",
+  recovery_required: "La publication n’a pas été confirmée. Vérifiez l’historique et lancez la vérification des exports interrompus.",
 };
 
 export function messageFor(error: unknown, fallback: string, experimental = false): string {
   if (experimental) {
     if (error === "unsupported_file") return "Seuls les fichiers TXT sont pris en charge. Word, Excel et PowerPoint sont indisponibles.";
     if (error === "processing_failed") return "Impossible de traiter cette demande locale. Vérifiez la revue et réessayez.";
+    if (error === "export_failed") return "La vérification du fichier a échoué. Vérifiez les droits d’accès et choisissez un dossier sur un disque NTFS local pour exporter.";
     if (error === "folder_unavailable") return "Impossible d’ouvrir le dossier d’export.";
   }
   return typeof error === "string" && Object.hasOwn(messages, error)
@@ -48,29 +63,33 @@ export function messageFor(error: unknown, fallback: string, experimental = fals
     : fallback;
 }
 
-export async function connectBackend(): Promise<WorkspaceBackend> {
+export async function connectBackend(): Promise<BackendConnection> {
   if (isTauri()) {
     const info = await invoke<BackendInfo>("get_backend_info");
     if (info.mode === "native_experimental" && info.real_document_processing === true) {
       return {
         info,
-        listSessions: () => invoke("list_sessions"),
-        experimental: {
+        cases: {
+          initialize: (recover) => invoke("initialize_cases", { recover }),
+          create: (name) => invoke("create_case", { name }),
+          open: (caseId) => invoke("open_case", { caseId }),
+          rename: (selection, name) => invoke("rename_case", { selection, name }),
+          delete: (caseId) => invoke("delete_case", { caseId }),
+          history: (selection) => invoke("case_history", { selection }),
           modelStatus: () => invoke("get_model_status"),
           retryModel: () => invoke("retry_model"),
-          pickReview: () => invoke("pick_txt_review"),
-          review: (token) => invoke("get_txt_review", { token }),
-          approve: (token, edits) => invoke("approve_txt_review", { token, edits }),
-          cancel: (token) => invoke("cancel_txt_review", { token }),
-          onDrop: (handler) => listen<NativeDropEvent<string>>("txt-file-dropped", ({ payload }) => handler(payload)),
-          select: (sessionId) => invoke("select_txt_session", { sessionId }),
-          exportFile: (sessionId, selection) => invoke("export_txt", { sessionId, selection }),
+          pickReview: (selection) => invoke("pick_txt_review", { selection }),
+          review: (selection, token) => invoke("get_txt_review", { selection, token }),
+          approve: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits }),
+          cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
+          onDrop: (handler) => listen<CaseDropEvent>("txt-file-dropped", ({ payload }) => handler(payload)),
+          exportFile: (selection, token, filename) => invoke("export_txt", { selection, token, filename }),
+          verify: (selection, operationId) => invoke("verify_case_export", { selection, operationId }),
+          reveal: (selection, operationId) => invoke("reveal_in_folder", { selection, operationId }),
+          copyFile: (selection, operationId) => invoke("copy_file_to_clipboard", { selection, operationId }),
+          restore: (selection, target, text) => invoke("deanonymize_text", { selection, target, text }),
+          copyText: (selection, target, text) => invoke("copy_text_to_clipboard", { selection, target, text }),
         },
-        deanonymize: (sessionId, text, selection) => invoke("deanonymize_text", { sessionId, text, selection }),
-        deleteSession: (sessionId) => invoke("delete_session", { sessionId }),
-        reveal: (sessionId, selection) => invoke("reveal_in_folder", { sessionId, selection }),
-        copyFile: (sessionId, selection) => invoke("copy_file_to_clipboard", { sessionId, selection }),
-        copyText: (sessionId, text, selection) => invoke("copy_text_to_clipboard", { sessionId, text, selection }),
       };
     }
     if (info.mode !== "native_mock" || info.real_document_processing !== false) {
