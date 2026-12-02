@@ -8,6 +8,8 @@ rust-version.workspace = true
 native-test-support = []
 
 [dependencies]
+pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
+lopdf = { version = "=0.45.0", default-features = false }
 anonym-core = { path = "../anonym-core" }
 getrandom = "0.3"
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }

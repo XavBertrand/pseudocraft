@@ -4,7 +4,7 @@ PseudoCraft is a Windows 11 x64 desktop project for local French document pseudo
 
 ## Start the WSL browser preview
 
-Use Rust 1.88 or newer and Node.js 22.12+ (22.x) or 24.x. Development was tested with Rust 1.100.1 and Node.js 24.12.0.
+Use Rust 1.95.0 and Node.js 22.12+ (22.x) or 24.x. Development was tested with Rust 1.100.1 and Node.js 24.12.0.
 
 From the repository root in WSL Ubuntu:
 

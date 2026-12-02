@@ -2,7 +2,7 @@
 
 ## Épinglage et résolution
 
-Épingler chaque dépôt Git à un SHA complet, fixer le toolchain de qualification, versionner le lockfile et lancer la CI avec `--locked`. Les révisions relevées dans l’[audit](craft-ecosystem-audit.md#révisions-et-portée) sont des références de sondes. PseudoCraft déclare 1.88 et sa CI utilise stable MSVC. Les cinq workspaces Craft déclarent 1.95. Tester explicitement les contraintes des transitives et des features avant de modifier le minimum PseudoCraft. Le MSRV déclaré ne démontre ni l’installation offline ni la compatibilité des graphes.
+Épingler chaque dépôt Git à un SHA complet, fixer le toolchain de qualification, versionner le lockfile et lancer la CI avec `--locked`. Les révisions relevées dans l’[audit](craft-ecosystem-audit.md#révisions-et-portée) sont des références de sondes. PseudoCraft déclare 1.95 et sa CI utilise 1.95.0 MSVC. Les cinq workspaces Craft déclarent 1.95. Tester explicitement les contraintes des transitives et des features avant de modifier le minimum PseudoCraft. Le MSRV déclaré ne démontre ni l’installation offline ni la compatibilité des graphes.
 
 Les dépendances Cargo sont identifiées aussi par leur source. Deux révisions peuvent produire des types incompatibles et du code lié en double, et certaines dépendances natives à `links` peuvent bloquer la résolution. Un `[patch]` est une décision du workspace consommateur. Les patches amont de Hayro, Krilla, Linesweeper, Vello ou Kurbo ne sont pas hérités. Vérifier si les features retenues ont effectivement besoin de chaque patch. Les révisions des applications ne sont pas présumées alignables.
 

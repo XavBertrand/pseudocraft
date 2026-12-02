@@ -11,7 +11,7 @@ M1 provides a Cargo workspace with `crates/anonym-core` as the default member an
 
 ## Milestone 1 commands
 
-Use Rust 1.88+ and Node.js 22.12+ (22.x) or 24.x. Use the checked-in Cargo and npm lockfiles.
+Use Rust 1.95.0 and Node.js 22.12+ (22.x) or 24.x. Use the checked-in Cargo and npm lockfiles.
 
 The Tauri Rust crate and `@tauri-apps/api` must share a major and minor release. The desktop manifests pin the API, CLI, Rust crate, build helper, and direct Rust plugins to exact versions. When updating them, keep the Rust and JavaScript APIs on the same release line and commit the resulting lockfile changes. Run `npm run check:tauri` after `npm ci` in `apps/desktop`. Windows CI runs this check before compilation and keeps Tauri's own build-time validation enabled.
 

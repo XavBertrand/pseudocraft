@@ -5,4 +5,15 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
+
+[patch.crates-io]
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8" }
+lopdf = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
+vello_common = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
+vello_cpu = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }

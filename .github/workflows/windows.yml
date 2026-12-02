@@ -25,9 +25,9 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: Select native Rust MSVC toolchain
         run: |
-          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable-x86_64-pc-windows-msvc
+          rustup default 1.95.0-x86_64-pc-windows-msvc
       - name: Install locked frontend dependencies
         working-directory: apps/desktop
         run: npm ci
