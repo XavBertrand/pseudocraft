@@ -1,5 +1,6 @@
 """Generate byte-stable, synthetic PDFs. Requires only the Python standard library."""
 from pathlib import Path
+from zlib import compress
 
 
 def stream(data, entries=b""):
@@ -12,13 +13,17 @@ def run(x, y, *parts, rotated=False):
     return b"BT /F1 14 Tf " + matrix + b" %d %d Tm " % (x, y) + encoded + b" ET\n"
 
 
-def make_pdf(name, pages, image=None):
+def make_pdf(name, pages, image=None, *, output=None, flate=False, bad_mapping=None):
     mappings = []
     for value in range(32, 256):
         try:
             text = bytes([value]).decode("cp1252") if value != 0x8E else "fi"
         except UnicodeDecodeError:
             continue
+        if bad_mapping and value == 0xC9:
+            if bad_mapping == "missing":
+                continue
+            text = "E"
         mappings.append(b"<%02X> <%s>" % (value, text.encode("utf-16-be").hex().upper().encode()))
     cmap = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
     cmap += b"/CMapName /Synthetic def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
@@ -44,7 +49,7 @@ def make_pdf(name, pages, image=None):
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] "
             + geometry + b" /Resources << " + resources + b" >> /Contents %d 0 R >>" % (6 + 2 * index)
         )
-        objects.append(stream(contents))
+        objects.append(stream(compress(contents), b"/Filter /FlateDecode") if flate else stream(contents))
     if image is not None:
         objects.append(image)
 
@@ -57,7 +62,7 @@ def make_pdf(name, pages, image=None):
     pdf += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
     pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
     pdf += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
-    Path(__file__).with_name(name).write_bytes(pdf)
+    ((output or Path(__file__).parent) / name).write_bytes(pdf)
 
 
 def raster_scan():

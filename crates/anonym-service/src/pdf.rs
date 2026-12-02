@@ -1,0 +1,250 @@
+use std::sync::Arc;
+
+use pdfcraft_render::{PageRenderer, RenderConfig, text::TextFilter};
+use serde::Serialize;
+
+mod preflight;
+
+pub const MAX_INPUT: usize = 1024 * 1024;
+const MAX_TEXT: usize = 128 * 1024;
+const MIN_COLUMN_GUTTER: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum Refusal {
+    InputTooLarge,
+    TooManyPages,
+    DecodedResourceLimit { page: usize },
+    WorkLimit { page: usize },
+    TextLimit { page: usize },
+    UnreliableMapping { page: usize },
+    InvalidPdf,
+    Encrypted,
+    ImageContent { page: usize },
+    UnsupportedProfile { page: Option<usize> },
+    NoNativeText { page: usize },
+    IncompleteExtraction { page: usize },
+}
+
+#[derive(PartialEq, Serialize)]
+pub struct Projection {
+    pub text: String,
+    pub spans: Vec<Span>,
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+    pub page: usize,
+    #[serde(flatten)]
+    pub origin: Origin,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Origin {
+    Glyph { quad: [[f32; 2]; 4] },
+    WordBreak,
+    LineBreak,
+    ColumnBreak,
+    CellBreak,
+    PageBreak,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Warning {
+    VisibleTextOnly,
+    InferredColumns { page: usize },
+    InferredTable { page: usize },
+    CropApplied { page: usize },
+    RotationApplied { page: usize },
+}
+
+impl Projection {
+    fn push(&mut self, text: &str, page: usize, origin: Origin) -> Result<(), Refusal> {
+        let start = self.text.len();
+        if text.len() > MAX_TEXT - start {
+            return Err(Refusal::TextLimit { page });
+        }
+        self.text.push_str(text);
+        self.spans.push(Span {
+            start,
+            end: self.text.len(),
+            page,
+            origin,
+        });
+        Ok(())
+    }
+}
+
+fn gutters(text: &pdfcraft_render::PageText) -> Vec<f32> {
+    let glyphs = &text.glyphs;
+    let mut intervals: Vec<_> = (0..glyphs.len()).collect();
+    intervals.sort_by(|&a, &b| glyphs[a].rect[0].total_cmp(&glyphs[b].rect[0]));
+    let mut right_edge = glyphs[intervals[0]].rect[2];
+    let mut gutters = Vec::new();
+    for &index in &intervals[1..] {
+        let [left, _, right, _] = glyphs[index].rect;
+        if left - right_edge >= MIN_COLUMN_GUTTER {
+            gutters.push((right_edge + left) * 0.5);
+        }
+        right_edge = right_edge.max(right);
+    }
+    gutters
+}
+
+fn column_split(text: &pdfcraft_render::PageText, gutter: f32) -> Option<(Vec<usize>, Vec<usize>)> {
+    let (left, right): (Vec<_>, Vec<_>) =
+        (0..text.glyphs.len()).partition(|&index| text.glyphs[index].rect[0] < gutter);
+    let extent = |indices: &[usize]| {
+        let first = *indices.first()?;
+        let last = *indices.last()?;
+        (text.line_of[first] != text.line_of[last])
+            .then_some((text.glyphs[first].rect[1], text.glyphs[last].rect[3]))
+    };
+    let (left_top, left_bottom) = extent(&left)?;
+    let (right_top, right_bottom) = extent(&right)?;
+    (left_top < right_bottom && right_top < left_bottom).then_some((left, right))
+}
+
+fn table_rows(text: &pdfcraft_render::PageText, gutters: &[f32]) -> Option<Vec<Vec<usize>>> {
+    if !(2..=7).contains(&gutters.len()) {
+        return None;
+    }
+    let glyphs = &text.glyphs;
+    let mut order: Vec<_> = (0..glyphs.len()).collect();
+    order.sort_by(|&a, &b| glyphs[a].rect[1].total_cmp(&glyphs[b].rect[1]));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for index in order {
+        if let Some(row) = rows.last_mut()
+            && glyphs[index].rect[1] - glyphs[row[0]].rect[1] <= 1.0
+        {
+            row.push(index);
+        } else {
+            rows.push(vec![index]);
+        }
+    }
+    let mut full_rows = 0;
+    for row in &mut rows {
+        row.sort_by(|&a, &b| glyphs[a].rect[0].total_cmp(&glyphs[b].rect[0]));
+        let mut occupied = 0u8;
+        for &index in row.iter() {
+            occupied |= 1 << gutters.partition_point(|x| *x < glyphs[index].rect[0]);
+        }
+        if occupied.count_ones() as usize == gutters.len() + 1 {
+            full_rows += 1;
+        }
+    }
+    (full_rows >= 2).then_some(rows)
+}
+
+/// Extract an in-memory projection with half-open UTF-8 byte spans and crop-relative quads.
+/// Returns a typed refusal if the document falls outside the native-text profile.
+pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
+    let (pages, warnings) = preflight::check(&bytes)?;
+    let mut renderer = PageRenderer::new(Arc::new(bytes), RenderConfig::default());
+    if renderer.page_count() != pages.len() {
+        return Err(Refusal::InvalidPdf);
+    }
+    let mut result = Projection {
+        text: String::new(),
+        spans: Vec::new(),
+        warnings,
+    };
+    for (page, evidence) in pages.into_iter().enumerate() {
+        let text = renderer
+            .filtered_text(page, TextFilter::default())
+            .map_err(|_| Refusal::IncompleteExtraction { page })?;
+        if text.truncated
+            || text.glyphs.len() != text.line_of.len()
+            || text.glyphs.len() != text.space_before.len()
+            || text.glyphs.iter().any(|g| {
+                g.text.is_empty()
+                    || g.text.contains('\u{fffd}')
+                    || g.quad.iter().flatten().any(|n| !n.is_finite())
+            })
+        {
+            return Err(Refusal::IncompleteExtraction { page });
+        }
+        let mut actual = std::collections::BTreeMap::new();
+        for glyph in &text.glyphs {
+            if glyph.rect[0] < -0.01
+                || glyph.rect[1] < -0.01
+                || glyph.rect[2] > evidence.width + 0.01
+                || glyph.rect[3] > evidence.height + 0.01
+                || glyph.rect[2] <= glyph.rect[0]
+                || glyph.rect[3] <= glyph.rect[1]
+                || glyph.direction[0] < 0.999
+                || glyph.direction[1].abs() > 0.001
+            {
+                return Err(Refusal::IncompleteExtraction { page });
+            }
+            if glyph.text != " " {
+                *actual.entry(glyph.text.as_str()).or_insert(0) += 1;
+            }
+        }
+        if actual.len() != evidence.glyphs.len()
+            || evidence
+                .glyphs
+                .iter()
+                .any(|(glyph, count)| actual.get(glyph.as_str()) != Some(count))
+        {
+            return Err(Refusal::IncompleteExtraction { page });
+        }
+        if text.glyphs.is_empty() {
+            return Err(Refusal::NoNativeText { page });
+        }
+        if page > 0 {
+            result.push("\n\n", page, Origin::PageBreak)?;
+        }
+        let gutters = gutters(&text);
+        let mut row_of = text.line_of.clone();
+        let table = table_rows(&text, &gutters);
+        if let Some(rows) = &table {
+            result.warnings.push(Warning::InferredTable { page });
+            for (row, glyphs) in rows.iter().enumerate() {
+                for &index in glyphs {
+                    row_of[index] = row as u32;
+                }
+            }
+        }
+        let groups = match (table, gutters.as_slice()) {
+            (Some(rows), _) => vec![rows.into_iter().flatten().collect()],
+            (None, [gutter]) if let Some((left, right)) = column_split(&text, *gutter) => {
+                result.warnings.push(Warning::InferredColumns { page });
+                vec![left, right]
+            }
+            _ => vec![(0..text.glyphs.len()).collect()],
+        };
+        for (group, indices) in groups.into_iter().enumerate() {
+            if group > 0 {
+                result.push("\n\n", page, Origin::ColumnBreak)?;
+            }
+            // Preserve the order assigned by the upstream page layout within each group.
+            let mut previous: Option<usize> = None;
+            for index in indices {
+                let line = row_of[index];
+                let glyph = &text.glyphs[index];
+                if let Some(previous_index) = previous {
+                    let prior = &text.glyphs[previous_index];
+                    if line != row_of[previous_index] {
+                        result.push("\n", page, Origin::LineBreak)?;
+                    } else {
+                        let gap = glyph.rect[0] - prior.rect[2];
+                        if gap >= MIN_COLUMN_GUTTER {
+                            result.push("\t", page, Origin::CellBreak)?;
+                        } else if text.space_before[index] {
+                            result.push(" ", page, Origin::WordBreak)?;
+                        }
+                    }
+                }
+                result.push(&glyph.text, page, Origin::Glyph { quad: glyph.quad })?;
+                previous = Some(index);
+            }
+        }
+    }
+    Ok(result)
+}
