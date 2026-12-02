@@ -3,7 +3,7 @@ import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
 import { CaseHistory, revisionLabel } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
-import type { ReviewLanguage } from "./components/reviewStrings";
+import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
 import { Sidebar } from "./components/Sidebar";
 import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
@@ -65,7 +65,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
 
   function failure(error: unknown, fallback: string) {
-    setNotice({ text: messageFor(error, fallback, true), error: true });
+    setNotice({ text: messageFor(error, fallback, true, reviewLanguage), error: true });
   }
 
   async function run(kind: Work, action: () => Promise<void>) {
@@ -384,7 +384,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           setDeleteError(null);
         }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
       <main className="workspace">
-        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> TXT expérimental — utilisez uniquement des documents synthétiques, sans données client.</p>
+        <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
         <section className="document-panel" aria-labelledby="case-heading">
           <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
           {active && <div className="result-actions">
@@ -415,7 +415,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
         {active && <>
           <section className="document-panel" aria-labelledby="protect">
-            <h2 id="protect">1. Pseudonymiser un TXT</h2>
+            <h2 id="protect">1. Pseudonymiser un document</h2>
+            <label className="review-language">{reviewStrings[reviewLanguage].language}
+              <select value={reviewLanguage} onChange={(event) => setReviewLanguage(event.target.value as ReviewLanguage)}>
+                <option value="fr">Français</option><option value="en">English</option>
+              </select>
+            </label>
             {model.state === "failed" && <>
               <p className="feedback error" role="alert">{messageFor(model.error, "Impossible de charger le moteur.", true)}</p>
               <button className="button" disabled={!storageReady || blocked} onClick={() => void run("model", async () => {
@@ -431,7 +436,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
               onClick={() => void pick()}>
               {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
-                : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT</strong><small>ou cliquer pour parcourir</small></span></>}
+                : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour parcourir</small></span></>}
             </button>
           </section>
           <Feedback notice={notice} />

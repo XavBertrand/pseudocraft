@@ -452,3 +452,247 @@ fn m4f_pinned_documents_follow_the_desktop_review_export_and_restore_contract() 
         );
     }
 }
+
+const PRINT_CONTRACT: &[u8] = include_bytes!(
+    "../../../../../../crates/anonym-service/tests/fixtures/producers/edge-untagged.pdf"
+);
+const TAGGED_CONTRACT: &[u8] =
+    include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/producers/edge.pdf");
+
+struct ContractNames;
+
+impl InferenceEngine for ContractNames {
+    fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Ok(["Éloïse Brumelle", "Lise Brumelle"]
+            .into_iter()
+            .flat_map(|surface| {
+                input
+                    .text
+                    .match_indices(surface)
+                    .map(move |(start, _)| EntitySpan {
+                        start,
+                        end: start + surface.len(),
+                        label: "person".into(),
+                        score: 0.99,
+                    })
+            })
+            .collect())
+    }
+}
+
+fn import_document(
+    workspace: &mut Workspace,
+    selection: &Selection,
+    path: &Path,
+    detector: &mut dyn InferenceEngine,
+) -> Result<Review, Error> {
+    let inspection = workspace.import_revision(selection)?;
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_document(path, detector)?;
+    workspace.begin(selection, revision, draft)
+}
+
+fn link_brumelle(review: &Review) -> ReviewEdits {
+    assert!(!review.identifier_reviews.is_empty());
+    let decisions = review
+        .identifier_reviews
+        .iter()
+        .map(|item| {
+            let candidate = item
+                .pending
+                .candidates
+                .iter()
+                .position(|candidate| {
+                    candidate.compatible && candidate.original == "Éloïse Brumelle"
+                })
+                .unwrap();
+            ReviewDecision::Link { candidate }
+        })
+        .collect();
+    ReviewEdits {
+        decisions,
+        ..ReviewEdits::default()
+    }
+}
+
+#[test]
+fn desktop_pdf_review_export_and_related_txt_restore_after_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("Contrat.PDF");
+    let related = root.path().join("Annexe.txt");
+    let related_text = "Mme Brumelle confirme.\r\n";
+    fs::write(&source, PRINT_CONTRACT).unwrap();
+    fs::write(&related, related_text).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let scope = &case.selection;
+    let review = import_document(&mut workspace, scope, &source, &mut ContractNames).unwrap();
+    assert_eq!(review.format, "pdf");
+    let pages = review.page_starts.as_ref().unwrap();
+    assert_eq!(pages.len(), 2);
+    assert!(review.text.is_char_boundary(pages[1]));
+    assert!(review.text[pages[1]..].starts_with("Cabinet fictif — Annexe"));
+    assert!(matches!(
+        workspace.approve(scope, &review.token, ReviewEdits::default()),
+        Err(Error::IdentifierReviewRequired)
+    ));
+    let approved = workspace
+        .approve(scope, &review.token, link_brumelle(&review))
+        .unwrap();
+    assert_eq!(approved.filename, "Contrat.anon.txt");
+    let directory = workspace.export_directory(scope, &review.token).unwrap();
+    assert_eq!(directory, root.path().canonicalize().unwrap());
+    let occupied = directory.join("occupied.txt");
+    fs::write(&occupied, b"unchanged").unwrap();
+    assert!(matches!(
+        workspace.export(scope, &review.token, &directory, "occupied.txt"),
+        Err(Error::DestinationOccupied)
+    ));
+    assert_eq!(fs::read(&occupied).unwrap(), b"unchanged");
+    let item = workspace
+        .export(scope, &review.token, &directory, &approved.filename)
+        .unwrap();
+    let details = item.details.unwrap();
+    assert_eq!(details.format, "pdf");
+    assert_eq!(fs::read(&source).unwrap(), PRINT_CONTRACT);
+    let output = fs::read_to_string(directory.join(&approved.filename)).unwrap();
+    assert_eq!(output, approved.text);
+    assert!(matches!(
+        workspace.export(scope, &review.token, &directory, "duplicate.txt"),
+        Err(Error::ReviewExpired)
+    ));
+
+    let later = import_document(&mut workspace, scope, &related, &mut ContractNames).unwrap();
+    let later_preview = workspace
+        .approve(scope, &later.token, link_brumelle(&later))
+        .unwrap();
+    let later_record = workspace
+        .export(scope, &later.token, &directory, &later_preview.filename)
+        .unwrap();
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let reopened = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(reopened.documents.len(), 2);
+    workspace.verify(&reopened.selection, &item.id).unwrap();
+    let historical = RestoreTarget {
+        revision_id: details.revision_id,
+        operation_id: Some(item.id),
+    };
+    let restored = workspace
+        .restore(&reopened.selection, &historical, &output)
+        .unwrap();
+    assert_eq!(restored.plain_text, review.text);
+    let later_output = fs::read_to_string(directory.join(&later_preview.filename)).unwrap();
+    let later_target = RestoreTarget {
+        revision_id: later_record.details.unwrap().revision_id,
+        operation_id: Some(later_record.id),
+    };
+    let later_restored = workspace
+        .restore(&reopened.selection, &later_target, &later_output)
+        .unwrap();
+    assert_eq!(later_restored.plain_text, related_text);
+    let alias = |result: DeanonymizeResult| {
+        result
+            .segments
+            .into_iter()
+            .find(|segment| segment.text == "Brumelle")
+            .unwrap()
+            .original_pseudonym
+            .unwrap()
+    };
+    assert_eq!(alias(restored), alias(later_restored));
+    assert_eq!(fs::read(&source).unwrap(), PRINT_CONTRACT);
+}
+
+#[test]
+fn desktop_refuses_unqualified_pdfs_and_rechecks_the_source_at_export() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let scope = workspace.create("Refus PDF").unwrap().selection;
+    let source = root.path().join("Contrat.pdf");
+    fs::write(&source, TAGGED_CONTRACT).unwrap();
+    assert!(matches!(
+        import_document(&mut workspace, &scope, &source, &mut ContractNames),
+        Err(Error::PdfUnsupported)
+    ));
+    assert!(workspace.review(&scope, None).unwrap().is_none());
+    fs::write(&source, PRINT_CONTRACT).unwrap();
+    let review = import_document(&mut workspace, &scope, &source, &mut ContractNames).unwrap();
+    let approved = workspace
+        .approve(&scope, &review.token, link_brumelle(&review))
+        .unwrap();
+    let mut changed = PRINT_CONTRACT.to_vec();
+    changed.push(b' ');
+    fs::write(&source, &changed).unwrap();
+    assert!(matches!(
+        workspace.export(&scope, &review.token, root.path(), &approved.filename),
+        Err(Error::SourceChanged)
+    ));
+    assert!(workspace.review(&scope, None).unwrap().is_none());
+    assert!(workspace.snapshot(&scope).unwrap().documents.is_empty());
+    assert!(!root.path().join(&approved.filename).exists());
+    assert_eq!(fs::read(&source).unwrap(), changed);
+}
+
+#[test]
+#[ignore = "requires an assembled experimental assets directory"]
+fn pinned_model_runs_on_a_producer_pdf_and_restores_the_projection() {
+    let assets = PathBuf::from(std::env::var_os("PSEUDOCRAFT_ASSETS_TEST").unwrap());
+    let mut model = super::super::load_model(&assets, &assets).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("Contrat.pdf");
+    fs::write(&source, PRINT_CONTRACT).unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let scope = workspace.create("Contrat GLiNER").unwrap().selection;
+    let review = import_document(&mut workspace, &scope, &source, &mut model).unwrap();
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|entity| entity.source == DetectionSource::Model)
+    );
+    let decisions = review
+        .identifier_reviews
+        .iter()
+        .map(|item| match item.pending.reason {
+            anonym_core::txt::ReviewReason::Identifier => ReviewDecision::Substitute,
+            _ => item
+                .pending
+                .candidates
+                .iter()
+                .position(|candidate| candidate.compatible)
+                .map_or(ReviewDecision::Separate, |candidate| ReviewDecision::Link {
+                    candidate,
+                }),
+        })
+        .collect();
+    let approved = workspace
+        .approve(
+            &scope,
+            &review.token,
+            ReviewEdits {
+                decisions,
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    let record = workspace
+        .export(&scope, &review.token, root.path(), &approved.filename)
+        .unwrap();
+    assert_eq!(
+        workspace
+            .restore(
+                &scope,
+                &active_target(&record.details.unwrap().revision_id),
+                &approved.text
+            )
+            .unwrap()
+            .plain_text,
+        review.text
+    );
+}

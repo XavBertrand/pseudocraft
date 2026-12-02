@@ -266,3 +266,63 @@ fn pdf_refusal_source_changes_and_original_aliases_cannot_publish() {
     assert!(store.list_exports(&case.id).unwrap().is_empty());
     assert!(!target.exists());
 }
+
+#[test]
+fn recovers_an_interrupted_pdf_export_without_materializing_the_projection() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("source.pdf");
+    let destination = root.path().join("source.anon.txt");
+    fs::write(&source, PDF).unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Synthetic PDF recovery").unwrap();
+    let head = &case.active_revision;
+    let mut draft = inspect(&store, &case.id, head, &source);
+    store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .unwrap();
+    let projection = draft.text().to_owned();
+    let expected = store
+        .preview_pdf_txt(&case.id, head, &mut draft)
+        .unwrap()
+        .text;
+    let token = draft.operation_id().to_owned();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.export_txt_at(&case.id, head, draft.draft, &destination, |boundary| {
+            if boundary == Boundary::Ready {
+                std::panic::panic_any("synthetic checkpoint");
+            }
+        })
+    }));
+    assert!(interrupted.is_err());
+    assert!(!destination.exists());
+    let ready = store.export_record(&token).unwrap();
+    assert_eq!(ready.state, ExportState::Ready);
+    assert_ne!(expected, projection);
+    assert_eq!(
+        fs::read_to_string(temporary_path(&ready).unwrap()).unwrap(),
+        expected
+    );
+    drop(store);
+
+    let mut store = open(&database);
+    assert!(store.recover_exports().unwrap().iter().any(|result| {
+        result.operation_id == token && result.outcome == Ok(ExportState::Published)
+    }));
+    let record = store.export_record(&token).unwrap();
+    assert_eq!(record.document.format, "pdf");
+    assert_eq!(fs::read(&source).unwrap(), PDF);
+    assert_eq!(fs::read_to_string(&destination).unwrap(), expected);
+    assert_eq!(
+        store
+            .revision(&case.id, &record.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&expected)
+            .plain_text,
+        projection
+    );
+}

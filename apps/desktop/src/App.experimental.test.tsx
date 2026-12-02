@@ -362,12 +362,53 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     await openFirst(service);
     act(() => drop({ status: "finished", selection, result: { Err: "unsupported_file" } }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Seuls les fichiers TXT");
+    expect((await screen.findByRole("alert")).textContent).toContain("TXT UTF-8 ou un PDF textuel");
     fireEvent.click(button(second.name));
     await screen.findByRole("heading", { name: second.name });
     act(() => drop({ status: "finished", selection, result: { Ok: draft.token } }));
     expect(service.review).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("uses the PDF review workspace for drops and shows page provenance and TXT layout loss", async () => {
+    const service = backend();
+    const pdf = {
+      ...draft, filename: "Contrat.pdf", format: "pdf" as const, text: "Élodie\n\nBrumelle",
+      pageStarts: [0, 9], entities: [],
+      identifierReviews: [{
+        start: 9, end: 17, category: "person" as const, reason: "identity_conflict" as const,
+        candidates: [{ id: 1, original: "Élodie Brumelle", pseudonym: "Lucie Colin", saved: true, compatible: true }],
+      }],
+    };
+    vi.mocked(service.review).mockResolvedValueOnce(pdf);
+    vi.mocked(service.approve).mockResolvedValueOnce({
+      token: pdf.token, filename: "Contrat.anon.txt", substitutions: 1, text: "Élodie\n\nColin",
+    });
+    await openFirst(service);
+    act(() => drop({ status: "started", selection }));
+    act(() => drop({ status: "finished", selection, result: { Ok: pdf.token } }));
+    const review = await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(within(review).getByText(/Plusieurs identités possibles.*Page 2/)).toBeTruthy();
+    expect(within(review).getByText("La mise en page du PDF est perdue lors de l’export en TXT.")).toBeTruthy();
+    expect(button("Aperçu avant export").disabled).toBe(true);
+    fireEvent.click(button(/Associer à Élodie Brumelle/));
+    fireEvent.click(button("Aperçu avant export"));
+    await screen.findByRole("heading", { name: "Aperçu avant export" });
+    expect(screen.getByLabelText("Nom du fichier exporté")).toHaveProperty("value", "Contrat.anon.txt");
+    fireEvent.click(button("Exporter le TXT"));
+    await waitFor(() => expect(service.exportFile).toHaveBeenCalledWith(selection, pdf.token, "Contrat.anon.txt"));
+  });
+
+  it("explains unsupported PDF imports in French and English without parser details", async () => {
+    const service = backend();
+    vi.mocked(service.pickReview).mockRejectedValueOnce("pdf_unreliable_text");
+    vi.mocked(service.review).mockResolvedValueOnce(null);
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT ou PDF/));
+    expect((await screen.findByRole("alert")).textContent).toContain("Exportez le document source en TXT UTF-8");
+    fireEvent.change(screen.getByRole("combobox", { name: "Langue de la revue" }), { target: { value: "en" } });
+    act(() => drop({ status: "finished", selection, result: { Err: "pdf_image_content" } }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Open a text-only PDF or a UTF-8 TXT file");
   });
 
   it("gates duplicate export, handles cancellation and permits a new destination after collision", async () => {

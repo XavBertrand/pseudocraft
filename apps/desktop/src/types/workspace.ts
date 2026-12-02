@@ -33,6 +33,7 @@ export interface DeanonymizeResult {
 
 export type ServiceError =
   | "unsupported_file"
+  | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "invalid_selection"
   | "session_not_found"
   | "processing_failed"
@@ -93,6 +94,8 @@ export type ReviewDecision =
 export interface ReviewDraft {
   token: string;
   filename: string;
+  format?: "txt" | "pdf";
+  pageStarts?: number[];
   text: string;
   entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
   identifierReviews?: PendingOccurrence[];

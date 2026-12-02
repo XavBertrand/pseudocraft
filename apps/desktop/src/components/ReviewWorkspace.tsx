@@ -8,7 +8,7 @@ import type {
 
 type Range = Pick<ManualSpan, "start" | "end">;
 type Copy = typeof reviewStrings[ReviewLanguage];
-type Occurrence = PendingOccurrence & { index: number; line: number; value: string };
+type Occurrence = PendingOccurrence & { index: number; line: number; page?: number; value: string };
 type Automatic = ReviewDraft["entities"][number];
 
 const priority = { identity_conflict: 0, ambiguous_identity: 1, identifier: 2 };
@@ -53,6 +53,10 @@ function locateLine(lines: number[], index: number) {
   return first + 1;
 }
 
+function location(copy: Copy, line: number, page?: number) {
+  return page === undefined ? copy.line(line) : `${copy.page(page)} · ${copy.line(line)}`;
+}
+
 function Excerpt({ text, start, end }: Range & { text: string }) {
   const lineStart = start === 0 ? 0 : text.lastIndexOf("\n", start - 1) + 1;
   const lineEnd = text.indexOf("\n", end);
@@ -93,7 +97,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoo
   const reason = isIdentifier ? copy.identifier : item.reason === "identity_conflict" ? copy.conflict : copy.ambiguous;
   return <section className="review-card" aria-labelledby="review-decision-heading">
     <div className="review-card-meta">
-      <span>{reason} · {copy.categories[item.category]} · {copy.line(item.line)}</span>
+      <span>{reason} · {copy.categories[item.category]} · {location(copy, item.line, item.page)}</span>
       {decision && <span className="review-decided"><Check size={15} aria-hidden="true" />{copy.resolved}</span>}
     </div>
     <h2 id="review-decision-heading">{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
@@ -117,7 +121,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoo
       <p>{copy.relatedHint}</p>
       <ul className="review-occurrences">
         {[item, ...choices].sort((a, b) => a.start - b.start).map((other) => <li key={other.start}>
-          <small>{copy.line(other.line)}</small>
+          <small>{location(copy, other.line, other.page)}</small>
           <Excerpt text={text} start={units[other.start]} end={units[other.end]} />
         </li>)}
       </ul>
@@ -169,6 +173,7 @@ function AutomaticList({ groups, draft, excluded, separated, offsets, lines, cop
                   <label className="review-check"><input type="checkbox" checked={!excluded.has(item.index)} disabled={busy}
                     onChange={(event) => onToggle(item.index, event.target.checked)} />
                     <span>{name}{item.pseudonym && !separated.includes(item.index) && <> → {item.pseudonym}</>}</span></label>
+                  {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, item.start))}</small>}
                   <Excerpt text={draft.text} start={start} end={end} />
                   {excluded.has(item.index) && <p className="review-privacy">{copy.keepWarning}</p>}
                 </li>;
@@ -230,9 +235,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const pending = draft.identifierReviews ?? [];
   const occurrences = useMemo(() => (draft.identifierReviews ?? []).map((item, index) => ({
     ...item, index, line: locateLine(lines, offsets.units[item.start]),
+    page: draft.pageStarts ? locateLine(draft.pageStarts, item.start) : undefined,
     value: draft.text.slice(offsets.units[item.start], offsets.units[item.end]),
   })).sort((a, b) => priority[a.reason] - priority[b.reason] || a.start - b.start),
-  [draft.identifierReviews, draft.text, lines, offsets]);
+  [draft.identifierReviews, draft.pageStarts, draft.text, lines, offsets]);
   const unresolved = occurrences.filter((item) => !decisions[item.index]);
   const current = occurrences.find((item) => item.index === index) ?? occurrences[0];
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
@@ -360,6 +366,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <FileText size={23} aria-hidden="true" />
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
+              {draft.format === "pdf" && <p>{copy.pdfLayout}</p>}
             </div>
           </div>
           <label className="review-language"><span className="sr-only">{copy.language}</span>
@@ -408,7 +415,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
               <label>{copy.jump}
                 <select value={current.index} disabled={busy} onChange={(event) => jumpTo(Number(event.target.value))}>
                   {occurrences.map((item) => <option key={item.index} value={item.index}>
-                    {copy.line(item.line)} · {item.value}{decisions[item.index] ? ` · ${copy.resolved}` : ""}
+                    {location(copy, item.line, item.page)} · {item.value}{decisions[item.index] ? ` · ${copy.resolved}` : ""}
                   </option>)}
                 </select>
               </label>
@@ -436,6 +443,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           {added.length > 0 && <section className="review-card" aria-label={copy.manual}><h2>{copy.manual}</h2>
             <ul className="review-occurrences">
               {added.map((item, i) => <li key={item.start}>
+                {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, item.start))}</small>}
                 <Excerpt text={draft.text} start={offsets.units[item.start]} end={offsets.units[item.end]} />
                 <button type="button" className="button" disabled={busy}
                   onClick={() => { setAdded(added.filter((_, index) => index !== i)); setLocalError(null); }}>
@@ -454,6 +462,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
         {showIssue && <div className="feedback error" role="alert">
           <p>{conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
+          {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, range.start))}</small>}
           <Excerpt text={draft.text} start={offsets.units[range.start]} end={offsets.units[range.end]} />
           {!issuePending && conflict.issue === "reversal" && <p>{copy.keepWarning}</p>}
           <div className="review-controls">

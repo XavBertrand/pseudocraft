@@ -4,6 +4,12 @@ import type { BackendConnection, BackendInfo, CaseDropEvent, NativeDropEvent, Se
 
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
+  pdf_image_content: "Ce PDF contient une image ou une page sans texte vérifiable. Ouvrez un PDF entièrement textuel ou un TXT UTF-8.",
+  pdf_encrypted: "Ce PDF est chiffré. Ouvrez une copie non chiffrée si vous y êtes autorisé.",
+  pdf_unreliable_text: "Le texte de ce PDF ne peut pas être vérifié. Exportez le document source en TXT UTF-8, puis ouvrez ce fichier.",
+  pdf_unsupported: "Ce type de PDF ne peut pas être traité. Exportez le document source en TXT UTF-8 ou en PDF textuel non balisé.",
+  pdf_invalid: "Ce fichier PDF ne peut pas être lu. Vérifiez son format ou exportez une nouvelle copie depuis le document source.",
+  pdf_limit: "Ce PDF dépasse les limites de traitement. Divisez-le en fichiers plus petits ou exportez-le en TXT UTF-8.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
   session_not_found: "Ce dossier n’est plus disponible. Sélectionnez un autre dossier.",
   processing_failed: "La démonstration n’a pas pu traiter cette demande. Réessayez.",
@@ -54,9 +60,23 @@ const messages: Record<ServiceError, string> = {
   recovery_required: "La publication n’a pas été confirmée. Vérifiez l’historique et lancez la vérification des exports interrompus.",
 };
 
-export function messageFor(error: unknown, fallback: string, experimental = false): string {
+const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
+  pdf_image_content: "This PDF contains an image or a page without verifiable text. Open a text-only PDF or a UTF-8 TXT file.",
+  pdf_encrypted: "This PDF is encrypted. Open an unencrypted copy if you are authorized to do so.",
+  pdf_unreliable_text: "The text in this PDF could not be verified. Export the source document as UTF-8 TXT, then open that file.",
+  pdf_unsupported: "This type of PDF cannot be processed. Export the source document as UTF-8 TXT or an untagged text PDF.",
+  pdf_invalid: "This PDF could not be read. Check the file format or export a new copy from the source document.",
+  pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
+};
+
+export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (experimental) {
-    if (error === "unsupported_file") return "Seuls les fichiers TXT sont pris en charge. Word, Excel et PowerPoint sont indisponibles.";
+    if (language === "en" && typeof error === "string" && Object.hasOwn(pdfErrorsEn, error)) {
+      return pdfErrorsEn[error as ServiceError]!;
+    }
+    if (error === "unsupported_file") return language === "en"
+      ? "Choose a UTF-8 TXT file or a text PDF."
+      : "Choisissez un fichier TXT UTF-8 ou un PDF textuel.";
     if (error === "processing_failed") return "Impossible de traiter cette demande locale. Vérifiez la revue et réessayez.";
     if (error === "export_failed") return "La vérification du fichier a échoué. Vérifiez les droits d’accès et choisissez un dossier sur un disque NTFS local pour exporter.";
     if (error === "folder_unavailable") return "Impossible d’ouvrir le dossier d’export.";

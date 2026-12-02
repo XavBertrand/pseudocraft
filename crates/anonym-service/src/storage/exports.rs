@@ -126,6 +126,10 @@ impl TxtDraft {
         &self.report
     }
 
+    pub fn pdf_evidence(&self) -> Option<&PdfEvidence> {
+        self.pdf.as_deref()
+    }
+
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
         self.preview_digest = None;
@@ -181,13 +185,39 @@ impl TxtInspection {
         self.inspect_projection(source, digest, bytes, None, model)
     }
 
+    /// Inspect a supported local document for the desktop text review.
+    pub fn inspect_document(
+        self,
+        path: &Path,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, PdfInspectionError> {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        {
+            return self.inspect_pdf(path, model).map(|pdf| pdf.draft);
+        }
+        let (source, bytes) = files::read_source(path).map_err(ExportError::from)?;
+        if bytes.starts_with(b"%PDF-") {
+            return Err(PdfInspectionError::Refused(pdf::Refusal::InvalidPdf));
+        }
+        let digest = Sha256::digest(&bytes).into();
+        Ok(self.inspect_projection(source, digest, bytes, None, model)?)
+    }
+
     /// Inspect a local PDF and use its projection as the input to the TXT review and export.
     pub fn inspect_pdf(
         self,
         path: &Path,
         model: &mut dyn InferenceEngine,
     ) -> Result<PdfDraft, PdfInspectionError> {
-        let (source, bytes) = files::read_pdf_source(path).map_err(ExportError::from)?;
+        let (source, bytes) = files::read_pdf_source(path).map_err(|error| {
+            if error == files::Error::FileTooLarge {
+                PdfInspectionError::Refused(pdf::Refusal::InputTooLarge)
+            } else {
+                ExportError::from(error).into()
+            }
+        })?;
         let digest = Sha256::digest(&bytes).into();
         let pdf::Projection {
             text,

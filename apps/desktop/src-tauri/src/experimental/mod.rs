@@ -7,7 +7,7 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{ExportError, StoreError, TxtInspection};
+use anonym_service::{ExportError, PdfInspectionError, StoreError, TxtInspection, pdf::Refusal};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -27,6 +27,12 @@ use workspace::{
 #[serde(rename_all = "snake_case")]
 enum Error {
     UnsupportedFile,
+    PdfImageContent,
+    PdfEncrypted,
+    PdfUnreliableText,
+    PdfUnsupported,
+    PdfInvalid,
+    PdfLimit,
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -156,6 +162,31 @@ impl From<ExportError> for Error {
     }
 }
 
+impl From<PdfInspectionError> for Error {
+    fn from(error: PdfInspectionError) -> Self {
+        match error {
+            PdfInspectionError::Export(error) => error.into(),
+            PdfInspectionError::Refused(reason) => match reason {
+                Refusal::ImageContent { .. } | Refusal::NoNativeText { .. } => {
+                    Self::PdfImageContent
+                }
+                Refusal::Encrypted => Self::PdfEncrypted,
+                Refusal::UnreliableMapping { .. } | Refusal::IncompleteExtraction { .. } => {
+                    Self::PdfUnreliableText
+                }
+                Refusal::UnsupportedProfile { .. } => Self::PdfUnsupported,
+                Refusal::InvalidPdf => Self::PdfInvalid,
+                Refusal::InputTooLarge
+                | Refusal::TooManyPages
+                | Refusal::StructureLimit
+                | Refusal::DecodedResourceLimit { .. }
+                | Refusal::WorkLimit { .. }
+                | Refusal::TextLimit { .. } => Self::PdfLimit,
+            },
+        }
+    }
+}
+
 impl State {
     fn status(&self) -> ModelStatus {
         *self.model_status.lock().expect("model status mutex")
@@ -212,7 +243,7 @@ impl State {
         let revision = inspection.revision_id().to_owned();
         let draft = {
             let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-            inspection.inspect_txt(path, &mut *model)?
+            inspection.inspect_document(path, &mut *model)?
         };
         self.workspace()?.begin(selection, revision, draft)
     }
@@ -364,8 +395,8 @@ async fn pick_txt_review(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choisir un fichier TXT")
-            .add_filter("Texte UTF-8", &["txt"])
+            .set_title("Choisir un fichier TXT ou PDF")
+            .add_filter("TXT UTF-8 et PDF", &["txt", "pdf"])
             .blocking_pick_file()
         else {
             return Ok(None);

@@ -99,6 +99,9 @@ pub struct Review {
     selection: Selection,
     revision_id: String,
     filename: String,
+    format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_starts: Option<Vec<usize>>,
     text: String,
     entities: Vec<ReviewEntity>,
     identifier_reviews: Vec<ReviewItem>,
@@ -676,6 +679,13 @@ fn review_view(
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?
         .to_owned();
+    let page_starts = draft.pdf_evidence().map(|pdf| {
+        std::iter::once(0)
+            .chain(pdf.spans.iter().filter_map(|span| {
+                matches!(span.origin, anonym_service::pdf::Origin::PageBreak).then_some(span.end)
+            }))
+            .collect()
+    });
     let view = |index, entity: &Detection, proposal| {
         let ByteSpan { start, end } = entity.span();
         ReviewEntity {
@@ -692,6 +702,8 @@ fn review_view(
         selection: selection.clone(),
         revision_id: revision_id.to_owned(),
         filename,
+        format: if page_starts.is_some() { "pdf" } else { "txt" },
+        page_starts,
         text: draft.text().to_owned(),
         entities: draft
             .report()
