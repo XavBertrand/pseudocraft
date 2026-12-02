@@ -9,7 +9,7 @@ mod platform;
 use platform::{Directory, Stamp};
 
 const PAYLOAD_VERSION: u32 = 1;
-const TXT_ADAPTER_VERSION: u32 = 1;
+const ADAPTER_VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -69,12 +69,12 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
-        let (source, bytes) = draft.read_verified_source()?;
+        let (source, source_size) = draft.verify_source()?;
         let destination = files::inspect_destination(destination, std::iter::once(&source))?;
         if destination.exists() {
             return Err(ExportError::DestinationOccupied);
         }
-        let (dictionary, output) = draft.rewrite_txt(dictionary, &bytes)?;
+        let (dictionary, output) = draft.rewrite_txt(dictionary)?;
         let export_sha256 = Sha256::digest(&output.bytes).into();
         if draft
             .preview_digest
@@ -83,22 +83,21 @@ impl Store {
             return Err(TxtError::Integrity.into());
         }
         let document = DocumentDetails {
-            format: "txt".into(),
+            format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
             source_name: file_name(&source.path)?,
             source_path: source.path.clone(),
             source_sha256: draft.digest,
-            source_size: bytes.len() as u64,
+            projection_sha256: draft.pdf.as_ref().map(|pdf| pdf.projection_sha256),
+            source_size,
             destination_name: file_name(&destination.path)?,
             destination_path: destination.path,
             export_sha256,
             export_size: output.bytes.len() as u64,
             processed_at: now()?,
-            adapter_version: TXT_ADAPTER_VERSION,
+            adapter_version: ADAPTER_VERSION,
             engine_version: DICTIONARY_ENGINE_VERSION,
             statistics: [("substitutions".into(), output.substitution_count as u64)].into(),
         };
-        drop(bytes);
-
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;
         let _source_guard = verified_source(&document, source.identity)?;

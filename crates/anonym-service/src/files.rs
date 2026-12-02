@@ -53,7 +53,15 @@ impl Source {
 }
 
 pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
-    require_txt(path)?;
+    read_document(path, "txt", MAX_INPUT)
+}
+
+pub(crate) fn read_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
+    read_document(path, "pdf", crate::pdf::MAX_INPUT)
+}
+
+fn read_document(path: &Path, extension: &str, limit: usize) -> Result<(Source, Vec<u8>), Error> {
+    require_extension(path, extension)?;
     validate_local(path, false)?;
     let path = path.canonicalize().map_err(|_| Error::ReadFailed)?;
     validate_local(&path, false)?;
@@ -62,12 +70,12 @@ pub fn read_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     if !metadata.is_file() {
         return Err(Error::InvalidSelection);
     }
-    if metadata.len() > MAX_INPUT as u64 {
+    if metadata.len() > limit as u64 {
         return Err(Error::FileTooLarge);
     }
     let identity = identity(&file).map_err(|_| Error::ReadFailed)?;
-    let bytes = read_limited(&mut file, MAX_INPUT).map_err(|_| Error::ReadFailed)?;
-    if bytes.len() > MAX_INPUT {
+    let bytes = read_limited(&mut file, limit).map_err(|_| Error::ReadFailed)?;
+    if bytes.len() > limit {
         return Err(Error::FileTooLarge);
     }
     Ok((Source { path, identity }, bytes))
@@ -77,7 +85,7 @@ pub fn inspect_destination<'a>(
     destination: &Path,
     sources: impl Iterator<Item = &'a Source>,
 ) -> Result<Destination, Error> {
-    require_txt(destination)?;
+    require_extension(destination, "txt")?;
     validate_local(destination, true)?;
     let (Some(parent), Some(filename)) = (destination.parent(), destination.file_name()) else {
         return Err(Error::InvalidSelection);
@@ -181,11 +189,11 @@ impl Exported {
     }
 }
 
-fn require_txt(path: &Path) -> Result<(), Error> {
+fn require_extension(path: &Path, expected: &str) -> Result<(), Error> {
     if path
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_none_or(|extension| !extension.eq_ignore_ascii_case("txt"))
+        .is_none_or(|extension| !extension.eq_ignore_ascii_case(expected))
     {
         return Err(Error::UnsupportedFile);
     }

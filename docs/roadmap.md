@@ -10,6 +10,8 @@
 
 **M5A PDF.** L’audit propose M5B pour l’extraction native vers TXT, M5C pour la génération d’un PDF à partir du texte pseudonymisé, M5D pour l’OCR local et M5E pour l’intégration et l’acceptation. Les gates des profils PDF restent applicables. [Audit et plan M5A–M5E](milestones/M5A-pdf-audit.md) · [Sonde d’extraction M5B.1](milestones/M5B.1-native-pdf-probe.md)
 
+**M5B.2 PDF natif vers TXT.** Le service headless extrait une projection UTF-8 bornée avec repères par page, applique la revue M4E/M4F du dossier à la révision attendue, puis publie un TXT pseudonymisé par le protocole sécurisé existant. Le profil de départ admet les PDF texte synthétiques vérifiés et refuse notamment le contenu image, les PDF chiffrés et les correspondances de glyphes non fiables. La restauration historique cible la projection extraite. La qualification de la distribution Windows reste au gate M4/C01E. [Implémentation, mesures et validation M5B.2](milestones/M5B.2-native-pdf.md)
+
 C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
 | Jalon et dépendances | Objectif, périmètre et livrable | Code concerné et risque | Tests et critères d’acceptation | Hors périmètre |

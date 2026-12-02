@@ -1204,3 +1204,5 @@ fn explicit_review_keeps_homonyms_separate_and_reuses_the_chosen_key_after_reope
         0
     );
 }
+
+mod pdf;

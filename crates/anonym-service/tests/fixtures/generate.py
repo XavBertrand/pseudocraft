@@ -36,7 +36,12 @@ def main():
     dense = b"".join(run(48, 760 - row * 18, "€" * 60) for row in range(40))
     make("text-limit.pdf", [(b"", dense)] * 19, flate=True)
     # Synthetic cross-format evidence including a rule-recognized contact and ambiguous identifier.
-    make("case.pdf", [(b"", run(48, 720, "Contact : elodie@example.test") + run(48, 692, "IBAN : FR00 0000 0000 0000 0000 0000 000"))], flate=True)
+    case = (
+        run(48, 746, "Mme Éloïse Brumelle confirme.")
+        + run(48, 720, "Mme Brumelle répond. Contact : elodie@example.test")
+        + run(48, 692, "IBAN : FR00 0000 0000 0000 0000 0000 000")
+    )
+    make("case.pdf", [(b"", case)], flate=True)
 
 
 if __name__ == "__main__":

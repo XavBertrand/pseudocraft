@@ -1,8 +1,8 @@
 use super::*;
-use crate::files;
+use crate::{files, pdf};
 use anonym_core::{
     inference::InferenceEngine,
-    txt::{ByteSpan, DetectionReport, ReviewPlan, TxtError},
+    txt::{ByteSpan, DetectionReport, ReviewDecision, ReviewPlan, TxtError},
 };
 #[cfg(not(any(windows, test)))]
 use std::path::Path;
@@ -62,9 +62,40 @@ impl std::fmt::Display for ExportError {
 
 impl std::error::Error for ExportError {}
 
+#[derive(Debug)]
+pub enum PdfInspectionError {
+    Export(ExportError),
+    Refused(pdf::Refusal),
+}
+
+impl From<ExportError> for PdfInspectionError {
+    fn from(error: ExportError) -> Self {
+        Self::Export(error)
+    }
+}
+
+impl std::fmt::Display for PdfInspectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Export(error) => error.fmt(formatter),
+            Self::Refused(reason) => write!(formatter, "{reason:?}"),
+        }
+    }
+}
+
+impl std::error::Error for PdfInspectionError {}
+
+/// Metadata for the exact PDF projection used by the text review.
+pub struct PdfEvidence {
+    pub projection_sha256: [u8; 32],
+    pub spans: Vec<pdf::Span>,
+    pub warnings: Vec<pdf::Warning>,
+}
+
 #[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
+    pdf: Option<Arc<PdfEvidence>>,
     case_id: String,
     revision_id: String,
     operation_id: String,
@@ -102,6 +133,34 @@ impl TxtDraft {
     }
 }
 
+/// An inspected PDF with review decisions tied to this operation's projection.
+#[derive(Clone)]
+pub struct PdfDraft {
+    draft: TxtDraft,
+    review: Option<ReviewPlan>,
+}
+
+impl PdfDraft {
+    pub fn text(&self) -> &str {
+        self.draft.text()
+    }
+
+    pub fn report(&self) -> &DetectionReport {
+        self.draft.report()
+    }
+
+    pub fn evidence(&self) -> &PdfEvidence {
+        self.draft
+            .pdf
+            .as_deref()
+            .expect("PDF draft has extraction evidence")
+    }
+
+    pub fn operation_id(&self) -> &str {
+        self.draft.operation_id()
+    }
+}
+
 pub struct TxtInspection {
     case_id: String,
     revision: Revision,
@@ -118,14 +177,53 @@ impl TxtInspection {
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
         let (source, bytes) = files::read_source(path)?;
+        let digest = Sha256::digest(&bytes).into();
+        self.inspect_projection(source, digest, bytes, None, model)
+    }
+
+    /// Inspect a local PDF and use its projection as the input to the TXT review and export.
+    pub fn inspect_pdf(
+        self,
+        path: &Path,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<PdfDraft, PdfInspectionError> {
+        let (source, bytes) = files::read_pdf_source(path).map_err(ExportError::from)?;
+        let digest = Sha256::digest(&bytes).into();
+        let pdf::Projection {
+            text,
+            spans,
+            warnings,
+        } = pdf::extract(bytes).map_err(PdfInspectionError::Refused)?;
+        let evidence = Arc::new(PdfEvidence {
+            projection_sha256: Sha256::digest(text.as_bytes()).into(),
+            spans,
+            warnings,
+        });
+        let draft =
+            self.inspect_projection(source, digest, text.into_bytes(), Some(evidence), model)?;
+        Ok(PdfDraft {
+            draft,
+            review: None,
+        })
+    }
+
+    fn inspect_projection(
+        self,
+        source: files::Source,
+        digest: [u8; 32],
+        bytes: Vec<u8>,
+        pdf: Option<Arc<PdfEvidence>>,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
         let report = self.revision.dictionary.detect(&bytes, model)?;
         Ok(TxtDraft {
             source,
+            pdf,
             case_id: self.case_id,
             revision_id: self.revision.id,
             operation_id: random_id()?,
-            digest: Sha256::digest(bytes.as_slice()).into(),
+            digest,
             input: Arc::new(bytes),
             report,
             preview_digest: None,
@@ -139,6 +237,53 @@ pub struct TxtPreview {
 }
 
 impl Store {
+    pub fn prepare_pdf_review(
+        &self,
+        case_id: &str,
+        expected: &str,
+        pdf: &mut PdfDraft,
+    ) -> Result<ReviewPlan, ExportError> {
+        pdf.review = None;
+        let plan = self.prepare_txt_review(case_id, expected, &mut pdf.draft)?;
+        pdf.review = Some(plan.clone());
+        Ok(plan)
+    }
+
+    pub fn resolve_pdf_review(
+        &self,
+        case_id: &str,
+        expected: &str,
+        pdf: &mut PdfDraft,
+        decisions: &[ReviewDecision],
+    ) -> Result<(), ExportError> {
+        self.inspected_txt_dictionary(case_id, expected, &pdf.draft)?;
+        pdf.draft.verify_source()?;
+        let review = pdf.review.as_ref().ok_or(TxtError::ReviewRequired)?;
+        pdf.draft.preview_digest = None;
+        pdf.draft.report.resolve_review(review, decisions)?;
+        pdf.review = None;
+        Ok(())
+    }
+
+    pub fn preview_pdf_txt(
+        &self,
+        case_id: &str,
+        expected: &str,
+        pdf: &mut PdfDraft,
+    ) -> Result<TxtPreview, ExportError> {
+        self.preview_txt(case_id, expected, &mut pdf.draft)
+    }
+
+    pub fn export_pdf_txt(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        pdf: PdfDraft,
+        destination: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        self.export_txt(case_id, expected, pdf.draft, destination)
+    }
+
     pub fn txt_inspection(
         &self,
         case_id: &str,
@@ -176,6 +321,9 @@ impl Store {
     ) -> Result<ReviewPlan, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         draft.preview_digest = None;
+        if draft.pdf.is_some() {
+            draft.verify_source()?;
+        }
         Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
     }
 
@@ -188,8 +336,8 @@ impl Store {
     ) -> Result<TxtPreview, ExportError> {
         *conflict = None;
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
-        let (_, bytes) = draft.read_verified_source()?;
-        let (_, output) = draft.rewrite_txt_at(dictionary, &bytes, conflict)?;
+        draft.verify_source()?;
+        let (_, output) = draft.rewrite_txt_at(dictionary, conflict)?;
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
@@ -206,6 +354,11 @@ impl Store {
     ) -> Result<TxtSession, ExportError> {
         draft.check_scope(case_id, expected)?;
         let dictionary = self.active_txt_revision(case_id, expected)?.dictionary;
+        if let Some(pdf) = &draft.pdf
+            && <[u8; 32]>::from(Sha256::digest(draft.input.as_slice())) != pdf.projection_sha256
+        {
+            return Err(TxtError::Integrity.into());
+        }
         dictionary.check_inspection(&draft.report)?;
         Ok(dictionary)
     }
@@ -216,18 +369,17 @@ impl TxtDraft {
     fn rewrite_txt(
         &self,
         dictionary: TxtSession,
-        bytes: &[u8],
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        self.rewrite_txt_at(dictionary, bytes, &mut None)
+        self.rewrite_txt_at(dictionary, &mut None)
     }
 
     fn rewrite_txt_at(
         &self,
         mut dictionary: TxtSession,
-        bytes: &[u8],
         conflict: &mut Option<ByteSpan>,
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
-        let output = dictionary.rewrite_with_conflict(bytes, self.report.clone(), conflict)?;
+        let output =
+            dictionary.rewrite_with_conflict(&self.input, self.report.clone(), conflict)?;
         if output.substitution_count == 0 {
             return Err(ExportError::NoSubstitutions);
         }
@@ -241,15 +393,19 @@ impl TxtDraft {
         Ok(())
     }
 
-    fn read_verified_source(&self) -> Result<(files::Source, Zeroizing<Vec<u8>>), ExportError> {
-        let (source, bytes) = files::read_source(&self.source.path)?;
+    fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
+        let (source, bytes) = if self.pdf.is_some() {
+            files::read_pdf_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
+        } else {
+            files::read_source(&self.source.path)?
+        };
         let bytes = Zeroizing::new(bytes);
         if source.identity != self.source.identity
             || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != self.digest
         {
             return Err(ExportError::SourceChanged);
         }
-        Ok((source, bytes))
+        Ok((source, bytes.len() as u64))
     }
 }
 
@@ -284,6 +440,8 @@ pub struct DocumentDetails {
     pub source_name: String,
     pub source_path: PathBuf,
     pub source_sha256: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection_sha256: Option<[u8; 32]>,
     pub source_size: u64,
     pub destination_name: String,
     pub destination_path: PathBuf,
