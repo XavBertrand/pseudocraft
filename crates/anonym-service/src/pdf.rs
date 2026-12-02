@@ -14,6 +14,7 @@ const MIN_COLUMN_GUTTER: f32 = 48.0;
 pub enum Refusal {
     InputTooLarge,
     TooManyPages,
+    StructureLimit,
     DecodedResourceLimit { page: usize },
     WorkLimit { page: usize },
     TextLimit { page: usize },
@@ -110,10 +111,7 @@ fn column_split(text: &pdfcraft_render::PageText, gutter: f32) -> Option<(Vec<us
     (left_top < right_bottom && right_top < left_bottom).then_some((left, right))
 }
 
-fn table_rows(text: &pdfcraft_render::PageText, gutters: &[f32]) -> Option<Vec<Vec<usize>>> {
-    if !(2..=7).contains(&gutters.len()) {
-        return None;
-    }
+fn table_rows(text: &pdfcraft_render::PageText) -> Option<Vec<Vec<usize>>> {
     let glyphs = &text.glyphs;
     let mut order: Vec<_> = (0..glyphs.len()).collect();
     order.sort_by(|&a, &b| glyphs[a].rect[1].total_cmp(&glyphs[b].rect[1]));
@@ -127,18 +125,28 @@ fn table_rows(text: &pdfcraft_render::PageText, gutters: &[f32]) -> Option<Vec<V
             rows.push(vec![index]);
         }
     }
-    let mut full_rows = 0;
+    let mut previous = Vec::new();
+    let mut found = false;
     for row in &mut rows {
         row.sort_by(|&a, &b| glyphs[a].rect[0].total_cmp(&glyphs[b].rect[0]));
-        let mut occupied = 0u8;
-        for &index in row.iter() {
-            occupied |= 1 << gutters.partition_point(|x| *x < glyphs[index].rect[0]);
+        let mut starts = vec![glyphs[row[0]].rect[0]];
+        for pair in row.windows(2) {
+            let start = glyphs[pair[1]].rect[0];
+            if start - glyphs[pair[0]].rect[2] >= MIN_COLUMN_GUTTER {
+                starts.push(start);
+            }
         }
-        if occupied.count_ones() as usize == gutters.len() + 1 {
-            full_rows += 1;
-        }
+        // Three aligned cells on consecutive rows distinguish the table fixtures
+        // from two full-height narrative columns and from isolated wide gaps.
+        found |= starts.len() >= 3
+            && starts.len() == previous.len()
+            && starts
+                .iter()
+                .zip(&previous)
+                .all(|(left, right): (&f32, &f32)| (left - right).abs() <= 10.0);
+        previous = starts;
     }
-    (full_rows >= 2).then_some(rows)
+    found.then_some(rows)
 }
 
 /// Extract an in-memory projection with half-open UTF-8 byte spans and crop-relative quads.
@@ -171,10 +179,10 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         }
         let mut actual = std::collections::BTreeMap::new();
         for glyph in &text.glyphs {
-            if glyph.rect[0] < -0.01
-                || glyph.rect[1] < -0.01
-                || glyph.rect[2] > evidence.width + 0.01
-                || glyph.rect[3] > evidence.height + 0.01
+            if glyph.rect[0] < evidence.bounds[0] - 0.01
+                || glyph.rect[1] < evidence.bounds[1] - 0.01
+                || glyph.rect[2] > evidence.bounds[2] + 0.01
+                || glyph.rect[3] > evidence.bounds[3] + 0.01
                 || glyph.rect[2] <= glyph.rect[0]
                 || glyph.rect[3] <= glyph.rect[1]
                 || glyph.direction[0] < 0.999
@@ -202,7 +210,7 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         }
         let gutters = gutters(&text);
         let mut row_of = text.line_of.clone();
-        let table = table_rows(&text, &gutters);
+        let table = table_rows(&text);
         if let Some(rows) = &table {
             result.warnings.push(Warning::InferredTable { page });
             for (row, glyphs) in rows.iter().enumerate() {

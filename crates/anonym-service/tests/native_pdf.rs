@@ -184,7 +184,14 @@ fn independent_file_page_decode_and_work_limits_are_enforced() {
 #[test]
 #[ignore = "release measurement and cross-platform projection digest"]
 fn measure_production_extraction() {
-    for (name, bytes) in [("legal", LEGAL), ("columns", PROBE_NATIVE), ("crop", CROP)] {
+    for (name, bytes) in [
+        ("legal", LEGAL),
+        ("columns", PROBE_NATIVE),
+        ("crop", CROP),
+        ("edge", PRINT),
+        ("objects", OBJECTS),
+        ("subset", SUBSET),
+    ] {
         let start = std::time::Instant::now();
         let projection = extract(bytes.to_vec()).unwrap();
         let elapsed = start.elapsed();
@@ -196,4 +203,80 @@ fn measure_production_extraction() {
             projection.text.len()
         );
     }
+}
+
+const OBJECTS: &[u8] = include_bytes!("fixtures/producers/objects.pdf");
+const PRINT: &[u8] = include_bytes!("fixtures/producers/edge-untagged.pdf");
+const SUBSET: &[u8] = include_bytes!("fixtures/producers/subset.pdf");
+
+#[test]
+fn producer_pdf_structures() {
+    let objects = extract(OBJECTS.to_vec()).unwrap();
+    assert!(objects == extract(LEGAL.to_vec()).unwrap());
+    let print = extract(PRINT.to_vec()).unwrap();
+    assert!(print == extract(PRINT.to_vec()).unwrap());
+    assert_eq!(
+        print.text,
+        "Cabinet fictif — Dossier de démonstration\nContrat de travail\nMme Éloïse Brumelle et Mme Lise Brumelle ont signé l’accord.\nMme Brumelle confirme la prise d’effet. Contact : elodie@example.test\nArticle 1 — Affectation et indemnité : 250 €.\nPage 1 — Exemplaire synthétique\n\nCabinet fictif — Annexe\nPièce\tObjet\tMontant\n1\tAffiche créée\t250 €\nÉlodie d’Arc-Lévy a vérifié la pièce.\nPage 2 — Exemplaire synthétique"
+    );
+    let subset = extract(SUBSET.to_vec()).unwrap();
+    assert_eq!(
+        subset.text,
+        "Cabinet — Contrat signé\nÉlodie d’Arc-Lévy vérifie l’accord."
+    );
+    assert!(
+        subset
+            .spans
+            .iter()
+            .any(|span| matches!(span.origin, Origin::Glyph { .. })
+                && &subset.text[span.start..span.end] == "fi")
+    );
+}
+
+#[test]
+fn unqualified_producer_exports_stay_refused() {
+    for input in [
+        include_bytes!("fixtures/producers/edge.pdf").as_slice(),
+        include_bytes!("fixtures/producers/writer.pdf").as_slice(),
+        include_bytes!("fixtures/producers/writer-docx.pdf").as_slice(),
+    ] {
+        assert!(matches!(
+            extract(input.to_vec()),
+            Err(Refusal::UnsupportedProfile { .. })
+        ));
+    }
+}
+
+#[test]
+fn embedded_glyph_mapping_and_compressed_structure_are_checked() {
+    use lopdf::{Document, Object};
+    let mut document = Document::load_mem(SUBSET).unwrap();
+    let stream = document
+        .objects
+        .get_mut(&(8, 0))
+        .and_then(|object| object.as_stream_mut().ok())
+        .unwrap();
+    let mut cmap = String::from_utf8(stream.get_plain_content().unwrap()).unwrap();
+    assert!(cmap.contains("<00c9>"));
+    cmap = cmap.replace("<00c9>", "<0045>");
+    stream.set_plain_content(cmap.into_bytes());
+    assert!(matches!(
+        document.objects.get(&(8, 0)),
+        Some(Object::Stream(_))
+    ));
+    let mut wrong = Vec::new();
+    document.save_to(&mut wrong).unwrap();
+    assert_eq!(
+        extract(wrong).err(),
+        Some(Refusal::UnreliableMapping { page: 0 })
+    );
+
+    let mut corrupt = OBJECTS.to_vec();
+    let marker = corrupt
+        .windows(9)
+        .rposition(|window| window == b"endstream")
+        .unwrap();
+    let end = marker - usize::from(corrupt[marker - 1] == b'\n');
+    corrupt[end - 1] ^= 1;
+    assert_eq!(extract(corrupt).err(), Some(Refusal::InvalidPdf));
 }

@@ -5,6 +5,10 @@ use lopdf::{Dictionary, Document, Encoding, LoadOptions, Object, Stream, content
 
 use super::{MAX_INPUT, Refusal, Warning};
 
+mod embedded;
+mod structures;
+use structures::Structure;
+
 const MAX_PAGES: usize = 32;
 const MAX_OBJECTS: usize = 512;
 const MAX_DECODED: usize = 512 * 1024;
@@ -16,8 +20,7 @@ const MAX_PAGE_GLYPHS: usize = 8_000;
 const MAX_COORDINATE: f32 = 4096.0;
 
 pub(super) struct Evidence {
-    pub width: f32,
-    pub height: f32,
+    pub bounds: [f32; 4],
     pub glyphs: BTreeMap<String, usize>,
 }
 
@@ -35,7 +38,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     if !supported_version || !matches!(bytes.get(8), Some(b'\n' | b'\r')) {
         return Err(Refusal::InvalidPdf);
     }
-    let active_objects = check_xref(bytes)?;
+    let structure = check_xref(bytes)?;
     let doc = Document::load_mem_with_options(
         bytes,
         LoadOptions {
@@ -49,23 +52,43 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
         return Err(Refusal::Encrypted);
     }
     let unsupported = Refusal::UnsupportedProfile { page: None };
-    if !active_objects
-        .iter()
-        .copied()
-        .eq(doc.objects.keys().copied())
-    {
-        return Err(Refusal::InvalidPdf);
-    }
-    if !only_keys(&doc.trailer, &[b"Size", b"Root", b"ID", b"Info"])
-        || doc.objects.values().any(|obj| {
-            matches!(obj, Object::Stream(stream) if stream.dict.has(b"Type")
-                && stream.dict.get(b"Type").and_then(Object::as_name).ok() == Some(b"ObjStm"))
-        })
+    structure.verify(&doc)?;
+    if !only_keys(
+        &doc.trailer,
+        &[
+            b"Size",
+            b"Root",
+            b"ID",
+            b"Info",
+            b"Type",
+            b"Length",
+            b"Filter",
+            b"DecodeParms",
+            b"W",
+            b"Index",
+        ],
+    ) || structure.cross_reference.is_none()
+        && doc
+            .objects
+            .values()
+            .any(|obj| matches!(obj, Object::Stream(stream) if is_type(&stream.dict, b"ObjStm")))
     {
         return Err(unsupported);
     }
     let catalog = doc.catalog().map_err(|_| Refusal::InvalidPdf)?;
-    if !only_keys(catalog, &[b"Type", b"Pages"]) || !is_type(catalog, b"Catalog") {
+    if !only_keys(catalog, &[b"Type", b"Pages", b"Lang", b"ViewerPreferences"])
+        || !is_type(catalog, b"Catalog")
+        || catalog.has(b"ViewerPreferences")
+            && !catalog
+                .get_deref(b"ViewerPreferences", &doc)
+                .and_then(Object::as_dict)
+                .is_ok_and(|prefs| {
+                    only_keys(prefs, &[b"Type", b"DisplayDocTitle", b"Direction"])
+                        && (!prefs.has(b"Direction")
+                            || prefs.get(b"Direction").and_then(Object::as_name).ok()
+                                == Some(b"L2R"))
+                })
+    {
         return Err(unsupported);
     }
     let root = catalog
@@ -122,38 +145,42 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
                     b"Rotate",
                     b"Resources",
                     b"Contents",
+                    b"Tabs",
                 ],
             )
         {
             return Err(Refusal::UnsupportedProfile { page: Some(page) });
         }
-        let (width, height) = page_dimensions(dict, tree, page, &mut warnings)?;
+        let display = page_dimensions(dict, tree, page, &mut warnings)?;
         let resources = inherited(dict, tree, b"Resources")
             .ok_or(Refusal::InvalidPdf)
             .and_then(|obj| doc.dereference(obj).map_err(invalid))
             .and_then(|(_, obj)| obj.as_dict().map_err(invalid))?;
         let fonts = fonts(resources, &doc, page, &mut budget)?;
+        let states = opaque_states(resources, &doc, page)?;
         let contents = dict.get_deref(b"Contents", &doc).map_err(invalid)?;
-        let mut text = TextEvidence::default();
+        let mut bytes = Vec::new();
         match contents {
-            Object::Stream(stream) => text.read(stream, &fonts, page, &mut budget)?,
+            Object::Stream(stream) => bytes = budget.decode(stream, &doc, page, MAX_STREAM)?,
             Object::Array(streams) if !streams.is_empty() && streams.len() <= 16 => {
                 for stream in streams {
                     let stream = doc
                         .dereference(stream)
                         .and_then(|(_, obj)| obj.as_stream())
                         .map_err(invalid)?;
-                    text.read(stream, &fonts, page, &mut budget)?;
+                    bytes.extend(budget.decode(stream, &doc, page, MAX_STREAM)?);
+                    bytes.push(b'\n');
                 }
             }
             _ => return Err(Refusal::UnsupportedProfile { page: Some(page) }),
         }
+        let mut text = TextEvidence::default();
+        let bounds = text.read(&bytes, &fonts, &states, &display, page, &mut budget)?;
         if text.glyphs.is_empty() {
             return Err(Refusal::NoNativeText { page });
         }
         evidence.push(Evidence {
-            width,
-            height,
+            bounds,
             glyphs: text.glyphs,
         });
     }
@@ -164,7 +191,7 @@ fn invalid(_: lopdf::Error) -> Refusal {
     Refusal::InvalidPdf
 }
 
-fn check_xref(bytes: &[u8]) -> Result<BTreeSet<lopdf::ObjectId>, Refusal> {
+fn check_xref(bytes: &[u8]) -> Result<Structure, Refusal> {
     let tail = bytes.strip_suffix(b"%%EOF").ok_or(Refusal::InvalidPdf)?;
     let marker = b"startxref";
     let offset = tail
@@ -181,8 +208,11 @@ fn check_xref(bytes: &[u8]) -> Result<BTreeSet<lopdf::ObjectId>, Refusal> {
         .ok_or(Refusal::InvalidPdf)?;
     let xref = tail.get(index..offset).ok_or(Refusal::InvalidPdf)?;
     let unsupported = Refusal::UnsupportedProfile { page: None };
-    if !xref.starts_with(b"xref") || xref.len() > 16 * 1024 {
-        return Err(unsupported);
+    if xref.len() > 16 * 1024 {
+        return Err(Refusal::StructureLimit);
+    }
+    if !xref.starts_with(b"xref") {
+        return structures::check_stream(bytes, index, offset);
     }
     let trailer_offset = xref
         .windows(7)
@@ -214,7 +244,7 @@ fn check_xref(bytes: &[u8]) -> Result<BTreeSet<lopdf::ObjectId>, Refusal> {
         let first = unsigned(first)?;
         let end = first.checked_add(unsigned(count)?).ok_or(unsupported)?;
         if end as usize > MAX_OBJECTS {
-            return Err(unsupported);
+            return Err(Refusal::StructureLimit);
         }
         for number in first..end {
             if !seen.insert(number) {
@@ -247,7 +277,11 @@ fn check_xref(bytes: &[u8]) -> Result<BTreeSet<lopdf::ObjectId>, Refusal> {
     if active.is_empty() || !seen.contains(&0) {
         return Err(Refusal::InvalidPdf);
     }
-    Ok(active)
+    Ok(Structure {
+        objects: active,
+        compressed: BTreeMap::new(),
+        cross_reference: None,
+    })
 }
 
 fn fields(line: &[u8]) -> Vec<&[u8]> {
@@ -285,7 +319,7 @@ fn page_dimensions(
     tree: &Dictionary,
     page: usize,
     warnings: &mut Vec<Warning>,
-) -> Result<(f32, f32), Refusal> {
+) -> Result<DisplayBox, Refusal> {
     fn bounds(value: &Object) -> Option<[f32; 4]> {
         let [a, b, c, d] = value.as_array().ok()?.as_slice() else {
             return None;
@@ -318,8 +352,60 @@ fn page_dimensions(
     if rotation != 0 {
         warnings.push(Warning::RotationApplied { page });
     }
-    let (w, h) = (x1 - x0, y1 - y0);
-    Ok(if rotation % 180 == 0 { (w, h) } else { (h, w) })
+    Ok(DisplayBox {
+        crop: [x0, y0, x1, y1],
+        rotation,
+    })
+}
+
+struct DisplayBox {
+    crop: [f32; 4],
+    rotation: i64,
+}
+
+impl DisplayBox {
+    fn project(&self, rect: [f32; 4]) -> [f32; 4] {
+        let [a, b, c, d] = rect;
+        let [x0, y0, x1, y1] = self.crop;
+        match self.rotation {
+            90 => [b - y0, a - x0, d - y0, c - x0],
+            180 => [x1 - c, b - y0, x1 - a, d - y0],
+            270 => [y1 - d, x1 - c, y1 - b, x1 - a],
+            _ => [a - x0, y1 - d, c - x0, y1 - b],
+        }
+    }
+}
+
+fn opaque_states<'a>(
+    resources: &'a Dictionary,
+    doc: &'a Document,
+    page: usize,
+) -> Result<BTreeSet<&'a [u8]>, Refusal> {
+    let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
+    let mut names = BTreeSet::new();
+    if resources.has(b"ExtGState") {
+        let states = resources
+            .get_deref(b"ExtGState", doc)
+            .and_then(Object::as_dict)
+            .map_err(invalid)?;
+        for (name, state) in states.iter() {
+            let state = doc
+                .dereference(state)
+                .and_then(|(_, obj)| obj.as_dict())
+                .map_err(invalid)?;
+            if !only_keys(state, &[b"Type", b"BM", b"ca", b"CA"])
+                || state.has(b"BM")
+                    && state.get(b"BM").and_then(Object::as_name).ok() != Some(b"Normal")
+                || [b"ca".as_slice(), b"CA"].iter().any(|key| {
+                    state.has(key) && state.get(key).and_then(Object::as_float).ok() != Some(1.0)
+                })
+            {
+                return Err(unsupported);
+            }
+            names.insert(name.as_slice());
+        }
+    }
+    Ok(names)
 }
 
 #[derive(Default)]
@@ -330,34 +416,47 @@ struct Budget {
 }
 
 impl Budget {
-    fn decode(&mut self, stream: &Stream, page: usize, limit: usize) -> Result<Vec<u8>, Refusal> {
-        if !only_keys(&stream.dict, &[b"Length", b"Filter"])
-            || stream.dict.has(b"Filter")
-                && stream.dict.get(b"Filter").and_then(Object::as_name).ok() != Some(b"FlateDecode")
+    fn decode(
+        &mut self,
+        stream: &Stream,
+        doc: &Document,
+        page: usize,
+        limit: usize,
+    ) -> Result<Vec<u8>, Refusal> {
+        self.decode_with_keys(stream, doc, page, limit, &[])
+    }
+
+    fn decode_with_keys(
+        &mut self,
+        stream: &Stream,
+        doc: &Document,
+        page: usize,
+        limit: usize,
+        extra: &[&[u8]],
+    ) -> Result<Vec<u8>, Refusal> {
+        if stream.dict.iter().any(|(key, _)| {
+            !matches!(key.as_slice(), b"Length" | b"Filter") && !extra.contains(&key.as_slice())
+        }) || stream.dict.has(b"Filter")
+            && stream.dict.get(b"Filter").and_then(Object::as_name).ok() != Some(b"FlateDecode")
         {
             return Err(Refusal::UnsupportedProfile { page: Some(page) });
         }
         let limit = limit.min(MAX_DECODED - self.decoded);
         let exceeded = Refusal::DecodedResourceLimit { page };
         let raw = &stream.content;
-        if stream.dict.get(b"Length").and_then(Object::as_i64).ok() != Some(raw.len() as i64) {
+        if stream
+            .dict
+            .get_deref(b"Length", doc)
+            .and_then(Object::as_i64)
+            .ok()
+            != Some(raw.len() as i64)
+        {
             return Err(Refusal::InvalidPdf);
         }
         let bytes = if stream.dict.has(b"Filter") {
             // The general PDF parser permits raw deflate fallback and partial output.
             // This profile requires a complete zlib stream, with its checksum.
-            let mut decoder = Decompress::new(true);
-            let mut output = vec![0; limit + 1];
-            let status = decoder.decompress(raw, &mut output, FlushDecompress::Finish);
-            let length = decoder.total_out() as usize;
-            if length > limit {
-                return Err(exceeded);
-            }
-            if status.ok() != Some(Status::StreamEnd) || decoder.total_in() != raw.len() as u64 {
-                return Err(Refusal::InvalidPdf);
-            }
-            output.truncate(length);
-            output
+            inflate(raw, limit, exceeded)?
         } else {
             if raw.len() > limit {
                 return Err(exceeded);
@@ -369,7 +468,41 @@ impl Budget {
     }
 }
 
-type Fonts = BTreeMap<Vec<u8>, BTreeMap<u8, String>>;
+fn inflate(raw: &[u8], limit: usize, exceeded: Refusal) -> Result<Vec<u8>, Refusal> {
+    let mut decoder = Decompress::new(true);
+    let mut output = vec![0; limit + 1];
+    let status = decoder.decompress(raw, &mut output, FlushDecompress::Finish);
+    let length = decoder.total_out() as usize;
+    if length > limit {
+        return Err(exceeded);
+    }
+    if status.ok() != Some(Status::StreamEnd) || decoder.total_in() != raw.len() as u64 {
+        return Err(Refusal::InvalidPdf);
+    }
+    output.truncate(length);
+    Ok(output)
+}
+
+fn decode_cmap(bytes: Vec<u8>, doc: &Document, page: usize) -> Result<Encoding<'static>, Refusal> {
+    let mapping = Refusal::UnreliableMapping { page };
+    let mut font = Dictionary::new();
+    font.set("Type", Object::Name(b"Font".to_vec()));
+    font.set("ToUnicode", Stream::new(Dictionary::new(), bytes));
+    match font
+        .get_font_encoding_with_limit(doc, MAX_CMAP)
+        .map_err(|_| mapping)?
+    {
+        Encoding::UnicodeMapEncoding(map) => Ok(Encoding::UnicodeMapEncoding(map)),
+        _ => Err(mapping),
+    }
+}
+
+type Fonts = BTreeMap<Vec<u8>, Font>;
+
+struct Font {
+    bytes_per_code: usize,
+    codes: BTreeMap<u16, String>,
+}
 
 fn fonts(
     resources: &Dictionary,
@@ -390,7 +523,7 @@ fn fonts(
             }
         }
     }
-    if !only_keys(resources, &[b"Font", b"ProcSet"]) {
+    if !only_keys(resources, &[b"Font", b"ProcSet", b"ExtGState"]) {
         return Err(unsupported);
     }
     let dict = resources
@@ -406,6 +539,18 @@ fn fonts(
             .dereference(object)
             .and_then(|(_, obj)| obj.as_dict())
             .map_err(invalid)?;
+        if is_type(font, b"Font")
+            && font.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Type0")
+        {
+            fonts.insert(
+                name.clone(),
+                Font {
+                    bytes_per_code: 2,
+                    codes: embedded::cid_font(font, doc, page, budget)?,
+                },
+            );
+            continue;
+        }
         if !is_type(font, b"Font")
             || font.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Type1")
             || font.get(b"BaseFont").and_then(Object::as_name).ok() != Some(b"Helvetica")
@@ -445,18 +590,11 @@ fn fonts(
                 .and_then(Object::as_stream)
                 .map_err(invalid)?;
             // Keep the accepted CMap subset small and exclude inheritance and range expansion.
-            let bytes = budget.decode(stream, page, MAX_CMAP)?;
-            if stream.dict.has(b"Filter")
-                || bytes.windows(7).any(|w| w == b"usecmap" || w == b"bfrange")
-            {
+            let bytes = budget.decode(stream, doc, page, MAX_CMAP)?;
+            if bytes.windows(7).any(|w| w == b"usecmap" || w == b"bfrange") {
                 return Err(mapping);
             }
-            let mut unicode_font = font.clone();
-            unicode_font.remove(b"Encoding");
-            match unicode_font
-                .get_font_encoding_with_limit(doc, MAX_CMAP)
-                .map_err(|_| mapping)?
-            {
+            match decode_cmap(bytes, doc, page)? {
                 Encoding::UnicodeMapEncoding(map) => Some(map),
                 _ => return Err(mapping),
             }
@@ -485,9 +623,15 @@ fn fonts(
             {
                 continue;
             }
-            valid.insert(code, expected);
+            valid.insert(u16::from(code), expected);
         }
-        fonts.insert(name.clone(), valid);
+        fonts.insert(
+            name.clone(),
+            Font {
+                bytes_per_code: 1,
+                codes: valid,
+            },
+        );
     }
     Ok(fonts)
 }
@@ -506,13 +650,14 @@ fn number(obj: &Object) -> Option<f32> {
 impl TextEvidence {
     fn read(
         &mut self,
-        stream: &Stream,
+        bytes: &[u8],
         fonts: &Fonts,
+        states: &BTreeSet<&[u8]>,
+        display: &DisplayBox,
         page: usize,
         budget: &mut Budget,
-    ) -> Result<(), Refusal> {
-        let bytes = budget.decode(stream, page, MAX_STREAM)?;
-        let content = Content::decode_strict(&bytes).map_err(invalid)?;
+    ) -> Result<[f32; 4], Refusal> {
+        let content = Content::decode_strict(bytes).map_err(invalid)?;
         budget.operators += content.operations.len();
         if budget.operators > MAX_OPERATORS {
             return Err(Refusal::WorkLimit { page });
@@ -521,10 +666,75 @@ impl TextEvidence {
         let mut font = None;
         let mut in_text = false;
         let mut positioned = false;
+        let mut transform = [1.0f32, 1.0, 0.0, 0.0];
+        let mut stack = Vec::new();
+        let mut bounds = display.project(display.crop);
+        let mut rectangle = None;
+        let mut clipping = false;
         for op in content.operations {
+            if rectangle.is_some() && !matches!(op.operator.as_str(), "W" | "W*" | "n") {
+                return Err(unsupported);
+            }
             let args = op.operands.as_slice();
             match (op.operator.as_str(), args) {
                 ("BI" | "ID" | "EI", _) => return Err(Refusal::ImageContent { page }),
+                ("q", []) if !in_text && stack.len() < 16 => stack.push(transform),
+                ("Q", []) if !in_text => transform = stack.pop().ok_or(unsupported)?,
+                ("cm", [a, b, c, d, x, y]) if !in_text => {
+                    let [Some(a), Some(0.0), Some(0.0), Some(d), Some(x), Some(y)] = [
+                        number(a),
+                        number(b),
+                        number(c),
+                        number(d),
+                        number(x),
+                        number(y),
+                    ] else {
+                        return Err(unsupported);
+                    };
+                    let [sx, sy, tx, ty] = transform;
+                    transform = [sx * a, sy * d, tx + sx * x, ty + sy * y];
+                    if !(0.01..=16.0).contains(&transform[0].abs())
+                        || !(0.01..=16.0).contains(&transform[1].abs())
+                        || transform[2..].iter().any(|n| n.abs() > 32768.0)
+                    {
+                        return Err(unsupported);
+                    }
+                }
+                ("re", [x, y, w, h]) if !in_text && rectangle.is_none() => {
+                    let [Some(x), Some(y), Some(w), Some(h)] =
+                        [number(x), number(y), number(w), number(h)]
+                    else {
+                        return Err(unsupported);
+                    };
+                    let [sx, sy, tx, ty] = transform;
+                    let (a, c) = (sx * x + tx, sx * (x + w) + tx);
+                    let (b, d) = (sy * y + ty, sy * (y + h) + ty);
+                    if a == c || b == d {
+                        return Err(unsupported);
+                    }
+                    rectangle = Some(display.project([a.min(c), b.min(d), a.max(c), b.max(d)]));
+                }
+                ("W" | "W*", []) if rectangle.is_some() && !clipping => clipping = true,
+                ("n", []) if rectangle.is_some() => {
+                    let rect = rectangle.take().ok_or(unsupported)?;
+                    if clipping {
+                        // Require every returned glyph to lie in all declared viewport clips.
+                        bounds = [
+                            bounds[0].max(rect[0]),
+                            bounds[1].max(rect[1]),
+                            bounds[2].min(rect[2]),
+                            bounds[3].min(rect[3]),
+                        ];
+                        clipping = false;
+                    }
+                }
+                ("gs", [Object::Name(name)]) if !in_text && states.contains(name.as_slice()) => {}
+                ("g" | "G", [gray]) if number(gray).is_some_and(|n| (0.0..=0.5).contains(&n)) => {}
+                ("rg" | "RG", [r, g, b])
+                    if [r, g, b]
+                        .iter()
+                        .all(|n| number(n).is_some_and(|n| (0.0..=0.5).contains(&n))) => {}
+                ("Tr", [mode]) if in_text && number(mode) == Some(0.0) => {}
                 ("BT", []) if !in_text => {
                     in_text = true;
                     positioned = false;
@@ -540,7 +750,7 @@ impl TextEvidence {
                     let matrix = [number(a), number(b), number(c), number(d)];
                     if !matches!(
                         matrix,
-                        [Some(1.0), Some(0.0), Some(0.0), Some(1.0)]
+                        [Some(1.0), Some(0.0), Some(0.0), Some(1.0 | -1.0)]
                             | [Some(0.0), Some(1.0), Some(-1.0), Some(0.0)]
                             | [Some(-1.0), Some(0.0), Some(0.0), Some(-1.0)]
                             | [Some(0.0), Some(-1.0), Some(1.0), Some(0.0)]
@@ -573,26 +783,38 @@ impl TextEvidence {
                 _ => return Err(unsupported),
             }
         }
-        if in_text {
+        if in_text || !stack.is_empty() || rectangle.is_some() {
             return Err(Refusal::InvalidPdf);
         }
-        Ok(())
+        Ok(bounds)
     }
 
     fn add(
         &mut self,
         bytes: &[u8],
-        font: &BTreeMap<u8, String>,
+        font: &Font,
         page: usize,
         budget: &mut Budget,
     ) -> Result<(), Refusal> {
-        self.glyph_count += bytes.len();
-        budget.glyphs += bytes.len();
+        if !bytes.len().is_multiple_of(font.bytes_per_code) {
+            return Err(Refusal::UnreliableMapping { page });
+        }
+        let count = bytes.len() / font.bytes_per_code;
+        self.glyph_count += count;
+        budget.glyphs += count;
         if self.glyph_count > MAX_PAGE_GLYPHS || budget.glyphs > MAX_GLYPHS {
             return Err(Refusal::WorkLimit { page });
         }
-        for byte in bytes {
-            let text = font.get(byte).ok_or(Refusal::UnreliableMapping { page })?;
+        for bytes in bytes.chunks_exact(font.bytes_per_code) {
+            let code = match bytes {
+                [single] => u16::from(*single),
+                [high, low] => u16::from_be_bytes([*high, *low]),
+                _ => unreachable!("checked code width"),
+            };
+            let text = font
+                .codes
+                .get(&code)
+                .ok_or(Refusal::UnreliableMapping { page })?;
             if text != " " {
                 if let Some(count) = self.glyphs.get_mut(text) {
                     *count += 1;
