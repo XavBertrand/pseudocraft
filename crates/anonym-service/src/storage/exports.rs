@@ -24,6 +24,16 @@ pub enum ExportError {
     InterventionRequired,
     ArtifactMissing,
     ArtifactChanged,
+    PdfOutput(PdfOutputError),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PdfOutputError {
+    FontUnavailable,
+    UnsupportedText,
+    LayoutLimit,
+    Serialization,
+    TextIntegrity,
 }
 
 impl From<StoreError> for ExportError {
@@ -466,7 +476,12 @@ impl ExportState {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentDetails {
+    /// Source format. Older records implicitly produced TXT.
     pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_sha256: Option<[u8; 32]>,
     pub source_name: String,
     pub source_path: PathBuf,
     pub source_sha256: [u8; 32],
@@ -525,6 +540,20 @@ pub(super) fn guard_case_deletion(
 
 #[cfg(not(any(windows, all(test, target_os = "linux"))))]
 impl Store {
+    pub fn export_pdf(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: PdfDraft,
+        _: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn read_pdf_export(&self, _: &str) -> Result<String, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn export_txt(
         &mut self,
         _: &str,

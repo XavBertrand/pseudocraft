@@ -9,10 +9,15 @@ native-test-support = []
 
 [dependencies]
 pdfcraft-render = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
+pdfcraft-cos = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
+pdfcraft-fonts = { git = "https://github.com/storytold/pdfcraft", rev = "a3d4c3c38e909c13173439542df486e1eaa4816e" }
 lopdf = { version = "=0.45.0", default-features = false }
 flate2 = "1"
 hayro-syntax = "=0.7.2"
 skrifa = "=0.47.0"
+unicode-bidi = "0.3"
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
 anonym-core = { path = "../anonym-core" }
 getrandom = "0.3"
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }

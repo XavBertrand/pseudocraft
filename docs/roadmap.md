@@ -14,6 +14,9 @@
 
 **M5B.3 PDF textuel dans le desktop expérimental.** Le sélecteur et le dépôt acceptent TXT et PDF. La revue affiche la page des extraits PDF et la perte de mise en page à l’export TXT. Le profil qualifié couvre les sous-ensembles TrueType composites vérifiables, les flux d’objets et les impressions Edge/Skia non balisées du corpus. Les PDF Writer testés, les PDF balisés et les scans restent hors profil. La qualification des distributions Windows exactes reste ouverte. [Couverture et validation M5B.3](milestones/M5B.3-native-pdf-desktop.md)
 
+
+**M5C.1 PDF textuel régénéré.** Le service headless publie un nouveau PDF A4 interrogeable à partir de l’aperçu approuvé. Le protocole scelle les empreintes de l’aperçu, de la projection et de la sortie avec l’identité de la source et la révision du dictionnaire. La relecture logique vérifie chaque pseudonyme, y compris si un retour de mise en page divise sa forme visuelle. M5C.2 doit valider indépendamment les octets livrés. L’intégration desktop, l’OCR et la rédaction conservant la mise en page restent hors de ce jalon. [Implémentation et validation M5C.1](milestones/M5C.1-fresh-pdf.md)
+
 C00 est le travail documentaire de la présente révision. Les dépendances ci-dessous sont celles de la qualification de chaque résultat. Les sondes isolées et les suites synthétiques peuvent avancer dès leurs prérequis, avec des PR séparées. La qualification d’un produit ou d’un format réclame en plus M4. Les responsabilités de publication, non-régression et confidentialité s’appliquent à chaque gate selon la [matrice de tests](testing-strategy.md). Complexités relatives : S, M, L.
 
 | Jalon et dépendances | Objectif, périmètre et livrable | Code concerné et risque | Tests et critères d’acceptation | Hors périmètre |

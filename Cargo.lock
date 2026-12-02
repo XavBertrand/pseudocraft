@@ -94,6 +94,8 @@ dependencies = [
  "hayro-syntax",
  "libc",
  "lopdf",
+ "pdfcraft-cos",
+ "pdfcraft-fonts",
  "pdfcraft-render",
  "rusqlite",
  "serde",
@@ -101,6 +103,9 @@ dependencies = [
  "sha2 0.10.9",
  "skrifa 0.47.0",
  "tempfile",
+ "unicode-bidi",
+ "unicode-normalization",
+ "unicode-segmentation",
  "windows-sys 0.61.2",
  "zeroize",
 ]

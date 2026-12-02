@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdf_output;
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
@@ -47,6 +48,12 @@ enum Boundary {
     Recovering,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Txt,
+    Pdf,
+}
+
 impl Store {
     /// Apply a reviewed draft against the expected case head, and publish to a new local TXT.
     /// On error after the initial commit, use recovery and the case's export history.
@@ -68,22 +75,80 @@ impl Store {
         destination: &Path,
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
+        self.export_at(
+            case_id,
+            expected,
+            draft,
+            destination,
+            OutputFormat::Txt,
+            fault,
+        )
+    }
+
+    /// Publish a fresh searchable PDF from the exact preview approved by the caller.
+    pub fn export_pdf(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: PdfDraft,
+        destination: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        self.export_at(
+            case_id,
+            expected,
+            draft.draft,
+            destination,
+            OutputFormat::Pdf,
+            |_| {},
+        )
+    }
+
+    fn export_at(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: TxtDraft,
+        destination: &Path,
+        format: OutputFormat,
+        fault: impl Fn(Boundary),
+    ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
+        let is_pdf = format == OutputFormat::Pdf;
+        if is_pdf && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
+            return Err(TxtError::ReviewRequired.into());
+        }
         let (source, source_size) = draft.verify_source()?;
-        let destination = files::inspect_destination(destination, std::iter::once(&source))?;
+        let extension = if is_pdf { "pdf" } else { "txt" };
+        let destination = files::inspect_destination_with_extension(
+            destination,
+            std::iter::once(&source),
+            extension,
+        )?;
         if destination.exists() {
             return Err(ExportError::DestinationOccupied);
         }
         let (dictionary, output) = draft.rewrite_txt(dictionary)?;
-        let export_sha256 = Sha256::digest(&output.bytes).into();
+        let preview_sha256 = Sha256::digest(&output.bytes).into();
         if draft
             .preview_digest
-            .is_some_and(|digest| digest != export_sha256)
+            .is_some_and(|digest| digest != preview_sha256)
         {
             return Err(TxtError::Integrity.into());
         }
+        let bytes = if is_pdf {
+            verified_pdf_bytes(&output.bytes, &dictionary, output.substitution_count)?
+        } else {
+            output.bytes
+        };
+        let export_sha256 = if is_pdf {
+            Sha256::digest(&bytes).into()
+        } else {
+            preview_sha256
+        };
         let document = DocumentDetails {
             format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
+            output_format: is_pdf.then(|| extension.into()),
+            preview_sha256: is_pdf.then_some(preview_sha256),
             source_name: file_name(&source.path)?,
             source_path: source.path.clone(),
             source_sha256: draft.digest,
@@ -92,7 +157,7 @@ impl Store {
             destination_name: file_name(&destination.path)?,
             destination_path: destination.path,
             export_sha256,
-            export_size: output.bytes.len() as u64,
+            export_size: bytes.len() as u64,
             processed_at: now()?,
             adapter_version: ADAPTER_VERSION,
             engine_version: DICTIONARY_ENGINE_VERSION,
@@ -161,7 +226,7 @@ impl Store {
         intent.temporary = Some(platform::stamp(&file).map_err(fs_error)?);
         self.save_intent(&mut record, &mut intent, ExportState::Pending)?;
 
-        let (first, rest) = output.bytes.split_at(output.bytes.len().div_ceil(2));
+        let (first, rest) = bytes.split_at(bytes.len().div_ceil(2));
         file.write_all(first).map_err(fs_error)?;
         fault(Boundary::Writing);
         file.write_all(rest).map_err(fs_error)?;
@@ -247,6 +312,30 @@ impl Store {
         id: &str,
         action: impl FnOnce(&Path) -> Result<T, ExportError>,
     ) -> Result<T, ExportError> {
+        let (record, _directory, _file) = self.verified_export_file(id)?;
+        action(&record.document.destination_path)
+    }
+
+    /// Read the logical text of a published PDF for restoration with its producing revision.
+    pub fn read_pdf_export(&self, id: &str) -> Result<String, ExportError> {
+        let (record, _directory, mut file) = self.verified_export_file(id)?;
+        if record.document.output_format.as_deref() != Some("pdf") {
+            return Err(files::Error::UnsupportedFile.into());
+        }
+        file.rewind().map_err(fs_error)?;
+        let bytes = files::read_limited(&mut file, pdf_output::PDF_LIMIT).map_err(fs_error)?;
+        if bytes.len() as u64 != record.document.export_size
+            || <[u8; 32]>::from(Sha256::digest(&bytes)) != record.document.export_sha256
+        {
+            return Err(ExportError::ArtifactChanged);
+        }
+        pdf_output::extract_generated(&bytes).map_err(ExportError::PdfOutput)
+    }
+
+    fn verified_export_file(
+        &self,
+        id: &str,
+    ) -> Result<(ExportRecord, Directory, File), ExportError> {
         let (record, intent) = load_export(&self.connection, &*self.protector, id)?;
         if record.state != ExportState::Published {
             return Err(ExportError::InterventionRequired);
@@ -254,13 +343,13 @@ impl Store {
         self.revision(&record.case_id, &record.revision_id)?;
         let directory = pin_destination(&record.document)?;
         check_directory(&directory, &intent)?;
-        let _final_guard = match hold_final(&record.document, &intent) {
-            Ok(Some(file)) => file,
+        let file = match hold_final(&record.document, &intent) {
+            Ok(Some((file, _))) => file,
             Ok(None) => return Err(ExportError::ArtifactMissing),
             Err(ExportError::InterventionRequired) => return Err(ExportError::ArtifactChanged),
             Err(error) => return Err(error),
         };
-        action(&record.document.destination_path)
+        Ok((record, directory, file))
     }
 
     fn recover_one(
@@ -292,11 +381,12 @@ impl Store {
         let directory = pin_destination(&record.document)?;
         check_directory(&directory, intent)?;
         let temporary = temporary_path(record)?;
-        if let Some(_final_guard) = hold_final(&record.document, intent)? {
+        if let Some((_final_guard, final_stamp)) = hold_final(&record.document, intent)? {
             // A successful rename consumes the temporary name. Its presence makes this ambiguous.
             if record.state != ExportState::Ready || !missing(&temporary)? {
                 return Err(ExportError::InterventionRequired);
             }
+            intent.temporary = Some(final_stamp);
             fault(Boundary::BeforeSuccess);
             return self.save_intent(record, intent, ExportState::Published);
         }
@@ -343,8 +433,9 @@ impl Store {
         .map_err(fs_error)?;
         fault(Boundary::Published);
         drop(file);
-        let _final_guard =
+        let (_final_guard, final_stamp) =
             hold_final(&record.document, intent)?.ok_or(ExportError::InterventionRequired)?;
+        intent.temporary = Some(final_stamp);
         fault(Boundary::BeforeSuccess);
         self.save_intent(record, intent, ExportState::Published)
     }
@@ -393,6 +484,35 @@ impl Store {
         record.state = state;
         Ok(())
     }
+}
+
+fn verified_pdf_bytes(
+    approved: &[u8],
+    dictionary: &TxtSession,
+    substitutions: usize,
+) -> Result<Vec<u8>, ExportError> {
+    let integrity = ExportError::PdfOutput(PdfOutputError::TextIntegrity);
+    let approved = std::str::from_utf8(approved).map_err(|_| integrity)?;
+    let expected_restoration = dictionary.restore(approved);
+    let mut protected = Vec::new();
+    let mut offset = 0;
+    for segment in &expected_restoration.segments {
+        if let Some(key) = &segment.original_pseudonym {
+            protected.push(offset..offset + key.len());
+            offset += key.len();
+        } else {
+            offset += segment.text.len();
+        }
+    }
+    if offset != approved.len() || protected.len() != substitutions {
+        return Err(integrity);
+    }
+    let bytes = pdf_output::generate(approved, &protected).map_err(ExportError::PdfOutput)?;
+    let extracted = pdf_output::extract_generated(&bytes).map_err(ExportError::PdfOutput)?;
+    if extracted != approved || dictionary.restore(&extracted) != expected_restoration {
+        return Err(integrity);
+    }
+    Ok(bytes)
 }
 
 pub(super) fn guard_case_deletion(
@@ -548,12 +668,25 @@ fn verified_source(
     Ok(file)
 }
 
-fn hold_final(document: &DocumentDetails, intent: &Intent) -> Result<Option<File>, ExportError> {
+fn hold_final(
+    document: &DocumentDetails,
+    intent: &Intent,
+) -> Result<Option<(File, Stamp)>, ExportError> {
     let Some(mut file) = platform::open_final(&document.destination_path).map_err(fs_error)? else {
         return Ok(None);
     };
-    check_file(&mut file, document, intent)?;
-    Ok(Some(file))
+    let stamp = platform::stamp(&file).map_err(fs_error)?;
+    let expected = intent.temporary.ok_or(ExportError::InterventionRequired)?;
+    let matches = if intent.state == ExportState::Ready {
+        expected.matches_after_rename(stamp)
+    } else {
+        expected == stamp
+    };
+    if !matches || !file.metadata().map_err(fs_error)?.is_file() {
+        return Err(ExportError::InterventionRequired);
+    }
+    verify_content(&mut file, document.export_size, &document.export_sha256)?;
+    Ok(Some((file, stamp)))
 }
 
 fn verify_stage(

@@ -85,7 +85,15 @@ pub fn inspect_destination<'a>(
     destination: &Path,
     sources: impl Iterator<Item = &'a Source>,
 ) -> Result<Destination, Error> {
-    require_extension(destination, "txt")?;
+    inspect_destination_with_extension(destination, sources, "txt")
+}
+
+pub(crate) fn inspect_destination_with_extension<'a>(
+    destination: &Path,
+    sources: impl Iterator<Item = &'a Source>,
+    extension: &str,
+) -> Result<Destination, Error> {
+    require_extension(destination, extension)?;
     validate_local(destination, true)?;
     let (Some(parent), Some(filename)) = (destination.parent(), destination.file_name()) else {
         return Err(Error::InvalidSelection);

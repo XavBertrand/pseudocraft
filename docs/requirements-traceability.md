@@ -101,3 +101,12 @@ See the [C01D implementation evidence](milestones/C01-tasks.md#c01d--intégratio
 | Requirements | Verified | Remaining acceptance |
 | --- | --- | --- |
 | R03–R06, R08, R11, R16 | Revision-scoped alias evidence, explicit conflict review, additive exact reverse keys, historical artifact restoration and isolation across cases. Linux and native Windows service tests cover stale and failed operations. The pinned sample and its unresolved alias ownership are documented. [M4E.5 evidence](benchmarks/M4E.5-cross-document.md) | Exact Windows package qualification and broader independent annotation. |
+
+### M5C.1 headless searchable PDF evidence
+
+| Requirements | Verified | Remaining acceptance |
+| --- | --- | --- |
+| R05, R06, R08, R10, R11, R12 | Approved-preview and revision binding, fresh A4 PDF generation, logical UTF-8 and Unicode round trips, exact emitting-key reversal, no-clobber publication and interrupted staging recovery. | Desktop integration and exact Windows distribution qualification. |
+| R16, R21 | Source-free writer, bundled font, release measurements and synthetic cross-platform byte comparison. | Independent final-byte confidentiality validation in M5C.2 and reference-machine package measurements. |
+
+[M5C.1 implementation and evidence](milestones/M5C.1-fresh-pdf.md)

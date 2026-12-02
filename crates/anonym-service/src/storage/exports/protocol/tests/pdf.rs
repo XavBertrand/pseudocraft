@@ -326,3 +326,313 @@ fn recovers_an_interrupted_pdf_export_without_materializing_the_projection() {
         projection
     );
 }
+
+#[test]
+fn fresh_pdf_requires_a_current_matching_preview_and_protects_the_source() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic fresh PDF guards").unwrap();
+    let head = &case.active_revision;
+    let source = root.path().join("source-marker.pdf");
+    let alias = root.path().join("alias.pdf");
+    let target = root.path().join("result.pdf");
+    fs::write(&source, PDF).unwrap();
+    let mut draft = inspect(&store, &case.id, head, &source);
+    let plan = store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 1);
+    assert!(matches!(
+        store.export_pdf(&case.id, head, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .unwrap();
+    assert!(matches!(
+        store.export_pdf(&case.id, head, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
+    let mut tampered = draft.clone();
+    tampered.draft.preview_digest = Some([0; 32]);
+    assert!(matches!(
+        store.export_pdf(&case.id, head, tampered, &target),
+        Err(ExportError::Txt(TxtError::Integrity))
+    ));
+    let mut resumed = draft.clone();
+    store
+        .prepare_pdf_review(&case.id, head, &mut resumed)
+        .unwrap();
+    assert!(matches!(
+        store.export_pdf(&case.id, head, resumed, &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    fs::hard_link(&source, &alias).unwrap();
+    for path in [&source, &alias] {
+        assert!(matches!(
+            store.export_pdf(&case.id, head, draft.clone(), path),
+            Err(ExportError::File(files::Error::OriginalDestination))
+        ));
+        assert_eq!(fs::read(path).unwrap(), PDF);
+    }
+    fs::write(&target, b"occupied").unwrap();
+    assert!(matches!(
+        store.export_pdf(&case.id, head, draft.clone(), &target),
+        Err(ExportError::DestinationOccupied)
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"occupied");
+    fs::remove_file(&target).unwrap();
+    fs::write(&source, [PDF, b" "].concat()).unwrap();
+    assert!(matches!(
+        store.export_pdf(&case.id, head, draft.clone(), &target),
+        Err(ExportError::SourceChanged)
+    ));
+    fs::write(&source, PDF).unwrap();
+    assert!(store.list_exports(&case.id).unwrap().is_empty());
+    assert_eq!(store.case(&case.id).unwrap().active_revision, *head);
+
+    let stale = draft.clone();
+    let record = store.export_pdf(&case.id, head, draft, &target).unwrap();
+    assert_eq!(
+        record.document.preview_sha256,
+        Some(Sha256::digest(preview.text.as_bytes()).into())
+    );
+    assert_eq!(
+        record.document.source_sha256,
+        <[u8; 32]>::from(Sha256::digest(PDF))
+    );
+    assert_eq!(record.document.output_format.as_deref(), Some("pdf"));
+    assert_eq!(store.read_pdf_export(&record.id).unwrap(), preview.text);
+    assert_ne!(*head, record.revision_id);
+    assert!(matches!(
+        store.export_pdf(&case.id, head, stale, &root.path().join("stale.pdf")),
+        Err(ExportError::Store(StoreError::Conflict))
+    ));
+    let emitted = fs::read(&target).unwrap();
+    assert_eq!(
+        record.document.export_sha256,
+        <[u8; 32]>::from(Sha256::digest(&emitted))
+    );
+    assert_ne!(emitted, PDF);
+    fs::write(&target, b"changed").unwrap();
+    assert!(matches!(
+        store.read_pdf_export(&record.id),
+        Err(ExportError::ArtifactChanged)
+    ));
+}
+
+#[test]
+fn fresh_pdf_recovers_staged_bytes_and_restores_with_a_historical_dictionary() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("source.pdf");
+    let target = root.path().join("result.pdf");
+    fs::write(&source, PDF).unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Synthetic PDF history").unwrap();
+    let head = &case.active_revision;
+    let mut draft = inspect(&store, &case.id, head, &source);
+    store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .unwrap();
+    let projection = draft.text().to_owned();
+    let digest = draft.evidence().projection_sha256;
+    let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
+    let id = draft.operation_id().to_owned();
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        store.export_at(
+            &case.id,
+            head,
+            draft.draft,
+            &target,
+            OutputFormat::Pdf,
+            |boundary| {
+                if boundary == Boundary::Ready {
+                    std::panic::panic_any("synthetic checkpoint");
+                }
+            },
+        )
+    }));
+    assert!(interrupted.is_err());
+    let ready = store.export_record(&id).unwrap();
+    assert_eq!(ready.state, ExportState::Ready);
+    assert!(!target.exists());
+    let staged = fs::read(temporary_path(&ready).unwrap()).unwrap();
+    assert_eq!(
+        pdf_output::extract_generated(&staged).unwrap(),
+        preview.text
+    );
+    drop(store);
+
+    let mut store = open(&database);
+    assert!(store.recover_exports().unwrap().iter().any(|result| {
+        result.operation_id == id && result.outcome == Ok(ExportState::Published)
+    }));
+    let record = store.export_record(&id).unwrap();
+    assert_eq!(record.document.projection_sha256, Some(digest));
+    assert_eq!(fs::read(&target).unwrap(), staged);
+    assert_eq!(fs::read(&source).unwrap(), PDF);
+
+    let later_source = root.path().join("later.txt");
+    fs::write(
+        &later_source,
+        TXT.replace(
+            "signe.",
+            "signe avec contact statutaire (contact@example.com).",
+        ),
+    )
+    .unwrap();
+    let head = &record.revision_id;
+    let mut later = store
+        .txt_inspection(&case.id, head)
+        .unwrap()
+        .inspect_txt(&later_source, &mut Model)
+        .unwrap();
+    let plan = store
+        .prepare_txt_review(&case.id, head, &mut later)
+        .unwrap();
+    assert!(plan.pending.is_empty());
+    store.preview_txt(&case.id, head, &mut later).unwrap();
+    let newer = store
+        .export_txt(&case.id, head, later, &root.path().join("later.anon.txt"))
+        .unwrap();
+    assert_ne!(newer.revision_id, *head);
+
+    drop(store);
+    let store = open(&database);
+    let extracted = store.read_pdf_export(&id).unwrap();
+    let producing = store.revision(&case.id, head).unwrap().dictionary;
+    let restored = producing.restore(&extracted);
+    assert_eq!(restored.restored_count, preview.substitutions);
+    assert_eq!(restored.plain_text, projection);
+    assert!(matches!(
+        store.read_pdf_export(&newer.id),
+        Err(ExportError::File(files::Error::UnsupportedFile))
+    ));
+}
+
+#[test]
+fn unsupported_output_text_does_not_create_a_stage_or_dictionary_revision() {
+    // M5B admits the single visible Hebrew glyph. M5C.1 has a left-to-right layout.
+    const UNSUPPORTED: &[u8] =
+        include_bytes!("../../../../../tests/fixtures/output-unsupported.pdf");
+    let root = tempfile::tempdir().unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store
+        .create_case("Synthetic unsupported PDF output")
+        .unwrap();
+    let head = &case.active_revision;
+    let source = root.path().join("source.pdf");
+    let target = root.path().join("result.pdf");
+    fs::write(&source, UNSUPPORTED).unwrap();
+    let mut draft = inspect(&store, &case.id, head, &source);
+    let plan = store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    assert!(plan.pending.is_empty());
+    assert!(
+        store
+            .preview_pdf_txt(&case.id, head, &mut draft)
+            .unwrap()
+            .text
+            .contains('א')
+    );
+    assert!(matches!(
+        store.export_pdf(&case.id, head, draft, &target),
+        Err(ExportError::PdfOutput(PdfOutputError::UnsupportedText))
+    ));
+    assert!(!target.exists());
+    assert!(store.list_exports(&case.id).unwrap().is_empty());
+    assert_eq!(store.case(&case.id).unwrap().active_revision, *head);
+    assert_eq!(fs::read(&source).unwrap(), UNSUPPORTED);
+    assert!(fs::read_dir(root.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")
+    }));
+}
+
+#[test]
+fn generated_pdf_preserves_structural_whitespace_inside_a_dictionary_key() {
+    struct LocationModel;
+    impl InferenceEngine for LocationModel {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(vec![EntitySpan {
+                start: 0,
+                end: input.text.len(),
+                label: "location".into(),
+                score: 0.99,
+            }])
+        }
+    }
+
+    let original = "Grand\n\tBois";
+    let mut dictionary = TxtSession::with_seed([34; 32]);
+    let report = dictionary
+        .detect(original.as_bytes(), &mut LocationModel)
+        .unwrap();
+    let output = dictionary.rewrite(original.as_bytes(), report).unwrap();
+    let emitted = std::str::from_utf8(&output.bytes).unwrap();
+    assert!(emitted.ends_with("\n\t"));
+    let bytes = verified_pdf_bytes(&output.bytes, &dictionary, output.substitution_count).unwrap();
+    let extracted = pdf_output::extract_generated(&bytes).unwrap();
+    assert_eq!(extracted, emitted);
+    assert_eq!(dictionary.restore(&extracted).plain_text, original);
+}
+
+#[cfg(windows)]
+#[test]
+fn fresh_pdf_reconciles_a_rename_to_a_recently_freed_windows_name() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("source.pdf");
+    let target = root.path().join("result.pdf");
+    fs::write(&source, PDF).unwrap();
+    fs::write(&target, b"old destination").unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Synthetic Windows PDF recovery").unwrap();
+    let head = &case.active_revision;
+    let mut draft = inspect(&store, &case.id, head, &source);
+    store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .unwrap();
+    let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
+    let id = draft.operation_id().to_owned();
+    fs::remove_file(&target).unwrap();
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.export_at(
+                &case.id,
+                head,
+                draft.draft,
+                &target,
+                OutputFormat::Pdf,
+                |boundary| {
+                    if boundary == Boundary::Published {
+                        std::panic::panic_any("synthetic checkpoint after rename");
+                    }
+                },
+            )
+        }))
+        .is_err()
+    );
+    let record = store.export_record(&id).unwrap();
+    assert_eq!(record.state, ExportState::Ready);
+    assert!(!temporary_path(&record).unwrap().exists());
+    drop(store);
+
+    let mut store = open(&database);
+    assert!(store.recover_exports().unwrap().iter().any(|result| {
+        result.operation_id == id && result.outcome == Ok(ExportState::Published)
+    }));
+    assert_eq!(store.read_pdf_export(&id).unwrap(), preview.text);
+}

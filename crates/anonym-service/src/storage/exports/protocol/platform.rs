@@ -24,6 +24,18 @@ pub(super) struct Stamp {
     created: SystemTime,
 }
 
+impl Stamp {
+    pub(super) fn matches_after_rename(self, actual: Self) -> bool {
+        // NTFS can transfer a deleted destination's creation time to the renamed file.
+        // The NTFS file ID (including its sequence number) survives the rename.
+        if cfg!(windows) {
+            self.id == actual.id
+        } else {
+            self == actual
+        }
+    }
+}
+
 pub(super) fn stamp(file: &File) -> io::Result<Stamp> {
     let metadata = file.metadata()?;
     Ok(Stamp {

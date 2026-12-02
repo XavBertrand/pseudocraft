@@ -154,7 +154,7 @@ impl From<ExportError> for Error {
             ExportError::DestinationOccupied => Self::DestinationOccupied,
             ExportError::NoSubstitutions => Self::NoSubstitutions,
             ExportError::OperationNotFound => Self::NotExported,
-            ExportError::FileSystem => Self::ExportFailed,
+            ExportError::FileSystem | ExportError::PdfOutput(_) => Self::ExportFailed,
             ExportError::InterventionRequired => Self::InterventionRequired,
             ExportError::ArtifactMissing => Self::ArtifactMissing,
             ExportError::ArtifactChanged => Self::ArtifactChanged,
