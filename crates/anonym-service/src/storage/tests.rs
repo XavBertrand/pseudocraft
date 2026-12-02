@@ -509,7 +509,13 @@ fn benchmark_storage() {
             .collect::<String>();
         let mut samples = [[0; 5]; 4];
         let mut database_bytes = 0;
-        for sample in 0..5 {
+        let [creates, commits, loads, restores] = &mut samples;
+        for (((create_sample, commit_sample), load_sample), restore_sample) in creates
+            .iter_mut()
+            .zip(commits.iter_mut())
+            .zip(loads.iter_mut())
+            .zip(restores.iter_mut())
+        {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("cases.db");
             #[cfg(windows)]
@@ -519,7 +525,7 @@ fn benchmark_storage() {
 
             let start = Instant::now();
             let case = store.create_case(NAME).unwrap();
-            samples[0][sample] = start.elapsed().as_micros();
+            *create_sample = start.elapsed().as_micros();
 
             let mut revision = store.revision(&case.id, &case.active_revision).unwrap();
             let output = process(text.as_bytes(), &mut Fixture, &mut revision.dictionary).unwrap();
@@ -529,7 +535,7 @@ fn benchmark_storage() {
             store
                 .commit_dictionary(&case.id, &case.active_revision, &revision.dictionary)
                 .unwrap();
-            samples[1][sample] = start.elapsed().as_micros();
+            *commit_sample = start.elapsed().as_micros();
             database_bytes = fs::metadata(&path).unwrap().len();
             drop(revision);
             drop(store);
@@ -541,13 +547,13 @@ fn benchmark_storage() {
 
             let start = Instant::now();
             let loaded = store.open_case(&case.id).unwrap();
-            samples[2][sample] = start.elapsed().as_micros();
+            *load_sample = start.elapsed().as_micros();
 
             let output = std::str::from_utf8(&output.bytes).unwrap();
             let response = output.lines().take(10).collect::<Vec<_>>().join("\n");
             let start = Instant::now();
             let result = black_box(loaded.revision.dictionary.restore(&response));
-            samples[3][sample] = start.elapsed().as_micros();
+            *restore_sample = start.elapsed().as_micros();
             assert_eq!(result.restored_count, 10);
         }
         let [create, commit, load, restore] = samples.map(|mut samples| {
