@@ -456,3 +456,39 @@ fn producer_metadata_is_inert_but_font_claims_and_document_actions_are_checked()
         Some(Refusal::UnsupportedProfile { page: None })
     );
 }
+
+const LINEAR_STREAM: &[u8] = include_bytes!("fixtures/linearized/legal-stream.pdf");
+const LINEAR_TABLE: &[u8] = include_bytes!("fixtures/linearized/legal-table.pdf");
+
+#[test]
+fn linearized_pdf_sections_keep_the_exact_legal_projection() {
+    let expected = extract(LEGAL.to_vec()).unwrap();
+    for input in [LINEAR_STREAM, LINEAR_TABLE] {
+        assert!(extract(input.to_vec()).unwrap() == expected);
+    }
+}
+
+#[test]
+fn linearized_pdf_with_inconsistent_sections_never_enters_review() {
+    fn replace(input: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+        assert_eq!(from.len(), to.len());
+        let at = input.windows(from.len()).position(|w| w == from).unwrap();
+        let mut bytes = input.to_vec();
+        bytes[at..at + to.len()].copy_from_slice(to);
+        bytes
+    }
+    for (from, to) in [
+        (b"/Prev 2803".as_slice(), b"/Prev 0216".as_slice()), // Reject a cycle.
+        (b"/Prev 2803", b"/Prev 2500"),                       // Reject a non-index target.
+        (b"xref\n4 7\n", b"xref\n3 7\n"), // Reject overlapping numbered sections.
+        (b"/N 2 /T", b"/N 1 /T"),         // Reject a contradiction in the page inventory.
+        (b"/L 3009", b"/L 3008"),         // Reject stale linearization metadata.
+        (b"/Size 4 /ID", b"/Size 4 /AA"), // Reject an unqualified trailer key.
+        (
+            b"/Prev 2803                  /ID",
+            b"/Prev 2803 /Prev 2803       /ID",
+        ), // Reject duplicates.
+    ] {
+        assert!(extract(replace(LINEAR_TABLE, from, to)).is_err());
+    }
+}

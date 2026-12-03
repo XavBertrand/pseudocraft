@@ -658,3 +658,24 @@ fn remapped_pdf_enters_the_normal_document_review() {
     assert!(draft.text().contains("Éloïse Brumelle"));
     assert_eq!(fs::read(path).unwrap(), source);
 }
+
+#[test]
+fn linearized_pdf_uses_the_normal_document_review() {
+    let source = include_bytes!("../../../../../tests/fixtures/linearized/legal-stream.pdf");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("linearized.pdf");
+    fs::write(&path, source).unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic linearized document").unwrap();
+    let draft = store
+        .txt_inspection(&case.id, &case.active_revision)
+        .unwrap()
+        .inspect_document(&path, &mut Model)
+        .unwrap();
+    assert!(
+        draft
+            .text()
+            .contains("Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €")
+    );
+    assert_eq!(fs::read(path).unwrap(), source);
+}
