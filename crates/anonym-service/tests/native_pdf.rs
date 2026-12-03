@@ -235,16 +235,10 @@ fn producer_pdf_structures() {
 
 #[test]
 fn unqualified_producer_exports_stay_refused() {
-    for input in [
-        include_bytes!("fixtures/producers/edge.pdf").as_slice(),
-        include_bytes!("fixtures/producers/writer.pdf").as_slice(),
-        include_bytes!("fixtures/producers/writer-docx.pdf").as_slice(),
-    ] {
-        assert!(matches!(
-            extract(input.to_vec()),
-            Err(Refusal::UnsupportedProfile { .. })
-        ));
-    }
+    assert!(matches!(
+        extract(include_bytes!("fixtures/producers/edge.pdf").to_vec()),
+        Err(Refusal::UnsupportedProfile { .. })
+    ));
 }
 
 #[test]
@@ -348,5 +342,91 @@ fn skia_profile_refuses_clipped_text_replacement_and_overpaint() {
     assert_eq!(
         extract(skia_table("45 713 m 80 713 l S", 130)).err(),
         Some(Refusal::IncompleteExtraction { page: 0 })
+    );
+}
+
+const WRITER: &[u8] = include_bytes!("fixtures/producers/writer.pdf");
+const WRITER_DOCX: &[u8] = include_bytes!("fixtures/producers/writer-docx.pdf");
+// Authored from contrat.html, including the table structure (not obtained from a PDF extractor).
+const WRITER_EXPECTED: &str = concat!(
+    "Cabinet fictif — Dossier de démonstration\n",
+    "Contrat de travail\n",
+    "Mme Éloïse Brumelle et Mme Lise Brumelle ont signé l’accord.\n",
+    "Mme Brumelle confirme la prise d’effet. Contact : elodie@example.test\n",
+    "Article 1 — Affectation et indemnité : 250 €.\n",
+    "Page 1 — Exemplaire synthétique\n\n",
+    "Cabinet fictif — Annexe\n",
+    "Pièce\tObjet\tMontant\n",
+    "1\tAffiche créée\t250 €\n",
+    "Élodie d’Arc-Lévy a vérifié la pièce.\n",
+    "Page 2 — Exemplaire synthétique",
+);
+
+#[test]
+fn remapped_simple_fonts_keep_the_authored_text_and_table() {
+    let result = extract(WRITER.to_vec()).unwrap();
+    assert_eq!(result.text, WRITER_EXPECTED);
+    assert_eq!(
+        result
+            .spans
+            .iter()
+            .filter(|s| s.origin == Origin::CellBreak)
+            .count(),
+        4
+    );
+    assert!(
+        result
+            .warnings
+            .contains(&Warning::InferredTable { page: 1 })
+    );
+    assert_eq!(
+        extract(WRITER_DOCX.to_vec()).err(),
+        Some(Refusal::IncompleteExtraction { page: 1 }),
+    );
+}
+
+#[test]
+fn producer_metadata_is_inert_but_font_claims_and_document_actions_are_checked() {
+    use lopdf::{Document, Object, dictionary};
+
+    fn save(doc: &mut Document) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    let mut doc = Document::load_mem(WRITER).unwrap();
+    let info = doc.trailer.get(b"Info").unwrap().as_reference().unwrap();
+    doc.get_object_mut(info)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Producer", Object::string_literal("unknown producer"));
+    assert_eq!(extract(save(&mut doc)).unwrap().text, WRITER_EXPECTED);
+
+    let mut wrong = Document::load_mem(WRITER).unwrap();
+    let font = wrong.get_dictionary((17, 0)).unwrap();
+    let id = font.get(b"ToUnicode").unwrap().as_reference().unwrap();
+    let cmap = wrong.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+    let bytes = cmap.get_plain_content().unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.contains("<01> <0043>"));
+    cmap.set_plain_content(text.replace("<01> <0043>", "<01> <0042>").into_bytes());
+    assert_eq!(
+        extract(save(&mut wrong)).err(),
+        Some(Refusal::UnreliableMapping { page: 0 })
+    );
+
+    let mut active = Document::load_mem(WRITER).unwrap();
+    let root = active.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    active
+        .get_object_mut(root)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("OpenAction", dictionary! { "S" => "Named", "N" => "Print" });
+    assert_eq!(
+        extract(save(&mut active)).err(),
+        Some(Refusal::UnsupportedProfile { page: None })
     );
 }

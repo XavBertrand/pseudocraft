@@ -182,7 +182,7 @@ pub(super) fn cid_font(
     Ok(approved)
 }
 
-fn ligature_scalar(text: &str) -> Option<char> {
+pub(super) fn ligature_scalar(text: &str) -> Option<char> {
     match text {
         "ff" => Some('ﬀ'),
         "fi" => Some('ﬁ'),

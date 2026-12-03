@@ -217,6 +217,10 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         if page > 0 {
             result.push("\n\n", page, Origin::PageBreak)?;
         }
+        if let Some(runs) = evidence.runs {
+            runs.append(&mut result, &text, page)?;
+            continue;
+        }
         if let Some(order) = order {
             append_skia(&mut result, &text, order, page)?;
             continue;
