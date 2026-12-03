@@ -492,3 +492,108 @@ fn linearized_pdf_with_inconsistent_sections_never_enters_review() {
         assert!(extract(replace(LINEAR_TABLE, from, to)).is_err());
     }
 }
+
+fn standard_font_document(suffix: &[u8], width: i64) -> lopdf::Document {
+    use flate2::{Compression, write::ZlibEncoder};
+    use lopdf::{Document, Object, Stream, dictionary, xref::XrefType};
+    use std::io::Write;
+
+    let mut doc = Document::with_version("1.4");
+    doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+    let pages = doc.new_object_id();
+    let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
+    zlib.write_all(b"BT /F1 1 Tf 12 0 0 12 50 700 Tm (AA) Tj ET")
+        .unwrap();
+    let mut payload = zlib.finish().unwrap();
+    payload.extend_from_slice(suffix);
+    let stream = doc.add_object(Stream::new(
+        dictionary! { "Filter" => "FlateDecode" },
+        payload,
+    ));
+    let metadata = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        b"<test>Never include metadata in the projection</test>".to_vec(),
+    ));
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "TrueType", "BaseFont" => "TimesNewRomanPSMT",
+        "Encoding" => "WinAnsiEncoding", "FirstChar" => 65, "LastChar" => 65,
+        "Widths" => vec![Object::Integer(width)],
+        "FontDescriptor" => dictionary! { "Type" => "FontDescriptor", "FontName" => "TimesNewRomanPSMT",
+           "Flags" => 34, "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
+           "Ascent" => 891, "Descent" => -216, "ItalicAngle" => 0, "CapHeight" => 662, "StemV" => 80 }
+    });
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => stream,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    doc.set_object(
+        pages,
+        dictionary! {"Type" => "Pages", "Count" => 1,
+        "Kids" => vec![Object::Reference(page)]},
+    );
+    let catalog = doc.add_object(dictionary! {
+        "Type" => "Catalog", "Pages" => pages, "Metadata" => metadata, "PageLayout" => "OneColumn",
+        "PageLabels" => dictionary! { "Nums" => vec![0.into(), Object::Dictionary(dictionary! { "S" => "D" })] },
+    });
+    doc.trailer.set("Root", catalog);
+    doc
+}
+
+#[test]
+fn admits_passive_catalog_fields_without_copying_metadata_or_accepting_active_objects() {
+    use lopdf::dictionary;
+    fn save(doc: &mut lopdf::Document) -> Vec<u8> {
+        let mut data = Vec::new();
+        doc.save_to(&mut data).unwrap();
+        data
+    }
+    let mut sample = standard_font_document(b"\n", 722);
+    let extracted = extract(save(&mut sample)).unwrap();
+    assert_eq!(extracted.text, "AA");
+    assert!(
+        extracted
+            .warnings
+            .contains(&Warning::StandardFontSubstitution { page: 0 })
+    );
+    let root = sample.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    for (key, value) in [
+        ("Names", dictionary! { "EmbeddedFiles" => dictionary! {} }),
+        (
+            "OpenAction",
+            dictionary! { "S" => "Named", "N" => "NextPage" },
+        ),
+        (
+            "PageLabels",
+            dictionary! { "Kids" => Vec::<lopdf::Object>::new() },
+        ),
+    ] {
+        let mut input = sample.clone();
+        input
+            .get_object_mut(root)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set(key, value);
+        assert!(extract(save(&mut input)).is_err());
+    }
+}
+
+#[test]
+fn standard_font_profile_refuses_wrong_widths_and_non_eol_padding() {
+    fn save(mut doc: lopdf::Document) -> Vec<u8> {
+        let mut data = Vec::new();
+        doc.save_to(&mut data).unwrap();
+        data
+    }
+    assert_eq!(
+        extract(save(standard_font_document(b"", 721))).err(),
+        Some(Refusal::UnreliableMapping { page: 0 }),
+    );
+    for suffix in [b"\n\n".as_slice(), b"X".as_slice()] {
+        assert_eq!(
+            extract(save(standard_font_document(suffix, 722))).err(),
+            Some(Refusal::InvalidPdf),
+        );
+    }
+}

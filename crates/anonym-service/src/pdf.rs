@@ -62,6 +62,7 @@ pub enum Warning {
     InferredTable { page: usize },
     InferredCellWrap { page: usize },
     CropApplied { page: usize },
+    StandardFontSubstitution { page: usize },
     RotationApplied { page: usize },
 }
 
@@ -187,6 +188,14 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
                     .ok_or(Refusal::IncompleteExtraction { page })
             })
             .transpose()?;
+        if evidence.standard_alias {
+            if !verify_standard_font_geometry(&text) {
+                return Err(Refusal::IncompleteExtraction { page });
+            }
+            result
+                .warnings
+                .push(Warning::StandardFontSubstitution { page });
+        }
         let mut actual = std::collections::BTreeMap::new();
         for glyph in &text.glyphs {
             if glyph.rect[0] < evidence.bounds[0] - 0.01
@@ -328,4 +337,43 @@ fn append_skia(
         result.warnings.push(Warning::InferredTable { page });
     }
     Ok(())
+}
+
+// Only admit non-embedded-font pages with separated, horizontal text lines.
+// Compare positions from the renderer, not from metadata or a claimed font box.
+fn verify_standard_font_geometry(text: &pdfcraft_render::PageText) -> bool {
+    let mut placed: Vec<_> = text
+        .glyphs
+        .iter()
+        .zip(&text.line_of)
+        .filter(|(glyph, _)| glyph.text != " ")
+        .collect();
+    placed.sort_by(|(a, la), (b, lb)| la.cmp(lb).then(a.rect[0].total_cmp(&b.rect[0])));
+    let mut current = None;
+    let (mut current_top, mut current_bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut previous_right = f32::NEG_INFINITY;
+    let mut previous_bottom = f32::NEG_INFINITY;
+    for (glyph, &line) in placed {
+        let [x, top, right, bottom] = glyph.rect;
+        if current != Some(line) {
+            if current.is_some() {
+                if current_top < previous_bottom - 0.1 {
+                    return false;
+                }
+                previous_bottom = current_bottom;
+            }
+            current = Some(line);
+            current_top = f32::INFINITY;
+            current_bottom = f32::NEG_INFINITY;
+            previous_right = f32::NEG_INFINITY;
+        }
+        // A small metric adjustment is tolerated; substantial overlap is not.
+        if x < previous_right - 0.25 {
+            return false;
+        }
+        previous_right = right;
+        current_top = current_top.min(top);
+        current_bottom = current_bottom.max(bottom);
+    }
+    current.is_some() && current_top >= previous_bottom - 0.1
 }
