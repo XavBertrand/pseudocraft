@@ -35,6 +35,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     if bytes.len() > MAX_INPUT {
         return Err(Refusal::InputTooLarge);
     }
+    let original = bytes;
     let bytes = bytes.trim_ascii_end();
     let supported_version = bytes.strip_prefix(b"%PDF-").is_some_and(|version| {
         matches!(
@@ -45,7 +46,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     if !supported_version || !matches!(bytes.get(8), Some(b'\n' | b'\r')) {
         return Err(Refusal::InvalidPdf);
     }
-    let structure = check_xref(bytes)?;
+    let structure = check_xref(original)?;
     let doc = Document::load_mem_with_options(
         bytes,
         LoadOptions {
@@ -75,7 +76,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             b"Index",
             b"DocChecksum",
         ],
-    ) || structure.cross_reference.is_none()
+    ) || structure.cross_references.is_empty()
         && doc
             .objects
             .values()
@@ -247,7 +248,10 @@ fn invalid(_: lopdf::Error) -> Refusal {
 }
 
 fn check_xref(bytes: &[u8]) -> Result<Structure, Refusal> {
-    let tail = bytes.strip_suffix(b"%%EOF").ok_or(Refusal::InvalidPdf)?;
+    let tail = bytes
+        .trim_ascii_end()
+        .strip_suffix(b"%%EOF")
+        .ok_or(Refusal::InvalidPdf)?;
     let marker = b"startxref";
     let offset = tail
         .windows(marker.len())
@@ -261,6 +265,9 @@ fn check_xref(bytes: &[u8]) -> Result<Structure, Refusal> {
         .ok()
         .and_then(|s| s.parse().ok())
         .ok_or(Refusal::InvalidPdf)?;
+    if let Some(linearized) = structures::check_linearized(bytes, index, offset)? {
+        return Ok(linearized);
+    }
     let xref = tail.get(index..offset).ok_or(Refusal::InvalidPdf)?;
     let unsupported = Refusal::UnsupportedProfile { page: None };
     if xref.len() > 16 * 1024 {
@@ -335,7 +342,8 @@ fn check_xref(bytes: &[u8]) -> Result<Structure, Refusal> {
     Ok(Structure {
         objects: active,
         compressed: BTreeMap::new(),
-        cross_reference: None,
+        cross_references: BTreeSet::new(),
+        linearized: None,
     })
 }
 
@@ -1028,5 +1036,36 @@ impl TextEvidence {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "local producer smoke test; requires separately obtained PDF fixtures"]
+fn local_linearized_pdf_stages() {
+    let dir = std::env::var_os("PSEUDOCRAFT_ADOBE_FIXTURES").unwrap();
+    for filename in [
+        "pdfPropertiesInput.pdf",
+        "autotagPDFInput.pdf",
+        "sampleInvoice.pdf",
+    ] {
+        let path = std::path::PathBuf::from(&dir).join(filename);
+        let input = std::fs::read(path).unwrap();
+        let declared = check_xref(&input).map(|s| {
+            let doc = Document::load_mem_with_options(
+                input.trim_ascii_end(),
+                LoadOptions {
+                    strict: true,
+                    max_decompressed_size: Some(MAX_STREAM),
+                    ..LoadOptions::default()
+                },
+            )
+            .unwrap();
+            (s.linearized.is_some(), s.verify(&doc), doc.objects.len())
+        });
+        let result = check(&input).map(|(pages, _)| pages.len());
+        println!("{filename}: structure={declared:?}, import={result:?}");
+        assert!(matches!(declared, Ok((true, Ok(()), _))));
+        assert_eq!(result, Err(Refusal::UnsupportedProfile { page: None }));
     }
 }
