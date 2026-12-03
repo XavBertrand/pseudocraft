@@ -162,7 +162,7 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         spans: Vec::new(),
         warnings,
     };
-    for (page, evidence) in pages.into_iter().enumerate() {
+    for (page, mut evidence) in pages.into_iter().enumerate() {
         let text = renderer
             .filtered_text(page, TextFilter::default())
             .map_err(|_| Refusal::IncompleteExtraction { page })?;
@@ -177,6 +177,15 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         {
             return Err(Refusal::IncompleteExtraction { page });
         }
+        let order = evidence
+            .placements
+            .as_mut()
+            .map(|placements| {
+                placements
+                    .match_glyphs(&text.glyphs)
+                    .ok_or(Refusal::IncompleteExtraction { page })
+            })
+            .transpose()?;
         let mut actual = std::collections::BTreeMap::new();
         for glyph in &text.glyphs {
             if glyph.rect[0] < evidence.bounds[0] - 0.01
@@ -190,7 +199,7 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
             {
                 return Err(Refusal::IncompleteExtraction { page });
             }
-            if glyph.text != " " {
+            if glyph.text != " " && !(order.is_some() && glyph.text == "\u{200b}") {
                 *actual.entry(glyph.text.as_str()).or_insert(0) += 1;
             }
         }
@@ -207,6 +216,10 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         }
         if page > 0 {
             result.push("\n\n", page, Origin::PageBreak)?;
+        }
+        if let Some(order) = order {
+            append_skia(&mut result, &text, order, page)?;
+            continue;
         }
         let gutters = gutters(&text);
         let mut row_of = text.line_of.clone();
@@ -255,4 +268,59 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         }
     }
     Ok(result)
+}
+
+fn append_skia(
+    result: &mut Projection,
+    text: &pdfcraft_render::PageText,
+    order: Vec<Option<preflight::skia::Order>>,
+    page: usize,
+) -> Result<(), Refusal> {
+    let mut placed: Vec<_> = order
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, order)| order.map(|o| (o, i)))
+        .collect();
+    placed.sort_by_key(|(o, _)| o.index);
+    let mut previous: Option<(preflight::skia::Order, usize)> = None;
+    let mut seen_cells = Vec::new();
+    for (item, i) in placed {
+        if let Some((prior, p)) = previous {
+            let separator = match (prior.cell, item.cell) {
+                (Some(a), Some(b)) if a == b => {
+                    // Google Docs paints the lines of a wrapped cell consecutively.
+                    // Honor real source spaces, not physical wraps inside emails or numbers.
+                    item.space.then_some((" ", Origin::WordBreak))
+                }
+                (Some(a), Some(b)) if (a[1] - b[1]).abs() <= 0.02 && b[0] >= a[2] => {
+                    Some(("\t", Origin::CellBreak))
+                }
+                (Some(a), Some(b)) if b[1] <= a[1] => {
+                    return Err(Refusal::IncompleteExtraction { page });
+                }
+                (None, None) if text.line_of[i] == text.line_of[p] => {
+                    item.space.then_some((" ", Origin::WordBreak))
+                }
+                _ => Some(("\n", Origin::LineBreak)),
+            };
+            if let Some((separator, origin)) = separator {
+                result.push(separator, page, origin)?;
+            }
+        }
+        if let Some(cell) = item.cell
+            && previous.is_none_or(|(p, _)| p.cell != Some(cell))
+        {
+            if seen_cells.contains(&cell) {
+                return Err(Refusal::IncompleteExtraction { page });
+            }
+            seen_cells.push(cell);
+        }
+        let glyph = &text.glyphs[i];
+        result.push(&glyph.text, page, Origin::Glyph { quad: glyph.quad })?;
+        previous = Some((item, i));
+    }
+    if !seen_cells.is_empty() {
+        result.warnings.push(Warning::InferredTable { page });
+    }
+    Ok(())
 }

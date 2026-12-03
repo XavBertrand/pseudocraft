@@ -280,3 +280,73 @@ fn embedded_glyph_mapping_and_compressed_structure_are_checked() {
     corrupt[end - 1] ^= 1;
     assert_eq!(extract(corrupt).err(), Some(Refusal::InvalidPdf));
 }
+
+fn skia_table(extra: &str, first_clip_width: u32) -> Vec<u8> {
+    use lopdf::{Document, Stream, dictionary};
+    // Reuse the repository's synthetic, independently mapped CID font.
+    let mut doc = Document::load_mem(SUBSET).unwrap();
+    let tree = doc.add_object(
+        dictionary! { "Type" => "StructTreeRoot", "K" => lopdf::Object::Array(vec![]) },
+    );
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let cat = doc.get_object_mut(root).unwrap().as_dict_mut().unwrap();
+    cat.set("MarkInfo", dictionary! { "Marked" => true });
+    cat.set("StructTreeRoot", tree);
+    let id = doc.get_pages()[&1];
+    let page = doc.get_object_mut(id).unwrap().as_dict_mut().unwrap();
+    page.set("StructParents", 0);
+    page.set("Tabs", lopdf::Object::Name(b"S".to_vec()));
+
+    let mut content = format!(
+        "q 1 1 1 rg 0 0 600 800 re f Q\n        q 45 665 {first_clip_width} 72 re W* n /P <</MCID 0>> BDC\n        0.094 .502 .22 rg BT /F1 14 Tf 1 0 0 1 50 710 Tm\n        <0016> Tj 12 0 Td <000e> Tj 5 0 Td <0010> Tj\n        1 0 0 1 50 690 Tm <000a> Tj 10 0 Td <000d> Tj 5 0 Td <000b> Tj\n        /Span <</ActualText <FEFF200B>>> BDC 9 0 Td <0001> Tj EMC ET EMC Q\n        q 200 665 130 72 re W* n /P <</MCID 1>> BDC\n        BT /F1 14 Tf 1 0 0 1 205 710 Tm <0005> Tj 12 0 Td <0010> Tj ET EMC Q\n        45 657 m 330 657 l S\n        q 45 590 130 60 re W* n /P <</MCID 2>> BDC\n        BT /F1 14 Tf 1 0 0 1 50 625 Tm <0016> Tj ET EMC Q\n"
+    );
+    content.push_str(extra);
+    let stream = doc.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+    doc.get_object_mut(id)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Contents", stream);
+    let mut data = Vec::new();
+    doc.save_to(&mut data).unwrap();
+    data
+}
+
+#[test]
+fn skia_text_tables_keep_wrapped_words_and_cell_order() {
+    let result = extract(skia_table("", 130)).unwrap();
+    assert_eq!(result.text, "Élodie\tCo\nÉ");
+    assert!(
+        result
+            .warnings
+            .contains(&Warning::InferredTable { page: 0 })
+    );
+    assert!(
+        result
+            .spans
+            .iter()
+            .any(|span| span.origin == Origin::CellBreak)
+    );
+}
+
+#[test]
+fn skia_profile_refuses_clipped_text_replacement_and_overpaint() {
+    assert_eq!(
+        extract(skia_table("", 8)).err(),
+        Some(Refusal::IncompleteExtraction { page: 0 })
+    );
+    for extra in [
+        "/Span <</ActualText (Remplacement)>> BDC EMC",
+        "1 1 1 rg 0 0 600 800 re f",
+        "/P <</MCID 8>> BDC",
+    ] {
+        assert_eq!(
+            extract(skia_table(extra, 130)).err(),
+            Some(Refusal::UnsupportedProfile { page: Some(0) })
+        );
+    }
+    assert_eq!(
+        extract(skia_table("45 713 m 80 713 l S", 130)).err(),
+        Some(Refusal::IncompleteExtraction { page: 0 })
+    );
+}

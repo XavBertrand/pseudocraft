@@ -6,12 +6,15 @@ use lopdf::{Dictionary, Document, Encoding, LoadOptions, Object, Stream, content
 use super::{MAX_INPUT, Refusal, Warning};
 
 mod embedded;
+pub(super) mod skia;
 mod structures;
 use structures::Structure;
 
 const MAX_PAGES: usize = 32;
 const MAX_OBJECTS: usize = 512;
 const MAX_DECODED: usize = 512 * 1024;
+const MAX_TAGGED_DECODED: usize = 2 * 1024 * 1024;
+const MAX_TAGGED_OPERATORS: usize = 48_000;
 const MAX_STREAM: usize = 128 * 1024;
 const MAX_CMAP: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 12_000;
@@ -22,6 +25,7 @@ const MAX_COORDINATE: f32 = 4096.0;
 pub(super) struct Evidence {
     pub bounds: [f32; 4],
     pub glyphs: BTreeMap<String, usize>,
+    pub placements: Option<skia::Placements>,
 }
 
 pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
@@ -76,7 +80,8 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
         return Err(unsupported);
     }
     let catalog = doc.catalog().map_err(|_| Refusal::InvalidPdf)?;
-    if !only_keys(catalog, &[b"Type", b"Pages", b"Lang", b"ViewerPreferences"])
+    let skia = skia::tagged_catalog(catalog, &doc);
+    if !(only_keys(catalog, &[b"Type", b"Pages", b"Lang", b"ViewerPreferences"]) || skia)
         || !is_type(catalog, b"Catalog")
         || catalog.has(b"ViewerPreferences")
             && !catalog
@@ -123,7 +128,10 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     {
         return Err(Refusal::InvalidPdf);
     }
-    let mut budget = Budget::default();
+    let mut budget = Budget {
+        skia,
+        ..Budget::default()
+    };
     let mut seen = BTreeSet::new();
     let mut evidence = Vec::with_capacity(pages.len());
     let mut warnings = vec![Warning::VisibleTextOnly];
@@ -146,6 +154,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
                     b"Resources",
                     b"Contents",
                     b"Tabs",
+                    if skia { b"StructParents" } else { b"Tabs" },
                 ],
             )
         {
@@ -157,7 +166,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             .and_then(|obj| doc.dereference(obj).map_err(invalid))
             .and_then(|(_, obj)| obj.as_dict().map_err(invalid))?;
         let fonts = fonts(resources, &doc, page, &mut budget)?;
-        let states = opaque_states(resources, &doc, page)?;
+        let states = opaque_states(resources, &doc, page, skia)?;
         let contents = dict.get_deref(b"Contents", &doc).map_err(invalid)?;
         let mut bytes = Vec::new();
         match contents {
@@ -175,13 +184,15 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             _ => return Err(Refusal::UnsupportedProfile { page: Some(page) }),
         }
         let mut text = TextEvidence::default();
-        let bounds = text.read(&bytes, &fonts, &states, &display, page, &mut budget)?;
+        let (bounds, placements) =
+            text.read(&bytes, &fonts, &states, &display, page, &mut budget)?;
         if text.glyphs.is_empty() {
             return Err(Refusal::NoNativeText { page });
         }
         evidence.push(Evidence {
             bounds,
             glyphs: text.glyphs,
+            placements,
         });
     }
     Ok((evidence, warnings))
@@ -380,9 +391,10 @@ fn opaque_states<'a>(
     resources: &'a Dictionary,
     doc: &'a Document,
     page: usize,
-) -> Result<BTreeSet<&'a [u8]>, Refusal> {
+    skia: bool,
+) -> Result<BTreeMap<&'a [u8], Option<f32>>, Refusal> {
     let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
-    let mut names = BTreeSet::new();
+    let mut names = BTreeMap::new();
     if resources.has(b"ExtGState") {
         let states = resources
             .get_deref(b"ExtGState", doc)
@@ -393,7 +405,8 @@ fn opaque_states<'a>(
                 .dereference(state)
                 .and_then(|(_, obj)| obj.as_dict())
                 .map_err(invalid)?;
-            if !only_keys(state, &[b"Type", b"BM", b"ca", b"CA"])
+            if !(only_keys(state, &[b"Type", b"BM", b"ca", b"CA"])
+                || skia && skia::stroke_state(state))
                 || state.has(b"BM")
                     && state.get(b"BM").and_then(Object::as_name).ok() != Some(b"Normal")
                 || [b"ca".as_slice(), b"CA"].iter().any(|key| {
@@ -402,7 +415,7 @@ fn opaque_states<'a>(
             {
                 return Err(unsupported);
             }
-            names.insert(name.as_slice());
+            names.insert(name.as_slice(), state.get(b"LW").ok().and_then(number));
         }
     }
     Ok(names)
@@ -410,6 +423,7 @@ fn opaque_states<'a>(
 
 #[derive(Default)]
 struct Budget {
+    skia: bool,
     decoded: usize,
     operators: usize,
     glyphs: usize,
@@ -441,7 +455,12 @@ impl Budget {
         {
             return Err(Refusal::UnsupportedProfile { page: Some(page) });
         }
-        let limit = limit.min(MAX_DECODED - self.decoded);
+        let total = if self.skia {
+            MAX_TAGGED_DECODED
+        } else {
+            MAX_DECODED
+        };
+        let limit = limit.min(total - self.decoded);
         let exceeded = Refusal::DecodedResourceLimit { page };
         let raw = &stream.content;
         if stream
@@ -652,14 +671,20 @@ impl TextEvidence {
         &mut self,
         bytes: &[u8],
         fonts: &Fonts,
-        states: &BTreeSet<&[u8]>,
+        states: &BTreeMap<&[u8], Option<f32>>,
         display: &DisplayBox,
         page: usize,
         budget: &mut Budget,
-    ) -> Result<[f32; 4], Refusal> {
+    ) -> Result<([f32; 4], Option<skia::Placements>), Refusal> {
         let content = Content::decode_strict(bytes).map_err(invalid)?;
         budget.operators += content.operations.len();
-        if budget.operators > MAX_OPERATORS {
+        if budget.operators
+            > if budget.skia {
+                MAX_TAGGED_OPERATORS
+            } else {
+                MAX_OPERATORS
+            }
+        {
             return Err(Refusal::WorkLimit { page });
         }
         let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
@@ -671,15 +696,25 @@ impl TextEvidence {
         let mut bounds = display.project(display.crop);
         let mut rectangle = None;
         let mut clipping = false;
+        let mut local = skia::Graphics::new(bounds);
         for op in content.operations {
-            if rectangle.is_some() && !matches!(op.operator.as_str(), "W" | "W*" | "n") {
+            if rectangle.is_some() && !matches!(op.operator.as_str(), "W" | "W*" | "n" | "f") {
+                return Err(unsupported);
+            }
+            if budget.skia && local.line_pending() && !matches!(op.operator.as_str(), "l" | "S") {
                 return Err(unsupported);
             }
             let args = op.operands.as_slice();
             match (op.operator.as_str(), args) {
                 ("BI" | "ID" | "EI", _) => return Err(Refusal::ImageContent { page }),
-                ("q", []) if !in_text && stack.len() < 16 => stack.push(transform),
-                ("Q", []) if !in_text => transform = stack.pop().ok_or(unsupported)?,
+                ("q", []) if !in_text && stack.len() < 16 => {
+                    stack.push(transform);
+                    local.save();
+                }
+                ("Q", []) if !in_text => {
+                    transform = stack.pop().ok_or(unsupported)?;
+                    local.restore();
+                }
                 ("cm", [a, b, c, d, x, y]) if !in_text => {
                     let [Some(a), Some(0.0), Some(0.0), Some(d), Some(x), Some(y)] = [
                         number(a),
@@ -719,23 +754,72 @@ impl TextEvidence {
                     let rect = rectangle.take().ok_or(unsupported)?;
                     if clipping {
                         // Require every returned glyph to lie in all declared viewport clips.
-                        bounds = [
-                            bounds[0].max(rect[0]),
-                            bounds[1].max(rect[1]),
-                            bounds[2].min(rect[2]),
-                            bounds[3].min(rect[3]),
-                        ];
+                        if budget.skia {
+                            local.clip(rect);
+                        } else {
+                            bounds = [
+                                bounds[0].max(rect[0]),
+                                bounds[1].max(rect[1]),
+                                bounds[2].min(rect[2]),
+                                bounds[3].min(rect[3]),
+                            ];
+                        }
                         clipping = false;
                     }
                 }
-                ("gs", [Object::Name(name)]) if !in_text && states.contains(name.as_slice()) => {}
-                ("g" | "G", [gray]) if number(gray).is_some_and(|n| (0.0..=0.5).contains(&n)) => {}
+                ("gs", [Object::Name(name)]) if !in_text => {
+                    if let Some(width) = states.get(name.as_slice()).ok_or(unsupported)? {
+                        local.state.width = *width;
+                    }
+                }
+                ("f", []) if budget.skia && !in_text && !clipping => {
+                    let rect = rectangle.take().ok_or(unsupported)?;
+                    if !local.background(rect, bounds) {
+                        return Err(unsupported);
+                    }
+                }
+                ("m" | "l", [x, y]) if budget.skia && !in_text => {
+                    let point = skia::point(
+                        transform,
+                        display,
+                        [number(x).ok_or(unsupported)?, number(y).ok_or(unsupported)?],
+                    );
+                    if !local.line(op.operator == "m", point) {
+                        return Err(unsupported);
+                    }
+                }
+                ("S", []) if budget.skia && !in_text => {
+                    if !local.stroke(transform) {
+                        return Err(unsupported);
+                    }
+                }
+                ("BDC", [Object::Name(tag), Object::Dictionary(props)]) if budget.skia => {
+                    if !local.begin_mark(tag, props) {
+                        return Err(unsupported);
+                    }
+                }
+                ("EMC", []) if budget.skia && local.end_mark() => {}
+                ("rg" | "RG", [r, g, b]) if budget.skia => {
+                    let color = [number(r), number(g), number(b)];
+                    if !color
+                        .iter()
+                        .all(|n| n.is_some_and(|x| (0.0..=1.0).contains(&x)))
+                    {
+                        return Err(unsupported);
+                    }
+                    if op.operator == "rg" {
+                        local.state.fill = color.map(|x| x.unwrap_or_default());
+                    }
+                }
+                ("g" | "G", [gray])
+                    if !budget.skia && number(gray).is_some_and(|n| (0.0..=0.5).contains(&n)) => {}
                 ("rg" | "RG", [r, g, b])
                     if [r, g, b]
                         .iter()
                         .all(|n| number(n).is_some_and(|n| (0.0..=0.5).contains(&n))) => {}
                 ("Tr", [mode]) if in_text && number(mode) == Some(0.0) => {}
                 ("BT", []) if !in_text => {
+                    local.reset_text();
                     in_text = true;
                     positioned = false;
                     font = None;
@@ -759,18 +843,41 @@ impl TextEvidence {
                     {
                         return Err(unsupported);
                     }
+                    if budget.skia && !local.text_matrix(matrix, number(x), number(y)) {
+                        return Err(unsupported);
+                    }
                     positioned = true;
                 }
                 ("Td" | "TD", [x, y]) if in_text && number(x).is_some() && number(y).is_some() => {
+                    if budget.skia
+                        && (op.operator != "Td" || !local.translate(number(x), number(y)))
+                    {
+                        return Err(unsupported);
+                    }
                     positioned = true
                 }
-                ("T*", []) if in_text && positioned => {}
-                ("TL", [n]) if in_text && number(n).is_some_and(|n| (0.0..=128.0).contains(&n)) => {
-                }
+                ("T*", []) if !budget.skia && in_text && positioned => {}
+                ("TL", [n])
+                    if !budget.skia
+                        && in_text
+                        && number(n).is_some_and(|n| (0.0..=128.0).contains(&n)) => {}
                 ("Tj", [Object::String(bytes, _)]) if in_text && positioned => {
-                    self.add(bytes, font.ok_or(unsupported)?, page, budget)?;
+                    let font = font.ok_or(unsupported)?;
+                    if budget.skia {
+                        let [a, b] = bytes.as_slice() else {
+                            return Err(unsupported);
+                        };
+                        let glyph = font
+                            .codes
+                            .get(&u16::from_be_bytes([*a, *b]))
+                            .ok_or(Refusal::UnreliableMapping { page })?;
+                        if !local.glyph(glyph, transform, display) {
+                            return Err(unsupported);
+                        }
+                    }
+                    self.add(bytes, font, page, budget)?;
                 }
-                ("TJ", [Object::Array(parts)]) if in_text && positioned => {
+                ("TJ", [Object::Array(parts)]) if !budget.skia && in_text && positioned => {
                     let font = font.ok_or(unsupported)?;
                     for part in parts {
                         match part {
@@ -786,7 +893,10 @@ impl TextEvidence {
         if in_text || !stack.is_empty() || rectangle.is_some() {
             return Err(Refusal::InvalidPdf);
         }
-        Ok(bounds)
+        if budget.skia && !local.finished() {
+            return Err(unsupported);
+        }
+        Ok((bounds, budget.skia.then_some(local.placements)))
     }
 
     fn add(
