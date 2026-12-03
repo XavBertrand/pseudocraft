@@ -20,10 +20,10 @@ struct Release<'a> {
     sha256: &'a str,
 }
 
-pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
     let mut cache = dirs::home_dir().ok_or(Error::ModelCache)?;
     validate_local(&cache, false).map_err(|_| Error::ModelCache)?;
-    for part in [".pseudocraft", "models", "gliner"] {
+    for part in [".pseudocraft", "models", model] {
         cache.push(part);
         match fs::create_dir(&cache) {
             Ok(()) => {}
@@ -35,6 +35,11 @@ pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> 
             return Err(Error::ModelCache);
         }
     }
+    Ok(cache)
+}
+
+pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+    let cache = directory("gliner")?;
     let release = pinned_release();
     ensure_cached(
         &cache,

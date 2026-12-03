@@ -15,19 +15,26 @@ native et OCR. Le moteur OCR utilise le modèle de localisation OCRS,
 puis PaddleOCR pour lire les recadrages des lignes, sans Tesseract ni Python
 dans l'application. Les moteurs et les PDF restent locaux.
 
-## Actifs hors ligne
+## Installation automatique et utilisation hors ligne
 
-Dans un paquet expérimental complet avec ONNX Runtime, créer le sous-dossier
-`assets/ocr` (par rapport à l'emplacement de l'exécutable). Installer :
+Au premier démarrage du portable expérimental, les deux modèles OCR
+(environ 10 Mo au total) sont installés en arrière-plan dans
+`~/.pseudocraft/models/ocr`, à côté de `~/.pseudocraft/models/gliner`.
+Ce téléchargement ne charge pas GLiNER et ne transmet aucun document.
+Les fichiers sont vérifiés par taille et SHA-256 avant remplacement.
+Les lancements suivants réutilisent les fichiers valides sans connexion.
+Si la connexion a échoué, rouvrir l’aperçu quand elle est disponible.
+Les modèles vérifiés d'un ancien `assets/ocr` sont copiés vers le cache
+si celui-ci doit être créé ou réparé. Aucun modèle n'est inclus dans le ZIP.
+
+Sources et empreintes des modèles :
 
 | Fichier | Source | SHA-256 |
 | --- | --- | --- |
 | `text-detection.onnx` | [OCRS](https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx) | `a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe` |
 | `latin_PP-OCRv5_rec_mobile.onnx` | [PaddleOCR exporté par RapidOCR](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx) | `b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a` |
 
-Les modèles OCR ne sont ni distribués dans les paquets actuels ni téléchargés
-par le logiciel. L'aperçu refuse des modèles ne correspondant pas aux
-empreintes, avant leur chargement. Le détecteur OCRS est attribué dans
+Le détecteur OCRS est attribué dans
 [PDFCraft](https://github.com/storytold/pdfcraft/blob/a3d4c3c38e909c13173439542df486e1eaa4816e/ATTRIBUTION.toml)
 (CC BY-SA 4.0). Voir aussi [l'attribution RapidOCR](https://github.com/RapidAI/RapidOCR/blob/14d12ff9cc7f7c8354871e49811bd9fbde4860b0/python/MODEL_LICENSES.md).
 

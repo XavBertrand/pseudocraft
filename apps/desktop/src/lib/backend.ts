@@ -10,7 +10,10 @@ const messages: Record<ServiceError, string> = {
   pdf_unsupported: "Ce PDF utilise une structure ou des éléments de page non pris en charge. Pour continuer, exportez le document source en TXT UTF-8.",
   pdf_invalid: "Ce fichier PDF ne peut pas être lu. Vérifiez son format ou exportez une nouvelle copie depuis le document source.",
   pdf_limit: "Ce PDF dépasse les limites de traitement. Divisez-le en fichiers plus petits ou exportez-le en TXT UTF-8.",
-  ocr_assets_missing: "Ressources OCR manquantes. Ajoutez les modèles vérifiés dans assets/ocr.",
+  ocr_assets_missing: "Le moteur d’exécution OCR manque au paquet. Réextrayez le ZIP complet.",
+  ocr_model_download: "Le téléchargement des modèles OCR a échoué. Vérifiez la connexion, puis rouvrez l’aperçu pour réessayer.",
+  ocr_model_invalid: "Le modèle OCR téléchargé n’est pas conforme. Rouvrez l’aperçu pour réessayer.",
+  ocr_model_cache: "Impossible de lire ou d’écrire le cache OCR dans votre dossier personnel. Vérifiez les droits d’accès et l’espace disque.",
   ocr_preview_failed: "L’aperçu OCR a échoué. Vérifiez les ressources du moteur ou essayez un autre PDF.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
   session_not_found: "Ce dossier n’est plus disponible. Sélectionnez un autre dossier.",
@@ -63,6 +66,11 @@ const messages: Record<ServiceError, string> = {
 };
 
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
+  ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
+  ocr_model_download: "The OCR model download failed. Check your connection, then reopen the preview to retry.",
+  ocr_model_invalid: "The downloaded OCR model could not be verified. Reopen the preview to retry.",
+  ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
+
   pdf_image_content: "This PDF contains an image or a page without verifiable text. Open a text-only PDF or a UTF-8 TXT file.",
   pdf_encrypted: "This PDF is encrypted. Open an unencrypted copy if you are authorized to do so.",
   pdf_unreliable_text: "The text in this PDF could not be verified. Export the source document as UTF-8 TXT, then open that file.",

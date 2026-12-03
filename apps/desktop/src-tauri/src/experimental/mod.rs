@@ -36,6 +36,9 @@ enum Error {
     PdfInvalid,
     PdfLimit,
     OcrAssetsMissing,
+    OcrModelDownload,
+    OcrModelInvalid,
+    OcrModelCache,
     OcrPreviewFailed,
     InvalidSelection,
     CaseNotFound,
@@ -126,6 +129,7 @@ struct State {
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     ocr: Mutex<Option<OcrSession>>,
+    ocr_provisioning: Mutex<()>,
 }
 
 struct OcrSession {
@@ -240,6 +244,23 @@ impl State {
 
     fn workspace(&self) -> Result<MutexGuard<'_, Workspace>, Error> {
         self.workspace.lock().map_err(|_| Error::ProcessingFailed)
+    }
+
+    fn prepare_ocr_assets(&self) -> Result<PathBuf, Error> {
+        // Startup and the picker can race. A dedicated lock serializes model
+        // installation without taking the workspace or GLiNER operation lock.
+        let _guard = self
+            .ocr_provisioning
+            .lock()
+            .map_err(|_| Error::OcrModelCache)?;
+        let cache = model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)?;
+        let legacy = binary_assets().ok().map(|assets| assets.join("ocr"));
+        ocr_preview::cache::prepare(&cache, legacy.as_deref()).map_err(|error| match error {
+            ocr_preview::cache::Error::Download => Error::OcrModelDownload,
+            ocr_preview::cache::Error::Integrity => Error::OcrModelInvalid,
+            ocr_preview::cache::Error::Local => Error::OcrModelCache,
+        })?;
+        Ok(cache)
     }
 
     fn start_exclusive(&self) -> Result<Operation<'_>, Error> {
@@ -473,7 +494,8 @@ async fn pick_ocr_preview(
             files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
                 .map_err(|_| Error::OcrAssetsMissing)?;
         }
-        let mut reader = ocr_preview::Reader::load(&assets.join("ocr"), &runtime)?;
+        let cache = state.prepare_ocr_assets()?;
+        let mut reader = ocr_preview::Reader::load(&cache, &runtime)?;
         let page = source.preview(&mut reader, 0)?;
         *current = Some(OcrSession {
             selection,
@@ -844,6 +866,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(State::default())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let _warmup = async_runtime::spawn_blocking(move || {
+                // A failed preload must not block launch. The picker retries
+                // provisioning and reports any OCR-specific error.
+                let _ = handle.state::<State>().prepare_ocr_assets();
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
