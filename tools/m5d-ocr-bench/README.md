@@ -96,3 +96,74 @@ le numéro reconnu. Qualifier les scans simples et les documents mixtes par
 page avant la fusion natif/OCR au sein d’une même page. Vérifier ensuite
 Windows MSVC, le paquet hors ligne et la mémoire du processus et de ses
 enfants. Aucun de ces points n’est validé par cette mesure.
+
+## M5D.2 · Orientation et relecture ciblée (option expérimentale)
+
+Le mode initial ne change pas. Pour ajouter la comparaison ciblée, télécharger
+[fra.traineddata de tessdata_best 4.1.0](https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/4.1.0/fra.traineddata)
+dans un répertoire **distinct** des actifs fast. Son SHA-256 est
+907743d98915c91a3906dfbf6e48b97598346698fe53aaa797e1a064ffcac913.
+Sur le même corpus :
+
+    RTEN_NUM_THREADS=1 cargo run --release --locked --offline -- \
+      /tmp/ocr-fixtures /tmp/ocr-assets /usr/bin/tesseract --targeted /tmp/ocr-assets/best
+
+Ce mode garde le score initial et lui ajoute une expérience sans modifier les PDF :
+
+1. Sur les scans sans texte natif, essayer les quatre quarts de tour. Le score
+   utilise le nombre de libellés attendus **comme types de champs** lus sur
+   des lignes allant visuellement de gauche à droite, ainsi que la confiance
+   médiane des mots de ces lignes. Le TSV de Tesseract fournit leur géométrie. Il ne consulte pas les valeurs de référence.
+   Avec moins de deux libellés ou un écart trop faible, le résultat demande
+   une revue au lieu de choisir une orientation. Cette heuristique cible ce
+   corpus de formulaires ; elle ne détecte pas encore l’orientation d’un
+   récit sans libellé, d’une page de signatures ou d’un document manuscrit.
+2. Sur le scan orienté, comparer la concentration des lignes de pixels sombres
+   entre −4° et +4°, par pas de 0,5°. N’appliquer le redressement qu’en cas
+   d’amélioration suffisante, et conserver le scan orienté initial si les
+   indices OCR se dégradent nettement. Une page avec texte natif n’est jamais
+   tournée en entier dans ce banc ; tourner une zone scannée isolée reste
+   à implémenter.
+3. Détecter des libellés explicites par TSV, recadrer la valeur adjacente
+   en mémoire, et relire le recadrage avec fast et best en mode ligne unique.
+   Signaler les libellés manquants ou ambigus et les divergences. Même trois
+   lectures identiques ne valident pas la valeur. Le rapport permet de
+   compter les accords erronés à l’aide de l’oracle synthétique.
+
+Les champs IBAN et NIR sont comparés ignorant seulement les blancs ; il n’y
+a ni correction de caractère ni reconstruction par clé de contrôle. Les
+valeurs, textes OCR et recadrages ne sont pas inclus dans le rapport. Le temps
+du mode ciblé est une mesure unique par page (sous-processus inclus), pas une
+médiane comparable directement à la première passe. Aucun changement dans
+l’application, aucun essai portable Windows ni essai sur données réelles.
+
+### Résultat de la relecture ciblée (Linux)
+
+[Mesure brute](results-targeted-linux.json), même corpus à 200 dpi, CPU AMD
+EPYC 9V74, un thread par moteur, Tesseract 5.5.0. Les vingt occurrences
+comprennent des répétitions de valeurs et ne représentent pas vingt cas
+indépendants. Les champs du contrôle purement natif ne sont pas inclus.
+
+| Lecture | Champs exacts sur 20 | IBAN exacts sur 5 |
+| --- | ---: | ---: |
+| Page entière, sans redressement | 8 | 0 |
+| Page entière, après orientation et redressement | 10 | 0 |
+| Recadrage ligne unique, modèle fast | 11 | 0 |
+| Même recadrage, modèle best | 12 | 0 |
+
+Le scan tourné reçoit la correction attendue de 90° et passe de 0 à 2 champs
+exacts sur 4 à la lecture pleine page. Le scan dégradé est redressé de 2,5°
+en valeur absolue. La page mixte intrapage reste intacte ; ses lignes
+sensibles sont tout de même recadrées lorsque les libellés sont reconnus.
+
+Sur 20 champs, les trois lectures divergent 8 fois. Sur les 12 accords,
+seuls 7 sont exacts : **les cinq IBAN sont unanimement mal lus**, même sans
+compter les espaces. Ne pas traiter l’accord des moteurs comme une preuve.
+La passe ciblée coûte 1,30 à 3,09 s par page contenant des champs sur cette
+machine, orientation incluse. Le scan net est présent deux fois.
+
+Prochaine mesure conseillée : ajouter des zones bancaires plus variées,
+comparer le rendu à 200 et 300 dpi quand le scan contient assez de détail,
+puis tester une lecture réellement indépendante (p. ex. OCRS sur le même
+recadrage). La fusion intra-page, la revue visuelle et la qualification
+Windows restent hors périmètre.

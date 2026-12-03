@@ -1,0 +1,556 @@
+{
+  "assets_sha256": {
+    "ocrs_detection": "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
+    "ocrs_recognition": "86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5",
+    "tesseract_fra": "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"
+  },
+  "dpi": 200,
+  "measurements_per_engine_per_page": 3,
+  "ocrs_load_ms_including_integrity": 31.374672,
+  "pages": [
+    {
+      "fixture": "scan-clean",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 25,
+        "exact_fields": {
+          "email": false,
+          "iban": true,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": true,
+          "nir": false
+        },
+        "median_ms": 2324.172219,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 14
+      },
+      "page": 1,
+      "raster_ms": 55.51125,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 0,
+        "deskew_degrees": 0.0,
+        "elapsed_ms": 2788.634122,
+        "fields": {
+          "email": {
+            "agreed_exact": false,
+            "crop_best_exact": true,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "review_divergence"
+          },
+          "iban": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "agreement_not_validated"
+          },
+          "name": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "nir": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": true,
+            "page_fast_exact": false,
+            "status": "review_divergence"
+          }
+        },
+        "orientation": "oriented",
+        "orientation_candidates": [
+          [
+            0,
+            4,
+            94
+          ],
+          [
+            90,
+            0,
+            0
+          ],
+          [
+            180,
+            0,
+            78
+          ],
+          [
+            270,
+            0,
+            0
+          ]
+        ]
+      },
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": true,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 367.139249,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 3
+      }
+    },
+    {
+      "fixture": "scan-degraded",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 15,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 770.972547,
+        "nonempty": true,
+        "reference_characters": 191,
+        "reference_words": 35,
+        "word_errors": 15
+      },
+      "page": 1,
+      "raster_ms": 43.871477,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 0,
+        "deskew_degrees": -2.5,
+        "elapsed_ms": 3086.938026,
+        "fields": {
+          "email": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "iban": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "agreement_not_validated"
+          },
+          "name": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "nir": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          }
+        },
+        "orientation": "oriented",
+        "orientation_candidates": [
+          [
+            0,
+            4,
+            95
+          ],
+          [
+            90,
+            0,
+            0
+          ],
+          [
+            180,
+            0,
+            50
+          ],
+          [
+            270,
+            0,
+            0
+          ]
+        ]
+      },
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": true,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 372.48116799999997,
+        "nonempty": true,
+        "reference_characters": 191,
+        "reference_words": 35,
+        "word_errors": 3
+      }
+    },
+    {
+      "fixture": "scan-sideways",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 177,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 488.36343500000004,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 34
+      },
+      "page": 1,
+      "raster_ms": 24.008703999999998,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 90,
+        "deskew_degrees": 0.0,
+        "elapsed_ms": 2737.963276,
+        "fields": {
+          "email": {
+            "agreed_exact": false,
+            "crop_best_exact": true,
+            "crop_fast_exact": false,
+            "page_fast_exact": true,
+            "status": "review_divergence"
+          },
+          "iban": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "agreement_not_validated"
+          },
+          "name": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "nir": {
+            "agreed_exact": false,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": false,
+            "status": "review_divergence"
+          }
+        },
+        "orientation": "oriented",
+        "orientation_candidates": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            90,
+            4,
+            94
+          ],
+          [
+            180,
+            0,
+            0
+          ],
+          [
+            270,
+            0,
+            89
+          ]
+        ]
+      },
+      "tesseract_fra": {
+        "character_errors": 146,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 372.963521,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 32
+      }
+    },
+    {
+      "fixture": "page-mixed",
+      "kind": "mixed",
+      "native_glyphs": 18,
+      "ocrs": {
+        "character_errors": 26,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 2066.198785,
+        "nonempty": true,
+        "reference_characters": 210,
+        "reference_words": 37,
+        "word_errors": 14
+      },
+      "page": 1,
+      "raster_ms": 29.764816,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 0,
+        "deskew_degrees": 0.0,
+        "elapsed_ms": 1299.7949389999999,
+        "fields": {
+          "email": {
+            "agreed_exact": false,
+            "crop_best_exact": true,
+            "crop_fast_exact": false,
+            "page_fast_exact": true,
+            "status": "review_divergence"
+          },
+          "iban": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "agreement_not_validated"
+          },
+          "name": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "nir": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "review_divergence"
+          }
+        },
+        "orientation": "native_present_no_rotation",
+        "orientation_candidates": []
+      },
+      "tesseract_fra": {
+        "character_errors": 3,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": true,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 371.86256099999997,
+        "nonempty": true,
+        "reference_characters": 210,
+        "reference_words": 37,
+        "word_errors": 2
+      }
+    },
+    {
+      "fixture": "document-mixed",
+      "kind": "native",
+      "native_glyphs": 18,
+      "ocrs": {
+        "character_errors": 0,
+        "exact_fields": {},
+        "identifiers_after_space_removal": {},
+        "median_ms": 1531.5839879999999,
+        "nonempty": true,
+        "reference_characters": 18,
+        "reference_words": 2,
+        "word_errors": 0
+      },
+      "page": 1,
+      "raster_ms": 4.161187,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 0,
+        "deskew_degrees": 0.0,
+        "elapsed_ms": 267.612244,
+        "fields": {},
+        "orientation": "native_present_no_rotation",
+        "orientation_candidates": []
+      },
+      "tesseract_fra": {
+        "character_errors": 0,
+        "exact_fields": {},
+        "identifiers_after_space_removal": {},
+        "median_ms": 291.383284,
+        "nonempty": true,
+        "reference_characters": 18,
+        "reference_words": 2,
+        "word_errors": 0
+      }
+    },
+    {
+      "fixture": "document-mixed",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 25,
+        "exact_fields": {
+          "email": false,
+          "iban": true,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": true,
+          "nir": false
+        },
+        "median_ms": 1940.9927599999999,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 14
+      },
+      "page": 2,
+      "raster_ms": 42.551742,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "targeted": {
+        "clockwise_rotation_degrees": 0,
+        "deskew_degrees": 0.0,
+        "elapsed_ms": 2633.0531929999997,
+        "fields": {
+          "email": {
+            "agreed_exact": false,
+            "crop_best_exact": true,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "review_divergence"
+          },
+          "iban": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": false,
+            "page_fast_exact": false,
+            "status": "agreement_not_validated"
+          },
+          "name": {
+            "agreed_exact": true,
+            "crop_best_exact": true,
+            "crop_fast_exact": true,
+            "page_fast_exact": true,
+            "status": "agreement_not_validated"
+          },
+          "nir": {
+            "agreed_exact": false,
+            "crop_best_exact": false,
+            "crop_fast_exact": true,
+            "page_fast_exact": false,
+            "status": "review_divergence"
+          }
+        },
+        "orientation": "oriented",
+        "orientation_candidates": [
+          [
+            0,
+            4,
+            94
+          ],
+          [
+            90,
+            0,
+            0
+          ],
+          [
+            180,
+            0,
+            78
+          ],
+          [
+            270,
+            0,
+            0
+          ]
+        ]
+      },
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": true,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 336.210827,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 3
+      }
+    }
+  ],
+  "tesseract_version": "tesseract 5.5.0"
+}
