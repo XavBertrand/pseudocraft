@@ -367,6 +367,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
               {draft.format === "pdf" && <p>{copy.pdfLayout}</p>}
+              {draft.format === "pdf" && !!draft.wrappedTablePages?.length &&
+                <p>{copy.pdfWrap} {draft.wrappedTablePages.join(", ")}.</p>}
             </div>
           </div>
           <label className="review-language"><span className="sr-only">{copy.language}</span>
