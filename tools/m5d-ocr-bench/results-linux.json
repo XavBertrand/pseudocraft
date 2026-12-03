@@ -1,0 +1,279 @@
+{
+  "assets_sha256": {
+    "ocrs_detection": "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
+    "ocrs_recognition": "86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5",
+    "tesseract_fra": "ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca"
+  },
+  "dpi": 200,
+  "measurements_per_engine_per_page": 3,
+  "ocrs_load_ms_including_integrity": 30.196388000000002,
+  "pages": [
+    {
+      "fixture": "scan-clean",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 25,
+        "exact_fields": {
+          "email": false,
+          "iban": true,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": true,
+          "nir": false
+        },
+        "median_ms": 2162.433201,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 14
+      },
+      "page": 1,
+      "raster_ms": 41.9704,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": true,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 372.451621,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 3
+      }
+    },
+    {
+      "fixture": "scan-degraded",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 15,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 769.211223,
+        "nonempty": true,
+        "reference_characters": 191,
+        "reference_words": 35,
+        "word_errors": 15
+      },
+      "page": 1,
+      "raster_ms": 25.695614,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": true,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 402.89543199999997,
+        "nonempty": true,
+        "reference_characters": 191,
+        "reference_words": 35,
+        "word_errors": 3
+      }
+    },
+    {
+      "fixture": "scan-sideways",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 177,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 542.901929,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 34
+      },
+      "page": 1,
+      "raster_ms": 17.562341,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 146,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 367.74328699999995,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 32
+      }
+    },
+    {
+      "fixture": "page-mixed",
+      "kind": "mixed",
+      "native_glyphs": 18,
+      "ocrs": {
+        "character_errors": 26,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": false,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 2045.1744829999998,
+        "nonempty": true,
+        "reference_characters": 210,
+        "reference_words": 37,
+        "word_errors": 14
+      },
+      "page": 1,
+      "raster_ms": 17.574941,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 3,
+        "exact_fields": {
+          "email": true,
+          "iban": false,
+          "name": true,
+          "nir": true
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": true
+        },
+        "median_ms": 393.718692,
+        "nonempty": true,
+        "reference_characters": 210,
+        "reference_words": 37,
+        "word_errors": 2
+      }
+    },
+    {
+      "fixture": "document-mixed",
+      "kind": "native",
+      "native_glyphs": 18,
+      "ocrs": {
+        "character_errors": 0,
+        "exact_fields": {},
+        "identifiers_after_space_removal": {},
+        "median_ms": 1719.7190770000002,
+        "nonempty": true,
+        "reference_characters": 18,
+        "reference_words": 2,
+        "word_errors": 0
+      },
+      "page": 1,
+      "raster_ms": 5.206389,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 0,
+        "exact_fields": {},
+        "identifiers_after_space_removal": {},
+        "median_ms": 255.018633,
+        "nonempty": true,
+        "reference_characters": 18,
+        "reference_words": 2,
+        "word_errors": 0
+      }
+    },
+    {
+      "fixture": "document-mixed",
+      "kind": "scan",
+      "native_glyphs": 0,
+      "ocrs": {
+        "character_errors": 25,
+        "exact_fields": {
+          "email": false,
+          "iban": true,
+          "name": false,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": true,
+          "nir": false
+        },
+        "median_ms": 2164.059322,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 14
+      },
+      "page": 2,
+      "raster_ms": 21.79703,
+      "raster_size": [
+        1653,
+        2339
+      ],
+      "tesseract_fra": {
+        "character_errors": 4,
+        "exact_fields": {
+          "email": false,
+          "iban": false,
+          "name": true,
+          "nir": false
+        },
+        "identifiers_after_space_removal": {
+          "iban": false,
+          "nir": false
+        },
+        "median_ms": 397.814141,
+        "nonempty": true,
+        "reference_characters": 190,
+        "reference_words": 34,
+        "word_errors": 3
+      }
+    }
+  ],
+  "tesseract_version": "tesseract 5.5.0"
+}
