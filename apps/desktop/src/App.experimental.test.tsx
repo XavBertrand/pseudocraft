@@ -514,14 +514,47 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText(/Le fichier exporté a été remplacé ou modifié/);
   });
 
-  it("uses the chosen historical revision and discards late restoration across case changes", async () => {
+  it("uses the dossier automatically and keeps export-specific restoration behind the document action", async () => {
+    const service = backend();
+    vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
+    vi.mocked(service.restore).mockImplementation(async (_, target) =>
+      result(target.operationId ? "Nom de l’ancien export" : "Nom du dossier"));
+    await openFirst(service);
+    const workspace = screen.getByRole("region", { name: "2. Restaurer une réponse IA" });
+    expect(screen.queryByLabelText("Dictionnaire de restauration")).toBeNull();
+    expect(screen.queryByText(/Révision [a-z0-9]+|aaaaaaaa|cccccccc/)).toBeNull();
+    const reply = within(workspace).getByRole("textbox", { name: "Réponse IA" });
+    fireEvent.change(reply, { target: { value: "Léo" } });
+    await within(workspace).findByText("Nom du dossier");
+    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
+
+    const exportAction = button(/Restaurer une réponse pour synthétique.txt, export du/);
+    fireEvent.click(exportAction);
+    expect(document.activeElement).toBe(within(workspace).getByRole("heading", { name: "2. Restaurer une réponse IA" }));
+    expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
+    expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
+    await within(workspace).findByText("Nom de l’ancien export");
+    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
+    fireEvent.click(within(workspace).getByRole("button", { name: "Copier le résultat" }));
+    await within(workspace).findByText("Résultat copié.");
+    expect(service.copyText).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
+
+    fireEvent.click(within(workspace).getByRole("button", { name: "Revenir au dossier" }));
+    expect(within(workspace).queryByText("Nom de l’ancien export")).toBeNull();
+    expect(within(workspace).queryByText("Résultat copié.")).toBeNull();
+    expect(reply).toHaveProperty("value", "Léo");
+    await within(workspace).findByText("Nom du dossier");
+    expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
+  });
+
+  it("discards a late restoration from an export when switching dossiers", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     let finish!: (value: DeanonymizeResult) => void;
     vi.mocked(service.restore).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await openFirst(service);
-    fireEvent.click(button("Restaurer avec cette révision"));
-    expect(screen.getByLabelText("Dictionnaire de restauration")).toHaveProperty("value", published.id);
+    fireEvent.click(button(/Restaurer une réponse pour synthétique.txt/));
+    expect(within(screen.getByRole("region", { name: "2. Restaurer une réponse IA" })).getByText(published.sourceName)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
     await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo"));
     fireEvent.click(button(second.name));

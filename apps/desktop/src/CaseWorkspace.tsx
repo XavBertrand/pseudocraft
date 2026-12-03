@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
-import { CaseHistory, revisionLabel } from "./components/CaseHistory";
+import { CaseHistory, exportDate } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
 import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
@@ -58,7 +58,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
-  const [historicalId, setHistoricalId] = useState("");
+  const [historicalId, setHistoricalId] = useState<string | null>(null);
+  const restorationHeading = useRef<HTMLHeadingElement>(null);
+
+  function chooseRestoration(documentId: string | null) {
+    setHistoricalId(documentId);
+    restorationHeading.current?.focus();
+  }
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const selection = active?.selection;
@@ -96,7 +102,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setDraft(null);
     setApproved(null);
     setNameForm(null);
-    setHistoricalId("");
+    setHistoricalId(null);
     setChecks({});
     if (view) updateSummary(view.case, true);
   }
@@ -407,7 +413,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           {startup && startup.issues.length > 0 && <div className="feedback error" role="status">
             <strong>Des exports nécessitent une intervention.</strong>
             <ul>{startup.issues.map(({ operationId, error }) => <li key={operationId}>
-              {messageFor(error, "Cette opération n’a pas pu être vérifiée.", true)} <small>Opération {operationId}</small>
+              {messageFor(error, "Cet export n’a pas pu être vérifié.", true)}
             </li>)}</ul>
           </div>}
           {!active && storageReady && !nameForm && <p>Sélectionnez un dossier ou créez-en un pour commencer.</p>}
@@ -441,9 +447,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </section>
           <Feedback notice={notice} />
           <CaseHistory documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
-            onAction={(action, id) => void fileAction(action, id)} onRestore={setHistoricalId} />
+            onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration} />
           <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
-            onRevision={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+            headingRef={restorationHeading} onUseCase={() => chooseRestoration(null)} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
         </>}
         {!active && <Feedback notice={notice} />}
       </main>
@@ -453,21 +459,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   );
 }
 
-function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, disabled }: {
+function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase, canCopy, disabled }: {
   active: CaseView;
   backend: CaseBackend;
-  historicalId: string;
-  onRevision: (id: string) => void;
+  historicalId: string | null;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onUseCase: () => void;
   canCopy: boolean;
   disabled: boolean;
 }) {
   const [input, setInput] = useState("");
-  const [copy, setCopy] = useState<Notice | null>(null);
+  const [copy, setCopy] = useState<(Notice & { request: typeof restore }) | null>(null);
   const [copying, setCopying] = useState(false);
   const copyingRef = useRef(false);
-  const revisions = active.documents.filter((record) => record.error === null).filter((record) => record.state === "published");
-  const historic = revisions.find(({ id }) => id === historicalId);
-  const revision = historicalId ? historic?.revisionId : active.case.activeRevision;
+  const selectedExport = active.documents.find((record) => record.id === historicalId);
+  const historic = selectedExport?.error === null && selectedExport.state === "published" ? selectedExport : null;
+  // An unavailable export must not silently switch a draft to a different
+  // dictionary version. The user can explicitly return to the open dossier.
+  const revision = historicalId === null ? active.case.activeRevision : historic?.revisionId;
   const selection = active.selection;
   const operationId = historic?.id ?? null;
   const restore = useCallback((text: string) =>
@@ -482,9 +491,9 @@ function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, d
     setCopy(null);
     try {
       await backend.copyText(selection, { revisionId: revision, operationId }, input);
-      setCopy({ text: "Résultat copié." });
+      setCopy({ text: "Résultat copié.", request: restore });
     } catch (error) {
-      setCopy({ text: messageFor(error, "Impossible de copier le texte restauré.", true), error: true });
+      setCopy({ text: messageFor(error, "Impossible de copier le texte restauré.", true), error: true, request: restore });
     } finally {
       copyingRef.current = false;
       setCopying(false);
@@ -492,14 +501,14 @@ function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, d
   }
 
   return <section className="restore-panel" aria-labelledby="restore">
-    <h2 id="restore">2. Restaurer une réponse IA</h2>
+    <h2 id="restore" ref={headingRef} tabIndex={-1}>2. Restaurer une réponse IA</h2>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
-    <label className="revision-choice">Dictionnaire de restauration <select value={historicalId} disabled={disabled || copying}
-      onChange={(event) => { setCopy(null); onRevision(event.target.value); }}>
-      <option value="">Actif · {revisionLabel(active.case.activeRevision)}</option>
-      {historicalId && !historic && <option value={historicalId}>Révision historique indisponible</option>}
-      {revisions.map((record) => <option key={record.id} value={record.id}>{record.sourceName} · {revisionLabel(record.revisionId)}</option>)}
-    </select></label>
+    {historicalId !== null && <div className="restoration-context">
+      <p role="status">{historic
+        ? <>Pour le document <strong>{historic.sourceName}</strong> · export du {exportDate.format(historic.processedAt)}</>
+        : "Cet export n’est plus disponible."}</p>
+      <button className="button" onClick={onUseCase} disabled={disabled || copying}>Revenir au dossier</button>
+    </div>}
     <div className="text-grid">
       <div className="text-column">
         <label className="sr-only" htmlFor="llm-response">Réponse IA</label>
@@ -526,14 +535,14 @@ function CaseRestoration({ active, backend, historicalId, onRevision, canCopy, d
             ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>
             : <span key={index}>{segment.text}</span>)
             : <p className={error ? "error" : "placeholder"} role={error ? "alert" : undefined}>
-              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Sélectionnez une révision disponible.")}
+              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Revenez au dossier ou choisissez un autre document dans l’historique.")}
             </p>}
         </div>
         <p className="occurrence-count" role="status">{result && `${result.restored_count} occurrence(s) restaurée(s)`}</p>
       </div>
     </div>
     <div className="copy-row">
-      <Feedback notice={copy} />
+      <Feedback notice={copy?.request === restore ? copy : null} />
       <button className="button primary" disabled={!canCopy || !result?.plain_text || disabled || copying} onClick={() => void copyResult()}>
         <Clipboard size={17} aria-hidden="true" /> Copier le résultat
       </button>

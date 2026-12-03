@@ -311,9 +311,10 @@ dialog p { margin: 7px 0 17px; overflow-wrap: anywhere; }
 
 .new-case { margin: 0 0 1rem; width: 100%; }
 .case-name-form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-block: .75rem; }
-.case-name-form label, .revision-choice { display: grid; gap: .25rem; }
-.case-name-form input, .revision-choice select { border: 1px solid #9aabba; border-radius: .375rem; padding: .45rem .6rem; }
-.revision-choice select { width: min(100%, 28rem); }
+.case-name-form label { display: grid; gap: .25rem; }
+.case-name-form input { border: 1px solid #9aabba; border-radius: .375rem; padding: .45rem .6rem; }
+.restoration-context { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .75rem; }
+.restoration-context p { margin: 0; overflow-wrap: anywhere; min-width: 0; }
 .case-history { display: grid; gap: .5rem; }
 .history-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
 .export-path { overflow-wrap: anywhere; }
