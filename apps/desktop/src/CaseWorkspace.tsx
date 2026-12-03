@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
+import { OcrPreview } from "./components/OcrPreview";
 import { CaseHistory, exportDate } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -9,11 +10,11 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ModelStatus, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ModelStatus, OcrPreviewPage, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
-type Work = "storage" | "case" | "import" | "review" | "export" | "file" | "model";
+type Work = "ocr" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
 function Feedback({ notice }: { notice: Notice | null }) {
   return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>{notice.text}</p>;
@@ -46,6 +47,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [dropping, setDropping] = useState(false);
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "idle" });
+  const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<"create" | "rename" | null>(null);
   const [name, setName] = useState("");
@@ -100,6 +102,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     selectionRef.current = view?.selection;
     setActive(view);
     setDraft(null);
+    setOcr(null);
     setApproved(null);
     setNameForm(null);
     setHistoricalId(null);
@@ -243,6 +246,18 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setNotice({ text: "Dossier supprimé. Les fichiers exportés sont conservés." });
       } catch (error) {
         setDeleteError(messageFor(error, "Impossible de supprimer ce dossier.", true));
+      }
+    });
+  }
+
+  async function updateOcr(action: (scope: CaseSelection) => Promise<OcrPreviewPage | null>) {
+    if (!selection) return;
+    await run("ocr", async () => {
+      try {
+        const page = await action(selection);
+        if (sameSelection(selectionRef.current, selection)) setOcr(page);
+      } catch (error) {
+        failure(error, "Impossible de charger l’aperçu OCR.");
       }
     });
   }
@@ -439,11 +454,18 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             </>}
             {model.state === "loading" && <p role="status">Vérification et chargement du moteur local…</p>}
             {model.state === "ready" && <p className="result-note">Moteur local prêt · CPU</p>}
-            <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
+            <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
               onClick={() => void pick()}>
               {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
                 : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour parcourir</small></span></>}
             </button>
+            {backend.pickOcrPreview && !ocr && <button className="button" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted)}
+              onClick={() => void updateOcr((scope) => backend.pickOcrPreview!(scope))}>
+              {work === "ocr" ? "Lecture OCR locale…" : "Aperçu OCR d’un PDF scanné (expérimental)"}
+            </button>}
+            {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
+              onPage={(page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page))}
+              onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope); return null; })} />}
           </section>
           <Feedback notice={notice} />
           <CaseHistory documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}

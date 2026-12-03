@@ -34,6 +34,7 @@ export interface DeanonymizeResult {
 export type ServiceError =
   | "unsupported_file"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
+  | "ocr_assets_missing" | "ocr_preview_failed"
   | "invalid_selection"
   | "session_not_found"
   | "processing_failed"
@@ -188,6 +189,13 @@ export interface RestoreTarget {
   operationId: string | null;
 }
 
+export interface OcrPreviewPage {
+  page: number;
+  pageCount: number;
+  image: string;
+  lines: { text: string; bounds: [number, number, number, number] }[];
+}
+
 export interface CaseBackend {
   initialize(recover: boolean): Promise<CaseStartup>;
   create(name: string): Promise<CaseView>;
@@ -197,6 +205,9 @@ export interface CaseBackend {
   history(selection: CaseSelection): Promise<CaseView>;
   modelStatus(): Promise<ModelStatus>;
   retryModel(): Promise<void>;
+  pickOcrPreview?(selection: CaseSelection): Promise<OcrPreviewPage | null>;
+  ocrPreviewPage?(selection: CaseSelection, page: number): Promise<OcrPreviewPage>;
+  closeOcrPreview?(selection: CaseSelection): Promise<void>;
   pickReview(selection: CaseSelection): Promise<CaseReview | null>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;

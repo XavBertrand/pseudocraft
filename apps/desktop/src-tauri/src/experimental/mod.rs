@@ -7,7 +7,9 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{ExportError, PdfInspectionError, StoreError, TxtInspection, pdf::Refusal};
+use anonym_service::{
+    ExportError, PdfInspectionError, StoreError, TxtInspection, ocr_preview, pdf::Refusal,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -33,6 +35,8 @@ enum Error {
     PdfUnsupported,
     PdfInvalid,
     PdfLimit,
+    OcrAssetsMissing,
+    OcrPreviewFailed,
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -121,6 +125,26 @@ struct State {
     model_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
+    ocr: Mutex<Option<OcrSession>>,
+}
+
+struct OcrSession {
+    selection: Selection,
+    source: ocr_preview::Document,
+    reader: ocr_preview::Reader,
+}
+
+impl From<ocr_preview::Error> for Error {
+    fn from(error: ocr_preview::Error) -> Self {
+        match error {
+            ocr_preview::Error::File(error) => error.into(),
+            ocr_preview::Error::Pdf(reason) => PdfInspectionError::Refused(reason).into(),
+            ocr_preview::Error::MissingAssets => Self::OcrAssetsMissing,
+            ocr_preview::Error::Limit => Self::PdfLimit,
+            ocr_preview::Error::OutOfRange => Self::InvalidSelection,
+            _ => Self::OcrPreviewFailed,
+        }
+    }
 }
 
 impl From<StoreError> for Error {
@@ -231,6 +255,14 @@ impl State {
         inspection: TxtInspection,
         path: &Path,
     ) -> Result<Review, Error> {
+        if self
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .is_some()
+        {
+            return Err(Error::ReviewPending);
+        }
         match self.status() {
             ModelStatus::Idle => self.prepare_model()?,
             ModelStatus::Failed { error } => return Err(error),
@@ -309,11 +341,15 @@ fn load_model(cache: &Path, assets: &Path) -> Result<ProductionModel, Error> {
     })
 }
 
-fn prepare_model(state: &State) -> Result<ProductionModel, Error> {
-    let assets = std::env::current_exe()
+fn binary_assets() -> Result<PathBuf, Error> {
+    std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|directory| directory.join("assets")))
-        .ok_or(Error::ModelMissing)?;
+        .ok_or(Error::ModelMissing)
+}
+
+fn prepare_model(state: &State) -> Result<ProductionModel, Error> {
+    let assets = binary_assets()?;
     let mut runtime_files = vec![runtime_path(&assets)];
     if cfg!(windows) {
         runtime_files.push(assets.join("onnxruntime_providers_shared.dll"));
@@ -352,12 +388,28 @@ async fn initialize_cases(app: AppHandle, recover: bool) -> Result<Startup, Erro
 
 #[tauri::command]
 async fn create_case(app: AppHandle, name: String) -> Result<CaseView, Error> {
-    exclusive(app, move |state| state.workspace()?.create(&name)).await
+    exclusive(app, move |state| {
+        state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .take();
+        state.workspace()?.create(&name)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn open_case(app: AppHandle, case_id: Option<String>) -> Result<Option<CaseView>, Error> {
-    exclusive(app, move |state| state.workspace()?.open(case_id)).await
+    exclusive(app, move |state| {
+        state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .take();
+        state.workspace()?.open(case_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -374,12 +426,93 @@ async fn rename_case(
 
 #[tauri::command]
 async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
-    exclusive(app, move |state| state.workspace()?.delete(&case_id)).await
+    exclusive(app, move |state| {
+        state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .take();
+        state.workspace()?.delete(&case_id)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn case_history(app: AppHandle, selection: Selection) -> Result<CaseView, Error> {
     worker(app, move |state| state.workspace()?.snapshot(&selection)).await
+}
+
+#[tauri::command]
+async fn pick_ocr_preview(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+) -> Result<Option<ocr_preview::Page>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        // Respect case scope and do not interrupt a pseudonymization review.
+        let _ = state.workspace()?.import_revision(&selection)?;
+        let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+        current.take();
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir un PDF pour l’aperçu OCR")
+            .add_filter("PDF", &["pdf"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        let mut source = ocr_preview::Document::open(&path)?;
+        let assets = binary_assets()?;
+        let runtime = runtime_path(&assets);
+        files::validate_local(&runtime, false).map_err(|_| Error::OcrAssetsMissing)?;
+        if cfg!(windows) {
+            files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
+                .map_err(|_| Error::OcrAssetsMissing)?;
+        }
+        let mut reader = ocr_preview::Reader::load(&assets.join("ocr"), &runtime)?;
+        let page = source.preview(&mut reader, 0)?;
+        *current = Some(OcrSession {
+            selection,
+            source,
+            reader,
+        });
+        Ok(Some(page))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_ocr_preview_page(
+    app: AppHandle,
+    selection: Selection,
+    page: usize,
+) -> Result<ocr_preview::Page, Error> {
+    exclusive(app, move |state| {
+        let _ = state.workspace()?.import_revision(&selection)?;
+        let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+        let session = current
+            .as_mut()
+            .filter(|s| s.selection == selection)
+            .ok_or(Error::ReviewExpired)?;
+        Ok(session.source.preview(&mut session.reader, page)?)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn close_ocr_preview(app: AppHandle, selection: Selection) -> Result<(), Error> {
+    exclusive(app, move |state| {
+        let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+        if current.as_ref().is_some_and(|s| s.selection == selection) {
+            current.take();
+        }
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -722,6 +855,9 @@ pub fn run() {
             delete_case,
             case_history,
             pick_txt_review,
+            pick_ocr_preview,
+            get_ocr_preview_page,
+            close_ocr_preview,
             get_txt_review,
             approve_txt_review,
             resume_txt_review,

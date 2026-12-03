@@ -231,3 +231,30 @@ détection des champs. Ce sont des mesures Linux de ce banc, pas un budget
 Windows avec GLiNER chargé. Il reste à élargir le corpus bancaire, vérifier
 les cas où Tesseract ne localise pas le champ, et mesurer mémoire et temps
 dans le portable avant toute activation dans PseudoCraft.
+
+## M5D.4 · Corpus bancaire indépendant
+
+[Mesures Linux](results-bank-holdout-linux.json). 48 chaînes différentes au
+format IBAN français, toutes impropres au paiement (clé 00), dont 24
+alphanumériques. 24 chaînes passent délibérément le seul test arithmétique
+MOD 97 malgré la clé interdite. Trois polices, plusieurs libellés, scans
+basse résolution, JPEG flou, contraste faible, inclinaison de 3°, et huit
+champs sans libellé. Ce test indépendant travaille sur des images de
+formulaires, pas sur le chemin d’import PDF de l’application. Aucun
+rendu PDF ni correction d’orientation ne fait partie de cette mesure.
+
+    python bank_holdout.py --model /tmp/ocr-assets/latin_PP-OCRv5_rec_mobile.onnx \
+      --fonts /usr/share/fonts/truetype/dejavu --fast /tmp/ocr-assets \
+      --best /tmp/ocr-assets/best --tesseract /usr/bin/tesseract
+
+PaddleOCR : 34/48 lectures exactes bout en bout, 34/40 parmi les champs
+repérés par Tesseract. Sans libellé, aucune localisation, mais Paddle
+lit 7/8 si on lui donne le recadrage de référence. Sur les mêmes 40
+recadrages détectés, Tesseract best en lit 1, et il existe un accord
+erroné. PaddleOCR met environ 52 ms par champ repéré sur le CPU Linux
+du banc, repérage exclu. Ne pas traiter une forme, une clé ou l’accord
+des deux moteurs comme preuve de couverture.
+
+Ce banc mesure une relecture ciblée par libellé. Le premier aperçu
+expérimental de l’application cherche des lignes sur l’image entière,
+sans dépendre de ces libellés. Ce ne sont pas les mêmes pipelines.

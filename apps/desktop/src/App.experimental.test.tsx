@@ -115,6 +115,30 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.open).toHaveBeenLastCalledWith(null);
   });
 
+  it("shows a local OCR preview separately from the exportable review", async () => {
+    const service = backend();
+    const page = { page: 0, pageCount: 2, image: "AA==", lines: [{ text: "IBAN lu", bounds: [0.1, 0.2, 0.8, 0.3] as [number, number, number, number] }] };
+    service.pickOcrPreview = vi.fn().mockResolvedValue(page);
+    service.ocrPreviewPage = vi.fn().mockResolvedValue({ ...page, page: 1, lines: [] });
+    service.closeOcrPreview = vi.fn().mockResolvedValue(undefined);
+    await openFirst(service);
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    expect(await screen.findByRole("region", { name: "Aperçu OCR local" })).toBeTruthy();
+    expect(service.pickOcrPreview).toHaveBeenCalledWith(selection);
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
+    fireEvent.click(button("IBAN lu"));
+    expect(button("IBAN lu").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(button("Page suivante"));
+    await screen.findByText(/Aucune ligne repérée/);
+    expect(service.ocrPreviewPage).toHaveBeenCalledWith(selection, 1);
+    expect(service.pickReview).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
+    fireEvent.click(button("Fermer l’aperçu OCR"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Aperçu OCR local" })).toBeNull());
+    expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
+  });
+
   it("reports DPAPI failure, prevents work and retries opening storage", async () => {
     const service = backend();
     vi.mocked(service.initialize).mockRejectedValueOnce("protection_unavailable");

@@ -9,7 +9,7 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
-experimental = ["dep:anonym-service", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip"]
+experimental = ["dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
