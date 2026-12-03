@@ -22,8 +22,7 @@ const MAX_LINES: usize = 180;
 const MAX_WORDS: usize = 1500;
 const MAX_WIDTH: usize = 2048;
 const HEIGHT: usize = 48;
-const DETECTOR_SHA: &str = "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe";
-const LATIN_SHA: &str = "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a";
+pub mod cache;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
@@ -152,14 +151,14 @@ fn asset(path: &Path, expected: &str, max: u64) -> Result<Vec<u8>, Error> {
 impl Reader {
     pub fn load(dir: &Path, runtime: &Path) -> Result<Self, Error> {
         let detection = asset(
-            &dir.join("text-detection.onnx"),
-            DETECTOR_SHA,
-            16 * 1024 * 1024,
+            &dir.join(cache::DETECTOR.name),
+            cache::DETECTOR.sha256,
+            cache::DETECTOR.bytes,
         )?;
         let latin = asset(
-            &dir.join("latin_PP-OCRv5_rec_mobile.onnx"),
-            LATIN_SHA,
-            12 * 1024 * 1024,
+            &dir.join(cache::LATIN.name),
+            cache::LATIN.sha256,
+            cache::LATIN.bytes,
         )?;
         anonym_core::inference::direct::initialize_pinned_runtime(runtime)
             .map_err(|_| Error::BadAssets)?;

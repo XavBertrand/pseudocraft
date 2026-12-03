@@ -6,9 +6,13 @@ rust-version.workspace = true
 
 [features]
 native-test-support = []
-ocr-preview = ["anonym-core/native", "dep:ort", "dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:image", "dep:base64"]
+ocr-preview = ["anonym-core/native", "dep:ort", "dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:image", "dep:base64", "dep:ureq", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots"]
 
 [dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
+webpki-roots = { version = "1", optional = true }
+ureq = { version = "2.12", default-features = false, features = ["tls"], optional = true }
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"], optional = true }
 ocrs = { version = "=0.13.1", default-features = false, features = ["rten"], optional = true }
 rten = { version = "=0.26.0", default-features = false, features = ["onnx_format"], optional = true }

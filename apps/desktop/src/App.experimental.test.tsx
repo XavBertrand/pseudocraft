@@ -139,6 +139,22 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
   });
 
+  it("keeps the normal import available after an OCR-only download failure", async () => {
+    const service = backend();
+    service.pickOcrPreview = vi.fn()
+      .mockRejectedValueOnce("ocr_model_download")
+      .mockResolvedValueOnce({ page: 0, pageCount: 1, image: "AA==", lines: [] });
+    await openFirst(service);
+    const openOcr = () => fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    openOcr();
+    expect((await screen.findByRole("alert")).textContent).toContain("téléchargement des modèles OCR");
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
+    openOcr();
+    await screen.findByRole("region", { name: "Aperçu OCR local" });
+    expect(service.pickOcrPreview).toHaveBeenCalledTimes(2);
+    expect(service.retryModel).not.toHaveBeenCalled();
+  });
+
   it("reports DPAPI failure, prevents work and retries opening storage", async () => {
     const service = backend();
     vi.mocked(service.initialize).mockRejectedValueOnce("protection_unavailable");
