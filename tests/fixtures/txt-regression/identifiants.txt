@@ -1,0 +1,12 @@
+1. Registre fictif de remboursement
+
+Numéro de sécurité sociale (champ de contrôle) : 1 00 01 00
+000 000 00
+IBAN du bénéficiaire : FR00 9999 9999 0000 0000 0000 000
+
+N° Facture	Montant TTC	Référence virement / IBAN utilisé	Statut
+ESSAI-81	4 205,00 €	VIR-81 (FR00 9999 9999 0000 0000 0000 000)	Payée
+ESSAI-82	10,15 €	VIR-82 (FR00 9999 9999 0000 0000 0000 000)	Payée
+
+NIR : 1 00 01 00	000 000 00
+Le code produit FR00-9999 a été réservé pour les essais.
