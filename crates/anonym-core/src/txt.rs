@@ -38,6 +38,8 @@ pub enum Category {
     LicensePlate,
     Passport,
     Url,
+    EmployeeId,
+    DrivingLicence,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]

@@ -97,8 +97,13 @@ fn detects_every_structured_rule_and_preserves_protected_formatting() {
             .filter(|c| c.is_whitespace())
             .collect::<String>()
     };
-    assert_eq!(whitespace(rewritten), whitespace(input));
+    // A neutral NIR marker need not keep spacing between digit groups.
     let dictionary: Vec<_> = active.mappings().collect();
+    let nir = dictionary.iter().find(|m| m.category == Nir).unwrap();
+    assert_eq!(
+        whitespace(&rewritten.replace(&nir.pseudonym, &nir.original)),
+        whitespace(input)
+    );
     assert_eq!(dictionary.len(), expected.len());
     assert!(
         dictionary
@@ -118,7 +123,7 @@ fn detects_every_structured_rule_and_preserves_protected_formatting() {
     assert!(
         dictionary
             .iter()
-            .any(|m| m.category == Nir && m.pseudonym.ends_with(" 00"))
+            .any(|m| m.category == Nir && m.pseudonym.starts_with("NIR FICTIF-"))
     );
 }
 

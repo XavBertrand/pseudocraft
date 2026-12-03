@@ -265,3 +265,109 @@ fn misleading_model_predictions_do_not_change_labels_or_nearby_public_text() {
         assert!(!output.contains(value));
     }
 }
+
+#[test]
+fn table_roles_outvote_partial_model_guesses_and_keep_cell_layout() {
+    let source = concat!(
+        "Entreprise de transport\tConducteur\tImmatriculation\tZone d’intervention\n",
+        "Héliandre Fret Express\tÉloïse Vandel\tAZ-000-YW\tVillemare / Tosseciel\n",
+        "Héliandre Fret Express\tNina Belrive\tBX-000-XV\tVallée des Forges\n",
+        "\nNom complet\tTéléphone\tVille de rattachement\n",
+        "Éloïse Vandel\t06 00 01 22 33\tVillemare\n",
+        "Le quai n° 4 reste ouvert.\n",
+        "Adresse : 42 avenue du Verger Clos, 00000 Tosseciel\n",
+        "Identifiant interne RH : TEST-RH-001\n",
+        "Permis de conduire n°\n00ZZ000000\n",
+        "Référence de stock CZ-000-ZX hors tableau.\n"
+    );
+    let mut expected = annotations(
+        source,
+        &[
+            ("Héliandre Fret Express", Category::Organization),
+            ("Éloïse Vandel", Category::Person),
+            ("Nina Belrive", Category::Person),
+            ("BX-000-XV", Category::LicensePlate),
+            ("Villemare", Category::Location),
+            ("Tosseciel", Category::Location),
+            ("Vallée des Forges", Category::Location),
+            ("06 00 01 22 33", Category::PhoneNumber),
+            ("TEST-RH-001", Category::EmployeeId),
+            ("00ZZ000000", Category::DrivingLicence),
+            (
+                "42 avenue du Verger Clos, 00000 Tosseciel",
+                Category::Address,
+            ),
+        ],
+    );
+    // The occurrence of the city inside the address must belong to that single
+    // address range. The different plate-like stock code has no plate context.
+    let address = source.find("42 avenue").unwrap();
+    expected.retain(|(span, cat)| *cat != Category::Location || span.start < address);
+    expected.push(occurrences(source, "AZ-000-YW", Category::LicensePlate)[0]);
+    expected.sort_unstable();
+    let mut session = TxtSession::with_seed([75; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Predictions(&[
+                ("Ville de rattachement", "location"),
+                ("Fret Express", "organization"),
+                ("AZ-000-YW", "location"),
+                ("quai n° 4", "location"),
+            ]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert!(plan.pending.is_empty());
+    let output = run_rewrite(&mut session, source, report, &expected);
+    assert!(output.contains("avenue des "));
+    assert!(output.contains(", 00000 "));
+    assert!(output.contains("Référence de stock CZ-000-ZX hors tableau."));
+}
+
+#[test]
+fn french_phone_forms_share_a_pseudonymous_number_without_merging_distinct_contacts() {
+    let source = concat!(
+        "Téléphone : +33 6 00 01 22 33\nTéléphone : 06 00 01 22 33\n",
+        "Téléphone : 0033 (0)6 00 01 22 33\nMobile : 06 00 01 22 34\n",
+        "Courriel : test.long@example.invalid\nRappel : test.long@example.invalid\nFacturation : autre.long@example.invalid\n"
+    );
+    let mut session = TxtSession::with_seed([76; 32]);
+    let report = session
+        .detect(source.as_bytes(), &mut Predictions(&[]))
+        .unwrap();
+    let expected = annotations(
+        source,
+        &[
+            ("+33 6 00 01 22 33", Category::PhoneNumber),
+            ("06 00 01 22 33", Category::PhoneNumber),
+            ("0033 (0)6 00 01 22 33", Category::PhoneNumber),
+            ("06 00 01 22 34", Category::PhoneNumber),
+            ("test.long@example.invalid", Category::Email),
+            ("autre.long@example.invalid", Category::Email),
+        ],
+    );
+    let output = run_rewrite(&mut session, source, report, &expected);
+    let lines: Vec<_> = output.lines().collect();
+    let suffix = |line: &str| {
+        let digits: String = line
+            .bytes()
+            .filter(u8::is_ascii_digit)
+            .map(char::from)
+            .collect();
+        digits[(digits.len() - 8)..].to_owned()
+    };
+    assert_eq!(suffix(lines[0]), suffix(lines[1]));
+    assert_eq!(suffix(lines[1]), suffix(lines[2]));
+    assert_ne!(suffix(lines[2]), suffix(lines[3]));
+    assert_eq!(
+        lines[4].split_once(": ").unwrap().1,
+        lines[5].split_once(": ").unwrap().1
+    );
+    assert_ne!(
+        lines[5].split_once(": ").unwrap().1,
+        lines[6].split_once(": ").unwrap().1
+    );
+}

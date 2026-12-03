@@ -19,7 +19,7 @@ impl ProtectedRanges {
                 r"(?im)^[\p{Zs}\t]*(?:(?:#{1,6}|[-*+])[\p{Zs}\t]+)?",
                 r"(?<v>(?:SPEAKER_\d+|cabinet|dossier|objet|date|de|à|cc|cci|contact|",
                 r"dest\.|destinataire|en copie|copie|nom|courriel|e-mail|adresse(?: du cabinet| électronique)?|",
-                r"tél\.?|téléphone(?: professionnel)?|portable|iban|siret|siren|nir|",
+                r"identifiant(?: interne)? rh|matricule(?: rh)?|permis de conduire|tél\.?|téléphone(?: professionnel)?|portable|iban|siret|siren|nir|",
                 r"titulaire du dossier|ancien nom|employeur précédent|honoraires)",
                 r"[\p{Zs}\t]*:|cabinet)[\p{Zs}\t]*",
             ))
@@ -37,6 +37,8 @@ impl ProtectedRanges {
         static NON_ENTITY: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)\b(?:dépôt[\p{Zs}]+principal|agence[\p{Zs}]+régionale)\b").unwrap()
         });
+        static DOCK: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\bquai[\p{Zs}]+n[°º][\p{Zs}]*[0-9]{1,3}\b").unwrap());
         static REGISTER: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)[—–][\p{Zs}]*(?<v>Compte)[\p{Zs}]+[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9][\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b").unwrap()
         });
@@ -73,6 +75,22 @@ impl ProtectedRanges {
             start: item.start(),
             end: item.end(),
         }));
+        // A numbered loading dock is a reference in prose, not a town.
+        // Leave a street address such as "12 quai n° 4, …" analyzable.
+        spans.extend(
+            DOCK.find_iter(text)
+                .filter(|item| {
+                    let line = text[..item.start()]
+                        .rsplit(['\r', '\n', '\t'])
+                        .next()
+                        .unwrap_or("");
+                    !line.trim_end().ends_with(|c: char| c.is_ascii_digit())
+                })
+                .map(|item| ByteSpan {
+                    start: item.start(),
+                    end: item.end(),
+                }),
+        );
         spans.extend(REGISTER.captures_iter(text).map(|captures| {
             let item = captures.name("v").unwrap();
             ByteSpan {
@@ -115,7 +133,7 @@ impl ProtectedRanges {
 
 /// Two different field names, in a short textual row with at least three
 /// cells, identify a header without assuming every TSV block has one.
-fn tabular_header_labels(row: &str) -> Vec<ByteSpan> {
+pub(super) fn tabular_header_labels(row: &str) -> Vec<ByteSpan> {
     if !row.contains('\t') {
         return Vec::new();
     }
@@ -155,8 +173,13 @@ fn tabular_header_labels(row: &str) -> Vec<ByteSpan> {
                 | "téléphone"
                 | "mobile"
                 | "ville"
+                | "ville de rattachement"
+                | "commune"
+                | "localité"
                 | "adresse"
                 | "immatriculation"
+                | "plaque"
+                | "plaque d\x27immatriculation"
                 | "zone d'intervention"
                 | "n° facture"
                 | "montant ttc"

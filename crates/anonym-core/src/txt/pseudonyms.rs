@@ -687,9 +687,13 @@ fn assign(
         } else {
             (None, None)
         };
+        let phone = (detection.category == Category::PhoneNumber)
+            .then(|| french_phone_key(surface))
+            .flatten();
+        let assignment_key = phone.as_deref().unwrap_or(&identity_key.1);
         let mut accepted = None;
         for attempt in 0..512 {
-            let number = random(seed, detection.category, &identity_key.1, attempt);
+            let number = random(seed, detection.category, assignment_key, attempt);
             let mut new_base = None;
             let candidate = match detection.category {
                 Category::Person | Category::Organization | Category::Location => {
@@ -730,6 +734,7 @@ fn assign(
                         .ok_or(TxtError::PseudonymExhausted)?;
                     date_surface(surface, shifted)
                 }
+                Category::Address => address(surface, number),
                 _ => preserve_whitespace(surface, generate(detection.category, surface, number)),
             };
             let folded = canonical(&candidate);
@@ -1251,6 +1256,29 @@ fn date_surface(surface: &str, date: time::Date) -> String {
         .into_owned()
 }
 
+/// Normalise French domestic and +33 spellings for seed selection only.
+fn french_phone_key(text: &str) -> Option<String> {
+    let digits: String = text
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .map(char::from)
+        .collect();
+    let international = text.trim_start().starts_with('+') || digits.starts_with("0033");
+    let payload = if international {
+        let rest = digits
+            .strip_prefix("0033")
+            .or_else(|| digits.strip_prefix("33"))?;
+        if text.contains("(0)") {
+            rest.strip_prefix('0')?
+        } else {
+            rest
+        }
+    } else {
+        digits.strip_prefix('0')?
+    };
+    (payload.len() == 9 && !payload.starts_with('0')).then(|| payload.to_owned())
+}
+
 fn generate(category: Category, original: &str, number: u64) -> String {
     use Category::*;
     match category {
@@ -1281,7 +1309,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                     "00330"
                 }
             } else {
-                "000"
+                "00"
             };
             digits.insert_str(0, prefix);
             digits_surface(original, &digits)
@@ -1305,11 +1333,9 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 std::str::from_utf8(&digits).expect("ASCII digits"),
             )
         }
-        Nir => {
-            // Use unusable check digits, with a synthetic body and DD separator layout intact.
-            let token = format!("1{:012}00", number % 1_000_000_000_000);
-            alphanumeric_surface(original, &token)
-        }
+        Nir => format!("NIR FICTIF-{:016X}", number),
+        EmployeeId => format!("RH-FICTIF-{:016X}", number),
+        DrivingLicence => format!("PERMIS-FICTIF-{:016X}", number),
         BankAccount => format!("RIB-FICTIF-{:010}", number % 10_000_000_000),
         Passport | LicensePlate => {
             let mut value = shape(original, number);
@@ -1352,6 +1378,41 @@ fn address(original: &str, number: u64) -> String {
         "Saules",
         "Tilleuls",
     ];
+    static POSTAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?<number>[0-9]{1,5})(?:[\p{Zs}]+(?:bis|ter|quater))?[\p{Zs}]+",
+            r"(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
+            r"(?<street>[\p{L}\p{M}][\p{L}\p{M}'’\- \r\n]{0,100}?)",
+            r"(?:[\p{Zs}]*,[\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*)",
+            r"(?<zip>[0-9]{5})[\p{Zs}]+(?<city>[\p{L}\p{M}'’\- ]{1,100})$"
+        )).unwrap()
+    });
+    if let Some(fields) = POSTAL.captures(original) {
+        let n = fields.name("number").unwrap();
+        let street = fields.name("street").unwrap();
+        let zip = fields.name("zip").unwrap();
+        let city = fields.name("city").unwrap();
+        // Keep any building/estate prefix on the existing masking path. A
+        // standalone street block can be rendered as one coherent address.
+        if original[..n.start()].trim().is_empty() {
+            return format!(
+                "{}{}{}{}{}00000{}{}",
+                &original[..n.start()],
+                1 + number % 999,
+                &original[n.end()..street.start()],
+                layout(
+                    street.as_str(),
+                    &format!(
+                        "des {}",
+                        WORDS[((number >> 12) % WORDS.len() as u64) as usize]
+                    )
+                ),
+                &original[street.end()..zip.start()],
+                &original[zip.end()..city.start()],
+                name(Category::Location, number.rotate_right(24), None)
+            );
+        }
+    }
     let mut locality = false;
     let mut index = 0u32;
     let value = PART

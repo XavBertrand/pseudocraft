@@ -136,7 +136,7 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
     email: "Email", phone_number: "Phone", date: "Date", iban: "IBAN", nir: "Social security number",
     siren: "SIREN", siret: "SIRET", username: "Username", case_id: "Case reference",
     credit_card: "Payment card", bank_account: "Bank account", license_plate: "License plate",
-    passport: "Passport", url: "Web link",
+    passport: "Passport", url: "Web link", employee_id: "Employee ID", driving_licence: "Driving licence",
   },
 };
 

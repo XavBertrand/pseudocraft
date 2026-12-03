@@ -1,4 +1,9 @@
-use super::{ByteSpan, Category, Confidence, Detection, DetectionSource, surface::boundary};
+use super::{
+    ByteSpan, Category, Confidence, Detection, DetectionSource,
+    identity::person_name,
+    protected::tabular_header_labels,
+    surface::{boundary, canonical},
+};
 use regex::Regex;
 use std::sync::LazyLock;
 use time::{Date, Month};
@@ -30,6 +35,8 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
             (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
+            (EmployeeId, r"(?i)\b(?:identifiant[\p{Zs}]+(?:interne[\p{Zs}]+)?RH|matricule(?:[\p{Zs}]+(?:RH|salarié))?)[\p{Zs}]*[:=][\p{Zs}]*(?<v>[A-Z0-9][A-Z0-9._/-]{2,23})"),
+            (DrivingLicence, r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?permis[\p{Zs}]+de[\p{Zs}]+conduire(?:[\p{Zs}]+n[°º])?(?:[\p{Zs}]*[:=])?[\p{Zs}]*(?:\r?\n[\p{Zs}]{0,20})?(?<v>[0-9]{2}[A-Z]{2}[0-9]{5,8}|[0-9]{12})"),
             (Passport, r"(?i)\bpasseport(?:[ \t]+n[°º])?[ :\t]+(?<v>[0-9]{2}[A-Z]{2}[0-9]{5})"),
             (LicensePlate, r"(?i)(?<v>[A-Z]{2}-[0-9]{3}-[A-Z]{2})"),
             (Address, r"(?ix)
@@ -68,6 +75,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
+    result.extend(typed_table_values(text));
     result
 }
 
@@ -214,15 +222,19 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
         Category::LicensePlate => {
             static CUE: LazyLock<Regex> = LazyLock::new(|| {
                 Regex::new(
-                    r"(?i)\b(?:immatriculation|plaque)(?:[ \t]+[\p{L}’']+){0,6}[ \t]*[:=][ \t]*$",
+                    r"(?i)\b(?:immatriculation|plaque|immatriculé(?:e|s)?)(?:[ \t]+[\p{L}’']+){0,6}[ \t]*[:=][ \t]*$",
                 )
                 .unwrap()
             });
-            CUE.is_match(before.rsplit(['\n', '\r']).next().unwrap_or(before))
+            static INLINE_PLATE: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"(?i)\bimmatriculé(?:e|s)?[\p{Zs}]+$").unwrap());
+            INLINE_PLATE.is_match(before.rsplit(['\n', '\r']).next().unwrap_or(before))
+                || CUE.is_match(before.rsplit(['\n', '\r']).next().unwrap_or(before))
                 || table_column(before, |header| {
                     matches!(header, "plaque" | "immatriculation")
                 })
         }
+        Category::EmployeeId => value.bytes().any(|b| b.is_ascii_digit()),
         Category::Username => {
             let explicit_field = before
                 .rsplit(['\n', '\r', '.', ';'])
@@ -269,6 +281,104 @@ pub(super) fn parse_date(value: &str) -> Option<Date> {
         return None;
     }
     Date::from_calendar_date(year, Month::try_from(number).ok()?, day).ok()
+}
+
+fn typed_table_values(text: &str) -> Vec<Detection> {
+    static PLATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[A-Z]{2}-[0-9]{3}-[A-Z]{2}$").unwrap());
+    fn title_words(value: &str) -> bool {
+        let terms: Vec<_> = value.split_whitespace().collect();
+        !terms.is_empty()
+            && terms.len() <= 7
+            && value.len() <= 120
+            && terms[0].starts_with(char::is_uppercase)
+            && terms.iter().all(|term| {
+                matches!(
+                    *term,
+                    "&" | "de" | "des" | "du" | "la" | "le" | "les" | "et"
+                ) || (term.starts_with(char::is_uppercase)
+                    && term
+                        .chars()
+                        .all(|c| c.is_alphabetic() || matches!(c, '-' | '’' | '\'' | '.')))
+            })
+    }
+    let mut columns = Vec::<Option<Category>>::new();
+    let mut result = Vec::new();
+    let mut row_start = 0;
+    for line in text.split_inclusive('\n') {
+        let start = row_start;
+        row_start += line.len();
+        let row = line.trim_end_matches(['\r', '\n']);
+        if !row.contains('\t') {
+            columns.clear();
+            continue;
+        }
+        let header = tabular_header_labels(row);
+        if !header.is_empty() {
+            columns = row
+                .split('\t')
+                .map(|cell| match canonical(cell.trim()).as_str() {
+                    "ville"
+                    | "ville de rattachement"
+                    | "commune"
+                    | "localité"
+                    | "zone d'intervention" => Some(Category::Location),
+                    "plaque" | "immatriculation" | "plaque d'immatriculation" => {
+                        Some(Category::LicensePlate)
+                    }
+                    "organisation" | "entreprise" | "entreprise de transport" | "société" => {
+                        Some(Category::Organization)
+                    }
+                    "nom complet" | "conducteur" => Some(Category::Person),
+                    _ => None,
+                })
+                .collect();
+            continue;
+        }
+        if columns.len() != row.split('\t').count() {
+            columns.clear();
+            continue;
+        }
+        let mut cell_start = start;
+        for (cell, kind) in row.split('\t').zip(&columns) {
+            let start = cell_start;
+            cell_start += cell.len() + 1;
+            let Some(category) = *kind else { continue };
+            let mut part_start = start;
+            let separator = if category == Category::Location {
+                '/'
+            } else {
+                '\0'
+            };
+            for part in cell.split(separator) {
+                let left = part_start + part.len() - part.trim_start().len();
+                part_start += part.len() + separator.len_utf8();
+                let value = part.trim();
+                let accepted = match category {
+                    Category::LicensePlate => PLATE.is_match(value),
+                    Category::Location => title_words(value),
+                    Category::Person => title_words(value) && person_name(value).is_some(),
+                    Category::Organization => {
+                        title_words(value) && value.split_whitespace().count() >= 2
+                    }
+                    _ => false,
+                };
+                if accepted {
+                    result.push(Detection {
+                        span: ByteSpan {
+                            start: left,
+                            end: left + value.len(),
+                        },
+                        category,
+                        confidence: Confidence(1.0),
+                        source: DetectionSource::Rule,
+                        identity: None,
+                    });
+                }
+            }
+        }
+    }
+    result
 }
 
 fn table_column(before: &str, matches_header: impl Fn(&str) -> bool) -> bool {
