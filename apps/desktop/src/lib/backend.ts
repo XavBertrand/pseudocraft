@@ -7,7 +7,7 @@ const messages: Record<ServiceError, string> = {
   pdf_image_content: "Ce PDF contient une image ou une page sans texte vérifiable. Ouvrez un PDF entièrement textuel ou un TXT UTF-8.",
   pdf_encrypted: "Ce PDF est chiffré. Ouvrez une copie non chiffrée si vous y êtes autorisé.",
   pdf_unreliable_text: "Le texte de ce PDF ne peut pas être vérifié. Exportez le document source en TXT UTF-8, puis ouvrez ce fichier.",
-  pdf_unsupported: "Ce type de PDF ne peut pas être traité. Exportez le document source en TXT UTF-8 ou en PDF textuel non balisé.",
+  pdf_unsupported: "Ce PDF utilise une structure ou des éléments de page non pris en charge. Pour continuer, exportez le document source en TXT UTF-8.",
   pdf_invalid: "Ce fichier PDF ne peut pas être lu. Vérifiez son format ou exportez une nouvelle copie depuis le document source.",
   pdf_limit: "Ce PDF dépasse les limites de traitement. Divisez-le en fichiers plus petits ou exportez-le en TXT UTF-8.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
@@ -64,7 +64,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   pdf_image_content: "This PDF contains an image or a page without verifiable text. Open a text-only PDF or a UTF-8 TXT file.",
   pdf_encrypted: "This PDF is encrypted. Open an unencrypted copy if you are authorized to do so.",
   pdf_unreliable_text: "The text in this PDF could not be verified. Export the source document as UTF-8 TXT, then open that file.",
-  pdf_unsupported: "This type of PDF cannot be processed. Export the source document as UTF-8 TXT or an untagged text PDF.",
+  pdf_unsupported: "This PDF uses unsupported document structure or page elements. To continue, export the source document as UTF-8 TXT.",
   pdf_invalid: "This PDF could not be read. Check the file format or export a new copy from the source document.",
   pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
 };
