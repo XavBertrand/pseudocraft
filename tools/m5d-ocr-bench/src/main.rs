@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod targeted;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const DPI: u32 = 200;
 const RUNS: usize = 3;
@@ -80,6 +82,8 @@ struct PageScore {
     raster_ms: f64,
     ocrs: Score,
     tesseract_fra: Score,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    targeted: Option<targeted::Evaluation>,
 }
 
 fn sha(bytes: &[u8]) -> String {
@@ -188,16 +192,20 @@ fn repeat(oracle: &Oracle, mut run: impl FnMut() -> Result<String>) -> Result<Sc
     ))
 }
 
-fn tess(exe: &Path, assets: &Path, pgm: &[u8]) -> Result<String> {
-    let mut child = Command::new(exe)
+fn tess(exe: &Path, assets: &Path, pgm: &[u8], psm: &str, tsv: bool) -> Result<String> {
+    let mut command = Command::new(exe);
+    command
         .args(["stdin", "stdout", "--tessdata-dir"])
         .arg(assets)
-        .args(["--dpi", &DPI.to_string(), "-l", "fra", "--psm", "3"])
+        .args(["--dpi", &DPI.to_string(), "-l", "fra", "--psm", psm])
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    if tsv {
+        command.args(["-c", "tessedit_create_tsv=1"]);
+    }
+    let mut child = command.spawn()?;
     let mut stdin = child.stdin.take().ok_or("missing OCR stdin")?;
     let stdout = child.stdout.take().ok_or("missing OCR stdout")?;
     thread::scope(|scope| {
@@ -251,7 +259,12 @@ fn rasters(rgba: &[u8], width: u32, height: u32) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((gray_rgba, pgm))
 }
 
-fn bench(corpus: &Path, assets: &Path, tesseract: &Path) -> Result<serde_json::Value> {
+fn bench(
+    corpus: &Path,
+    assets: &Path,
+    tesseract: &Path,
+    best: Option<&Path>,
+) -> Result<serde_json::Value> {
     let fixtures: Vec<Fixture> =
         serde_json::from_slice(&read(&corpus.join("manifest.json"), 16 * 1024)?)?;
     if !fixtures.iter().map(|f| f.name.as_str()).eq(CORPUS) {
@@ -262,6 +275,9 @@ fn bench(corpus: &Path, assets: &Path, tesseract: &Path) -> Result<serde_json::V
         return Err("could not check Tesseract version".into());
     }
     asset(assets, "fra.traineddata", FRA_SHA)?;
+    if let Some(best) = best {
+        asset(best, "fra.traineddata", targeted::BEST_SHA)?;
+    }
     let start = Instant::now();
     let engine = Ocr::from_bytes(
         asset(assets, DETECTION_MODEL, DETECTION_MODEL_SHA256)?,
@@ -307,7 +323,12 @@ fn bench(corpus: &Path, assets: &Path, tesseract: &Path) -> Result<serde_json::V
                     .collect::<Vec<_>>()
                     .join("\n"))
             })?;
-            let tesseract_fra = repeat(oracle, || tess(tesseract, assets, &pgm))?;
+            let tesseract_fra = repeat(oracle, || tess(tesseract, assets, &pgm, "3", false))?;
+            let targeted = best
+                .map(|best| {
+                    targeted::evaluate(tesseract, assets, best, &rgba, (w, h), native, oracle)
+                })
+                .transpose()?;
             pages.push(PageScore {
                 fixture: fixture.name.clone(),
                 page: page + 1,
@@ -317,6 +338,7 @@ fn bench(corpus: &Path, assets: &Path, tesseract: &Path) -> Result<serde_json::V
                 raster_ms,
                 ocrs,
                 tesseract_fra,
+                targeted,
             });
         }
     }
@@ -330,15 +352,15 @@ fn bench(corpus: &Path, assets: &Path, tesseract: &Path) -> Result<serde_json::V
 }
 fn main() -> Result<()> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let [corpus, assets, tesseract] = args.as_slice() else {
-        return Err(
-            "usage: m5d-ocr-bench <generated-corpus-dir> <asset-dir> <local-tesseract-executable>"
-                .into(),
-        );
+    let (corpus, assets, tesseract, best) = match args.as_slice() {
+        [corpus, assets, tesseract] => (corpus, assets, tesseract, None),
+        [corpus, assets, tesseract, flag, best] if flag == Path::new("--targeted") =>
+            (corpus, assets, tesseract, Some(best.as_path())),
+        _ => return Err("usage: m5d-ocr-bench <generated-corpus-dir> <asset-dir> <local-tesseract-executable> [--targeted <best-asset-dir>]".into()),
     };
     println!(
         "{}",
-        serde_json::to_string_pretty(&bench(corpus, assets, tesseract)?)?
+        serde_json::to_string_pretty(&bench(corpus, assets, tesseract, best)?)?
     );
     Ok(())
 }
