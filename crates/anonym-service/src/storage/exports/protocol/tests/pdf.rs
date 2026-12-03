@@ -679,3 +679,62 @@ fn linearized_pdf_uses_the_normal_document_review() {
     );
     assert_eq!(fs::read(path).unwrap(), source);
 }
+
+#[test]
+#[ignore = "requires unmodified rotation.pdf from the pinned Apache PDFBox fixture corpus"]
+fn adobe_distiller_sample_enters_the_normal_document_review() {
+    let source = fs::read(std::env::var_os("PSEUDOCRAFT_ADOBE_TEXT_FIXTURE").unwrap()).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&source)),
+        "5087c2afe763d145537d652bb3bc6c321ace3a267b2679ae2c178add3ba7f1d9",
+    );
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("rotation.pdf");
+    fs::write(&path, &source).unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic Distiller document").unwrap();
+    let mut draft = inspect(&store, &case.id, &case.active_revision, &path);
+    store
+        .prepare_pdf_review(&case.id, &case.active_revision, &mut draft)
+        .unwrap();
+    let page_break = draft
+        .evidence()
+        .spans
+        .iter()
+        .find(|s| s.origin == crate::pdf::Origin::PageBreak)
+        .unwrap()
+        .start;
+    let normalize = |text: &str| {
+        text.lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    // Transcribed from the rendered pages, cross-checked with the fixture's
+    // reference. Ignore blank lines and multiple layout spaces only.
+    assert_eq!(
+        normalize(&draft.text()[..page_break]),
+        [
+            "This is my first page with normal layout.",
+            "This is the second line on the page.",
+        ]
+    );
+    assert_eq!(
+        normalize(&draft.text()[page_break..]),
+        [
+            "This is my second page. It will have a landscape layout.",
+            "Second line here.",
+        ]
+    );
+    assert_eq!(
+        draft
+            .evidence()
+            .warnings
+            .iter()
+            .filter(|w| matches!(w, crate::pdf::Warning::StandardFontSubstitution { .. }))
+            .count(),
+        2
+    );
+    assert_eq!(fs::read(path).unwrap(), source);
+}

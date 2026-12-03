@@ -6,9 +6,11 @@ use lopdf::{Dictionary, Document, Encoding, LoadOptions, Object, Stream, content
 use super::{MAX_INPUT, Refusal, Warning};
 
 mod embedded;
+mod passive;
 mod shape_font;
 pub(super) mod shape_layout;
 pub(super) mod skia;
+mod standard_font;
 mod structures;
 use structures::Structure;
 
@@ -29,6 +31,7 @@ pub(super) struct Evidence {
     pub glyphs: BTreeMap<String, usize>,
     pub placements: Option<skia::Placements>,
     pub runs: Option<shape_layout::Recorder>,
+    pub standard_alias: bool,
 }
 
 pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
@@ -94,9 +97,13 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
         return Err(unsupported);
     }
     let catalog = doc.catalog().map_err(|_| Refusal::InvalidPdf)?;
-    let skia = skia::tagged_catalog(catalog, &doc);
+    let mut visual_catalog = catalog.clone();
+    for key in passive::catalog_keys() {
+        visual_catalog.remove(key);
+    }
+    let skia = skia::tagged_catalog(&visual_catalog, &doc);
     if !(only_keys(
-        catalog,
+        &visual_catalog,
         &[
             b"Type",
             b"Pages",
@@ -150,6 +157,9 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
         || tree.get(b"Count").and_then(Object::as_i64).ok() != Some(pages.len() as i64)
     {
         return Err(Refusal::InvalidPdf);
+    }
+    if !passive::catalog_ok(catalog, &doc, pages.len()) {
+        return Err(unsupported);
     }
     if let Ok(destination) = catalog.get(b"OpenAction") {
         // A direct XYZ destination is only the initial viewport, never an action dictionary.
@@ -210,18 +220,22 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             .and_then(|obj| doc.dereference(obj).map_err(invalid))
             .and_then(|(_, obj)| obj.as_dict().map_err(invalid))?;
         let fonts = fonts(resources, &doc, page, &mut budget)?;
-        let states = opaque_states(resources, &doc, page, skia)?;
+        let alias = fonts.values().any(|f| f.standard_alias);
+        if alias && (skia || !fonts.values().all(|f| f.standard_alias)) {
+            return Err(Refusal::UnsupportedProfile { page: Some(page) });
+        }
+        let states = opaque_states(resources, &doc, page, skia, alias)?;
         let contents = dict.get_deref(b"Contents", &doc).map_err(invalid)?;
         let mut bytes = Vec::new();
         match contents {
-            Object::Stream(stream) => bytes = budget.decode(stream, &doc, page, MAX_STREAM)?,
+            Object::Stream(stream) => bytes = budget.decode_page(stream, &doc, page, alias)?,
             Object::Array(streams) if !streams.is_empty() && streams.len() <= 16 => {
                 for stream in streams {
                     let stream = doc
                         .dereference(stream)
                         .and_then(|(_, obj)| obj.as_stream())
                         .map_err(invalid)?;
-                    bytes.extend(budget.decode(stream, &doc, page, MAX_STREAM)?);
+                    bytes.extend(budget.decode_page(stream, &doc, page, alias)?);
                     bytes.push(b'\n');
                 }
             }
@@ -238,6 +252,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             glyphs: text.glyphs,
             placements,
             runs: text.runs,
+            standard_alias: alias,
         });
     }
     Ok((evidence, warnings))
@@ -444,6 +459,7 @@ fn opaque_states<'a>(
     doc: &'a Document,
     page: usize,
     skia: bool,
+    alias: bool,
 ) -> Result<BTreeMap<&'a [u8], Option<f32>>, Refusal> {
     let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
     let mut names = BTreeMap::new();
@@ -458,7 +474,8 @@ fn opaque_states<'a>(
                 .and_then(|(_, obj)| obj.as_dict())
                 .map_err(invalid)?;
             if !(only_keys(state, &[b"Type", b"BM", b"ca", b"CA"])
-                || skia && skia::stroke_state(state))
+                || skia && skia::stroke_state(state)
+                || alias && standard_font::normal_screen_state(state))
                 || state.has(b"BM")
                     && state.get(b"BM").and_then(Object::as_name).ok() != Some(b"Normal")
                 || [b"ca".as_slice(), b"CA"].iter().any(|key| {
@@ -492,6 +509,16 @@ impl Budget {
         self.decode_with_keys(stream, doc, page, limit, &[])
     }
 
+    fn decode_page(
+        &mut self,
+        stream: &Stream,
+        doc: &Document,
+        page: usize,
+        allow_eol: bool,
+    ) -> Result<Vec<u8>, Refusal> {
+        self.decode_with_policy(stream, doc, page, MAX_STREAM, &[], allow_eol)
+    }
+
     fn decode_with_keys(
         &mut self,
         stream: &Stream,
@@ -499,6 +526,18 @@ impl Budget {
         page: usize,
         limit: usize,
         extra: &[&[u8]],
+    ) -> Result<Vec<u8>, Refusal> {
+        self.decode_with_policy(stream, doc, page, limit, extra, false)
+    }
+
+    fn decode_with_policy(
+        &mut self,
+        stream: &Stream,
+        doc: &Document,
+        page: usize,
+        limit: usize,
+        extra: &[&[u8]],
+        allow_eol: bool,
     ) -> Result<Vec<u8>, Refusal> {
         if stream.dict.iter().any(|(key, _)| {
             !matches!(key.as_slice(), b"Length" | b"Filter") && !extra.contains(&key.as_slice())
@@ -527,7 +566,7 @@ impl Budget {
         let bytes = if stream.dict.has(b"Filter") {
             // The general PDF parser permits raw deflate fallback and partial output.
             // This profile requires a complete zlib stream, with its checksum.
-            inflate(raw, limit, exceeded)?
+            inflate_with_eol(raw, limit, exceeded, allow_eol)?
         } else {
             if raw.len() > limit {
                 return Err(exceeded);
@@ -540,6 +579,15 @@ impl Budget {
 }
 
 fn inflate(raw: &[u8], limit: usize, exceeded: Refusal) -> Result<Vec<u8>, Refusal> {
+    inflate_with_eol(raw, limit, exceeded, false)
+}
+
+fn inflate_with_eol(
+    raw: &[u8],
+    limit: usize,
+    exceeded: Refusal,
+    allow_eol: bool,
+) -> Result<Vec<u8>, Refusal> {
     let mut decoder = Decompress::new(true);
     let mut output = vec![0; limit + 1];
     let status = decoder.decompress(raw, &mut output, FlushDecompress::Finish);
@@ -547,7 +595,14 @@ fn inflate(raw: &[u8], limit: usize, exceeded: Refusal) -> Result<Vec<u8>, Refus
     if length > limit {
         return Err(exceeded);
     }
-    if status.ok() != Some(Status::StreamEnd) || decoder.total_in() != raw.len() as u64 {
+    let suffix = raw
+        .get(decoder.total_in() as usize..)
+        .ok_or(Refusal::InvalidPdf)?;
+    // Some writers count the delimiter newline in /Length. Do not accept
+    // concatenated zlib streams or arbitrary bytes after a valid payload.
+    if status.ok() != Some(Status::StreamEnd)
+        || !(suffix.is_empty() || allow_eol && matches!(suffix, b"\n" | b"\r" | b"\r\n"))
+    {
         return Err(Refusal::InvalidPdf);
     }
     output.truncate(length);
@@ -573,6 +628,7 @@ type Fonts = BTreeMap<Vec<u8>, Font>;
 struct Font {
     bytes_per_code: usize,
     remapped: bool,
+    standard_alias: bool,
     codes: BTreeMap<u16, String>,
 }
 
@@ -619,6 +675,7 @@ fn fonts(
                 Font {
                     bytes_per_code: 2,
                     remapped: false,
+                    standard_alias: false,
                     codes: embedded::cid_font(font, doc, page, budget)?,
                 },
             );
@@ -627,11 +684,25 @@ fn fonts(
         if is_type(font, b"Font")
             && font.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"TrueType")
         {
+            if standard_font::claims_alias(font) {
+                let codes = standard_font::supported_alias(font, doc).ok_or(mapping)?;
+                fonts.insert(
+                    name.clone(),
+                    Font {
+                        bytes_per_code: 1,
+                        remapped: false,
+                        standard_alias: true,
+                        codes,
+                    },
+                );
+                continue;
+            }
             fonts.insert(
                 name.clone(),
                 Font {
                     bytes_per_code: 1,
                     remapped: true,
+                    standard_alias: false,
                     codes: shape_font::simple_font(font, doc, page, budget)?,
                 },
             );
@@ -716,6 +787,7 @@ fn fonts(
             Font {
                 bytes_per_code: 1,
                 remapped: false,
+                standard_alias: false,
                 codes: valid,
             },
         );
@@ -771,6 +843,7 @@ impl TextEvidence {
             }
             self.runs = Some(shape_layout::Recorder::default());
         }
+        let alias = fonts.values().all(|f| f.standard_alias);
         let mut local = skia::Graphics::new(bounds);
         for op in content.operations {
             if rectangle.is_some() && !matches!(op.operator.as_str(), "W" | "W*" | "n" | "f") {
@@ -896,6 +969,8 @@ impl TextEvidence {
                     if [r, g, b]
                         .iter()
                         .all(|n| number(n).is_some_and(|n| (0.0..=0.5).contains(&n))) => {}
+                ("Tc" | "Tw", [spacing])
+                    if alias && in_text && number(spacing).is_some_and(|n| n.abs() <= 0.01) => {}
                 ("Tr", [mode]) if in_text && number(mode) == Some(0.0) => {}
                 ("BT", []) if !in_text => {
                     local.reset_text();
@@ -915,19 +990,30 @@ impl TextEvidence {
                     in_text = false;
                 }
                 ("Tf", [Object::Name(name), size])
-                    if in_text && number(size).is_some_and(|n| (4.0..=96.0).contains(&n)) =>
+                    if in_text
+                        && number(size).is_some_and(|n| {
+                            if alias {
+                                n == 1.0
+                            } else {
+                                (4.0..=96.0).contains(&n)
+                            }
+                        }) =>
                 {
                     font = Some(fonts.get(name).ok_or(Refusal::UnreliableMapping { page })?);
                 }
                 ("Tm", [a, b, c, d, x, y]) if in_text && self.runs.is_none() => {
                     let matrix = [number(a), number(b), number(c), number(d)];
-                    if !matches!(
-                        matrix,
-                        [Some(1.0), Some(0.0), Some(0.0), Some(1.0 | -1.0)]
-                            | [Some(0.0), Some(1.0), Some(-1.0), Some(0.0)]
-                            | [Some(-1.0), Some(0.0), Some(0.0), Some(-1.0)]
-                            | [Some(0.0), Some(-1.0), Some(1.0), Some(0.0)]
-                    ) || number(x).is_none()
+                    if !(if alias {
+                        standard_font::scaled_horizontal(matrix, display.rotation)
+                    } else {
+                        matches!(
+                            matrix,
+                            [Some(1.0), Some(0.0), Some(0.0), Some(1.0 | -1.0)]
+                                | [Some(0.0), Some(1.0), Some(-1.0), Some(0.0)]
+                                | [Some(-1.0), Some(0.0), Some(0.0), Some(-1.0)]
+                                | [Some(0.0), Some(-1.0), Some(1.0), Some(0.0)]
+                        )
+                    }) || number(x).is_none()
                         || number(y).is_none()
                     {
                         return Err(unsupported);
@@ -937,7 +1023,12 @@ impl TextEvidence {
                     }
                     positioned = true;
                 }
-                ("Td" | "TD", [x, y]) if in_text && number(x).is_some() && number(y).is_some() => {
+                ("Td" | "TD", [x, y])
+                    if in_text
+                        && number(x).is_some()
+                        && number(y).is_some()
+                        && (!alias || positioned) =>
+                {
                     if let Some(runs) = &mut self.runs
                         && (op.operator != "Td"
                             || !runs.position(skia::point(
@@ -981,7 +1072,8 @@ impl TextEvidence {
                     for part in parts {
                         match part {
                             Object::String(bytes, _) => self.add(bytes, font, page, budget)?,
-                            _ if number(part).is_some_and(|n| n.abs() <= 2000.0) => {}
+                            _ if number(part)
+                                .is_some_and(|n| n.abs() <= if alias { 40.0 } else { 2000.0 }) => {}
                             _ => return Err(unsupported),
                         }
                     }
