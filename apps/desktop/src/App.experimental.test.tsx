@@ -61,6 +61,10 @@ function button(name: string | RegExp) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
 
+function goTo(name: "Pseudonymiser" | "Documents" | "Restaurer une réponse") {
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Parcours du dossier" })).getByRole("button", { name }));
+}
+
 function renderBackend(cases: CaseBackend) {
   render(<App connect={async () => ({ info, cases })} />);
 }
@@ -234,6 +238,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Copier le fichier"));
     await screen.findByText("Fichier TXT copié dans le presse-papiers.");
     expect(service.copyFile).toHaveBeenCalledWith(selection, published.id);
+    goTo("Restaurer une réponse");
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
     await within(screen.getByRole("region", { name: "Texte restauré" })).findByText("Léo");
     fireEvent.click(button("Copier le résultat"));
@@ -478,6 +483,7 @@ describe("persistent TXT desktop workspace", () => {
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT ou PDF/));
     expect((await screen.findByRole("alert")).textContent).toContain("Exportez le document source en TXT UTF-8");
+    fireEvent.click(screen.getByText("Options"));
     fireEvent.change(screen.getByRole("combobox", { name: "Langue de la revue" }), { target: { value: "en" } });
     act(() => drop({ status: "finished", selection, result: { Err: "pdf_image_content" } }));
     expect((await screen.findByRole("alert")).textContent).toContain("Open a text-only PDF or a UTF-8 TXT file");
@@ -522,6 +528,7 @@ describe("persistent TXT desktop workspace", () => {
   it("preserves pasted BOM and CRLF in the text sent for restoration", async () => {
     const service = backend();
     await openFirst(service);
+    goTo("Restaurer une réponse");
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" });
     fireEvent.paste(input, { clipboardData: { types: ["text/plain"], getData: () => "\uFEFFPremière ligne\r\nDeuxième ligne\r\n" } });
     input.setSelectionRange("\uFEFFPremière ligne\n".length, "\uFEFFPremière ligne\n".length);
@@ -549,6 +556,7 @@ describe("persistent TXT desktop workspace", () => {
     ] });
     vi.mocked(service.verify).mockRejectedValueOnce("artifact_missing").mockRejectedValueOnce("artifact_changed");
     await openFirst(service);
+    goTo("Documents");
     expect(screen.getByText("Des exports nécessitent une intervention.")).toBeTruthy();
     expect(screen.getByText("Export interrompu")).toBeTruthy();
     expect(screen.getByText("Export abandonné")).toBeTruthy();
@@ -567,7 +575,8 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.restore).mockImplementation(async (_, target) =>
       result(target.operationId ? "Nom de l’ancien export" : "Nom du dossier"));
     await openFirst(service);
-    const workspace = screen.getByRole("region", { name: "2. Restaurer une réponse IA" });
+    goTo("Restaurer une réponse");
+    const workspace = screen.getByRole("region", { name: "Restaurer une réponse IA" });
     expect(screen.queryByLabelText("Dictionnaire de restauration")).toBeNull();
     expect(screen.queryByText(/Révision [a-z0-9]+|aaaaaaaa|cccccccc/)).toBeNull();
     const reply = within(workspace).getByRole("textbox", { name: "Réponse IA" });
@@ -575,9 +584,10 @@ describe("persistent TXT desktop workspace", () => {
     await within(workspace).findByText("Nom du dossier");
     expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
 
+    goTo("Documents");
     const exportAction = button(/Restaurer une réponse pour synthétique.txt, export du/);
     fireEvent.click(exportAction);
-    expect(document.activeElement).toBe(within(workspace).getByRole("heading", { name: "2. Restaurer une réponse IA" }));
+    expect(document.activeElement).toBe(within(workspace).getByRole("heading", { name: "Restaurer une réponse IA" }));
     expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
     expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
     await within(workspace).findByText("Nom de l’ancien export");
@@ -600,16 +610,33 @@ describe("persistent TXT desktop workspace", () => {
     let finish!: (value: DeanonymizeResult) => void;
     vi.mocked(service.restore).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await openFirst(service);
+    goTo("Documents");
     fireEvent.click(button(/Restaurer une réponse pour synthétique.txt/));
-    expect(within(screen.getByRole("region", { name: "2. Restaurer une réponse IA" })).getByText(published.sourceName)).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Restaurer une réponse IA" })).getByText(published.sourceName)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
     await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo"));
     fireEvent.click(button(second.name));
     await screen.findByRole("heading", { name: second.name });
+    goTo("Restaurer une réponse");
     expect(screen.getByRole("textbox", { name: "Réponse IA" })).toHaveProperty("value", "");
     await act(async () => finish(result("Ancienne identité")));
     expect(screen.queryByText("Ancienne identité")).toBeNull();
     expect(button("Copier le résultat").disabled).toBe(true);
+  });
+
+  it("filters ordinary exports without hiding an operation requiring intervention", async () => {
+    const service = backend();
+    vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published, {
+      ...published, id: "intervention", sourceName: "à relire.txt", state: "attention",
+    }] });
+    await openFirst(service);
+    goTo("Documents");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Rechercher un document" }), { target: { value: "introuvable" } });
+    expect(screen.queryByText(published.sourceName)).toBeNull();
+    expect(screen.getByText("à relire.txt")).toBeTruthy();
+    expect(screen.getByText("Intervention nécessaire")).toBeTruthy();
+    goTo("Pseudonymiser");
+    expect(button(/Glisser un fichier TXT/)).toBeTruthy();
   });
 
   it("requires explicit deletion confirmation and keeps a blocked deletion visible", async () => {
