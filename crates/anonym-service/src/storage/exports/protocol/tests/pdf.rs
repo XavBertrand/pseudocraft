@@ -738,3 +738,57 @@ fn adobe_distiller_sample_enters_the_normal_document_review() {
     );
     assert_eq!(fs::read(path).unwrap(), source);
 }
+
+#[test]
+fn rule_only_identifiers_in_native_pdf_block_export_until_reviewed() {
+    struct NoModel;
+    impl InferenceEngine for NoModel {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(Vec::new())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("input.pdf");
+    let target = root.path().join("export.txt");
+    let fixture = include_bytes!("../../../../../tests/fixtures/identifier-review.pdf");
+    fs::write(&source, fixture).unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic identifier review").unwrap();
+    let head = &case.active_revision;
+    let mut draft = store
+        .txt_inspection(&case.id, head)
+        .unwrap()
+        .inspect_pdf(&source, &mut NoModel)
+        .unwrap();
+    let original = draft.text().to_owned();
+    let plan = store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 3);
+    assert!(matches!(
+        store.preview_pdf_txt(&case.id, head, &mut draft),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(matches!(
+        store.export_pdf_txt(&case.id, head, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(!target.exists());
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute; 3])
+        .unwrap();
+    let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
+    let published = store
+        .export_pdf_txt(&case.id, head, draft, &target)
+        .unwrap();
+    let output = fs::read_to_string(&target).unwrap();
+    assert_eq!(output, preview.text);
+    assert!(!output.contains("2 90 01 75\n000 100 00"));
+    assert!(!output.contains(IDENTIFIER));
+    assert!(output.contains("Montant : 420 500 €"));
+    assert_eq!(output.lines().count(), original.lines().count());
+    assert_eq!(fs::read(source).unwrap(), fixture);
+    let revision = store.revision(&case.id, &published.revision_id).unwrap();
+    assert_eq!(revision.dictionary.restore(&output).plain_text, original);
+}

@@ -1,4 +1,7 @@
-use super::{ByteSpan, surface::boundary};
+use super::{
+    ByteSpan,
+    surface::{boundary, canonical},
+};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -31,6 +34,12 @@ impl ProtectedRanges {
             .unwrap()
         });
 
+        static NON_ENTITY: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)\b(?:dépôt[\p{Zs}]+principal|agence[\p{Zs}]+régionale)\b").unwrap()
+        });
+        static REGISTER: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)[—–][\p{Zs}]*(?<v>Compte)[\p{Zs}]+[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9][\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b").unwrap()
+        });
         let mut spans = Vec::new();
         for pattern in [&*ORDINAL, &*LABEL] {
             for capture in pattern.captures_iter(text) {
@@ -60,6 +69,26 @@ impl ProtectedRanges {
                     end: value.end(),
                 }),
         );
+        spans.extend(NON_ENTITY.find_iter(text).map(|item| ByteSpan {
+            start: item.start(),
+            end: item.end(),
+        }));
+        spans.extend(REGISTER.captures_iter(text).map(|captures| {
+            let item = captures.name("v").unwrap();
+            ByteSpan {
+                start: item.start(),
+                end: item.end(),
+            }
+        }));
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            let row = line.trim_end_matches(['\r', '\n']);
+            spans.extend(tabular_header_labels(row).into_iter().map(|span| ByteSpan {
+                start: start + span.start,
+                end: start + span.end,
+            }));
+            start += line.len();
+        }
         spans.sort_unstable();
         let mut merged: Vec<ByteSpan> = Vec::with_capacity(spans.len());
         for span in spans {
@@ -81,5 +110,72 @@ impl ProtectedRanges {
         self.0
             .get(next)
             .is_some_and(|protected| protected.start < span.end)
+    }
+}
+
+/// Two different field names, in a short textual row with at least three
+/// cells, identify a header without assuming every TSV block has one.
+fn tabular_header_labels(row: &str) -> Vec<ByteSpan> {
+    if !row.contains('\t') {
+        return Vec::new();
+    }
+    let mut fields = 0;
+    let mut offset = 0;
+    let mut spans = Vec::new();
+    let mut labels = std::collections::BTreeSet::new();
+    for cell in row.split('\t') {
+        let field = cell.trim();
+        if field.is_empty()
+            || field.chars().count() > 64
+            || field.chars().any(|c| {
+                !c.is_alphabetic()
+                    && !c.is_whitespace()
+                    && !matches!(c, '°' | 'º' | '-' | '/' | '.' | '’' | '\'' | '&')
+            })
+        {
+            return Vec::new();
+        }
+        fields += 1;
+        let label = canonical(field);
+        if matches!(
+            label.as_str(),
+            "nom"
+                | "nom complet"
+                | "prénom"
+                | "fonction"
+                | "rôle"
+                | "poste"
+                | "société"
+                | "organisation"
+                | "entreprise"
+                | "entreprise de transport"
+                | "conducteur"
+                | "courriel"
+                | "e-mail"
+                | "téléphone"
+                | "mobile"
+                | "ville"
+                | "adresse"
+                | "immatriculation"
+                | "zone d'intervention"
+                | "n° facture"
+                | "montant ttc"
+                | "date d'émission"
+                | "statut"
+                | "contact validateur"
+                | "iban"
+        ) {
+            labels.insert(label);
+            spans.push(ByteSpan {
+                start: offset,
+                end: offset + cell.len(),
+            });
+        }
+        offset += cell.len() + 1;
+    }
+    if fields >= 3 && labels.len() >= 2 {
+        spans
+    } else {
+        Vec::new()
     }
 }

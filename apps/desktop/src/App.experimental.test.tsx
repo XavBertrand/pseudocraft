@@ -228,6 +228,30 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
+  it("applies one decision to complete repeated IBANs across display formats", async () => {
+    const service = backend();
+    const values = ["FR00 0000 0000 0000 0000 0000 000", "FR00 00000 00000 00000000000 00"];
+    const text = values.join("\n");
+    vi.mocked(service.pickReview).mockResolvedValueOnce({
+      ...draft, text, entities: [],
+      identifierReviews: values.map((value) => ({
+        start: text.indexOf(value), end: text.indexOf(value) + value.length,
+        category: "iban", reason: "identifier", candidates: [],
+      })),
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByText("Ce choix s’applique aux 2 occurrences de cet identifiant.");
+    const approve = button("Aperçu avant export");
+    expect(approve.disabled).toBe(true);
+    fireEvent.click(button("Remplacer cette valeur"));
+    expect(approve.disabled).toBe(false);
+    fireEvent.click(approve);
+    expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
+      excluded: [], added: [], decisions: [{ action: "substitute" }, { action: "substitute" }],
+    });
+  });
+
   it("shows the affected occurrence and sends the specific identity, separate and keep decisions", async () => {
     const service = backend();
     const text = "Mme Petit écrit. Mme Petit répond. Mme Petit signe.";

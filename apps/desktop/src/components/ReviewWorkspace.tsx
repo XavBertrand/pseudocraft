@@ -69,6 +69,15 @@ function Excerpt({ text, start, end }: Range & { text: string }) {
   return <blockquote className="review-excerpt">{before}<mark>{value}</mark>{after}</blockquote>;
 }
 
+function identifierGroup(item: Occurrence) {
+  if (item.reason !== "identifier" || (item.category !== "iban" && item.category !== "nir")) return null;
+  const normalized = item.value.replace(/[\s\u00a0\u202f]/gu, "").toUpperCase();
+  const validShape = item.category === "iban"
+    ? /^FR[0-9]{12}[A-Z0-9]{11}[0-9]{2}$/.test(normalized)
+    : /^[1-8][0-9]{4}(?:2[AB]|[0-9]{2})[0-9]{8}$/.test(normalized);
+  return validShape ? normalized : null;
+}
+
 function matchingPassages(current: Occurrence, occurrences: Occurrence[], decisions: Record<number, ReviewDecision>) {
   if (!current.candidates.length || !current.candidates.every((candidate) => candidate.compatible)) return [];
   return occurrences.filter((item) =>
@@ -82,7 +91,7 @@ function ReviewError({ text }: { text: string | null }) {
   return text && <p className="feedback error" role="alert">{text}</p>;
 }
 
-function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoose, onLinkAll }: {
+function DecisionCard({ item, choices, decision, text, units, copy, busy, identifierCopies, onChoose, onLinkAll }: {
   item: Occurrence;
   choices: Occurrence[];
   decision?: ReviewDecision;
@@ -90,6 +99,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoo
   units: Uint32Array;
   copy: Copy;
   busy: boolean;
+  identifierCopies: number;
   onChoose(decision: ReviewDecision): void;
   onLinkAll(id: number): void;
 }) {
@@ -102,6 +112,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, onChoo
     </div>
     <h2 id="review-decision-heading">{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
     <Excerpt text={text} start={units[item.start]} end={units[item.end]} />
+    {identifierCopies > 1 && <p>{copy.identifierCopies(identifierCopies)}</p>}
     <div className="review-candidates">
       {item.candidates.map((candidate, index) => <button key={candidate.id} type="button" className="review-choice"
         aria-pressed={decision?.action === "link" && decision.candidate === index} disabled={busy}
@@ -242,6 +253,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const unresolved = occurrences.filter((item) => !decisions[item.index]);
   const current = occurrences.find((item) => item.index === index) ?? occurrences[0];
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
+  const group = current ? identifierGroup(current) : null;
+  const sameIdentifier = group === null ? [] : occurrences.filter((item) =>
+    item.index !== current.index && item.category === current.category && identifierGroup(item) === group);
   const omitted = new Set(excluded);
   const automatic = draft.entities.filter(({ index }) => !omitted.has(index));
   const active = [...automatic, ...pending.filter((_, i) => decisions[i] && decisions[i].action !== "keep"), ...added];
@@ -430,7 +444,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             </div>
             <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
               text={draft.text} units={offsets.units} copy={copy} busy={busy}
-              onChoose={(decision) => setDecisions({ ...decisions, [current.index]: decision })}
+              identifierCopies={sameIdentifier.length + 1}
+              onChoose={(decision) => {
+                const next = { ...decisions, [current.index]: decision };
+                for (const item of sameIdentifier) next[item.index] = decision;
+                setDecisions(next);
+              }}
               onLinkAll={(id) => {
                 const next = { ...decisions };
                 for (const item of [current, ...compatible]) {

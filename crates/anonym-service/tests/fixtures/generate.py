@@ -42,6 +42,16 @@ def main():
         + run(48, 692, "IBAN : FR00 0000 0000 0000 0000 0000 000")
     )
     make("case.pdf", [(b"", case)], flate=True)
+    # Completely synthetic check digits, not copied from an imported document.
+    identifiers = (
+        run(48, 746, "Numéro de sécurité sociale (essai) : 2 90 01 75")
+        + run(48, 726, "000 100 00")
+        + run(48, 694, "IBAN : FR00 0000 0000 0000 0000 0000 000")
+        + run(48, 662, "Virement (FR00 0000 0000 0000 0000 0000 000)")
+        + run(48, 630, "Montant : 420 500 €")
+    )
+    make("identifier-review.pdf", [(b"", identifiers)], flate=True)
+
 
 
 if __name__ == "__main__":

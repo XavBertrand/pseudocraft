@@ -838,7 +838,7 @@ fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
             (Category::Iban, valid_rule.to_owned())
         ]
     );
-    assert_eq!(report.entities[0].source(), DetectionSource::Model);
+    assert_eq!(report.entities[0].source(), DetectionSource::Rule);
     assert_eq!(report.entities[1].source(), DetectionSource::Rule);
     let review: Vec<_> = report
         .identifier_reviews()
@@ -1771,4 +1771,101 @@ fn historical_bare_organization_does_not_override_competing_legal_forms() {
         Err(TxtError::IdentityConflict)
     ));
     assert_eq!(serde_json::to_value(active.snapshot()).unwrap(), snapshot);
+}
+
+#[test]
+fn wrapped_nir_and_repeated_invalid_iban_require_review_without_model_help() {
+    // All values are synthetic. The check digits are deliberately invalid.
+    let nir = "2 90 01 75\r\n  000 100 00";
+    let nir_inline = "290017500010000";
+    let iban = "FR00 0000 0000 0000 0000 0000 000";
+    let iban_grouped = "FR00 00000 00000 00000000000 00";
+    let source = format!(
+        "○Numéro de sécurité sociale (contrôle d’accès) : {nir}\r\n\
+         Rappel : {nir_inline}\r\n\
+         ●IBAN : {iban_grouped}\r\n\
+         N° Facture\tMontant TTC\tRéférence virement / IBAN utilisé\tContact validateur\r\n\
+         FICTIF-01\t420 500 €\tVIR-001 ({iban})\tZoé Valande\r\n\
+         FICTIF-02\t300,00 €\tVIR-002 ({iban})\tAlain Dorzame\r\n\
+         NIR : 2 90 01 75\t000 100 00\r\n\
+         NIR : 2 90 01 75\r\n\r\n000 100 00\r\n\
+         IBAN : FR00 0000 0000\t0000 0000 0000 000\r\n"
+    );
+    let mut model = Fixture(&[("000 100 00", "phone_number", 0.99)]);
+    let mut active = session(69);
+    assert!(matches!(
+        process(source.as_bytes(), &mut model, &mut active),
+        Err(TxtError::ReviewRequired)
+    ));
+    let mut report = detect(source.as_bytes(), &mut model).unwrap();
+    let review: Vec<_> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| {
+            let span = item.span();
+            (item.category(), &source[span.start..span.end])
+        })
+        .collect();
+    assert_eq!(
+        review,
+        [
+            (Category::Nir, nir),
+            (Category::Nir, nir_inline),
+            (Category::Iban, iban_grouped),
+            (Category::Iban, iban),
+            (Category::Iban, iban),
+        ]
+    );
+    report.resolve_identifier_reviews(&[true; 5]).unwrap();
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    for original in [nir, nir_inline, iban, iban_grouped] {
+        assert!(!output.contains(original));
+    }
+    assert!(output.contains("FICTIF-01\t420 500 €\tVIR-001 ("));
+    assert!(output.contains(")\tZoé Valande"));
+    assert!(output.contains("NIR : 2 90 01 75\t000 100 00"));
+    assert!(output.contains("NIR : 2 90 01 75\r\n\r\n000 100 00"));
+    assert!(output.contains("IBAN : FR00 0000 0000\t0000 0000 0000 000"));
+    assert_eq!(output.matches('\t').count(), source.matches('\t').count());
+    assert_eq!(
+        output.matches("\r\n").count(),
+        source.matches("\r\n").count()
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn protects_tabular_roles_and_register_labels_without_exempting_values() {
+    let source = concat!(
+        "Le Dépôt principal et l’Agence régionale ouvrent demain.\n",
+        "Entreprise de transport\tConducteur\tImmatriculation\tZone d’intervention\n",
+        "Aubier Cargo SAS\tZoé Valande\tAB-000-FG\tVallée solaire\n",
+        "Zoé Valande — Compte zoe.test — Dernière connexion : hier\n",
+        "Compte courant ordinaire et Compte rendu du jour.\n",
+    );
+    let mut model = Fixture(&[
+        ("Dépôt principal", "organization", 0.99),
+        ("Agence régionale", "organization", 0.99),
+        ("Entreprise de transport", "organization", 0.99),
+        ("Zone d’intervention", "location", 0.99),
+        ("Aubier Cargo SAS", "organization", 0.99),
+        ("Zoé Valande", "person", 0.99),
+        ("Compte zoe.test", "username", 0.99),
+    ]);
+    let result = process(source.as_bytes(), &mut model, &mut session(70)).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    for preserved in [
+        "Le Dépôt principal et l’Agence régionale",
+        "Entreprise de transport\tConducteur\tImmatriculation\tZone d’intervention",
+        " — Compte ",
+        " — Dernière connexion",
+        "Compte courant ordinaire et Compte rendu",
+    ] {
+        assert!(output.contains(preserved), "missing {preserved}");
+    }
+    assert!(!output.contains("Aubier Cargo SAS"));
+    assert!(!output.contains("Zoé Valande"));
+    assert!(!output.contains("zoe.test"));
+    assert_eq!(result.restore(output).plain_text, source);
 }
