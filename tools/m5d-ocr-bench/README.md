@@ -167,3 +167,67 @@ comparer le rendu à 200 et 300 dpi quand le scan contient assez de détail,
 puis tester une lecture réellement indépendante (p. ex. OCRS sur le même
 recadrage). La fusion intra-page, la revue visuelle et la qualification
 Windows restent hors périmètre.
+
+## M5D.3 · Reconnaissance indépendante avec PaddleOCR
+
+Option du banc uniquement. Il s’agit du **lecteur de ligne** PP-OCRv5 mobile
+Latin, pas du pipeline PaddleOCR complet. Tesseract repère les champs ;
+le même recadrage gris part vers Tesseract et PaddleOCR, sans écritures
+intermédiaires, et sans détection de page supplémentaire par PaddleOCR.
+
+- [Modèle Latin et langues](https://www.paddleocr.ai/main/en/version3.x/algorithm/PP-OCRv5/PP-OCRv5_multi_languages.html).
+- [Export ONNX épinglé par RapidOCR](https://github.com/RapidAI/RapidOCR/blob/14d12ff9cc7f7c8354871e49811bd9fbde4860b0/python/rapidocr/default_models.yaml)
+  et [attribution de l’export](https://github.com/RapidAI/RapidOCR/blob/14d12ff9cc7f7c8354871e49811bd9fbde4860b0/python/MODEL_LICENSES.md).
+- [Télécharger latin_PP-OCRv5_rec_mobile.onnx](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx)
+  dans les actifs locaux. Empreinte vérifiée au chargement :
+  b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a.
+
+Exemple Linux, après avoir constitué les actifs des deux étapes précédentes
+et créé un environnement Python isolé :
+
+    python3 -m venv /tmp/ocr-paddle-venv
+    /tmp/ocr-paddle-venv/bin/python -m pip install -r requirements-paddle.txt
+    /tmp/ocr-paddle-venv/bin/python -m unittest -q test_paddle_worker
+    RTEN_NUM_THREADS=1 cargo run --release --locked --offline -- \
+      /tmp/ocr-fixtures /tmp/ocr-assets /usr/bin/tesseract --targeted /tmp/ocr-assets/best \
+      --paddle /tmp/ocr-paddle-venv/bin/python /tmp/ocr-assets/latin_PP-OCRv5_rec_mobile.onnx
+
+Le chargement est effectué une seule fois dans un processus Python local,
+avec ONNX Runtime CPU sur un thread. Chaque recadrage est redimensionné
+proportionnellement à 48 pixels de haut, normalisé et complété à droite
+si nécessaire. Le décodage CTC lit l’alphabet inclus dans le modèle.
+Il n’y a ni dictionnaire de correction ni validation par clé de contrôle.
+Les cas non localisés restent des échecs de couverture, même si le
+reconnaisseur est performant sur un recadrage connu.
+
+Le JSON ajoute le temps de démarrage (imports et chargement), le temps
+de calcul de PaddleOCR et le temps aller-retour pour chaque champ. Une
+exécution par recadrage, sans échauffement séparé. Il contient des verdicts
+booléens, pas le texte OCR. Le coût affiché par champ n’inclut pas les passes
+Tesseract nécessaires pour orienter la page ou localiser les champs.
+
+### Premier résultat PaddleOCR (Linux)
+
+[Mesure brute](results-paddle-linux.json), AMD EPYC 9V74, un thread CPU,
+ONNX Runtime 1.23.2. Même corpus et mêmes recadrages que M5D.2 (20 occurrences,
+avec répétitions, dont deux valeurs d’IBAN distinctes).
+
+| Lecture du même recadrage | Champs exacts sur 20 | IBAN exacts sur 5 |
+| --- | ---: | ---: |
+| Tesseract fra fast | 11 | 0 |
+| Tesseract fra best | 12 | 0 |
+| PP-OCRv5 mobile Latin | 18 | 3 |
+
+PaddleOCR contredit les cinq accords erronés de Tesseract sur les IBAN et
+donne la bonne valeur dans trois cas. Les deux autres résultats sont encore
+faux : les deux occurrences correspondent au même IBAN synthétique
+alphanumérique, sur le scan dégradé et sur la page mixte intrapage. Une
+divergence doit déclencher une revue à partir de l’image, pas une sélection
+automatique du résultat PaddleOCR.
+
+Le temps médian aller-retour du lecteur PaddleOCR est de 35,2 ms par champ
+(au plus 88,7 ms sur ce corpus), avec un démarrage mesuré à 172 ms, hors
+détection des champs. Ce sont des mesures Linux de ce banc, pas un budget
+Windows avec GLiNER chargé. Il reste à élargir le corpus bancaire, vérifier
+les cas où Tesseract ne localise pas le champ, et mesurer mémoire et temps
+dans le portable avant toute activation dans PseudoCraft.

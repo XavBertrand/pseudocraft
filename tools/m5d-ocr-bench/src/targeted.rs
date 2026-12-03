@@ -1,5 +1,5 @@
 //! Experimental Tesseract comparison, not a document acceptance policy.
-use super::{Oracle, Result, elapsed, tess};
+use super::{Oracle, Result, elapsed, paddle, tess};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path, time::Instant};
 
@@ -319,6 +319,17 @@ struct Field {
     crop_fast_exact: bool,
     crop_best_exact: bool,
     agreed_exact: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paddle: Option<PaddleField>,
+}
+
+#[derive(Debug, Serialize)]
+struct PaddleField {
+    exact: bool,
+    disagrees_with_tesseract_agreement: bool,
+    rescues_wrong_tesseract_agreement: bool,
+    compute_ms: f64,
+    round_trip_ms: f64,
 }
 
 impl Field {
@@ -329,19 +340,20 @@ impl Field {
             crop_fast_exact: false,
             crop_best_exact: false,
             agreed_exact: false,
+            paddle: None,
         }
     }
 }
 
 pub fn evaluate(
     exe: &Path,
-    fast: &Path,
-    best: &Path,
+    engines: (&Path, &Path, Option<&mut paddle::Paddle>),
     rgba: &[u8],
     size: (u32, u32),
     native: usize,
     oracle: &Oracle,
 ) -> Result<Evaluation> {
+    let (fast, best, mut paddle) = engines;
     let start = Instant::now();
     let original = Gray {
         pixels: rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
@@ -433,6 +445,10 @@ pub fn evaluate(
                 first,
                 tess(exe, fast, &pgm, "7", false)?,
                 tess(exe, best, &pgm, "7", false)?,
+                paddle
+                    .as_deref_mut()
+                    .map(|worker| worker.recognize(crop.width, crop.height, &crop.pixels))
+                    .transpose()?,
             ),
         );
     }
@@ -440,7 +456,7 @@ pub fn evaluate(
         .fields
         .iter()
         .map(|(name, expected)| {
-            let Some((page, fast, best)) = outputs.get(name.as_str()) else {
+            let Some((page, fast, best, paddle)) = outputs.get(name.as_str()) else {
                 return (
                     name.clone(),
                     Field::unresolved(if attempts.contains_key(name.as_str()) {
@@ -455,6 +471,17 @@ pub fn evaluate(
             let fast = comparison_key(name, fast);
             let best = comparison_key(name, best);
             let agree = !page.is_empty() && page == fast && fast == best;
+            let paddle = paddle.as_ref().map(|reading| {
+                let key = comparison_key(name, &reading.text);
+                let exact = key == expected;
+                PaddleField {
+                    exact,
+                    disagrees_with_tesseract_agreement: agree && key != page,
+                    rescues_wrong_tesseract_agreement: agree && page != expected && exact,
+                    compute_ms: reading.compute_ms,
+                    round_trip_ms: reading.round_trip_ms,
+                }
+            });
             (
                 name.clone(),
                 Field {
@@ -467,6 +494,7 @@ pub fn evaluate(
                     crop_fast_exact: fast == expected,
                     crop_best_exact: best == expected,
                     agreed_exact: agree && page == expected,
+                    paddle,
                 },
             )
         })
