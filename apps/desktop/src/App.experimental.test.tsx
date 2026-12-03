@@ -92,8 +92,9 @@ describe("persistent TXT desktop workspace", () => {
     renderBackend(service);
     expect(await screen.findByRole("button", { name: first.name })).toBeTruthy();
     expect(button(second.name)).toBeTruthy();
+    // The cases can render before the startup effect reads the model status.
+    await waitFor(() => expect(service.modelStatus).toHaveBeenCalled());
     expect(service.open).not.toHaveBeenCalled();
-    expect(service.modelStatus).toHaveBeenCalled();
     expect(service.retryModel).not.toHaveBeenCalled();
     expect(service.pickReview).not.toHaveBeenCalled();
     fireEvent.click(button("Nouveau dossier"));
