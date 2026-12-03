@@ -110,3 +110,9 @@ See the [C01D implementation evidence](milestones/C01-tasks.md#c01d--intégratio
 | R16, R21 | Source-free writer, bundled font, release measurements and synthetic cross-platform byte comparison. | Independent final-byte confidentiality validation in M5C.2 and reference-machine package measurements. |
 
 [M5C.1 implementation and evidence](milestones/M5C.1-fresh-pdf.md)
+
+### Startup model provisioning
+
+| Requirements | Implementation and regression coverage | Remaining acceptance |
+| --- | --- | --- |
+| R12–R14, R16, R21 | The desktop prepares pinned GLiNER and OCR assets at startup, independently of case access. Cache tests cover repair and offline reuse. The frontend exercises startup progress and retry before import. Inference engines are loaded on demand. | Observe a clean first launch, cache reuse, interrupted downloads and model-specific repair on the exact portable and Setup distributions. Measure startup and inference separately. [Windows checklist](milestones/C01E-validation.md) |

@@ -46,7 +46,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const running = useRef(false);
   const [dropping, setDropping] = useState(false);
   const dropRunning = useRef(false);
-  const [model, setModel] = useState<ModelStatus>({ state: "idle" });
+  const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<"create" | "rename" | null>(null);
@@ -190,7 +190,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     return () => { watching = false; void listener.then((unlisten) => unlisten(), () => {}); };
   }, [backend]);
 
-  const modelWorking = work === "import" || work === "model" || dropping;
+  const modelWorking = work === "import" || work === "model" || work === "ocr" || dropping;
   useEffect(() => {
     if (!storageReady) return;
     let watching = true;
@@ -198,11 +198,17 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     async function readModel() {
       try {
         const status = await backend.modelStatus();
-        if (watching) setModel(status);
+        if (!watching) return;
+        setModel(status);
+        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading") {
+          timer = setTimeout(readModel, 200);
+        }
       } catch {
-        if (watching) setModel({ state: "failed", error: "model_initialization" });
+        if (watching) setModel({
+          state: "failed", error: "model_initialization",
+          ocr: { state: "failed", error: "ocr_preview_failed" },
+        });
       }
-      if (watching && modelWorking) timer = setTimeout(readModel, 200);
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
@@ -406,6 +412,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
       <main className="workspace">
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
+        {storageReady && <>
+          {model.state === "downloading" && <>
+            <p role="status">Téléchargement de GLiNER…</p>
+            <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />
+          </>}
+          {model.state === "loading" && <p role="status">Préparation du modèle GLiNER…</p>}
+          {model.ocr.state === "loading" && <p role="status">Préparation des modèles OCR…</p>}
+          {model.state === "failed" && <p className="feedback error" role="alert">
+            {messageFor(model.error, "Impossible de préparer GLiNER.", true)}
+          </p>}
+          {model.ocr.state === "failed" && <p className="feedback error" role="alert">
+            {messageFor(model.ocr.error, "Impossible de préparer les modèles OCR.", true)}
+          </p>}
+          {(model.state === "failed" || model.ocr.state === "failed") && <button className="button" disabled={blocked}
+            onClick={() => void run("model", async () => {
+              try { await backend.retryModel(); } catch { /* The model status carries the error. */ }
+            })}>Réessayer le chargement</button>}
+        </>}
         <section className="document-panel" aria-labelledby="case-heading">
           <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
           {active && <div className="result-actions">
@@ -442,26 +466,15 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 <option value="fr">Français</option><option value="en">English</option>
               </select>
             </label>
-            {model.state === "failed" && <>
-              <p className="feedback error" role="alert">{messageFor(model.error, "Impossible de charger le moteur.", true)}</p>
-              <button className="button" disabled={!storageReady || blocked} onClick={() => void run("model", async () => {
-                try { await backend.retryModel(); } catch { /* The model status carries the error. */ }
-              })}>Réessayer le chargement</button>
-            </>}
-            {model.state === "downloading" && <>
-              <p role="status">Téléchargement de GLiNER…</p>
-              <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />
-            </>}
-            {model.state === "loading" && <p role="status">Vérification et chargement du moteur local…</p>}
             {model.state === "ready" && <p className="result-note">Moteur local prêt · CPU</p>}
             <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
               onClick={() => void pick()}>
               {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
                 : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour parcourir</small></span></>}
             </button>
-            {backend.pickOcrPreview && !ocr && <button className="button" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted)}
+            {backend.pickOcrPreview && !ocr && <button className="button" disabled={!storageReady || blocked || model.ocr.state !== "ready" || Boolean(draft || approved || deleting || hasInterrupted)}
               onClick={() => void updateOcr((scope) => backend.pickOcrPreview!(scope))}>
-              {work === "ocr" ? "Lecture OCR locale…" : "Aperçu OCR d’un PDF scanné (expérimental)"}
+              {work === "ocr" ? "Lecture OCR locale…" : "Aperçu OCR d’un PDF scanné ou mixte (expérimental)"}
             </button>}
             {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
               onPage={(page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page))}

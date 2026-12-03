@@ -40,6 +40,7 @@ pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
 
 pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
     let cache = directory("gliner")?;
+    let _lock = lock(&cache)?;
     let release = pinned_release();
     ensure_cached(
         &cache,
@@ -49,6 +50,20 @@ pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> 
         progress,
     )?;
     Ok(cache)
+}
+
+// A second PseudoCraft instance must check the cache after the first installer finishes.
+pub(super) fn lock(cache: &Path) -> Result<File, Error> {
+    let path = cache.join(".install.lock");
+    validate_local(&path, true).map_err(|_| Error::ModelCache)?;
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|_| Error::ModelCache)?;
+    file.lock().map_err(|_| Error::ModelCache)?;
+    Ok(file)
 }
 
 fn pinned_release() -> Release<'static> {
@@ -168,6 +183,19 @@ mod tests {
     use super::*;
     use std::{cell::Cell, io::Cursor};
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn installation_lock_is_exclusive_until_the_handle_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = lock(dir.path()).unwrap();
+        let second = File::options()
+            .write(true)
+            .open(dir.path().join(".install.lock"))
+            .unwrap();
+        assert!(second.try_lock().is_err());
+        drop(guard);
+        second.try_lock().unwrap();
+    }
 
     fn archive() -> Vec<u8> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));

@@ -100,6 +100,7 @@ describe("desktop workspace", () => {
         return () => {};
       },
     });
+    await waitFor(() => expect(acceptDrop).toBeTypeOf("function"));
     act(() => acceptDrop({ status: "started" }));
     expect(screen.getByText("Anonymisation locale en cours…")).toBeTruthy();
     const session = await browser.processFileName!("Déposé.docx");

@@ -35,6 +35,7 @@ enum Error {
     PdfUnsupported,
     PdfInvalid,
     PdfLimit,
+    PdfOcrPreviewAvailable,
     OcrAssetsMissing,
     OcrModelDownload,
     OcrModelInvalid,
@@ -122,14 +123,22 @@ enum ModelStatus {
     },
 }
 
+#[derive(Serialize)]
+struct ModelsStatus {
+    #[serde(flatten)]
+    gliner: ModelStatus,
+    ocr: ModelStatus,
+}
+
 #[derive(Default)]
 struct State {
     model: OnceLock<Mutex<ProductionModel>>,
+    gliner_cache: OnceLock<PathBuf>,
     model_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
     ocr: Mutex<Option<OcrSession>>,
-    ocr_provisioning: Mutex<()>,
+    ocr_status: Mutex<ModelStatus>,
 }
 
 struct OcrSession {
@@ -224,11 +233,31 @@ impl State {
         *self.model_status.lock().expect("model status mutex") = status;
     }
 
+    fn provision_gliner(&self) -> Result<(), Error> {
+        let result = model_cache::prepare(|received, total| {
+            self.set_model_status(ModelStatus::Downloading { received, total });
+        });
+        match result {
+            Ok(cache) => {
+                let _ = self.gliner_cache.set(cache);
+                self.set_model_status(ModelStatus::Idle);
+                Ok(())
+            }
+            Err(error) => {
+                self.set_model_status(ModelStatus::Failed { error });
+                Err(error)
+            }
+        }
+    }
+
     fn prepare_model(&self) -> Result<(), Error> {
         self.set_model_status(ModelStatus::Loading);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare_model(self)))
-            .map_err(|_| Error::ModelInitialization)
-            .and_then(|result| result);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let cache = self.gliner_cache.get().ok_or(Error::ModelMissing)?;
+            load_model(cache, &binary_assets()?)
+        }))
+        .map_err(|_| Error::ModelInitialization)
+        .and_then(|result| result);
         match result {
             Ok(model) => {
                 let _ = self.model.set(Mutex::new(model));
@@ -246,21 +275,29 @@ impl State {
         self.workspace.lock().map_err(|_| Error::ProcessingFailed)
     }
 
-    fn prepare_ocr_assets(&self) -> Result<PathBuf, Error> {
-        // Startup and the picker can race. A dedicated lock serializes model
-        // installation without taking the workspace or GLiNER operation lock.
-        let _guard = self
-            .ocr_provisioning
-            .lock()
-            .map_err(|_| Error::OcrModelCache)?;
-        let cache = model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)?;
-        let legacy = binary_assets().ok().map(|assets| assets.join("ocr"));
-        ocr_preview::cache::prepare(&cache, legacy.as_deref()).map_err(|error| match error {
-            ocr_preview::cache::Error::Download => Error::OcrModelDownload,
-            ocr_preview::cache::Error::Integrity => Error::OcrModelInvalid,
-            ocr_preview::cache::Error::Local => Error::OcrModelCache,
-        })?;
-        Ok(cache)
+    fn ocr_status(&self) -> ModelStatus {
+        *self.ocr_status.lock().expect("OCR status mutex")
+    }
+
+    fn set_ocr_status(&self, status: ModelStatus) {
+        *self.ocr_status.lock().expect("OCR status mutex") = status;
+    }
+
+    fn provision_ocr(&self) -> Result<(), Error> {
+        let result = prepare_ocr_assets();
+        self.set_ocr_status(match result {
+            Ok(()) => ModelStatus::Ready,
+            Err(error) => ModelStatus::Failed { error },
+        });
+        result
+    }
+
+    fn ocr_cache(&self) -> Result<PathBuf, Error> {
+        match self.ocr_status() {
+            ModelStatus::Ready => model_cache::directory("ocr").map_err(|_| Error::OcrModelCache),
+            ModelStatus::Failed { error } => Err(error),
+            _ => Err(Error::ModelLoading),
+        }
     }
 
     fn start_exclusive(&self) -> Result<Operation<'_>, Error> {
@@ -296,10 +333,34 @@ impl State {
         let revision = inspection.revision_id().to_owned();
         let draft = {
             let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-            inspection.inspect_document(path, &mut *model)?
+            inspection
+                .inspect_document(path, &mut *model)
+                .map_err(Error::from)
+        };
+        let draft = match draft {
+            Err(
+                Error::PdfInvalid
+                | Error::PdfUnsupported
+                | Error::PdfImageContent
+                | Error::PdfUnreliableText,
+            ) if ocr_preview::Document::open(path).is_ok() => {
+                return Err(Error::PdfOcrPreviewAvailable);
+            }
+            other => other?,
         };
         self.workspace()?.begin(selection, revision, draft)
     }
+}
+
+fn prepare_ocr_assets() -> Result<(), Error> {
+    let cache = model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)?;
+    let _lock = model_cache::lock(&cache).map_err(|_| Error::OcrModelCache)?;
+    let legacy = binary_assets().ok().map(|assets| assets.join("ocr"));
+    ocr_preview::cache::prepare(&cache, legacy.as_deref()).map_err(|error| match error {
+        ocr_preview::cache::Error::Download => Error::OcrModelDownload,
+        ocr_preview::cache::Error::Integrity => Error::OcrModelInvalid,
+        ocr_preview::cache::Error::Local => Error::OcrModelCache,
+    })
 }
 
 struct Operation<'a>(&'a AtomicBool);
@@ -342,8 +403,11 @@ fn get_backend_info() -> BackendInfo {
 }
 
 #[tauri::command]
-fn get_model_status(state: tauri::State<'_, State>) -> ModelStatus {
-    state.status()
+fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
+    ModelsStatus {
+        gliner: state.status(),
+        ocr: state.ocr_status(),
+    }
 }
 
 fn runtime_path(assets: &Path) -> PathBuf {
@@ -355,7 +419,21 @@ fn runtime_path(assets: &Path) -> PathBuf {
 }
 
 fn load_model(cache: &Path, assets: &Path) -> Result<ProductionModel, Error> {
-    ProductionModel::load(cache, &runtime_path(assets)).map_err(|error| match error {
+    let runtime = runtime_path(assets);
+    let mut runtime_files = vec![runtime.clone()];
+    if cfg!(windows) {
+        runtime_files.push(assets.join("onnxruntime_providers_shared.dll"));
+    }
+    for path in runtime_files {
+        files::validate_local(&path, false).map_err(|error| match error {
+            Error::ReadFailed => Error::ModelMissing,
+            _ => Error::ModelInvalid,
+        })?;
+        if !path.is_file() {
+            return Err(Error::ModelInvalid);
+        }
+    }
+    ProductionModel::load(cache, &runtime).map_err(|error| match error {
         InferenceError::MissingAsset => Error::ModelMissing,
         InferenceError::InvalidAsset => Error::ModelInvalid,
         _ => Error::ModelInitialization,
@@ -369,35 +447,29 @@ fn binary_assets() -> Result<PathBuf, Error> {
         .ok_or(Error::ModelMissing)
 }
 
-fn prepare_model(state: &State) -> Result<ProductionModel, Error> {
-    let assets = binary_assets()?;
-    let mut runtime_files = vec![runtime_path(&assets)];
-    if cfg!(windows) {
-        runtime_files.push(assets.join("onnxruntime_providers_shared.dll"));
-    }
-    for path in runtime_files {
-        files::validate_local(&path, false).map_err(|error| match error {
-            Error::ReadFailed => Error::ModelMissing,
-            _ => Error::ModelInvalid,
-        })?;
-        if !path.is_file() {
-            return Err(Error::ModelInvalid);
-        }
-    }
-    let cache = model_cache::prepare(|received, total| {
-        state.set_model_status(ModelStatus::Downloading { received, total });
-    })?;
-    state.set_model_status(ModelStatus::Loading);
-    load_model(&cache, &assets)
-}
-
 #[tauri::command]
 async fn retry_model(app: AppHandle) -> Result<(), Error> {
     exclusive(app, |state| {
-        if matches!(state.status(), ModelStatus::Failed { .. }) {
-            state.prepare_model()?;
-        }
-        Ok(())
+        let gliner = if matches!(state.status(), ModelStatus::Failed { .. }) {
+            let reload = state.gliner_cache.get().is_some();
+            state.set_model_status(ModelStatus::Loading);
+            state.provision_gliner().and_then(|()| {
+                if reload {
+                    state.prepare_model()
+                } else {
+                    Ok(())
+                }
+            })
+        } else {
+            Ok(())
+        };
+        let ocr = if matches!(state.ocr_status(), ModelStatus::Failed { .. }) {
+            state.set_ocr_status(ModelStatus::Loading);
+            state.provision_ocr()
+        } else {
+            Ok(())
+        };
+        gliner.and(ocr)
     })
     .await
 }
@@ -471,6 +543,7 @@ async fn pick_ocr_preview(
 ) -> Result<Option<ocr_preview::Page>, Error> {
     let handle = app.clone();
     exclusive(app, move |state| {
+        let cache = state.ocr_cache()?;
         // Respect case scope and do not interrupt a pseudonymization review.
         let _ = state.workspace()?.import_revision(&selection)?;
         let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
@@ -494,8 +567,19 @@ async fn pick_ocr_preview(
             files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
                 .map_err(|_| Error::OcrAssetsMissing)?;
         }
-        let cache = state.prepare_ocr_assets()?;
-        let mut reader = ocr_preview::Reader::load(&cache, &runtime)?;
+        let mut reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
+            if matches!(
+                error,
+                ocr_preview::Error::MissingAssets | ocr_preview::Error::BadAssets
+            ) {
+                state.set_ocr_status(ModelStatus::Failed {
+                    error: Error::OcrModelInvalid,
+                });
+                Error::OcrModelInvalid
+            } else {
+                error.into()
+            }
+        })?;
         let page = source.preview(&mut reader, 0)?;
         *current = Some(OcrSession {
             selection,
@@ -867,11 +951,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(State::default())
         .setup(|app| {
+            let state = app.state::<State>();
+            state.set_model_status(ModelStatus::Loading);
+            state.set_ocr_status(ModelStatus::Loading);
             let handle = app.handle().clone();
-            let _warmup = async_runtime::spawn_blocking(move || {
-                // A failed preload must not block launch. The picker retries
-                // provisioning and reports any OCR-specific error.
-                let _ = handle.state::<State>().prepare_ocr_assets();
+            let _gliner = async_runtime::spawn_blocking(move || {
+                let _ = handle.state::<State>().provision_gliner();
+            });
+            let handle = app.handle().clone();
+            let _ocr = async_runtime::spawn_blocking(move || {
+                let _ = handle.state::<State>().provision_ocr();
             });
             Ok(())
         })
@@ -922,6 +1011,28 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_status_exposes_independent_startup_results() {
+        let status = ModelsStatus {
+            gliner: ModelStatus::Downloading {
+                received: 10,
+                total: 40,
+            },
+            ocr: ModelStatus::Failed {
+                error: Error::OcrModelDownload,
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({
+                "state": "downloading",
+                "received": 10,
+                "total": 40,
+                "ocr": { "state": "failed", "error": "ocr_model_download" }
+            })
+        );
+    }
 
     #[test]
     fn idle_model_and_exclusive_guard_gate_mutations_and_import() {

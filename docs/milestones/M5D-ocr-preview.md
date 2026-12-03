@@ -1,6 +1,6 @@
 # M5D · Aperçu OCR local (expérimental)
 
-Dans un dossier ouvert, cliquer sur **Aperçu OCR d’un PDF scanné
+Dans un dossier ouvert, cliquer sur **Aperçu OCR d’un PDF scanné ou mixte
 (expérimental)**. La page rendue par PDFCraft est affichée à côté des lignes
 lues par PaddleOCR Mobile Latin. Cliquer sur une ligne pour voir son
 emplacement. Les mots ne sont ni corrigés par dictionnaire ni validés par
@@ -17,15 +17,17 @@ dans l'application. Les moteurs et les PDF restent locaux.
 
 ## Installation automatique et utilisation hors ligne
 
-Au premier démarrage du portable expérimental, les deux modèles OCR
-(environ 10 Mo au total) sont installés en arrière-plan dans
+Au démarrage, le portable et Setup vérifient les caches GLiNER et OCR en
+arrière-plan, avant l’ouverture d’un dossier. Les deux modèles OCR
+(environ 10 Mo au total) sont téléchargés automatiquement au besoin dans
 `~/.pseudocraft/models/ocr`, à côté de `~/.pseudocraft/models/gliner`.
-Ce téléchargement ne charge pas GLiNER et ne transmet aucun document.
 Les fichiers sont vérifiés par taille et SHA-256 avant remplacement.
-Les lancements suivants réutilisent les fichiers valides sans connexion.
-Si la connexion a échoué, rouvrir l’aperçu quand elle est disponible.
-Les modèles vérifiés d'un ancien `assets/ocr` sont copiés vers le cache
-si celui-ci doit être créé ou réparé. Aucun modèle n'est inclus dans le ZIP.
+Les lancements suivants réutilisent les fichiers valides hors ligne.
+En cas d’échec, **Réessayer le chargement** relance la préparation qui a
+échoué. Les modèles vérifiés d’un ancien `assets/ocr` peuvent combler un
+cache manquant ou endommagé. Le ZIP et Setup distribuent le moteur, et le
+cache contient les poids. Les moteurs sont chargés à la première analyse
+ou au premier aperçu, après vérification de leurs ressources.
 
 Sources et empreintes des modèles :
 
@@ -42,11 +44,14 @@ Le détecteur OCRS est attribué dans
 
 - PDF local d'au plus 1 Mio/32 pages. Rendu à 200 dpi, une page en
   mémoire à la fois, dimensions vérifiées avant le rendu.
-- Profil borné : chaque page scannée contient une image JPEG 8 bits
-  opaque, cadrée dans la page. Les formulaires interactifs, annotations,
-  autres formats d'image internes, couches cachées ou une composition
-  arbitraire restent hors profil. Une page peut aussi contenir du texte
-  natif qui doit passer les vérifications existantes.
+- Le profil scan vérifie l’image JPEG 8 bits et son placement. Il corrige
+  en mémoire un écart de longueur lié aux fins de ligne dans le flux
+  d’affichage de certains scanners.
+- Le profil mixte vérifie la structure, les images JPEG ou Flate et leurs
+  limites de décodage. Il admet les groupes de transparence DeviceRGB
+  bornés et écarte les liens sans bordure du rendu. Les formulaires, les
+  annotations avec apparence, les actions actives et les autres compositions
+  restent hors profil.
 - Pas de correction automatique de l'orientation du scan dans cet aperçu.
 - Une fois le profil et les performances de l'exécutable Windows vérifiés,
   la suite est une revue de transcription complète et une vérification de

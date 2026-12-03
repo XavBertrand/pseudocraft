@@ -2,7 +2,20 @@
 
 **C01 et M4 restent ouverts.** Examen du 1er décembre 2026 à partir de `f1dc1fe3d13b99204c8b3191494b8ab90a549866`, dernier commit d’intégration desktop. Les preuves automatisées et les essais utilisateur ont des périmètres distincts. [Critères C01](C01-tasks.md) · [Critères M4](M4-tasks.md) · [Checklist Windows](C01E-validation.md)
 
+## Candidat local
+
+Le candidat local part de `7d8f6a4` avec les changements de préparation des modèles au démarrage et d’aperçu OCR pour les scans et PDF mixtes. Il a été compilé depuis WSL pour Windows x64 MSVC et assemblé dans `target/m4-model-startup/final/`. Il reste à effectuer la [qualification sur VM propre](C01E-validation.md).
+
+| Artefact | Taille (octets) | SHA-256 |
+| --- | ---: | --- |
+| `PseudoCraft-Windows-x64-Portable.zip` | 19 694 513 | `f787d191940fb41450d0c936c45b54e53fe8228f38f3bee7b6b4d01b4833c1e8` |
+| `PseudoCraft-Windows-x64-Setup.exe` | 312 580 304 | `0a8bf7d7d5e308f7ea83b83872c6087939795eda6a7aac6489f6b22002aaf148` |
+
+Les 15 entrées du manifeste du ZIP ont passé la vérification. La comparaison après extraction de Setup confirme 13 fichiers applicatifs identiques au ZIP et la présence du programme d’installation WebView2 hors ligne. Le SHA-256 de l’exécutable commun est `dc368b2b7b9e515627474d63e6d74068c06e4a03cecc52c903f971e951eb8a49`.
+
 ## Candidat Windows
+
+Les artefacts ci-dessous conservent les preuves du 1er décembre.
 
 Windows 11 x64, produit « PseudoCraft TXT expérimental » 0.1.0, identifiant Tauri `fr.anonymapp.experimental`. Les fichiers à prendre sont `PseudoCraft-Windows-x64-Portable.zip` et `PseudoCraft-Windows-x64-Setup.exe` du [run Windows TXT 46602085465](https://github.com/XavBertrand/pseudocraft/actions/runs/46602085465), associé au SHA complet ci-dessus. Les assemblages M4 historiques portent les mêmes noms.
 

@@ -152,8 +152,8 @@ fn table_rows(text: &pdfcraft_render::PageText) -> Option<Vec<Vec<usize>>> {
 }
 
 #[cfg(feature = "ocr-preview")]
-pub(crate) fn ocr_page_count(bytes: &[u8]) -> Result<usize, Refusal> {
-    preflight::check_ocr(bytes)
+pub(crate) fn prepare_ocr(bytes: Vec<u8>) -> Result<(Vec<u8>, usize), Refusal> {
+    preflight::prepare_ocr(bytes)
 }
 
 /// Extract an in-memory projection with half-open UTF-8 byte spans and crop-relative quads.

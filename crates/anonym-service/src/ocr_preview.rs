@@ -31,6 +31,7 @@ pub enum Error {
     OutOfRange,
     MissingAssets,
     BadAssets,
+    Runtime,
     Engine,
     Limit,
     Render,
@@ -60,8 +61,14 @@ pub struct Line {
 impl Document {
     pub fn open(path: &Path) -> Result<Self, Error> {
         let (_, bytes) = files::read_pdf_source(path).map_err(Error::File)?;
-        let page_count = pdf::ocr_page_count(&bytes).map_err(Error::Pdf)?;
-        let renderer = PageRenderer::new(Arc::new(bytes), RenderConfig::default());
+        let (bytes, page_count) = pdf::prepare_ocr(bytes).map_err(Error::Pdf)?;
+        let renderer = PageRenderer::new(
+            Arc::new(bytes),
+            RenderConfig {
+                reject_oversize: true,
+                ..Default::default()
+            },
+        );
         if renderer.page_count() != page_count {
             return Err(Error::Render);
         }
@@ -161,7 +168,7 @@ impl Reader {
             cache::LATIN.bytes,
         )?;
         anonym_core::inference::direct::initialize_pinned_runtime(runtime)
-            .map_err(|_| Error::BadAssets)?;
+            .map_err(|_| Error::Runtime)?;
         let detective = rten::Model::load(detection).map_err(|_| Error::Engine)?;
         let detector = ocrs::OcrEngine::new(ocrs::OcrEngineParams {
             detection_model: Some(detective),

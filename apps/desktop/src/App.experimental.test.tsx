@@ -40,7 +40,7 @@ function backend(): CaseBackend {
     rename: vi.fn(async (_, name) => ({ ...first, name })),
     delete: vi.fn().mockResolvedValue(undefined),
     history: vi.fn().mockResolvedValue(firstView),
-    modelStatus: vi.fn().mockResolvedValue({ state: "idle" }),
+    modelStatus: vi.fn().mockResolvedValue({ state: "idle", ocr: { state: "ready" } }),
     retryModel: vi.fn().mockResolvedValue(undefined),
     pickReview: vi.fn().mockResolvedValue(draft),
     review: vi.fn().mockResolvedValue(draft),
@@ -87,7 +87,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("persistent TXT desktop workspace", () => {
-  it("lists cases without starting GLiNER and creates, renames, closes and reopens independent cases", async () => {
+  it("lists, creates, renames, closes and reopens independent cases without loading the GLiNER engine", async () => {
     const service = backend();
     renderBackend(service);
     expect(await screen.findByRole("button", { name: first.name })).toBeTruthy();
@@ -139,20 +139,23 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
   });
 
-  it("keeps the normal import available after an OCR-only download failure", async () => {
+  it("offers a startup retry after an OCR-only download failure and keeps normal import available", async () => {
     const service = backend();
-    service.pickOcrPreview = vi.fn()
-      .mockRejectedValueOnce("ocr_model_download")
-      .mockResolvedValueOnce({ page: 0, pageCount: 1, image: "AA==", lines: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({
+      state: "idle", ocr: { state: "failed", error: "ocr_model_download" },
+    });
+    service.pickOcrPreview = vi.fn().mockResolvedValue({ page: 0, pageCount: 1, image: "AA==", lines: [] });
     await openFirst(service);
-    const openOcr = () => fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
-    openOcr();
     expect((await screen.findByRole("alert")).textContent).toContain("téléchargement des modèles OCR");
     expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
-    openOcr();
+    expect(button(/Aperçu OCR d’un PDF scanné/).disabled).toBe(true);
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" } });
+    fireEvent.click(button("Réessayer le chargement"));
+    await waitFor(() => expect(button(/Aperçu OCR d’un PDF scanné/).disabled).toBe(false));
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
     await screen.findByRole("region", { name: "Aperçu OCR local" });
-    expect(service.pickOcrPreview).toHaveBeenCalledTimes(2);
-    expect(service.retryModel).not.toHaveBeenCalled();
+    expect(service.pickOcrPreview).toHaveBeenCalledOnce();
+    expect(service.retryModel).toHaveBeenCalledOnce();
   });
 
   it("reports DPAPI failure, prevents work and retries opening storage", async () => {
@@ -167,24 +170,27 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.initialize).toHaveBeenLastCalledWith(true);
   });
 
-  it("reports download progress and model failure while keeping cases available", async () => {
+  it("reports model downloads before opening a case and keeps cases available if GLiNER fails", async () => {
     const service = backend();
-    await openFirst(service);
-    let fail!: (reason: string) => void;
-    vi.mocked(service.pickReview).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-    vi.mocked(service.review).mockResolvedValueOnce(null);
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "downloading", received: 25, total: 100 });
-    fireEvent.click(button(/Glisser un fichier TXT/));
+    vi.mocked(service.modelStatus).mockResolvedValue({
+      state: "downloading", received: 25, total: 100, ocr: { state: "loading" },
+    });
+    renderBackend(service);
     expect(await screen.findByRole("progressbar")).toHaveProperty("value", 25);
-    expect(button(second.name).disabled).toBe(true);
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "failed", error: "model_download" });
-    await act(async () => fail("model_download"));
-    expect(await screen.findByRole("button", { name: "Réessayer le chargement" })).toBeTruthy();
+    expect(screen.getByText("Préparation des modèles OCR…")).toBeTruthy();
     expect(button(second.name).disabled).toBe(false);
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "ready" });
+    vi.mocked(service.modelStatus).mockResolvedValue({
+      state: "failed", error: "model_download", ocr: { state: "ready" },
+    });
+    expect(await screen.findByRole("button", { name: "Réessayer le chargement" })).toBeTruthy();
+    fireEvent.click(button(first.name));
+    await screen.findByRole("heading", { name: first.name });
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" } });
     fireEvent.click(button("Réessayer le chargement"));
-    await screen.findByText("Moteur local prêt · CPU");
+    await waitFor(() => expect(button(/Glisser un fichier TXT/).disabled).toBe(false));
     expect(service.retryModel).toHaveBeenCalledOnce();
+    expect(service.pickReview).not.toHaveBeenCalled();
   });
 
   it("reviews a native TXT drop, including manual UTF-8 edits, before export or clipboard actions", async () => {

@@ -1,7 +1,7 @@
 //! Headless persistence and durable export for pseudonymization cases.
+pub mod files;
 #[cfg(feature = "ocr-preview")]
 pub mod ocr_preview;
-pub mod files;
 pub mod pdf;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod pdf_output;

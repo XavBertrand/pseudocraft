@@ -70,3 +70,70 @@ fn preview_preflight_rejects_mismatched_images_unsupported_layers_and_oversize()
         assert!(!previewable(&bytes));
     }
 }
+
+#[test]
+fn repairs_scanner_line_endings_only_for_preview() {
+    let content = b"q\r\n360 0 0 360 0 0 cm\r\n/Scan Do\r\nQ\r\n\t";
+    let mut bytes = scan(8, content, false, false);
+    let header = format!("/Length {}", content.len());
+    let start = bytes
+        .windows(header.len())
+        .position(|field| field == header.as_bytes())
+        .unwrap()
+        + "/Length ".len();
+    let legacy_length = (content.len() - 3).to_string();
+    bytes[start..start + legacy_length.len()].copy_from_slice(legacy_length.as_bytes());
+    assert!(matches!(
+        pdf::extract(bytes.clone()),
+        Err(pdf::Refusal::InvalidPdf)
+    ));
+    assert!(previewable(&bytes));
+}
+
+#[test]
+fn previews_mixed_pages_with_a_transparency_group_and_inert_links() {
+    let bytes = scan(
+        8,
+        b"q 360 0 0 360 0 0 cm /Scan Do Q BT /F1 14 Tf 10 20 Td (Synthetic) Tj ET",
+        false,
+        false,
+    );
+    let mut doc = Document::load_mem(&bytes).unwrap();
+    let page = doc.get_pages()[&1];
+    let font = doc.add_object(
+        dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica"},
+    );
+    let mut link = dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Link",
+        "Rect" => vec![0.into(), 0.into(), 80.into(), 20.into()],
+        "Border" => vec![0.into(), 0.into(), 0.into()],
+        "A" => dictionary! {"S" => "URI", "URI" => Object::string_literal("https://example.invalid/")},
+    };
+    let dict = doc.get_dictionary_mut(page).unwrap();
+    dict.set(
+        "Group",
+        dictionary! {"S" => "Transparency", "CS" => "DeviceRGB"},
+    );
+    dict.get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Font", dictionary! {"F1" => font});
+    dict.set("Annots", vec![Object::Dictionary(link.clone())]);
+    let mut mixed = Vec::new();
+    doc.save_to(&mut mixed).unwrap();
+    assert!(previewable(&mixed));
+    assert!(matches!(
+        pdf::extract(mixed),
+        Err(pdf::Refusal::UnsupportedProfile { .. })
+    ));
+
+    link.set("AA", dictionary! {"E" => dictionary! {"S" => "JavaScript"}});
+    doc.get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![Object::Dictionary(link)]);
+    let mut active = Vec::new();
+    doc.save_to(&mut active).unwrap();
+    assert!(!previewable(&active));
+}

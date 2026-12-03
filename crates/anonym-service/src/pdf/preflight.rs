@@ -7,6 +7,8 @@ use super::{MAX_INPUT, Refusal, Warning};
 
 mod embedded;
 mod passive;
+#[cfg(feature = "ocr-preview")]
+mod raster_preview;
 mod shape_font;
 pub(super) mod shape_layout;
 pub(super) mod skia;
@@ -39,8 +41,22 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
 }
 
 #[cfg(feature = "ocr-preview")]
-pub(super) fn check_ocr(bytes: &[u8]) -> Result<usize, Refusal> {
-    check_mode(bytes, true).map(|(pages, _)| pages.len())
+pub(super) fn prepare_ocr(mut bytes: Vec<u8>) -> Result<(Vec<u8>, usize), Refusal> {
+    match check_mode(&bytes, true) {
+        Ok((pages, _)) => Ok((bytes, pages.len())),
+        Err(Refusal::InvalidPdf) => {
+            raster_preview::repair_scan_stream_length(&mut bytes).ok_or(Refusal::InvalidPdf)?;
+            let (pages, _) = check_mode(&bytes, true)?;
+            Ok((bytes, pages.len()))
+        }
+        Err(error @ (Refusal::UnsupportedProfile { .. } | Refusal::UnreliableMapping { .. })) => {
+            let Some((replacement, pages)) = raster_preview::mixed(&bytes)? else {
+                return Err(error);
+            };
+            Ok((replacement.unwrap_or(bytes), pages))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {

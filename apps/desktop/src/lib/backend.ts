@@ -9,10 +9,11 @@ const messages: Record<ServiceError, string> = {
   pdf_unreliable_text: "Le texte de ce PDF ne peut pas être vérifié. Exportez le document source en TXT UTF-8, puis ouvrez ce fichier.",
   pdf_unsupported: "Ce PDF utilise une structure ou des éléments de page non pris en charge. Pour continuer, exportez le document source en TXT UTF-8.",
   pdf_invalid: "Ce fichier PDF ne peut pas être lu. Vérifiez son format ou exportez une nouvelle copie depuis le document source.",
+  pdf_ocr_preview_available: "Ce document peut être lu avec « Aperçu OCR d’un PDF scanné ou mixte ». Ce mode affiche les pages et la transcription en lecture seule.",
   pdf_limit: "Ce PDF dépasse les limites de traitement. Divisez-le en fichiers plus petits ou exportez-le en TXT UTF-8.",
   ocr_assets_missing: "Le moteur d’exécution OCR manque au paquet. Réextrayez le ZIP complet.",
-  ocr_model_download: "Le téléchargement des modèles OCR a échoué. Vérifiez la connexion, puis rouvrez l’aperçu pour réessayer.",
-  ocr_model_invalid: "Le modèle OCR téléchargé n’est pas conforme. Rouvrez l’aperçu pour réessayer.",
+  ocr_model_download: "Le téléchargement des modèles OCR a échoué. Vérifiez la connexion, puis réessayez.",
+  ocr_model_invalid: "Un modèle OCR n’a pas pu être vérifié. Réessayez le chargement.",
   ocr_model_cache: "Impossible de lire ou d’écrire le cache OCR dans votre dossier personnel. Vérifiez les droits d’accès et l’espace disque.",
   ocr_preview_failed: "L’aperçu OCR a échoué. Vérifiez les ressources du moteur ou essayez un autre PDF.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
@@ -67,8 +68,8 @@ const messages: Record<ServiceError, string> = {
 
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
-  ocr_model_download: "The OCR model download failed. Check your connection, then reopen the preview to retry.",
-  ocr_model_invalid: "The downloaded OCR model could not be verified. Reopen the preview to retry.",
+  ocr_model_download: "The OCR model download failed. Check your connection and try again.",
+  ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
 
   pdf_image_content: "This PDF contains an image or a page without verifiable text. Open a text-only PDF or a UTF-8 TXT file.",
@@ -76,6 +77,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   pdf_unreliable_text: "The text in this PDF could not be verified. Export the source document as UTF-8 TXT, then open that file.",
   pdf_unsupported: "This PDF uses unsupported document structure or page elements. To continue, export the source document as UTF-8 TXT.",
   pdf_invalid: "This PDF could not be read. Check the file format or export a new copy from the source document.",
+  pdf_ocr_preview_available: "Open this document with “OCR preview for scanned or mixed PDFs” to view its pages and transcription in read-only mode.",
   pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
 };
 

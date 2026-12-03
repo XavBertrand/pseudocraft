@@ -34,6 +34,7 @@ export interface DeanonymizeResult {
 export type ServiceError =
   | "unsupported_file"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
+  | "pdf_ocr_preview_available"
   | "ocr_assets_missing" | "ocr_preview_failed"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
   | "invalid_selection"
@@ -57,10 +58,12 @@ export type NativeDropEvent<T = SessionSummary> =
   | { status: "started" }
   | { status: "finished"; result: { Ok: T } | { Err: ServiceError } };
 
-export type ModelStatus =
+type ModelState =
   | { state: "idle" | "loading" | "ready" }
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
+
+export type ModelStatus = ModelState & { ocr: ModelState };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
