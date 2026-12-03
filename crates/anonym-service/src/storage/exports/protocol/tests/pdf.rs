@@ -636,3 +636,25 @@ fn fresh_pdf_reconciles_a_rename_to_a_recently_freed_windows_name() {
     }));
     assert_eq!(store.read_pdf_export(&id).unwrap(), preview.text);
 }
+
+#[test]
+fn remapped_pdf_enters_the_normal_document_review() {
+    let source = include_bytes!("../../../../../tests/fixtures/producers/writer.pdf");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("synthetic-writer.pdf");
+    fs::write(&path, source).unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic writer PDF").unwrap();
+    let draft = store
+        .txt_inspection(&case.id, &case.active_revision)
+        .unwrap()
+        .inspect_document(&path, &mut Model)
+        .unwrap();
+    assert!(
+        draft
+            .text()
+            .contains("Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €")
+    );
+    assert!(draft.text().contains("Éloïse Brumelle"));
+    assert_eq!(fs::read(path).unwrap(), source);
+}

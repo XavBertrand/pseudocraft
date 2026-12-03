@@ -6,6 +6,8 @@ use lopdf::{Dictionary, Document, Encoding, LoadOptions, Object, Stream, content
 use super::{MAX_INPUT, Refusal, Warning};
 
 mod embedded;
+mod shape_font;
+pub(super) mod shape_layout;
 pub(super) mod skia;
 mod structures;
 use structures::Structure;
@@ -26,6 +28,7 @@ pub(super) struct Evidence {
     pub bounds: [f32; 4],
     pub glyphs: BTreeMap<String, usize>,
     pub placements: Option<skia::Placements>,
+    pub runs: Option<shape_layout::Recorder>,
 }
 
 pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
@@ -70,6 +73,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             b"DecodeParms",
             b"W",
             b"Index",
+            b"DocChecksum",
         ],
     ) || structure.cross_reference.is_none()
         && doc
@@ -79,9 +83,27 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     {
         return Err(unsupported);
     }
+    if doc.trailer.has(b"DocChecksum")
+        && !doc
+            .trailer
+            .get(b"DocChecksum")
+            .and_then(Object::as_name)
+            .is_ok_and(|value| value.len() == 32 && value.iter().all(u8::is_ascii_hexdigit))
+    {
+        return Err(unsupported);
+    }
     let catalog = doc.catalog().map_err(|_| Refusal::InvalidPdf)?;
     let skia = skia::tagged_catalog(catalog, &doc);
-    if !(only_keys(catalog, &[b"Type", b"Pages", b"Lang", b"ViewerPreferences"]) || skia)
+    if !(only_keys(
+        catalog,
+        &[
+            b"Type",
+            b"Pages",
+            b"Lang",
+            b"ViewerPreferences",
+            b"OpenAction",
+        ],
+    ) || skia)
         || !is_type(catalog, b"Catalog")
         || catalog.has(b"ViewerPreferences")
             && !catalog
@@ -127,6 +149,27 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
         || tree.get(b"Count").and_then(Object::as_i64).ok() != Some(pages.len() as i64)
     {
         return Err(Refusal::InvalidPdf);
+    }
+    if let Ok(destination) = catalog.get(b"OpenAction") {
+        // A direct XYZ destination is only the initial viewport, never an action dictionary.
+        let [
+            Object::Reference(page),
+            Object::Name(kind),
+            Object::Null,
+            Object::Null,
+            zoom,
+        ] = destination.as_array().map_err(|_| unsupported)?.as_slice()
+        else {
+            return Err(unsupported);
+        };
+        if kind != b"XYZ"
+            || number(zoom) != Some(0.0)
+            || !pages
+                .iter()
+                .any(|entry| entry.as_reference().ok() == Some(*page))
+        {
+            return Err(unsupported);
+        }
     }
     let mut budget = Budget {
         skia,
@@ -193,6 +236,7 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             bounds,
             glyphs: text.glyphs,
             placements,
+            runs: text.runs,
         });
     }
     Ok((evidence, warnings))
@@ -520,6 +564,7 @@ type Fonts = BTreeMap<Vec<u8>, Font>;
 
 struct Font {
     bytes_per_code: usize,
+    remapped: bool,
     codes: BTreeMap<u16, String>,
 }
 
@@ -565,7 +610,21 @@ fn fonts(
                 name.clone(),
                 Font {
                     bytes_per_code: 2,
+                    remapped: false,
                     codes: embedded::cid_font(font, doc, page, budget)?,
+                },
+            );
+            continue;
+        }
+        if is_type(font, b"Font")
+            && font.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"TrueType")
+        {
+            fonts.insert(
+                name.clone(),
+                Font {
+                    bytes_per_code: 1,
+                    remapped: true,
+                    codes: shape_font::simple_font(font, doc, page, budget)?,
                 },
             );
             continue;
@@ -648,6 +707,7 @@ fn fonts(
             name.clone(),
             Font {
                 bytes_per_code: 1,
+                remapped: false,
                 codes: valid,
             },
         );
@@ -659,6 +719,7 @@ fn fonts(
 struct TextEvidence {
     glyphs: BTreeMap<String, usize>,
     glyph_count: usize,
+    runs: Option<shape_layout::Recorder>,
 }
 
 fn number(obj: &Object) -> Option<f32> {
@@ -696,6 +757,12 @@ impl TextEvidence {
         let mut bounds = display.project(display.crop);
         let mut rectangle = None;
         let mut clipping = false;
+        if fonts.values().any(|f| f.remapped) {
+            if budget.skia || display.rotation != 0 || !fonts.values().all(|f| f.remapped) {
+                return Err(unsupported);
+            }
+            self.runs = Some(shape_layout::Recorder::default());
+        }
         let mut local = skia::Graphics::new(bounds);
         for op in content.operations {
             if rectangle.is_some() && !matches!(op.operator.as_str(), "W" | "W*" | "n" | "f") {
@@ -715,7 +782,7 @@ impl TextEvidence {
                     transform = stack.pop().ok_or(unsupported)?;
                     local.restore();
                 }
-                ("cm", [a, b, c, d, x, y]) if !in_text => {
+                ("cm", [a, b, c, d, x, y]) if !in_text && self.runs.is_none() => {
                     let [Some(a), Some(0.0), Some(0.0), Some(d), Some(x), Some(y)] = [
                         number(a),
                         number(b),
@@ -767,6 +834,10 @@ impl TextEvidence {
                         clipping = false;
                     }
                 }
+                ("w", [width])
+                    if !in_text
+                        && !budget.skia
+                        && number(width).is_some_and(|w| (0.0..=4.0).contains(&w)) => {}
                 ("gs", [Object::Name(name)]) if !in_text => {
                     if let Some(width) = states.get(name.as_slice()).ok_or(unsupported)? {
                         local.state.width = *width;
@@ -820,17 +891,27 @@ impl TextEvidence {
                 ("Tr", [mode]) if in_text && number(mode) == Some(0.0) => {}
                 ("BT", []) if !in_text => {
                     local.reset_text();
+                    if let Some(runs) = &mut self.runs {
+                        runs.begin();
+                    }
                     in_text = true;
                     positioned = false;
                     font = None;
                 }
-                ("ET", []) if in_text => in_text = false,
+                ("ET", []) if in_text => {
+                    if let Some(runs) = &mut self.runs
+                        && !runs.finish()
+                    {
+                        return Err(unsupported);
+                    }
+                    in_text = false;
+                }
                 ("Tf", [Object::Name(name), size])
                     if in_text && number(size).is_some_and(|n| (4.0..=96.0).contains(&n)) =>
                 {
                     font = Some(fonts.get(name).ok_or(Refusal::UnreliableMapping { page })?);
                 }
-                ("Tm", [a, b, c, d, x, y]) if in_text => {
+                ("Tm", [a, b, c, d, x, y]) if in_text && self.runs.is_none() => {
                     let matrix = [number(a), number(b), number(c), number(d)];
                     if !matches!(
                         matrix,
@@ -849,6 +930,16 @@ impl TextEvidence {
                     positioned = true;
                 }
                 ("Td" | "TD", [x, y]) if in_text && number(x).is_some() && number(y).is_some() => {
+                    if let Some(runs) = &mut self.runs
+                        && (op.operator != "Td"
+                            || !runs.position(skia::point(
+                                transform,
+                                display,
+                                [number(x).ok_or(unsupported)?, number(y).ok_or(unsupported)?],
+                            )))
+                    {
+                        return Err(unsupported);
+                    }
                     if budget.skia
                         && (op.operator != "Td" || !local.translate(number(x), number(y)))
                     {
@@ -856,7 +947,7 @@ impl TextEvidence {
                     }
                     positioned = true
                 }
-                ("T*", []) if !budget.skia && in_text && positioned => {}
+                ("T*", []) if !budget.skia && self.runs.is_none() && in_text && positioned => {}
                 ("TL", [n])
                     if !budget.skia
                         && in_text
@@ -925,6 +1016,9 @@ impl TextEvidence {
                 .codes
                 .get(&code)
                 .ok_or(Refusal::UnreliableMapping { page })?;
+            if let Some(runs) = &mut self.runs {
+                runs.glyph(text);
+            }
             if text != " " {
                 if let Some(count) = self.glyphs.get_mut(text) {
                     *count += 1;
