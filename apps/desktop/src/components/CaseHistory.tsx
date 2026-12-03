@@ -1,7 +1,6 @@
 import { Clipboard, FolderOpen } from "lucide-react";
 import { messageFor } from "../lib/backend";
 import type { DocumentRecord } from "../types/workspace";
-import { shortDate } from "./Sidebar";
 
 const status = {
   pending: "Export interrompu",
@@ -11,9 +10,7 @@ const status = {
   published: "Exporté",
 };
 
-export function revisionLabel(id: string) {
-  return `Révision ${id.slice(0, 8)}`;
-}
+export const exportDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
 export function CaseHistory({ documents, disabled, checks, onAction, onRestore }: {
   documents: DocumentRecord[];
@@ -31,18 +28,16 @@ export function CaseHistory({ documents, disabled, checks, onAction, onRestore }
           {entry.error !== null ? <>
             <strong>Intervention nécessaire</strong>
             <p>{messageFor(entry.error, "Impossible de lire cette opération.", true)}</p>
-            <small>Opération {entry.id}</small>
           </> : <>
             <div className="history-title">
               <strong>{entry.sourceName}</strong>
               <span>{status[entry.state]}</span>
             </div>
-            <p className="result-note">{shortDate.format(entry.processedAt)} · {entry.format.toUpperCase()} · {revisionLabel(entry.revisionId)}</p>
+            <p className="result-note">{exportDate.format(entry.processedAt)} · {entry.format.toUpperCase()}</p>
             <details>
               <summary>Informations de traitement</summary>
               <p className="export-path">{entry.destinationPath}</p>
               {entry.substitutions !== null && <p>{entry.substitutions} substitutions</p>}
-              {entry.state !== "published" && <small>Opération {entry.id}</small>}
             </details>
             {entry.state === "attention" && <p>La destination peut avoir changé ou le fichier temporaire n’a pas pu être vérifié. Cette opération est bloquée.</p>}
             {(entry.state === "pending" || entry.state === "ready") && <p>Utilisez la vérification des exports interrompus pour contrôler cette opération.</p>}
@@ -50,7 +45,8 @@ export function CaseHistory({ documents, disabled, checks, onAction, onRestore }
               <button className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
               <button className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
               <button className="button" disabled={disabled} onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>
-              <button className="button" disabled={disabled} onClick={() => onRestore(entry.id)}>Restaurer avec cette révision</button>
+              <button className="button" disabled={disabled} onClick={() => onRestore(entry.id)}
+                aria-label={`Restaurer une réponse pour ${entry.sourceName}, export du ${exportDate.format(entry.processedAt)}`}>Restaurer une réponse</button>
             </div>}
             {checks[entry.id] && <p className="feedback" role="status">{checks[entry.id]}</p>}
           </>}
