@@ -374,7 +374,7 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     const pdf = {
       ...draft, filename: "Contrat.pdf", format: "pdf" as const, text: "Élodie\n\nBrumelle",
-      pageStarts: [0, 9], entities: [],
+      pageStarts: [0, 9], wrappedTablePages: [2], entities: [],
       identifierReviews: [{
         start: 9, end: 17, category: "person" as const, reason: "identity_conflict" as const,
         candidates: [{ id: 1, original: "Élodie Brumelle", pseudonym: "Lucie Colin", saved: true, compatible: true }],
@@ -390,6 +390,7 @@ describe("persistent TXT desktop workspace", () => {
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
     expect(within(review).getByText(/Plusieurs identités possibles.*Page 2/)).toBeTruthy();
     expect(within(review).getByText("La mise en page du PDF est perdue lors de l’export en TXT.")).toBeTruthy();
+    expect(within(review).getByText("Vérifiez les mots regroupés dans les cellules de tableau multilignes. Pages : 2.")).toBeTruthy();
     expect(button("Aperçu avant export").disabled).toBe(true);
     fireEvent.click(button(/Associer à Élodie Brumelle/));
     fireEvent.click(button("Aperçu avant export"));

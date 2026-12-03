@@ -96,6 +96,7 @@ export interface ReviewDraft {
   filename: string;
   format?: "txt" | "pdf";
   pageStarts?: number[];
+  wrappedTablePages?: number[];
   text: string;
   entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
   identifierReviews?: PendingOccurrence[];

@@ -696,3 +696,23 @@ fn pinned_model_runs_on_a_producer_pdf_and_restores_the_projection() {
         review.text
     );
 }
+
+#[test]
+fn desktop_pdf_review_identifies_the_wrapped_table_page() {
+    let source_bytes = include_bytes!(
+        "../../../../../../crates/anonym-service/tests/fixtures/producers/writer-docx.pdf"
+    );
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("Contrat-tableau.pdf");
+    fs::write(&source, source_bytes).unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let case = workspace.create("Contrat fictif").unwrap();
+    let review =
+        import_document(&mut workspace, &case.selection, &source, &mut ContractNames).unwrap();
+    assert_eq!(review.wrapped_table_pages, vec![2]);
+    assert!(
+        review
+            .text
+            .contains("Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €")
+    );
+}

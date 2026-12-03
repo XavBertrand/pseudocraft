@@ -379,10 +379,36 @@ fn remapped_simple_fonts_keep_the_authored_text_and_table() {
             .warnings
             .contains(&Warning::InferredTable { page: 1 })
     );
-    assert_eq!(
-        extract(WRITER_DOCX.to_vec()).err(),
-        Some(Refusal::IncompleteExtraction { page: 1 }),
+    let wrapped = extract(WRITER_DOCX.to_vec()).unwrap();
+    assert_eq!(wrapped.text, WRITER_EXPECTED);
+    assert!(
+        wrapped
+            .warnings
+            .contains(&Warning::InferredCellWrap { page: 1 })
     );
+    assert!(
+        !result
+            .warnings
+            .contains(&Warning::InferredCellWrap { page: 1 })
+    );
+    assert_eq!(
+        wrapped
+            .spans
+            .iter()
+            .filter(|s| s.origin == Origin::CellBreak)
+            .count(),
+        4
+    );
+    // Geometry still identifies the two physical lines across the inferred space.
+    let cell = wrapped.text.find("Affiche créée").unwrap();
+    let glyph_y = |offset| {
+        let span = wrapped.spans.iter().find(|s| s.start == offset).unwrap();
+        let Origin::Glyph { quad } = span.origin else {
+            panic!("glyph required")
+        };
+        quad[0][1]
+    };
+    assert!(glyph_y(cell + "Affiche ".len()) - glyph_y(cell) > 10.0);
 }
 
 #[test]

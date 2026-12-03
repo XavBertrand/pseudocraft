@@ -60,6 +60,7 @@ pub enum Warning {
     VisibleTextOnly,
     InferredColumns { page: usize },
     InferredTable { page: usize },
+    InferredCellWrap { page: usize },
     CropApplied { page: usize },
     RotationApplied { page: usize },
 }
