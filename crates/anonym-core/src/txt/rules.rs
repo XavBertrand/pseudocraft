@@ -24,13 +24,12 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
         [
             (Email, r"(?i)(?<v>[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63})"),
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
-            (Iban, r"(?i)(?<v>FR[0-9]{2}(?:[ \x{a0}\x{202f}]?[A-Z0-9]{4}){5}[ \x{a0}\x{202f}]?[A-Z0-9]{3})"),
             (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
             (Siren, r"(?i)\bSIREN[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2})"),
-            (Nir, r"(?i)\b(?:NIR|n°[ \t]+sécurité sociale)[ :\t]+(?<v>[1-8][ \x{a0}\x{202f}]?[0-9]{2}[ \x{a0}\x{202f}]?[0-9]{2}[ \x{a0}\x{202f}]?(?:[0-9]{2}|2[AB])[ \x{a0}\x{202f}]?[0-9]{3}[ \x{a0}\x{202f}]?[0-9]{3}[ \x{a0}\x{202f}]?[0-9]{2})"),
             (Date, r"(?i)\b(?:date de naissance[ \t]*:?|né(?:e)?[ \t]+le)[ \t]+(?<v>[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[ \t\x{a0}\x{202f}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[ \t\x{a0}\x{202f}]+)[0-9]{4})"),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
+            (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
             (Passport, r"(?i)\bpasseport(?:[ \t]+n[°º])?[ :\t]+(?<v>[0-9]{2}[A-Z]{2}[0-9]{5})"),
             (LicensePlate, r"(?i)(?<v>[A-Z]{2}-[0-9]{3}-[A-Z]{2})"),
             (Address, r"(?ix)
@@ -72,22 +71,129 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
     result
 }
 
+/// Deterministic identity candidates. A check digit decides whether to ask
+/// for review, not whether a recognisable value is sensitive.
+pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>) {
+    // Tabs separate projected PDF cells. Never consume a tab, blank line or
+    // unbounded indentation as part of a candidate.
+    const INLINE: &str = r"[\p{Zs}]{0,8}";
+    const WRAP: &str = r"[\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
+    fn nir(gap: &str) -> String {
+        format!(
+            r"[1-8]{gap}[0-9]{{2}}{gap}[0-9]{{2}}{gap}(?:2[AB]|[0-9]{{2}}){gap}[0-9]{{3}}{gap}[0-9]{{3}}{gap}[0-9]{{2}}"
+        )
+    }
+    fn iban(gap: &str) -> String {
+        // Country prefix stays attached; the rest permits both four-character
+        // display groups and the traditional French RIB field boundaries.
+        std::iter::once("FR[0-9]{2}")
+            .chain(std::iter::repeat_n("[0-9]", 10))
+            .chain(std::iter::repeat_n("[A-Z0-9]", 11))
+            .chain(std::iter::repeat_n("[0-9]", 2))
+            .collect::<Vec<_>>()
+            .join(gap)
+    }
+    static NIR_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\b(?:NIR|(?:n[°º]|numéro)[\p{{Zs}}]+(?:de[\p{{Zs}}]+)?sécurité[\p{{Zs}}]+sociale)(?:[\p{{Zs}}]+\([^()\r\n\t]{{1,100}}\))?(?:[\p{{Zs}}]{{0,8}}[:=]{WRAP}|[\p{{Zs}}]{{1,8}})(?<v>{})",
+            nir(WRAP)
+        )).unwrap()
+    });
+    static NIR_INLINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?i)(?<v>{})", nir(INLINE))).unwrap());
+    static IBAN_INLINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?i)(?<v>{})", iban(INLINE))).unwrap());
+    static IBAN_WRAPPED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\bIBAN(?:[\p{{Zs}}]+\p{{L}}+){{0,4}}[\p{{Zs}}]*[:=]{WRAP}(?<v>{})",
+            iban(WRAP)
+        ))
+        .unwrap()
+    });
+
+    let mut automatic = Vec::new();
+    let mut pending = Vec::new();
+    let mut seen_nirs = std::collections::BTreeSet::new();
+    for (category, pattern, explicit) in [
+        (Category::Nir, &*NIR_FIELD, true),
+        (Category::Nir, &*NIR_INLINE, false),
+        (Category::Iban, &*IBAN_WRAPPED, true),
+        (Category::Iban, &*IBAN_INLINE, false),
+    ] {
+        for captures in pattern.captures_iter(text) {
+            let item = captures.name("v").unwrap();
+            let raw = item.as_str();
+            let field_start = captures.get(0).unwrap().start();
+            if !boundary(text, item.start(), item.end(), false)
+                || text[field_start..item.end()]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
+                    > 1
+            {
+                continue;
+            }
+            let value = compact(raw).to_ascii_uppercase();
+            let follows_digits = text[item.end()..]
+                .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'))
+                .starts_with(|c: char| c.is_ascii_digit());
+            if follows_digits {
+                continue;
+            }
+            let valid = match category {
+                Category::Nir => {
+                    if explicit {
+                        seen_nirs.insert(value.clone());
+                    } else if !seen_nirs.contains(&value) {
+                        continue;
+                    }
+                    valid_nir(&value)
+                }
+                Category::Iban if french_iban_shape(&value) => valid_iban(&value),
+                _ => continue,
+            };
+            let target = if valid { &mut automatic } else { &mut pending };
+            target.push(Detection {
+                span: ByteSpan {
+                    start: item.start(),
+                    end: item.end(),
+                },
+                category,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
+    for items in [&mut automatic, &mut pending] {
+        items.sort_by_key(|item| (item.span, item.category));
+        items.dedup_by_key(|item| (item.span, item.category));
+    }
+    (automatic, pending)
+}
+
+fn valid_nir(compact: &str) -> bool {
+    let Some((number, key)) = compact.split_at_checked(13) else {
+        return false;
+    };
+    let number = number.replace("2A", "19").replace("2B", "18");
+    number
+        .parse::<u64>()
+        .is_ok_and(|n| key.parse::<u64>() == Ok(97 - n % 97))
+}
+
+fn french_iban_shape(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 27
+        && bytes[..2].eq_ignore_ascii_case(b"FR")
+        && bytes[2..14].iter().all(u8::is_ascii_digit)
+        && bytes[14..25].iter().all(u8::is_ascii_alphanumeric)
+        && bytes[25..].iter().all(u8::is_ascii_digit)
+}
+
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     match category {
-        Category::Iban => valid_iban(&compact(value)),
         Category::Siren | Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
-        Category::Nir => {
-            let compact: String = value
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect::<String>()
-                .to_ascii_uppercase();
-            let number = &compact[..13];
-            let number = number.replace("2A", "19").replace("2B", "18");
-            number
-                .parse::<u64>()
-                .is_ok_and(|n| compact[13..].parse::<u64>() == Ok(97 - n % 97))
-        }
         Category::Date => parse_date(value).is_some(),
         Category::PhoneNumber => {
             // Avoid compact stock references. Explicit international prefixes and grouped numbers

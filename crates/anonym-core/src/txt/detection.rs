@@ -85,8 +85,24 @@ pub(super) fn detect_with_history(
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
     let protected = ProtectedRanges::find(text);
     let mut candidates = rules::detections(text);
+    let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
+    verified_identifiers.retain(|item| !protected.overlaps(item.span));
+    identifier_reviews.retain(|item| !protected.overlaps(item.span));
+    // Full deterministic ranges take priority over partial model or phone
+    // guesses, before the latter can seed aliases or create overlapping reviews.
+    let mut reserved = verified_identifiers.clone();
+    reserved.extend(identifier_reviews.iter().cloned());
+    reserved.sort_by_key(Detection::span);
     candidates.retain(|candidate| !protected.overlaps(candidate.span));
-    let mut identifier_reviews = Vec::new();
+    without_review_overlaps(&mut candidates, &reserved);
+    candidates.extend(verified_identifiers);
+    let reserved_ends: Vec<_> = reserved
+        .iter()
+        .scan(0, |end, item| {
+            *end = (*end).max(item.span.end);
+            Some(*end)
+        })
+        .collect();
     for span in model.infer(InferenceInput {
         text,
         labels: &labels,
@@ -119,6 +135,10 @@ pub(super) fn detect_with_history(
         }
         if let Ok(surface) = detection.span.slice(text)
             && !protected.overlaps(detection.span)
+            && reserved
+                .partition_point(|item| item.span.start < detection.span.end)
+                .checked_sub(1)
+                .is_none_or(|index| reserved_ends[index] <= detection.span.start)
             && surface.chars().any(char::is_alphanumeric)
             && (category != Category::Person || !person_coordination(surface))
             && !(category == Category::Person
@@ -149,6 +169,7 @@ pub(super) fn detect_with_history(
     let seeds = resolve_seeds(text, candidates);
     let (mut entities, mut alias_reviews, identity_claims) =
         propagate(text, seeds, &protected, history)?;
+    without_review_overlaps(&mut alias_reviews, &reserved);
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
     identifier_reviews.extend(alias_reviews);
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
