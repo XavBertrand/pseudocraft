@@ -1,0 +1,9 @@
+2. Contrôle fictif du registre
+
+Le dépôt principal et l’agence régionale ouvriront demain.
+Le compte rendu et le compte courant ne font pas partie du registre.
+Contact : registre-fictif@example.invalid
+Zoé Valande — Compte zoe.valande — Dernière connexion : hier
+
+Entreprise de transport	Conducteur	Zone d’intervention	Montant TTC
+Aubier Cargo SAS	Zoé Valande	Secteur fictif	2 345,67 €
