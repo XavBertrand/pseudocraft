@@ -65,7 +65,7 @@ export const categories = {
   email: "Courriel", phone_number: "Téléphone", date: "Date", iban: "IBAN", nir: "Numéro de sécurité sociale",
   siren: "SIREN", siret: "SIRET", username: "Identifiant de connexion", case_id: "Référence de dossier",
   credit_card: "Carte bancaire", bank_account: "Compte bancaire", license_plate: "Immatriculation",
-  passport: "Passeport", url: "Lien Internet",
+  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", driving_licence: "Permis de conduire",
 } as const;
 
 export interface ManualSpan {

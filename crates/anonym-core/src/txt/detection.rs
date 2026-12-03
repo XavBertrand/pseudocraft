@@ -91,10 +91,29 @@ pub(super) fn detect_with_history(
     // Full deterministic ranges take priority over partial model or phone
     // guesses, before the latter can seed aliases or create overlapping reviews.
     let mut reserved = verified_identifiers.clone();
+    reserved.extend(
+        candidates
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.category,
+                    Category::EmployeeId
+                        | Category::DrivingLicence
+                        | Category::LicensePlate
+                        | Category::Organization
+                        | Category::Location
+                        | Category::Person
+                ) && !protected.overlaps(item.span)
+            })
+            .cloned(),
+    );
     reserved.extend(identifier_reviews.iter().cloned());
     reserved.sort_by_key(Detection::span);
     candidates.retain(|candidate| !protected.overlaps(candidate.span));
-    without_review_overlaps(&mut candidates, &reserved);
+    let mut account_reserved = verified_identifiers.clone();
+    account_reserved.extend(identifier_reviews.iter().cloned());
+    account_reserved.sort_by_key(Detection::span);
+    without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
     let reserved_ends: Vec<_> = reserved
         .iter()
@@ -327,6 +346,8 @@ fn structured(category: Category) -> bool {
             | Category::BankAccount
             | Category::Passport
             | Category::LicensePlate
+            | Category::EmployeeId
+            | Category::DrivingLicence
     )
 }
 
