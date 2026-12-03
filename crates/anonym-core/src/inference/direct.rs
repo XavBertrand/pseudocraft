@@ -239,57 +239,62 @@ fn encode_ints(values: &[u32]) -> Vec<i64> {
     values.iter().map(|&value| i64::from(value)).collect()
 }
 
+/// Initialize the shared offline CPU runtime without loading a GLiNER model.
+pub fn initialize_pinned_runtime(runtime: &Path) -> Result<(), InferenceError> {
+    use std::{path::PathBuf, sync::OnceLock};
+    let runtime = runtime.canonicalize().map_err(asset_error)?;
+    let runtime_manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/m2/runtime-assets.json"))
+            .expect("embedded M2 runtime manifest");
+    let runtime_hash = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        let shared = runtime.with_file_name("onnxruntime_providers_shared.dll");
+        let files = &runtime_manifest["windows"]["files"];
+        verify(
+            &shared,
+            files["onnxruntime/capi/onnxruntime_providers_shared.dll"]
+                .as_str()
+                .ok_or(InferenceError::InvalidAsset)?,
+        )?;
+        &files["onnxruntime/capi/onnxruntime.dll"]
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        &runtime_manifest["wsl"]["sha256"]
+    } else {
+        return Err(InferenceError::InvalidAsset);
+    };
+    verify(
+        &runtime,
+        runtime_hash.as_str().ok_or(InferenceError::InvalidAsset)?,
+    )?;
+
+    // ORT's loader and environment are process-global.
+    static RUNTIME: OnceLock<Result<PathBuf, InferenceError>> = OnceLock::new();
+    let loaded = RUNTIME.get_or_init(|| {
+        std::panic::catch_unwind(|| {
+            ort::init_from(runtime.to_str().ok_or(InferenceError::InvalidAsset)?)
+                .with_telemetry(false)
+                .commit()
+                .map_err(|_| InferenceError::Initialization)?;
+            Ok(runtime.clone())
+        })
+        .unwrap_or(Err(InferenceError::Initialization))
+    });
+    if *loaded.as_ref().map_err(|error| *error)? != runtime {
+        return Err(InferenceError::Initialization);
+    }
+    Ok(())
+}
+
 /// Pinned, offline CPU detector with document-wide byte offsets.
 pub struct ProductionModel(Direct);
 
 impl ProductionModel {
     pub fn load(root: &Path, runtime: &Path) -> Result<Self, InferenceError> {
-        use std::{path::PathBuf, sync::OnceLock};
-
         verify(&root.join("model.onnx"), pinned_model_hash("model.onnx"))?;
         verify(
             &root.join("tokenizer.json"),
             pinned_model_hash("tokenizer.json"),
         )?;
-        let runtime = runtime.canonicalize().map_err(asset_error)?;
-        let runtime_manifest: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../tools/m2/runtime-assets.json"))
-                .expect("embedded M2 runtime manifest");
-        let runtime_hash = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            let shared = runtime.with_file_name("onnxruntime_providers_shared.dll");
-            let files = &runtime_manifest["windows"]["files"];
-            verify(
-                &shared,
-                files["onnxruntime/capi/onnxruntime_providers_shared.dll"]
-                    .as_str()
-                    .ok_or(InferenceError::InvalidAsset)?,
-            )?;
-            &files["onnxruntime/capi/onnxruntime.dll"]
-        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            &runtime_manifest["wsl"]["sha256"]
-        } else {
-            return Err(InferenceError::InvalidAsset);
-        };
-        verify(
-            &runtime,
-            runtime_hash.as_str().ok_or(InferenceError::InvalidAsset)?,
-        )?;
-
-        // ORT's loader and environment are process-global.
-        static RUNTIME: OnceLock<Result<PathBuf, InferenceError>> = OnceLock::new();
-        let loaded = RUNTIME.get_or_init(|| {
-            std::panic::catch_unwind(|| {
-                ort::init_from(runtime.to_str().ok_or(InferenceError::InvalidAsset)?)
-                    .with_telemetry(false)
-                    .commit()
-                    .map_err(|_| InferenceError::Initialization)?;
-                Ok(runtime.clone())
-            })
-            .unwrap_or(Err(InferenceError::Initialization))
-        });
-        if *loaded.as_ref().map_err(|error| *error)? != runtime {
-            return Err(InferenceError::Initialization);
-        }
+        initialize_pinned_runtime(runtime)?;
         let mut direct = Direct::load(root, 4, 384, 12)?;
         direct.max_subtokens = Some(512);
         Ok(Self(direct))

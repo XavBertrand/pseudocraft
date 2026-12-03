@@ -35,6 +35,17 @@ pub(super) struct Evidence {
 }
 
 pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
+    check_mode(bytes, false)
+}
+
+#[cfg(feature = "ocr-preview")]
+pub(super) fn check_ocr(bytes: &[u8]) -> Result<usize, Refusal> {
+    check_mode(bytes, true).map(|(pages, _)| pages.len())
+}
+
+fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
+    #[cfg(not(feature = "ocr-preview"))]
+    debug_assert!(!ocr);
     if bytes.len() > MAX_INPUT {
         return Err(Refusal::InputTooLarge);
     }
@@ -189,6 +200,8 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
     let mut seen = BTreeSet::new();
     let mut evidence = Vec::with_capacity(pages.len());
     let mut warnings = vec![Warning::VisibleTextOnly];
+    #[cfg(feature = "ocr-preview")]
+    let mut scanned = false;
     for (page, entry) in pages.iter().enumerate() {
         let id = entry.as_reference().map_err(invalid)?;
         if !seen.insert(id) {
@@ -219,6 +232,30 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             .ok_or(Refusal::InvalidPdf)
             .and_then(|obj| doc.dereference(obj).map_err(invalid))
             .and_then(|(_, obj)| obj.as_dict().map_err(invalid))?;
+        #[cfg(feature = "ocr-preview")]
+        let (image_name, stripped) = if ocr {
+            let [x0, y0, x1, y1] = display.crop;
+            let w = ((x1 - x0) * (200.0 / 72.0)).ceil() + 1.0;
+            let h = ((y1 - y0) * (200.0 / 72.0)).ceil() + 1.0;
+            if w > 3000.0 || h > 3000.0 || w * h > 6_000_000.0 {
+                return Err(Refusal::WorkLimit { page });
+            }
+            if resources.has(b"XObject") {
+                let name = scan_resource(resources, &doc, page)?;
+                let mut stripped = resources.clone();
+                stripped.remove(b"XObject");
+                if !stripped.has(b"Font") {
+                    stripped.set("Font", Object::Dictionary(Dictionary::new()));
+                }
+                (Some(name), Some(stripped))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
+        #[cfg(feature = "ocr-preview")]
+        let resources = stripped.as_ref().unwrap_or(resources);
         let fonts = fonts(resources, &doc, page, &mut budget)?;
         let alias = fonts.values().any(|f| f.standard_alias);
         if alias && (skia || !fonts.values().all(|f| f.standard_alias)) {
@@ -241,10 +278,54 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             }
             _ => return Err(Refusal::UnsupportedProfile { page: Some(page) }),
         }
+        #[cfg(feature = "ocr-preview")]
+        let scanned_page = if let Some(name) = image_name {
+            // Accept exactly one opaque JPEG painted first with an axis-aligned
+            // placement wholly on the displayed page. Content after it still
+            // goes through the native preflight, not a permissive fallback.
+            let mut parsed = Content::decode_strict(&bytes).map_err(invalid)?;
+            let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
+            let Some([q, cm, paint, restore]) = parsed.operations.get(..4) else {
+                return Err(unsupported);
+            };
+            let [a, b, c, d, x, y] = cm.operands.as_slice() else {
+                return Err(unsupported);
+            };
+            let [Some(a), Some(0.0), Some(0.0), Some(d), Some(x), Some(y)] =
+                [a, b, c, d, x, y].map(number)
+            else {
+                return Err(unsupported);
+            };
+            let [x0, y0, x1, y1] = display.crop;
+            if q.operator != "q"
+                || !q.operands.is_empty()
+                || cm.operator != "cm"
+                || paint.operator != "Do"
+                || paint.operands.as_slice() != [Object::Name(name)]
+                || restore.operator != "Q"
+                || !restore.operands.is_empty()
+                || a <= 0.0
+                || d <= 0.0
+                || x < x0
+                || y < y0
+                || x + a > x1 + 0.01
+                || y + d > y1 + 0.01
+            {
+                return Err(unsupported);
+            }
+            parsed.operations.drain(..4);
+            bytes = parsed.encode().map_err(invalid)?;
+            scanned = true;
+            true
+        } else {
+            false
+        };
+        #[cfg(not(feature = "ocr-preview"))]
+        let scanned_page = false;
         let mut text = TextEvidence::default();
         let (bounds, placements) =
             text.read(&bytes, &fonts, &states, &display, page, &mut budget)?;
-        if text.glyphs.is_empty() {
+        if text.glyphs.is_empty() && !scanned_page {
             return Err(Refusal::NoNativeText { page });
         }
         evidence.push(Evidence {
@@ -255,7 +336,73 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
             standard_alias: alias,
         });
     }
+    #[cfg(feature = "ocr-preview")]
+    if ocr && !scanned {
+        return Err(Refusal::UnsupportedProfile { page: None });
+    }
     Ok((evidence, warnings))
+}
+
+#[cfg(feature = "ocr-preview")]
+fn scan_resource(resources: &Dictionary, doc: &Document, page: usize) -> Result<Vec<u8>, Refusal> {
+    let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
+    let images = resources
+        .get_deref(b"XObject", doc)
+        .and_then(Object::as_dict)
+        .map_err(invalid)?;
+    if images.len() != 1 {
+        return Err(unsupported);
+    }
+    let (name, entry) = images.iter().next().ok_or(unsupported)?;
+    let stream = doc
+        .dereference(entry)
+        .and_then(|(_, obj)| obj.as_stream())
+        .map_err(invalid)?;
+    let d = &stream.dict;
+    if !only_keys(
+        d,
+        &[
+            b"Type",
+            b"Subtype",
+            b"Width",
+            b"Height",
+            b"ColorSpace",
+            b"Length",
+            b"Filter",
+            b"BitsPerComponent",
+        ],
+    ) || !is_type(d, b"XObject")
+        || d.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Image")
+        || d.get(b"Filter").and_then(Object::as_name).ok() != Some(b"DCTDecode")
+        || !matches!(
+            d.get(b"ColorSpace").and_then(Object::as_name).ok(),
+            Some(b"DeviceGray" | b"DeviceRGB")
+        )
+        || d.get(b"BitsPerComponent").and_then(Object::as_i64).ok() != Some(8)
+        || d.get_deref(b"Length", doc).and_then(Object::as_i64).ok()
+            != Some(stream.content.len() as i64)
+    {
+        return Err(unsupported);
+    }
+    let natural = |key| {
+        d.get(key)
+            .and_then(Object::as_i64)
+            .ok()
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    let (Some(w), Some(h)) = (natural(b"Width"), natural(b"Height")) else {
+        return Err(unsupported);
+    };
+    if w == 0
+        || h == 0
+        || w > 4096
+        || h > 4096
+        || w * h > 10_000_000
+        || crate::ocr_preview::jpeg_dimensions(&stream.content) != Some((w, h))
+    {
+        return Err(Refusal::DecodedResourceLimit { page });
+    }
+    Ok(name.clone())
 }
 
 fn invalid(_: lopdf::Error) -> Refusal {

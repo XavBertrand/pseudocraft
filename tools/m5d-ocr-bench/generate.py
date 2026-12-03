@@ -58,10 +58,11 @@ def raster(font, profile, text=TEXT, size=SIZE):
 def stream(data, attrs=b""):
     return b"<< /Length %d " % len(data) + attrs + b" >>\nstream\n" + data + b"\nendstream"
 
-def pdf(pages):
+def pdf(pages, preview_profile=False):
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>", b"",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        (b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+         + (b" /Encoding /WinAnsiEncoding" if preview_profile else b"") + b" >>"),
     ]
     kids = []
     for image, use_caption in pages:
@@ -102,6 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font", type=Path, required=True, help="Local DejaVuSans.ttf")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--preview-profile", action="store_true", help="Declare the native text encoding for the desktop preview profile")
     opts = parser.parse_args()
     opts.out.mkdir(parents=True, exist_ok=True)
     clean = raster(opts.font, "clean")
@@ -114,7 +116,7 @@ def main():
     ]
     fixtures = []
     for name, items in specs:
-        data = pdf([(image, caption) for image, caption, _, _, _ in items])
+        data = pdf([(image, caption) for image, caption, _, _, _ in items], opts.preview_profile)
         (opts.out / f"{name}.pdf").write_bytes(data)
         fixtures.append({
             "name": name,

@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod paddle;
 mod targeted;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -264,6 +265,7 @@ fn bench(
     assets: &Path,
     tesseract: &Path,
     best: Option<&Path>,
+    paddle_worker: Option<(&Path, &Path)>,
 ) -> Result<serde_json::Value> {
     let fixtures: Vec<Fixture> =
         serde_json::from_slice(&read(&corpus.join("manifest.json"), 16 * 1024)?)?;
@@ -278,6 +280,9 @@ fn bench(
     if let Some(best) = best {
         asset(best, "fra.traineddata", targeted::BEST_SHA)?;
     }
+    let mut paddle = paddle_worker
+        .map(|(python, model)| paddle::Paddle::spawn(python, model))
+        .transpose()?;
     let start = Instant::now();
     let engine = Ocr::from_bytes(
         asset(assets, DETECTION_MODEL, DETECTION_MODEL_SHA256)?,
@@ -326,7 +331,14 @@ fn bench(
             let tesseract_fra = repeat(oracle, || tess(tesseract, assets, &pgm, "3", false))?;
             let targeted = best
                 .map(|best| {
-                    targeted::evaluate(tesseract, assets, best, &rgba, (w, h), native, oracle)
+                    targeted::evaluate(
+                        tesseract,
+                        (assets, best, paddle.as_mut()),
+                        &rgba,
+                        (w, h),
+                        native,
+                        oracle,
+                    )
                 })
                 .transpose()?;
             pages.push(PageScore {
@@ -342,25 +354,38 @@ fn bench(
             });
         }
     }
-    Ok(serde_json::json!({
+    let mut report = serde_json::json!({
         "dpi": DPI, "measurements_per_engine_per_page": RUNS,
         "tesseract_version": String::from_utf8_lossy(&version.stdout).lines().next().unwrap_or(""),
         "ocrs_load_ms_including_integrity": ocrs_load_ms,
         "assets_sha256": { "ocrs_detection": DETECTION_MODEL_SHA256, "ocrs_recognition": RECOGNITION_MODEL_SHA256, "tesseract_fra": FRA_SHA },
         "pages": pages,
-    }))
+    });
+    if let Some(worker) = paddle {
+        report["paddle"] = serde_json::json!({
+            "model_sha256": paddle::SHA,
+            "execution_provider": "CPUExecutionProvider",
+            "threads": 1,
+            "startup": worker.startup,
+        });
+    }
+    Ok(report)
 }
+
 fn main() -> Result<()> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let (corpus, assets, tesseract, best) = match args.as_slice() {
-        [corpus, assets, tesseract] => (corpus, assets, tesseract, None),
+    let (corpus, assets, tesseract, best, paddle_worker) = match args.as_slice() {
+        [corpus, assets, tesseract] => (corpus, assets, tesseract, None, None),
         [corpus, assets, tesseract, flag, best] if flag == Path::new("--targeted") =>
-            (corpus, assets, tesseract, Some(best.as_path())),
-        _ => return Err("usage: m5d-ocr-bench <generated-corpus-dir> <asset-dir> <local-tesseract-executable> [--targeted <best-asset-dir>]".into()),
+            (corpus, assets, tesseract, Some(best.as_path()), None),
+        [corpus, assets, tesseract, flag, best, paddle, python, model]
+            if flag == Path::new("--targeted") && paddle == Path::new("--paddle") =>
+            (corpus, assets, tesseract, Some(best.as_path()), Some((python.as_path(), model.as_path()))),
+        _ => return Err("usage: m5d-ocr-bench <generated-corpus-dir> <asset-dir> <tesseract> [--targeted <best-asset-dir> [--paddle <python-executable> <latin-model.onnx>]]".into()),
     };
     println!(
         "{}",
-        serde_json::to_string_pretty(&bench(corpus, assets, tesseract, best)?)?
+        serde_json::to_string_pretty(&bench(corpus, assets, tesseract, best, paddle_worker)?)?
     );
     Ok(())
 }
