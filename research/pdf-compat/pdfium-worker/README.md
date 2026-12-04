@@ -8,7 +8,7 @@ des pixels ou la fidélité textuelle indépendamment de PDFium.
 
 ## Runtime épinglé
 
-Le seul binaire admis est le `libpdfium.so` Linux glibc x86-64 extrait du
+Le seul binaire admis sous Linux est le `libpdfium.so` Linux glibc x86-64 extrait du
 [pypdfium2 5.15.2 publié sur PyPI](https://pypi.org/project/pypdfium2/5.15.2/#files).
 La roue est
 `pypdfium2-5.15.2-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`,
@@ -30,9 +30,8 @@ inclus dans cette branche.
 
 Python n’est pas utilisé par le worker Rust ; il peut seulement servir au
 téléchargement d’une roue ou au script de tests synthétiques. Le worker
-refuse les autres hashes et plateformes. Le port Windows nécessiterait un
-runtime signé et épinglé séparément, la revue du chargement des DLL, ainsi
-qu’un confinement Windows et des essais dédiés. Rien de cela n’est qualifié ici.
+refuse les autres hashes et plateformes. L’adaptateur MSVC ci-dessous reste limité aux fixtures analytiques ; un
+confinement Windows et une qualification séparée sont requis pour aller plus loin.
 
 ## Protocole borné
 
@@ -109,3 +108,66 @@ noire et blanche, la taille et la rotation déclarée, et les refus sur
 entrée invalide, limite d’octets, limite de pages, géométrie et bibliothèque
 non épinglée. Les preuves du confinement extérieur et les comparaisons de
 couverture éventuelles relèvent du rapport de recherche parent.
+
+## Windows 11 x64 : vérification synthétique uniquement
+
+L’adaptateur `x86_64-pc-windows-msvc` ne rend que les **octets exacts**
+du petit corpus analytique de `smoke.py`. Le gate SHA-256 est appliqué
+avant l’ouverture de la DLL ou le premier appel PDFium. Un autre bloc
+d’octets, même un PDF valide, est refusé avec `windows_synthetic_only`.
+Ne jamais présenter ce gate comme une isolation OS, ni lui transmettre
+des pièces confidentielles. `--self-test` reste Linux uniquement.
+Pour l’isolation Windows, voir [le plan séparé](../WINDOWS-ISOLATION.md).
+
+### Provenance et intégrité Windows
+
+Télécharger séparément la roue publique épinglée
+[pypdfium2 5.15.2 win_amd64](https://pypi.org/project/pypdfium2/5.15.2/#pypdfium2-5.15.2-py3-none-win_amd64.whl)
+([fichier exact](https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl)).
+PyPI indique une attestation **de publication de la roue**, au commit du
+projet de distribution [`03134b8`](https://github.com/pypdfium2-team/pypdfium2/tree/03134b8716ca8791cefedb3ed7e3db12bbe865dd).
+L’attestation n’établit ni une compilation reproductible côté PDFium,
+ni une signature Authenticode de la DLL.
+
+| Élément | Attendu |
+|---|---|
+| SHA-256 roue | `74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd` |
+| DLL `pypdfium2_raw/pdfium.dll` | 7 835 648 octets, PE32+ x86-64 |
+| SHA-256 DLL | `42d87f68957d745ce9377dfb1d8d63691e19082a7ec29ff421d22779d3142b29` |
+| `pypdfium2_raw/version.json` | 159.0.8149.0, `origin=sourcebuild-toolchained`, `flags=[]`, `hash=null` |
+| Imports PE directs | `KERNEL32.dll`, `ADVAPI32.dll`, `GDI32.dll`, `USER32.dll`; pas de table d’import retardé |
+| Authenticode | Annuaire PE de certificats vide; pas de promesse de signature Windows |
+| Licences | Notice [PDFium de l’amont](https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8149/LICENSE) de type BSD à trois clauses; la roue inclut les notices du build dans `*.dist-info/licenses/BUILD_LICENSES/`. Ne pas déduire une licence unique des composants associés. Rien n’est redistribué ici. |
+
+La roue et la DLL ont été vérifiées octet par octet; les imports et les
+exports d’ABI utilisés ont été inspectés statiquement dans la table PE.
+La DLL est ouverte en lecture seule avec partage en lecture uniquement et sans
+suivre le point de réanalyse final, vérifiée, puis chargée via chemin absolu
+local et [recherche de dépendances limitée à System32](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw).
+Le handle de vérification reste ouvert pendant le chargement. Cela ne
+protège pas contre un remplacement du répertoire parent par un tiers :
+le dossier de test doit être privé, non partagé, sur un volume Windows local,
+et non modifiable par un processus non fiable. Le produit et le packaging
+ne sont pas modifiés.
+
+### Rejouer le smoke
+
+Depuis un répertoire privé local de test, compiler avec Rust 1.95 et MSVC x64,
+puis déconnecter le réseau avant l’exécution. Le script de staging local ne
+fait aucun accès réseau et n’installe pas le paquet Python. Créer une
+destination nouvelle et inaccessible aux autres comptes sur cette VM. Exemple :
+
+```powershell
+cargo test --locked --target x86_64-pc-windows-msvc
+cargo build --locked --release --target x86_64-pc-windows-msvc
+py -3 windows_asset.py .\pypdfium2-5.15.2-py3-none-win_amd64.whl .\runtime-smoke
+py -3 smoke.py --worker .\target\x86_64-pc-windows-msvc\release\pseudocraft-pdfium-worker.exe --library .\runtime-smoke\pdfium.dll
+```
+
+Le test vérifie P5 et dimensions, preuve noir/blanc, rotation déclarée,
+refus de limite, DLL falsifiée, refus des entrées hors corpus et absence de
+prétention de scellement. Le runner ne prend aucun chemin de PDF : il
+génère des figures analytiques en mémoire, sans texte ou donnée privée.
+**Compilation croisée MSVC et exécution Windows sont des contrôles
+distincts; un smoke positif n’est pas une preuve AppContainer, Job Object,
+ACL, DPAPI, réseau bloqué, packaging ou aptitude à des pièces réelles.**

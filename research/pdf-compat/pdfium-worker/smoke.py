@@ -2,6 +2,7 @@
 """Public analytical fixtures only. Do not pass real PDFs to this development check."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -48,10 +49,17 @@ def main():
         assert json.loads(result.stderr)["status"] == code
 
     proof = run(b"", "--self-test", base=cmd[:1])
-    assert proof.returncode == 0, proof.stderr
-    assert json.loads(proof.stdout) == {
-        "schema": 1, "status": "sealed", "execve": "EPERM", "execveat": "EPERM",
-    }
+    windows = os.name == "nt"
+    if windows:
+        # Windows smoke is not an OS confinement attestation.
+        rejected(proof, "unsupported_platform")
+        rejected(run(fixture(2), "inspect"), "windows_synthetic_only")
+        rejected(run(fixture() + b"\n", "inspect"), "windows_synthetic_only")
+    else:
+        assert proof.returncode == 0, proof.stderr
+        assert json.loads(proof.stdout) == {
+            "schema": 1, "status": "sealed", "execve": "EPERM", "execveat": "EPERM",
+        }
     page = run(fixture(), "inspect")
     assert page.returncode == 0, page.stderr
     assert json.loads(page.stdout)["pages"] == [{
@@ -73,10 +81,11 @@ def main():
     rejected(run(b"not PDF", "inspect"), "parse_refused")
     rejected(run(b"x" * (16 * 1024 * 1024 + 1), "inspect"), "input_limit")
     with tempfile.TemporaryDirectory() as tmp:
-        wrong = Path(tmp) / "wrong.so"
+        wrong = Path(tmp) / ("pdfium.dll" if windows else "wrong.so")
         wrong.write_bytes(b"not a library")
         rejected(run(fixture(), "inspect", base=cmd[:-1] + [str(wrong)]), "library_pin")
-    print("synthetic smoke: sealed, parsed, rendered, refused limits and invalid library")
+    policy = "Windows fixture gate (not OS isolation)" if windows else "Linux exec seal"
+    print(f"synthetic smoke: {policy}; parsed, rendered, refused limits and invalid library")
 
 
 if __name__ == "__main__":

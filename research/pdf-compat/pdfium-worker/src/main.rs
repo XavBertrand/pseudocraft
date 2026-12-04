@@ -1,4 +1,5 @@
-//! Research-only PDFium renderer. A parent OS sandbox is mandatory for real inputs.
+//! Research-only PDFium renderer. Windows accepts only pinned analytical fixtures.
+//! A qualified parent OS sandbox is mandatory for any other input.
 use std::{
     env,
     ffi::{c_char, c_int, c_ulong, c_void},
@@ -13,8 +14,17 @@ use libloading::Library;
 use sha2::{Digest, Sha256};
 
 mod seal;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+mod windows;
+
+const WINDOWS_SMOKE_ONLY: bool = cfg!(all(
+    target_os = "windows",
+    target_arch = "x86_64",
+    target_env = "msvc"
+));
 
 const ENGINE: &str = "pdfium-159.0.8149.0";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const LIB_SHA256: &str = "c76dc0f7839644bfa7c3e3107a6068df714e339c861bb7d4519907b821d427f9";
 const MAX_LIBRARY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
@@ -82,13 +92,7 @@ struct Api {
     _lib: Library,
 }
 
-fn sha256_matches_library(path: &Path) -> bool {
-    if !path.is_absolute() {
-        return false;
-    }
-    let Ok(file) = File::open(path) else {
-        return false;
-    };
+fn sha256_matches_library(file: &mut File, expected: &str) -> bool {
     if !file
         .metadata()
         .is_ok_and(|m| m.is_file() && m.len() <= MAX_LIBRARY_BYTES)
@@ -107,21 +111,39 @@ fn sha256_matches_library(path: &Path) -> bool {
         }
         sha.update(&bytes[..count]);
     }
-    input.limit() != 0 && format!("{:x}", sha.finalize()) == LIB_SHA256
+    input.limit() != 0 && format!("{:x}", sha.finalize()) == expected
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn open_library(path: &Path) -> Result<Library, Failure> {
+    if !path.is_absolute() {
+        return Err(Failure::LibraryPin);
+    }
+    let mut file = File::open(path).map_err(|_| Failure::LibraryPin)?;
+    if !sha256_matches_library(&mut file, LIB_SHA256) {
+        return Err(Failure::LibraryPin);
+    }
+    // SAFETY: parent must bind a trusted read-only, non-swappable library
+    // directory and scrub dynamic-loader variables; the pin is checked before dlopen.
+    unsafe { Library::new(path) }.map_err(|_| Failure::LibraryLoad)
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+fn open_library(path: &Path) -> Result<Library, Failure> {
+    windows::open_library(path)
+}
+
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+)))]
+fn open_library(_path: &Path) -> Result<Library, Failure> {
+    Err(Failure::Platform)
 }
 
 impl Api {
     fn open(path: &Path) -> Result<Self, Failure> {
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            return Err(Failure::Platform);
-        }
-        if !sha256_matches_library(path) {
-            return Err(Failure::LibraryPin);
-        }
-        // SAFETY: parent must bind a trusted read-only, non-swappable library
-        // directory and scrub dynamic-loader variables; the pin is checked
-        // before dlopen. Function signatures follow this release's C ABI.
-        let lib = unsafe { Library::new(path) }.map_err(|_| Failure::LibraryLoad)?;
+        let lib = open_library(path)?;
         fn sym<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, Failure> {
             // SAFETY: only called for the signed-off ABI symbols below, and
             // pointers are used exclusively while Api keeps Library alive.
@@ -322,11 +344,14 @@ fn dimensions(width: f32, height: f32, dpi: u16) -> Result<(usize, usize), Failu
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
     Usage,
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     Platform,
     LibraryPin,
     LibraryLoad,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     Seal,
     InputLimit,
+    SyntheticOnly,
     Parse,
     Protected,
     PageCount,
@@ -340,11 +365,14 @@ impl Failure {
     fn code(self) -> &'static str {
         match self {
             Self::Usage => "usage",
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
             Self::Platform => "unsupported_platform",
             Self::LibraryPin => "library_pin",
             Self::LibraryLoad => "library_load",
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Self::Seal => "exec_seal_failed",
             Self::InputLimit => "input_limit",
+            Self::SyntheticOnly => "windows_synthetic_only",
             Self::Parse => "parse_refused",
             Self::Protected => "protected_pdf",
             Self::PageCount => "page_count_limit",
@@ -406,6 +434,53 @@ fn inspect(doc: &Document<'_>, count: c_int, mut out: impl Write) -> io::Result<
     out.flush()
 }
 
+fn read_input() -> Result<Vec<u8>, Failure> {
+    let mut input = Vec::new();
+    io::stdin()
+        .lock()
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut input)
+        .map_err(|_| Failure::Io)?;
+    if input.len() as u64 > MAX_INPUT_BYTES {
+        return Err(Failure::InputLimit);
+    }
+    Ok(input)
+}
+
+// Generated by smoke.py. Only exact public fixtures are permitted in the
+// unqualified Windows research build, not a document marked "synthetic".
+fn is_smoke_fixture(input: &[u8]) -> bool {
+    const FIXTURES: &[(usize, &str)] = &[
+        (
+            468,
+            "26d9e068818c1df657db6e45bfe974e1665aafbd2104d4762a1abcbf6e3c37e3",
+        ),
+        (
+            470,
+            "ff29f01434f406e7011e5534dded92415f8d671bf47b64b7d9045997a35ba868",
+        ),
+        (
+            4942,
+            "73c5244b86c5df96586db9febb42b69a836b9b6cffa5030b839e56f42a28402b",
+        ),
+        (
+            470,
+            "188ae0c73cf35a97fb541d8042fa213cd39d93861928b6e9f525b56ef8b1a1f7",
+        ),
+        (
+            7,
+            "5e53fecb59fb2924404f6b46970dfd90d6e6d16a791d60047979c7de9083df94",
+        ),
+    ];
+    if !FIXTURES.iter().any(|&(len, _)| input.len() == len) {
+        return false;
+    }
+    let hash = format!("{:x}", Sha256::digest(input));
+    FIXTURES
+        .iter()
+        .any(|&(len, known)| input.len() == len && hash == known)
+}
+
 fn run() -> Result<(), Failure> {
     if env::args_os().skip(1).eq(["--self-test"]) {
         seal::install()?;
@@ -417,17 +492,19 @@ fn run() -> Result<(), Failure> {
         .map_err(|_| Failure::Io);
     }
     let (lib, mode) = parse_args()?;
-    let api = Api::open(&lib)?;
-    seal::install()?;
-    let mut input = Vec::new();
-    io::stdin()
-        .lock()
-        .take(MAX_INPUT_BYTES + 1)
-        .read_to_end(&mut input)
-        .map_err(|_| Failure::Io)?;
-    if input.len() as u64 > MAX_INPUT_BYTES {
-        return Err(Failure::InputLimit);
-    }
+    let (api, input) = if WINDOWS_SMOKE_ONLY {
+        let input = read_input()?;
+        // Never load the DLL or call the parser for arbitrary Windows input.
+        // Remove this gate only in a distinct, qualified sandbox integration.
+        if !is_smoke_fixture(&input) {
+            return Err(Failure::SyntheticOnly);
+        }
+        (Api::open(&lib)?, input)
+    } else {
+        let api = Api::open(&lib)?;
+        seal::install()?;
+        (api, read_input()?)
+    };
     let doc = api.document(&input)?;
     let n = doc.count()?;
     let mut out = io::stdout().lock();
@@ -456,6 +533,13 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoke_gate_rejects_even_similar_documents() {
+        assert!(is_smoke_fixture(b"not PDF"));
+        assert!(!is_smoke_fixture(b"not pdf"));
+        assert!(!is_smoke_fixture(b"%PDF-1.4"));
+    }
 
     #[test]
     fn raster_limits_include_dpi_and_area() {
