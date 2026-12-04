@@ -1,0 +1,194 @@
+{
+  "init_ms": 5369.2,
+  "params": {
+    "device": "cpu",
+    "cpu_threads": 1,
+    "enable_mkldnn": false,
+    "use_doc_orientation_classify": true,
+    "use_doc_unwarping": false,
+    "use_textline_orientation": false,
+    "use_region_detection": false,
+    "use_seal_recognition": false,
+    "use_formula_recognition": false,
+    "use_chart_recognition": false,
+    "use_table_recognition": true,
+    "text_detection_model_name": "PP-OCRv6_small_det",
+    "text_recognition_model_name": "PP-OCRv6_small_rec",
+    "text_det_limit_side_len": 1024,
+    "text_det_limit_type": "max",
+    "wired_table_structure_recognition_model_name": "SLANet_plus"
+  },
+  "peak_rss_mib": 1531.21484375,
+  "cases": {
+    "clean": {
+      "ms": [
+        15889.9,
+        13602.0
+      ],
+      "char_errors": 0,
+      "chars": 391,
+      "word_errors": 0,
+      "words": 57,
+      "words_present": 57,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "columns": {
+      "ms": [
+        12880.0,
+        12280.0
+      ],
+      "char_errors": 142,
+      "chars": 241,
+      "word_errors": 24,
+      "words": 38,
+      "words_present": 31,
+      "accented_words": 9,
+      "accented_present": 5,
+      "fields_total": 8,
+      "fields_exact": 4,
+      "order_pairs": 11,
+      "order_pairs_ok": 10,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "degraded": {
+      "ms": [
+        12624.3,
+        14796.5
+      ],
+      "char_errors": 25,
+      "chars": 391,
+      "word_errors": 41,
+      "words": 57,
+      "words_present": 16,
+      "accented_words": 16,
+      "accented_present": 6,
+      "fields_total": 4,
+      "fields_exact": 2,
+      "order_pairs": 2,
+      "order_pairs_ok": 0,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "en-columns": {
+      "ms": [
+        11142.9,
+        10904.8
+      ],
+      "char_errors": 129,
+      "chars": 216,
+      "word_errors": 20,
+      "words": 33,
+      "words_present": 26,
+      "accented_words": 0,
+      "accented_present": 0,
+      "fields_total": 8,
+      "fields_exact": 4,
+      "order_pairs": 11,
+      "order_pairs_ok": 10,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "left270": {
+      "ms": [
+        12141.9,
+        16847.0
+      ],
+      "char_errors": 1,
+      "chars": 397,
+      "word_errors": 1,
+      "words": 57,
+      "words_present": 56,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "merged": {
+      "ms": [
+        22187.9,
+        18222.5
+      ],
+      "char_errors": 1,
+      "chars": 267,
+      "word_errors": 1,
+      "words": 41,
+      "words_present": 40,
+      "accented_words": 11,
+      "accented_present": 11,
+      "fields_total": 12,
+      "fields_exact": 11,
+      "order_pairs": 4,
+      "order_pairs_ok": 4,
+      "rows_total": 4,
+      "rows_colocated": 3,
+      "table_count": 1,
+      "table_html": [
+        "<html><body><table><tr><td colspan=\"3\">Contacts de la région fictive</td></tr><tr><td>Contact</td><td>Adresse</td><td>Dossier</td></tr><tr><td>Maël Témoignac</td><td>14 allée des Essais</td><td>TEST-0O51I</td></tr><tr><td>Zoé Fictivelle</td><td>39 rue des Éprouvettes</td><td>TEST-O051I</td></tr><tr><td>Éléonore Démo</td><td>26 quai des Contrôles</td><td>TEST-215S0</td></tr><tr><td>Chloé Modélac</td><td>35 rue du Banc</td><td>TEST-31610</td></tr></table></body></html>"
+      ]
+    },
+    "mixed": {
+      "ms": [
+        12926.5,
+        12296.7
+      ],
+      "char_errors": 0,
+      "chars": 398,
+      "word_errors": 0,
+      "words": 59,
+      "words_present": 59,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "right90": {
+      "ms": [
+        13766.9,
+        13564.6
+      ],
+      "char_errors": 0,
+      "chars": 392,
+      "word_errors": 0,
+      "words": 57,
+      "words_present": 57,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    }
+  }
+}

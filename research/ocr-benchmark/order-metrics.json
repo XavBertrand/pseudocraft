@@ -1,0 +1,66 @@
+{
+  "columns": {
+    "row_sort": {
+      "char_errors": 140,
+      "chars": 241,
+      "word_errors": 24,
+      "words": 38,
+      "words_present": 38,
+      "accented_words": 9,
+      "accented_present": 9,
+      "fields_total": 8,
+      "fields_exact": 8,
+      "order_pairs": 11,
+      "order_pairs_ok": 10,
+      "rows_total": 0,
+      "rows_colocated": 0
+    },
+    "oracle_columns": {
+      "char_errors": 0,
+      "chars": 241,
+      "word_errors": 0,
+      "words": 38,
+      "words_present": 38,
+      "accented_words": 9,
+      "accented_present": 9,
+      "fields_total": 8,
+      "fields_exact": 8,
+      "order_pairs": 11,
+      "order_pairs_ok": 11,
+      "rows_total": 0,
+      "rows_colocated": 0
+    }
+  },
+  "en-columns": {
+    "row_sort": {
+      "char_errors": 128,
+      "chars": 216,
+      "word_errors": 20,
+      "words": 33,
+      "words_present": 33,
+      "accented_words": 0,
+      "accented_present": 0,
+      "fields_total": 8,
+      "fields_exact": 8,
+      "order_pairs": 11,
+      "order_pairs_ok": 10,
+      "rows_total": 0,
+      "rows_colocated": 0
+    },
+    "oracle_columns": {
+      "char_errors": 0,
+      "chars": 216,
+      "word_errors": 0,
+      "words": 33,
+      "words_present": 33,
+      "accented_words": 0,
+      "accented_present": 0,
+      "fields_total": 8,
+      "fields_exact": 8,
+      "order_pairs": 11,
+      "order_pairs_ok": 11,
+      "rows_total": 0,
+      "rows_colocated": 0
+    }
+  }
+}

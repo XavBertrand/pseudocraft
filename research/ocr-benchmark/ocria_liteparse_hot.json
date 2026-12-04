@@ -1,0 +1,57 @@
+{
+  "docs": 12,
+  "batch_wall_ms": [
+    11530.1,
+    11172.4,
+    11288.4
+  ],
+  "amortized_ms_per_doc": 940.7,
+  "first_doc_ms": [
+    1757.8,
+    1840.8,
+    1869.4
+  ],
+  "hot_document_ms_by_batch": [
+    {
+      "columns": 473.0,
+      "degraded": 746.8,
+      "en-columns": 751.1,
+      "left270": 1782.7,
+      "merged": 675.5,
+      "mixed": 758.0,
+      "right90": 1709.3,
+      "ruled": 907.3,
+      "skew4": 647.1,
+      "unruled": 716.3,
+      "upside180": 511.7
+    },
+    {
+      "columns": 728.4,
+      "degraded": 810.4,
+      "en-columns": 647.0,
+      "left270": 1444.4,
+      "merged": 693.4,
+      "mixed": 689.3,
+      "right90": 1426.6,
+      "ruled": 625.4,
+      "skew4": 703.6,
+      "unruled": 866.3,
+      "upside180": 630.4
+    },
+    {
+      "columns": 667.7,
+      "degraded": 694.7,
+      "en-columns": 651.3,
+      "left270": 1625.7,
+      "merged": 780.1,
+      "mixed": 754.8,
+      "right90": 1149.4,
+      "ruled": 707.8,
+      "skew4": 827.0,
+      "unruled": 518.4,
+      "upside180": 966.6
+    }
+  ],
+  "hot_all_docs_p50_ms": 728.4,
+  "max_batch_rss_mib": 315.3
+}

@@ -1,0 +1,502 @@
+{
+  "clean": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1260.0,
+      1673.4,
+      948.0
+    ],
+    "peak_child_mib": 290.3,
+    "char_errors": 1,
+    "chars": 391,
+    "word_errors": 1,
+    "words": 57,
+    "words_present": 56,
+    "accented_words": 16,
+    "accented_present": 16,
+    "fields_total": 4,
+    "fields_exact": 3,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 3,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        0,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 1260.0
+  },
+  "columns": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1168.2,
+      1312.0,
+      1103.4
+    ],
+    "peak_child_mib": 290.2,
+    "char_errors": 140,
+    "chars": 241,
+    "word_errors": 24,
+    "words": 38,
+    "words_present": 38,
+    "accented_words": 9,
+    "accented_present": 9,
+    "fields_total": 8,
+    "fields_exact": 8,
+    "order_pairs": 11,
+    "order_pairs_ok": 10,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 8,
+    "exact_by_class": {
+      "name": [
+        2,
+        2
+      ],
+      "address": [
+        2,
+        2
+      ],
+      "date": [
+        2,
+        2
+      ],
+      "reference": [
+        2,
+        2
+      ]
+    },
+    "table_emitted": true,
+    "median_cli_wall_ms": 1168.2
+  },
+  "degraded": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1155.5,
+      1790.2,
+      1829.2
+    ],
+    "peak_child_mib": 290.4,
+    "char_errors": 0,
+    "chars": 391,
+    "word_errors": 0,
+    "words": 57,
+    "words_present": 57,
+    "accented_words": 16,
+    "accented_present": 16,
+    "fields_total": 4,
+    "fields_exact": 4,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 4,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        1,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 1790.2
+  },
+  "en-columns": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1543.2,
+      1062.0,
+      1456.0
+    ],
+    "peak_child_mib": 290.2,
+    "char_errors": 128,
+    "chars": 216,
+    "word_errors": 20,
+    "words": 33,
+    "words_present": 33,
+    "accented_words": 0,
+    "accented_present": 0,
+    "fields_total": 8,
+    "fields_exact": 8,
+    "order_pairs": 11,
+    "order_pairs_ok": 10,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 8,
+    "exact_by_class": {
+      "name": [
+        2,
+        2
+      ],
+      "address": [
+        2,
+        2
+      ],
+      "date": [
+        2,
+        2
+      ],
+      "reference": [
+        2,
+        2
+      ]
+    },
+    "table_emitted": true,
+    "median_cli_wall_ms": 1456.0
+  },
+  "left270": {
+    "status": "ok",
+    "cli_wall_ms": [
+      2430.8,
+      2531.1,
+      2396.2
+    ],
+    "peak_child_mib": 322.5,
+    "char_errors": 0,
+    "chars": 397,
+    "word_errors": 0,
+    "words": 57,
+    "words_present": 57,
+    "accented_words": 16,
+    "accented_present": 16,
+    "fields_total": 4,
+    "fields_exact": 4,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 4,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        1,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 2430.8
+  },
+  "merged": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1708.5,
+      1350.7,
+      1064.1
+    ],
+    "peak_child_mib": 291.3,
+    "char_errors": 3,
+    "chars": 267,
+    "word_errors": 3,
+    "words": 41,
+    "words_present": 38,
+    "accented_words": 11,
+    "accented_present": 11,
+    "fields_total": 12,
+    "fields_exact": 9,
+    "order_pairs": 4,
+    "order_pairs_ok": 4,
+    "rows_total": 4,
+    "rows_colocated": 1,
+    "fields_case_sensitive": 9,
+    "exact_by_class": {
+      "name": [
+        4,
+        4
+      ],
+      "address": [
+        4,
+        4
+      ],
+      "reference": [
+        1,
+        4
+      ]
+    },
+    "markdown_rows_exact": 1,
+    "table_emitted": true,
+    "median_cli_wall_ms": 1350.7
+  },
+  "mixed": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1263.2,
+      1648.9,
+      1330.1
+    ],
+    "peak_child_mib": 293.1,
+    "char_errors": 0,
+    "chars": 398,
+    "word_errors": 0,
+    "words": 59,
+    "words_present": 59,
+    "accented_words": 16,
+    "accented_present": 16,
+    "fields_total": 4,
+    "fields_exact": 4,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 4,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        1,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 1330.1
+  },
+  "right90": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1609.9,
+      1732.9,
+      1681.2
+    ],
+    "peak_child_mib": 322.8,
+    "char_errors": 0,
+    "chars": 392,
+    "word_errors": 0,
+    "words": 57,
+    "words_present": 57,
+    "accented_words": 16,
+    "accented_present": 16,
+    "fields_total": 4,
+    "fields_exact": 4,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 4,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        1,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 1681.2
+  },
+  "ruled": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1201.4,
+      891.9,
+      1064.8
+    ],
+    "peak_child_mib": 274.0,
+    "char_errors": 3,
+    "chars": 237,
+    "word_errors": 3,
+    "words": 36,
+    "words_present": 33,
+    "accented_words": 10,
+    "accented_present": 10,
+    "fields_total": 12,
+    "fields_exact": 9,
+    "order_pairs": 4,
+    "order_pairs_ok": 4,
+    "rows_total": 4,
+    "rows_colocated": 1,
+    "fields_case_sensitive": 9,
+    "exact_by_class": {
+      "name": [
+        4,
+        4
+      ],
+      "address": [
+        4,
+        4
+      ],
+      "reference": [
+        1,
+        4
+      ]
+    },
+    "markdown_rows_exact": 1,
+    "table_emitted": true,
+    "median_cli_wall_ms": 1064.8
+  },
+  "skew4": {
+    "status": "ok",
+    "cli_wall_ms": [
+      868.2,
+      1902.6,
+      1731.2
+    ],
+    "peak_child_mib": 290.8,
+    "char_errors": 1,
+    "chars": 392,
+    "word_errors": 1,
+    "words": 57,
+    "words_present": 56,
+    "accented_words": 15,
+    "accented_present": 15,
+    "fields_total": 4,
+    "fields_exact": 3,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 3,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        0,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 1731.2
+  },
+  "unruled": {
+    "status": "ok",
+    "cli_wall_ms": [
+      1405.2,
+      1416.5,
+      1820.1
+    ],
+    "peak_child_mib": 289.9,
+    "char_errors": 2,
+    "chars": 237,
+    "word_errors": 2,
+    "words": 36,
+    "words_present": 34,
+    "accented_words": 10,
+    "accented_present": 10,
+    "fields_total": 12,
+    "fields_exact": 10,
+    "order_pairs": 4,
+    "order_pairs_ok": 4,
+    "rows_total": 4,
+    "rows_colocated": 2,
+    "fields_case_sensitive": 10,
+    "exact_by_class": {
+      "name": [
+        4,
+        4
+      ],
+      "address": [
+        4,
+        4
+      ],
+      "reference": [
+        2,
+        4
+      ]
+    },
+    "markdown_rows_exact": 2,
+    "table_emitted": true,
+    "median_cli_wall_ms": 1416.5
+  },
+  "upside180": {
+    "status": "ok",
+    "cli_wall_ms": [
+      902.0,
+      938.1,
+      1760.2
+    ],
+    "peak_child_mib": 278.8,
+    "char_errors": 1,
+    "chars": 393,
+    "word_errors": 1,
+    "words": 57,
+    "words_present": 56,
+    "accented_words": 15,
+    "accented_present": 15,
+    "fields_total": 4,
+    "fields_exact": 3,
+    "order_pairs": 2,
+    "order_pairs_ok": 2,
+    "rows_total": 0,
+    "rows_colocated": 0,
+    "fields_case_sensitive": 3,
+    "exact_by_class": {
+      "name": [
+        1,
+        1
+      ],
+      "address": [
+        1,
+        1
+      ],
+      "date": [
+        1,
+        1
+      ],
+      "reference": [
+        0,
+        1
+      ]
+    },
+    "median_cli_wall_ms": 938.1
+  }
+}

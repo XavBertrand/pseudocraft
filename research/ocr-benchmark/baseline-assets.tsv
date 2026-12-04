@@ -1,0 +1,7 @@
+file	sha256	source
+fra.traineddata	ced037562e8c80c13122dece28dd477d399af80911a28791a66a63ac1e3445ca	https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/fra.traineddata
+eng.traineddata	7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2	https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+osd.traineddata	9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff	https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/osd.traineddata
+text-detection.onnx	a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe	https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx
+latin_PP-OCRv5_rec_mobile.onnx	b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a	https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx
+libonnxruntime.so.1.24.3	12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b	https://pypi.org/project/onnxruntime/1.24.3/

@@ -1,0 +1,88 @@
+{
+  "init_ms": 4158.5,
+  "params": {
+    "device": "cpu",
+    "cpu_threads": 1,
+    "enable_mkldnn": false,
+    "use_doc_orientation_classify": true,
+    "use_doc_unwarping": false,
+    "use_textline_orientation": false,
+    "use_region_detection": false,
+    "use_seal_recognition": false,
+    "use_formula_recognition": false,
+    "use_chart_recognition": false,
+    "use_table_recognition": true,
+    "text_detection_model_name": "PP-OCRv6_small_det",
+    "text_recognition_model_name": "PP-OCRv6_small_rec",
+    "text_det_limit_side_len": 1024,
+    "text_det_limit_type": "max",
+    "wired_table_structure_recognition_model_name": "SLANet_plus"
+  },
+  "peak_rss_mib": 1498.5859375,
+  "cases": {
+    "merged": {
+      "ms": [
+        21807.8
+      ],
+      "char_errors": 1,
+      "chars": 267,
+      "word_errors": 1,
+      "words": 41,
+      "words_present": 40,
+      "accented_words": 11,
+      "accented_present": 11,
+      "fields_total": 12,
+      "fields_exact": 11,
+      "order_pairs": 4,
+      "order_pairs_ok": 4,
+      "rows_total": 4,
+      "rows_colocated": 3,
+      "table_count": 1,
+      "table_html": [
+        "<html><body><table><tr><td colspan=\"3\">Contacts de la région fictive</td></tr><tr><td>Contact</td><td>Adresse</td><td>Dossier</td></tr><tr><td>Maël Témoignac</td><td>14 allée des Essais</td><td>TEST-0O51I</td></tr><tr><td>Zoé Fictivelle</td><td>39 rue des Éprouvettes</td><td>TEST-O051I</td></tr><tr><td>Éléonore Démo</td><td>26 quai des Contrôles</td><td>TEST-215S0</td></tr><tr><td>Chloé Modélac</td><td>35 rue du Banc</td><td>TEST-31610</td></tr></table></body></html>"
+      ]
+    },
+    "ruled": {
+      "ms": [
+        16981.4
+      ],
+      "char_errors": 1,
+      "chars": 237,
+      "word_errors": 1,
+      "words": 36,
+      "words_present": 35,
+      "accented_words": 10,
+      "accented_present": 10,
+      "fields_total": 12,
+      "fields_exact": 11,
+      "order_pairs": 4,
+      "order_pairs_ok": 4,
+      "rows_total": 4,
+      "rows_colocated": 3,
+      "table_count": 1,
+      "table_html": [
+        "<html><body><table><tr><td>Contact</td><td>Adresse</td><td>Dossier</td></tr><tr><td>Maël Témoignac</td><td>14 allée des Essais</td><td>TEST-0O51I</td></tr><tr><td>Zoé Fictivelle</td><td>39 rue des Éprouvettes</td><td>TEST-O051I</td></tr><tr><td>Éléonore Démo</td><td>26 quai des Contrôles</td><td>TEST-215S0</td></tr><tr><td>Chloé Modélac</td><td>35 rue du Banc</td><td>TEST-31610</td></tr></table></body></html>"
+      ]
+    },
+    "unruled": {
+      "ms": [
+        12704.3
+      ],
+      "char_errors": 3,
+      "chars": 237,
+      "word_errors": 4,
+      "words": 36,
+      "words_present": 32,
+      "accented_words": 10,
+      "accented_present": 9,
+      "fields_total": 12,
+      "fields_exact": 8,
+      "order_pairs": 4,
+      "order_pairs_ok": 4,
+      "rows_total": 4,
+      "rows_colocated": 1,
+      "table_count": 0,
+      "table_html": []
+    }
+  }
+}
