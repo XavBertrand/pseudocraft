@@ -21,20 +21,20 @@ mod gate {
         run_no_window_diagnostic, windows_dir,
     };
 
-    pub(super) static WINSOCK_FAILURE: std::sync::atomic::AtomicU8 =
-        std::sync::atomic::AtomicU8::new(0);
+    pub(super) static WINSOCK_FAILURE: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
 
-    fn winsock_failure(error: i32) -> Failure {
-        let diagnostic = match error {
-            10013 => 181,
-            10050 => 182,
-            10091 => 183,
-            10092 => 184,
-            10093 => 185,
-            10106 => 186,
-            _ => 187,
-        };
-        WINSOCK_FAILURE.store(diagnostic, std::sync::atomic::Ordering::Relaxed);
+    fn winsock_failure(phase: u32, error: i32) -> Failure {
+        // Diagnostic-only namespace transports a phase and WinSock number,
+        // never stderr or arbitrary strings. Error 0 is an unexpected join.
+        let error = u32::try_from(error)
+            .ok()
+            .filter(|n| *n <= u16::MAX as u32)
+            .unwrap_or(u16::MAX as u32);
+        WINSOCK_FAILURE.store(
+            0x5300_0000 | (phase << 16) | error,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         Failure::Protocol
     }
 
@@ -51,7 +51,7 @@ mod gate {
         let startup = unsafe { WSAStartup(0x0202, &mut data) };
         if startup != 0 {
             // Access denied during initialization is not a measured socket denial.
-            return Err(winsock_failure(startup));
+            return Err(winsock_failure(1, startup));
         }
         let result = (|| {
             let family = if address.is_ipv4() { AF_INET } else { AF_INET6 };
@@ -61,7 +61,7 @@ mod gate {
                 return if code == WSAEACCES {
                     Ok(())
                 } else {
-                    Err(winsock_failure(code))
+                    Err(winsock_failure(2, code))
                 };
             }
             // Only a broker-provided, already validated loopback address is used.
@@ -114,7 +114,7 @@ mod gate {
             if error == WSAEACCES {
                 Ok(())
             } else {
-                Err(winsock_failure(error))
+                Err(winsock_failure(3, error))
             }
         })();
         unsafe { WSACleanup() };
@@ -566,7 +566,8 @@ fn main() -> std::process::ExitCode {
         let stage = gate::RESTRICTION_STAGE.load(Ordering::Relaxed);
         let socket_code = gate::WINSOCK_FAILURE.load(Ordering::Relaxed);
         if matches!(result, Ok(Err(_))) && socket_code != 0 {
-            return std::process::ExitCode::from(socket_code);
+            // ExitProcess preserves the full DWORD for the restricted broker.
+            unsafe { windows_sys::Win32::System::Threading::ExitProcess(socket_code) }
         }
         return match result {
             Ok(Ok(())) => std::process::ExitCode::SUCCESS,
