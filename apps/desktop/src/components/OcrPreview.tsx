@@ -10,6 +10,7 @@ const pageLabels: Record<NonNullable<OcrPreviewPage["pageKind"]>, string> = {
 
 const noticeLabels: Readonly<Record<string, string>> = {
   pdfium_raster_review: "Lecture de l’image de la page avec PDFium. Le texte natif et la couverture ne sont pas vérifiés.",
+  raster_reduced_resolution: "Page rendue à résolution réduite. Vérifiez la lisibilité des petits caractères.",
   render_unavailable: "L’image d’origine n’a pas pu être affichée.",
   raster_budget: "La page dépasse les limites de lecture de l’aperçu.",
   recognition_unavailable: "Le moteur n’a pas pu lire cette page.",

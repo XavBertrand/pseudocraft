@@ -52,6 +52,36 @@ pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> 
     Ok(cache)
 }
 
+/// Check the pinned filenames locally; no installer lock or network operation.
+pub(super) fn verified_cache() -> Result<PathBuf, Error> {
+    let cache = directory("gliner")?;
+    let release = pinned_release();
+    for (name, hash) in pinned_files() {
+        if needs_repair(&cache.join(name), hash, release.bytes)? {
+            return Err(Error::ModelMissing);
+        }
+    }
+    Ok(cache)
+}
+
+/// A local GLiNER pack is the shipped pinned ZIP, not a user-provided manifest
+/// or an arbitrary model. Validate it even if the current cache is ready.
+pub(super) fn import_pack(path: &Path) -> Result<PathBuf, Error> {
+    validate_local(path, false).map_err(|_| Error::ModelCache)?;
+    let source = File::open(path).map_err(|_| Error::ModelCache)?;
+    let release = pinned_release();
+    if !source
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == release.bytes)
+    {
+        return Err(Error::ModelInvalid);
+    }
+    let cache = directory("gliner")?;
+    let _lock = lock(&cache)?;
+    install_archive(&cache, &pinned_files(), &release, || Ok(source), |_, _| {})?;
+    Ok(cache)
+}
+
 // A second PseudoCraft instance must check the cache after the first installer finishes.
 pub(super) fn lock(cache: &Path) -> Result<File, Error> {
     let path = cache.join(".install.lock");
@@ -100,14 +130,21 @@ fn download(release: &Release<'_>) -> Result<impl Read, Error> {
     Ok(response.into_reader())
 }
 
-fn needs_repair(path: &Path, expected: &str) -> Result<bool, Error> {
+fn needs_repair(path: &Path, expected: &str, max_bytes: u64) -> Result<bool, Error> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {
             validate_local(path, false).map_err(|_| Error::ModelCache)?;
             let file = File::open(path).map_err(|_| Error::ModelCache)?;
+            if !file
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= max_bytes)
+            {
+                return Ok(true);
+            }
             let mut digest = Sha256::new();
-            io::copy(&mut BufReader::new(file), &mut digest).map_err(|_| Error::ModelCache)?;
-            Ok(format!("{:x}", digest.finalize()) != expected)
+            let bytes = io::copy(&mut BufReader::new(file).take(max_bytes + 1), &mut digest)
+                .map_err(|_| Error::ModelCache)?;
+            Ok(bytes > max_bytes || format!("{:x}", digest.finalize()) != expected)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         _ => Err(Error::ModelCache),
@@ -119,11 +156,11 @@ fn ensure_cached<R: Read>(
     files: &[(&str, &str)],
     release: &Release<'_>,
     fetch: impl FnOnce() -> Result<R, Error>,
-    mut progress: impl FnMut(u64, u64),
+    progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     let mut repair = Vec::new();
     for &(name, hash) in files {
-        if needs_repair(&cache.join(name), hash)? {
+        if needs_repair(&cache.join(name), hash, release.bytes)? {
             repair.push((name, hash));
         }
     }
@@ -131,6 +168,16 @@ fn ensure_cached<R: Read>(
         return Ok(());
     }
 
+    install_archive(cache, &repair, release, fetch, progress)
+}
+
+fn install_archive<R: Read>(
+    cache: &Path,
+    files: &[(&str, &str)],
+    release: &Release<'_>,
+    fetch: impl FnOnce() -> Result<R, Error>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
     let mut archive = tempfile::tempfile_in(cache).map_err(|_| Error::ModelCache)?;
     progress(0, release.bytes);
     let mut reader = fetch()?.take(release.bytes + 1);
@@ -159,10 +206,17 @@ fn ensure_cached<R: Read>(
     archive.rewind().map_err(|_| Error::ModelCache)?;
     let mut zip = zip::ZipArchive::new(BufReader::new(archive)).map_err(|_| Error::ModelInvalid)?;
     let mut staged = Vec::new();
-    for (name, hash) in repair {
+    for &(name, hash) in files {
         let mut entry = zip.by_name(name).map_err(|_| Error::ModelInvalid)?;
+        if entry.size() > release.bytes {
+            return Err(Error::ModelInvalid);
+        }
         let mut file = NamedTempFile::new_in(cache).map_err(|_| Error::ModelCache)?;
-        io::copy(&mut entry, &mut file).map_err(|_| Error::ModelCache)?;
+        let copied = io::copy(&mut entry.by_ref().take(release.bytes + 1), &mut file)
+            .map_err(|_| Error::ModelCache)?;
+        if copied != entry.size() {
+            return Err(Error::ModelInvalid);
+        }
         file.as_file().sync_all().map_err(|_| Error::ModelCache)?;
         file.rewind().map_err(|_| Error::ModelCache)?;
         let mut digest = Sha256::new();
@@ -170,7 +224,9 @@ fn ensure_cached<R: Read>(
         if format!("{:x}", digest.finalize()) != hash {
             return Err(Error::ModelInvalid);
         }
-        staged.push((cache.join(name), file));
+        let path = cache.join(name);
+        validate_local(&path, true).map_err(|_| Error::ModelCache)?;
+        staged.push((path, file));
     }
     for (path, file) in staged {
         file.persist(path).map_err(|_| Error::ModelCache)?;
@@ -300,6 +356,48 @@ mod tests {
         for name in MODEL_FILES {
             assert_eq!(fs::read(cache.join(name)).unwrap(), name.as_bytes());
         }
+    }
+
+    #[test]
+    fn local_import_rejects_an_invalid_archive_even_when_cache_is_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive();
+        let expected = hash(&bytes);
+        let release = release(&bytes, &expected);
+        let model_hash = hash(b"model.onnx");
+        let tokenizer_hash = hash(b"tokenizer.json");
+        let files = [
+            ("model.onnx", model_hash.as_str()),
+            ("tokenizer.json", tokenizer_hash.as_str()),
+        ];
+        install_archive(
+            dir.path(),
+            &files,
+            &release,
+            || Ok(Cursor::new(&bytes)),
+            |_, _| {},
+        )
+        .unwrap();
+        let mut wrong = bytes.clone();
+        wrong[0] ^= 1;
+        assert_eq!(
+            install_archive(
+                dir.path(),
+                &files,
+                &release,
+                || Ok(Cursor::new(wrong)),
+                |_, _| {}
+            ),
+            Err(Error::ModelInvalid)
+        );
+        assert_eq!(
+            fs::read(dir.path().join("model.onnx")).unwrap(),
+            b"model.onnx"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("tokenizer.json")).unwrap(),
+            b"tokenizer.json"
+        );
     }
 
     #[test]

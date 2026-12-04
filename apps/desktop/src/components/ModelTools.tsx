@@ -1,0 +1,56 @@
+import { messageFor } from "../lib/backend";
+import type { ModelKind, ModelStatus } from "../types/workspace";
+
+type Status = ModelStatus["ocr"];
+
+const tools: { kind: ModelKind; name: string; note: string; source?: string }[] = [
+  {
+    kind: "gliner",
+    name: "GLiNER",
+    note: "Pour analyser les TXT et les PDF textuels vérifiés. Import local : archive ZIP officielle.",
+    source: "https://github.com/XavBertrand/pseudocraft/releases/tag/model-m2-1fcf13e-aaa003a",
+  },
+  {
+    kind: "ocr",
+    name: "Lecture des PDF numérisés",
+    note: "Facultatif pour les TXT et PDF textuels. Import local : dossier contenant text-detection.onnx et latin_PP-OCRv5_rec_mobile.onnx.",
+  },
+  {
+    kind: "orientation",
+    name: "Orientation automatique",
+    note: "Facultative, même pour l’OCR. Import local : fichier ONNX officiel. La rotation manuelle reste disponible.",
+    source: "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/tree/7330ab7039123e46af2dc03154b9969aa412c61d",
+  },
+];
+
+export function ModelTools({ model, disabled, onDownload, onImport }: {
+  model: ModelStatus;
+  disabled: boolean;
+  onDownload: (kind: ModelKind) => void;
+  onImport: (kind: ModelKind) => void;
+}) {
+  return <section className="model-tools" aria-label="Modèles locaux">
+    <h2>Modèles locaux</h2>
+    <p>Aucun téléchargement au lancement. Après installation, les modèles fonctionnent hors ligne.</p>
+    {tools.map(({ kind, name, note, source }) => {
+      const status: Status = kind === "gliner" ? model
+        : kind === "ocr" ? model.ocr : model.orientation ?? { state: "failed", error: "model_missing" };
+      const ready = status.state === "ready" || (kind === "gliner" && status.state === "idle");
+      const pending = status.state === "downloading" || status.state === "loading";
+      return <div key={kind} aria-label={name}>
+        <h3>{name}</h3>
+        <p>{note}</p>
+        <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
+        {status.state === "failed" && !["model_missing", "ocr_model_missing"].includes(status.error) && status.error !== "ocr_model_missing" &&
+          <p className="feedback error" role="alert">{messageFor(status.error, "Impossible de préparer ce modèle.", true)}</p>}
+        {status.state === "downloading" &&
+          <progress aria-label={`Téléchargement de ${name}`} max={status.total} value={status.received} />}
+        {!ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
+          onClick={() => onDownload(kind)}>Télécharger</button>}
+        <button type="button" className="button" aria-label={`Importer ${name}`} disabled={disabled || pending}
+          onClick={() => onImport(kind)}>Importer un pack local</button>
+        {source && <p><a href={source} target="_blank" rel="noopener noreferrer">Source officielle</a></p>}
+      </div>;
+    })}
+  </section>;
+}

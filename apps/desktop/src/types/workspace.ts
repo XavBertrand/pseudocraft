@@ -34,8 +34,9 @@ export interface DeanonymizeResult {
 export type ServiceError =
   | "unsupported_file"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
-  | "pdf_ocr_preview_available"
+  | "import_cancelled"
   | "ocr_assets_missing" | "ocr_preview_failed"
+  | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
   | "invalid_selection"
   | "session_not_found"
@@ -63,7 +64,8 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelStatus = ModelState & { ocr: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation";
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
@@ -184,9 +186,19 @@ export interface ReviewConflict {
 
 export type ReviewApproval = ApprovedReview | ReviewConflict;
 
+export type ImportedDocument =
+  | { kind: "review"; review: CaseReview }
+  | { kind: "ocr"; page: OcrPreviewPage };
+
+export type ImportProgress = {
+  selection: CaseSelection;
+  importId: number;
+  stage: "identify" | "review" | "ocr";
+};
+
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
-  | { status: "finished"; selection: CaseSelection; result: { Ok: string } | { Err: ServiceError } };
+  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError } };
 
 export interface RestoreTarget {
   revisionId: string;
@@ -225,11 +237,13 @@ export interface CaseBackend {
   delete(caseId: string): Promise<void>;
   history(selection: CaseSelection): Promise<CaseView>;
   modelStatus(): Promise<ModelStatus>;
-  retryModel(): Promise<void>;
-  pickOcrPreview?(selection: CaseSelection): Promise<OcrPreviewPage | null>;
+  downloadModels(kind: ModelKind): Promise<void>;
+  importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation?: OcrRotation): Promise<OcrPreviewPage>;
   closeOcrPreview?(selection: CaseSelection): Promise<void>;
-  pickReview(selection: CaseSelection): Promise<CaseReview | null>;
+  pickDocument(selection: CaseSelection): Promise<ImportedDocument | null>;
+  cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
+  onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;

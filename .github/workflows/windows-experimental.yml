@@ -81,7 +81,7 @@ jobs:
         run: |
           cargo clippy --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --lib ocr_preview::compat_research::tests
+          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --lib ocr_preview::frame::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr
       - name: Build and link experimental Windows x64 release

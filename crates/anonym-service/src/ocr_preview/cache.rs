@@ -81,6 +81,54 @@ pub fn prepare_orientation(dir: &Path) -> Result<(), Error> {
     })
 }
 
+/// Read-only cache checks. These never download, mutate, or need a model runtime.
+pub fn base_ready(dir: &Path) -> Result<bool, Error> {
+    Ok(valid(&dir.join(DETECTOR.name), DETECTOR)? && valid(&dir.join(LATIN.name), LATIN)?)
+}
+
+pub fn orientation_ready(dir: &Path) -> Result<bool, Error> {
+    valid(&dir.join(ORIENTATION.name), ORIENTATION)
+}
+
+/// Install only the two exact pinned OCR files. Verify and stage both before
+/// publishing either; each file is published atomically under the caller's lock.
+pub fn import_base(dir: &Path, source: &Path) -> Result<(), Error> {
+    if !source.is_dir() {
+        return Err(Error::Local);
+    }
+    import_files(
+        dir,
+        &[
+            (DETECTOR, source.join(DETECTOR.name)),
+            (LATIN, source.join(LATIN.name)),
+        ],
+    )
+}
+
+/// Name is not trusted: the selected file must match the pinned ONNX bytes.
+pub fn import_orientation(dir: &Path, source: &Path) -> Result<(), Error> {
+    import_files(dir, &[(ORIENTATION, source.to_path_buf())])
+}
+
+fn import_files(dir: &Path, files: &[(Asset, std::path::PathBuf)]) -> Result<(), Error> {
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    let mut staged = Vec::new();
+    for (spec, source) in files {
+        if !valid(source, *spec)? {
+            return Err(Error::Integrity);
+        }
+        let reader = files::open_read(source).map_err(|_| Error::Local)?;
+        let path = dir.join(spec.name);
+        // Reject links/reparse points before publishing anything.
+        files::validate_local(&path, true).map_err(|_| Error::Local)?;
+        staged.push((path, *spec, stage_bytes(dir, *spec, reader)?));
+    }
+    for (path, spec, temporary) in staged {
+        publish(&path, spec, temporary)?;
+    }
+    Ok(())
+}
+
 fn https_agent() -> ureq::Agent {
     // Keep public roots and honor the host trust store (e.g. a managed
     // workstation's proxy). Do not change the separate GLiNER HTTP client.
@@ -141,6 +189,11 @@ fn install<R: Read>(
 }
 
 fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), Error> {
+    let temporary = stage_bytes(dir, spec, reader)?;
+    publish(path, spec, temporary)
+}
+
+fn stage_bytes(dir: &Path, spec: Asset, reader: impl Read) -> Result<NamedTempFile, Error> {
     let mut temporary = NamedTempFile::new_in(dir).map_err(|_| Error::Local)?;
     let mut input = reader.take(spec.bytes + 1);
     let mut hash = Sha256::new();
@@ -164,6 +217,10 @@ fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), 
         return Err(Error::Integrity);
     }
     temporary.as_file().sync_all().map_err(|_| Error::Local)?;
+    Ok(temporary)
+}
+
+fn publish(path: &Path, spec: Asset, temporary: NamedTempFile) -> Result<(), Error> {
     files::validate_local(path, true).map_err(|_| Error::Local)?;
     if temporary.persist(path).is_err() && !valid(path, spec)? {
         return Err(Error::Local);
@@ -247,6 +304,41 @@ mod tests {
             Err(Error::Local)
         );
         assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn local_pack_verifies_all_assets_before_publication() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let second = Asset {
+            name: "second.onnx",
+            ..FIXTURE
+        };
+        let first_source = src.path().join("first");
+        let second_source = src.path().join("second");
+        fs::write(&first_source, b"abc").unwrap();
+        fs::write(&second_source, b"bad").unwrap();
+        let incoming = [(FIXTURE, first_source), (second, second_source.clone())];
+        assert_eq!(import_files(dst.path(), &incoming), Err(Error::Integrity));
+        assert_eq!(fs::read_dir(dst.path()).unwrap().count(), 0);
+        fs::write(second_source, b"abc").unwrap();
+        import_files(dst.path(), &incoming).unwrap();
+        assert!(valid(&dst.path().join(FIXTURE.name), FIXTURE).unwrap());
+        assert!(valid(&dst.path().join(second.name), second).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires a directory containing the three exact pinned public OCR weights"]
+    fn imports_the_pinned_models_without_network() {
+        let source =
+            std::path::PathBuf::from(std::env::var_os("PSEUDOCRAFT_OFFLINE_OCR_TEST_DIR").unwrap());
+        let cache = tempfile::tempdir().unwrap();
+        assert!(!base_ready(cache.path()).unwrap());
+        import_base(cache.path(), &source).unwrap();
+        assert!(base_ready(cache.path()).unwrap());
+        assert!(!orientation_ready(cache.path()).unwrap());
+        import_orientation(cache.path(), &source.join(ORIENTATION.name)).unwrap();
+        assert!(orientation_ready(cache.path()).unwrap());
     }
 
     #[test]

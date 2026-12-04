@@ -1,5 +1,8 @@
 use super::*;
-use crate::{files, pdf};
+use crate::{
+    document::{ReviewInput, ReviewText},
+    files, pdf,
+};
 use anonym_core::{
     inference::InferenceEngine,
     txt::{ByteSpan, DetectionReport, ReviewDecision, ReviewPlan, TxtError},
@@ -193,6 +196,32 @@ impl TxtInspection {
         let (source, bytes) = files::read_source(path)?;
         let digest = Sha256::digest(&bytes).into();
         self.inspect_projection(source, digest, bytes, None, model)
+    }
+
+    /// Build a draft from the exact previously routed snapshot without
+    /// reopening the path or reparsing the PDF. Export-time source identity
+    /// and digest checks remain unchanged.
+    pub fn inspect_loaded(
+        self,
+        input: ReviewInput,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        let (bytes, evidence) = match input.text {
+            ReviewText::Txt(bytes) => (bytes, None),
+            ReviewText::Pdf(pdf::Projection {
+                text,
+                spans,
+                warnings,
+            }) => {
+                let evidence = PdfEvidence {
+                    projection_sha256: Sha256::digest(text.as_bytes()).into(),
+                    spans,
+                    warnings,
+                };
+                (text.into_bytes(), Some(Arc::new(evidence)))
+            }
+        };
+        self.inspect_projection(input.source, input.digest, bytes, evidence, model)
     }
 
     /// Inspect a supported local document for the desktop text review.
