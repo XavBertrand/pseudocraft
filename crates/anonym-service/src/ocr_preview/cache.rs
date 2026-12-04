@@ -1,4 +1,4 @@
-//! Provision only the two pinned models. No input document reaches this module.
+//! Provision pinned local OCR models. No input document reaches this module.
 use crate::files;
 use sha2::{Digest, Sha256};
 use std::{
@@ -33,6 +33,13 @@ pub(super) const LATIN: Asset = Asset {
     url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
 };
 
+pub(super) const ORIENTATION: Asset = Asset {
+    name: "PP-LCNet_x1_0_doc_ori.onnx",
+    bytes: 6_788_069,
+    sha256: "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+    url: "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Local,
@@ -58,6 +65,20 @@ pub fn prepare(dir: &Path, previous: Option<&Path>) -> Result<(), Error> {
         })?;
     }
     Ok(())
+}
+
+/// Optional: an offline installation with the two verified recognition models
+/// remains usable even if orientation cannot be provisioned.
+pub fn prepare_orientation(dir: &Path) -> Result<(), Error> {
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    install(dir, None, ORIENTATION, || {
+        https_agent()
+            .get(ORIENTATION.url)
+            .set("Accept-Encoding", "identity")
+            .call()
+            .map(ureq::Response::into_reader)
+            .map_err(|_| Error::Download)
+    })
 }
 
 fn https_agent() -> ureq::Agent {
