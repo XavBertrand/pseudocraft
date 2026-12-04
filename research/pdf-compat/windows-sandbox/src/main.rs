@@ -18,7 +18,7 @@ mod gate {
 
     use crate::launch::{
         BootstrapVariant, Failure, Profile, host_pipe, is_access_denied, run, run_bootstrap,
-        windows_dir,
+        run_no_window_diagnostic, windows_dir,
     };
 
     const TIMEOUT: Duration = Duration::from_secs(8);
@@ -371,7 +371,7 @@ mod gate {
             let staged = stage.join(format!("{stage_name}.exe"));
             let result = stage_file(image, &staged).and_then(|()| {
                 let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-                run(&profile, &staged, &args, &stage, b"", TIMEOUT)
+                run_no_window_diagnostic(&profile, &staged, &args, &stage, TIMEOUT)
             });
             match result {
                 Ok(marker) if marker == expected => println!("startup_matrix:{stage_name}:pass"),
