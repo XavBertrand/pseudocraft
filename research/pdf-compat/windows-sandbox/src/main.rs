@@ -22,6 +22,13 @@ mod gate {
     };
 
     const TIMEOUT: Duration = Duration::from_secs(8);
+    pub(super) static RESTRICTION_STAGE: std::sync::atomic::AtomicU8 =
+        std::sync::atomic::AtomicU8::new(0);
+
+    fn restriction_stage(stage: u8) {
+        RESTRICTION_STAGE.store(stage, std::sync::atomic::Ordering::Relaxed);
+    }
+
     const STARTED: &[u8] = b"lpac_probe_started\n";
     const SHORT: Duration = Duration::from_millis(300);
     const EXPECTED: &[u8] = b"read_allowed read_denied write_denied loopback4_denied loopback6_denied host_pipe_denied child_denied memory_denied\n";
@@ -45,6 +52,7 @@ mod gate {
         else {
             return Err(Failure::Protocol);
         };
+        restriction_stage(1);
         let mut allowed = Vec::new();
         File::open(allowed_file)
             .map_err(|_| Failure::Io("read_expected_grant"))?
@@ -54,6 +62,7 @@ mod gate {
         if allowed != b"analytical fixture" {
             return Err(Failure::Protocol);
         }
+        restriction_stage(2);
         if !File::open(host_file).is_err_and(is_access_denied)
             || !OpenOptions::new()
                 .append(true)
@@ -67,7 +76,8 @@ mod gate {
         {
             return Err(Failure::Protocol);
         }
-        for item in [ipv4, ipv6] {
+        for (i, item) in [ipv4, ipv6].into_iter().enumerate() {
+            restriction_stage(3 + i as u8);
             let addr: SocketAddr = item
                 .to_str()
                 .and_then(|v| v.parse().ok())
@@ -81,9 +91,11 @@ mod gate {
         }
         // The parent holds a live host pipe throughout the probe. Windows
         // may deny access or hide a pipe outside the AppContainer namespace.
+        restriction_stage(5);
         if !File::open(foreign_pipe).is_err_and(|e| matches!(e.raw_os_error(), Some(2 | 5))) {
             return Err(Failure::Protocol);
         }
+        restriction_stage(6);
         let self_path = env::current_exe().map_err(|_| Failure::Io("probe_path"))?;
         match Command::new(self_path).arg("--probe-delay").spawn() {
             Err(error) if matches!(error.raw_os_error(), Some(5 | 367 | 1816)) => {}
@@ -91,6 +103,7 @@ mod gate {
         }
         // Reserve+commit above the job ceiling without touching any physical
         // pages. This tests that the committed-memory limit is effective.
+        restriction_stage(7);
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
         };
@@ -106,6 +119,7 @@ mod gate {
                 return Err(Failure::Protocol);
             }
         }
+        restriction_stage(8);
         io::stdout()
             .write_all(EXPECTED)
             .map_err(|_| Failure::Io("probe_reply"))?;
@@ -444,6 +458,23 @@ mod gate {
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    use std::{panic, sync::atomic::Ordering};
+    let restriction_child = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--probe");
+    if restriction_child {
+        // Fixed diagnostic signals, never panic payloads or client paths.
+        panic::set_hook(Box::new(|_| {}));
+        let result = panic::catch_unwind(|| {
+            launch::suppress_critical_error_ui().and_then(|()| gate::entry())
+        });
+        let stage = gate::RESTRICTION_STAGE.load(Ordering::Relaxed);
+        return match result {
+            Ok(Ok(())) => std::process::ExitCode::SUCCESS,
+            Ok(Err(_)) => std::process::ExitCode::from(130 + stage),
+            Err(_) => std::process::ExitCode::from(160 + stage),
+        };
+    }
     if let Err(error) = launch::suppress_critical_error_ui().and_then(|()| gate::entry()) {
         eprintln!("synthetic qualification failed: {error}");
         return std::process::ExitCode::FAILURE;
