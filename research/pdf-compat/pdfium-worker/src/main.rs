@@ -13,6 +13,8 @@ use std::{
 use libloading::Library;
 use sha2::{Digest, Sha256};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod native;
 mod seal;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 mod windows;
@@ -352,6 +354,8 @@ enum Failure {
     Seal,
     InputLimit,
     SyntheticOnly,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    NativeLimit,
     Parse,
     Protected,
     PageCount,
@@ -373,6 +377,8 @@ impl Failure {
             Self::Seal => "exec_seal_failed",
             Self::InputLimit => "input_limit",
             Self::SyntheticOnly => "windows_synthetic_only",
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            Self::NativeLimit => "native_work_limit",
             Self::Parse => "parse_refused",
             Self::Protected => "protected_pdf",
             Self::PageCount => "page_count_limit",
@@ -387,20 +393,32 @@ impl Failure {
 enum Mode {
     Inspect,
     Render(c_int, u16),
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    Native(c_int),
 }
 
 fn parse_args() -> Result<(PathBuf, Mode), Failure> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let page_index = |page: &std::ffi::OsStr| {
+        page.to_str()
+            .and_then(|v| v.parse::<c_int>().ok())
+            .filter(|&i| (0..MAX_PAGES).contains(&i))
+            .ok_or(Failure::Usage)
+    };
     match args.as_slice() {
         [flag, lib, mode] if flag == "--library" && mode == "inspect" => {
             Ok((lib.into(), Mode::Inspect))
         }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        [flag, lib, mode, page] if flag == "--library" && mode == "native" => {
+            use std::io::IsTerminal;
+            if io::stdout().is_terminal() {
+                return Err(Failure::Usage);
+            }
+            Ok((lib.into(), Mode::Native(page_index(page)?)))
+        }
         [flag, lib, mode, page, dpi] if flag == "--library" && mode == "render" => {
-            let index = page
-                .to_str()
-                .and_then(|v| v.parse::<c_int>().ok())
-                .filter(|&i| (0..MAX_PAGES).contains(&i))
-                .ok_or(Failure::Usage)?;
+            let index = page_index(page)?;
             let dpi = dpi
                 .to_str()
                 .and_then(|v| v.parse::<u16>().ok())
@@ -512,6 +530,10 @@ fn run() -> Result<(), Failure> {
         Mode::Inspect => inspect(&doc, n, &mut out).map_err(|_| Failure::Io),
         Mode::Render(index, dpi) if index < n => doc.page(index)?.render(dpi, &mut out),
         Mode::Render(..) => Err(Failure::PageLoad),
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        Mode::Native(index) if index < n => native::extract(&doc.page(index)?, index, &mut out),
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        Mode::Native(_) => Err(Failure::PageLoad),
     }
 }
 
