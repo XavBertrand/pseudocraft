@@ -37,6 +37,7 @@ function rotationMessage(orientation: NonNullable<OcrPreviewPage["orientation"]>
     : `Rotation automatique appliquée à la lecture : ${orientation.applied}°.`;
 }
 
+const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
 type RotationOption = "auto" | OcrRotation;
 const rotationOptions: ReadonlyArray<[RotationOption, string]> = [
   ["auto", "Automatique"],
@@ -58,12 +59,28 @@ export function OcrPreview({ page, busy, onPage, onRotation, onClose }: {
   const [selected, setSelected] = useState<{ page: OcrPreviewPage; line: number } | null>(null);
   const [choice, setChoice] = useState<{ page: OcrPreviewPage; rotation: RotationOption } | null>(null);
   const [corrections, setCorrections] = useState<{ page: OcrPreviewPage; lines: Map<number, string> } | null>(null);
+  const [handwritten, setHandwritten] = useState<{ page: OcrPreviewPage; lines: Set<number>; unlocated: boolean } | null>(null);
+  const localHandwritten = handwritten?.page === page ? handwritten : null;
+  if (handwritten && !localHandwritten) setHandwritten(null);
   const selectedLine = selected?.page === page ? selected.line : null;
   const bounds = selectedLine === null ? null : page.lines[selectedLine]?.bounds;
   const currentCorrections = corrections?.page === page ? corrections.lines : undefined;
   if (corrections && !currentCorrections) setCorrections(null);
   const editableLine = selectedLine !== null && page.structure?.lines[selectedLine]?.source === "ocr"
     ? page.lines[selectedLine] : null;
+  const selectedAsHandwritten = selectedLine !== null && localHandwritten?.lines.has(selectedLine);
+  const updateHandwritten = (line: number | null) => {
+    setHandwritten((current) => {
+      const prior = current?.page === page ? current : null;
+      const lines = new Set(prior?.lines);
+      const unlocated = line === null ? !(prior?.unlocated ?? false) : (prior?.unlocated ?? false);
+      if (line !== null) {
+        if (lines.has(line)) lines.delete(line);
+        else lines.add(line);
+      }
+      return lines.size || unlocated ? { page, lines, unlocated } : null;
+    });
+  };
   const pendingRotation = choice?.page === page ? choice.rotation
     : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
   const showsOrientation = page.image && page.orientation &&
@@ -107,6 +124,7 @@ export function OcrPreview({ page, busy, onPage, onRotation, onClose }: {
       <button type="button" className="button" disabled={busy}
         onClick={() => {
           setCorrections(null);
+          setHandwritten(null);
           onRotation(pendingRotation === "auto" ? undefined : pendingRotation);
         }}>Relancer la lecture</button>
     </div>}
@@ -129,13 +147,18 @@ export function OcrPreview({ page, busy, onPage, onRotation, onClose }: {
           return <button key={i} type="button" className="button"
             disabled={busy} aria-pressed={i === selectedLine}
             onClick={() => setSelected(i === selectedLine ? null : { page, line: i })}>
-            {text.trim() || "Zone repérée, lecture impossible"}
+            {localHandwritten?.lines.has(i) ? handwrittenMarker : (text.trim() || "Zone repérée, lecture impossible")}
             {source && <>{" "}<small className="ocr-line-source">{source === "native" ? "Texte natif" : "Lu par OCR"}</small></>}
           </button>;
         })}
       </div>
     </div>
     {editableLine && selectedLine !== null && <div className="ocr-local-correction">
+      <button type="button" className="button" disabled={busy}
+        onClick={() => updateHandwritten(selectedLine)}>
+        {selectedAsHandwritten ? "Rétablir la lecture OCR" : "Marquer cette zone comme manuscrite"}
+      </button>
+      {selectedAsHandwritten ? <p role="status">Zone manuscrite non transcrite. L’original reste visible pour vérification.</p> : <>
       <label htmlFor={correctionId}>Correction temporaire de la ligne OCR</label>
       <p>Texte lu : {editableLine.text.trim() || "aucun texte reconnu"}</p>
       <textarea id={correctionId} aria-describedby={correctionId + "-help"} rows={2}
@@ -152,6 +175,16 @@ export function OcrPreview({ page, busy, onPage, onRotation, onClose }: {
         }} />
       <p id={correctionId + "-help"}>Ce brouillon reste dans cet aperçu. Il est effacé quand vous changez de page,
         relancez la lecture ou fermez l’aperçu. Il n’est ni enregistré ni exporté.</p>
+      </>}
     </div>}
+    {page.image && page.pageKind !== "native" && page.coverage !== "not_processed" &&
+      <div className="ocr-local-correction">
+        <button type="button" className="button" disabled={busy}
+          onClick={() => updateHandwritten(null)}>
+          {localHandwritten?.unlocated ? "Retirer le signalement de la page" : "Signaler du manuscrit non repéré"}
+        </button>
+        {localHandwritten?.unlocated && <p role="status">{handwrittenMarker} Page {page.page + 1}, emplacement à vérifier.</p>}
+        {localHandwritten && <p>Les signalements sont temporaires. Rien n’est modifié, enregistré ou exporté.</p>}
+      </div>}
   </section>;
 }
