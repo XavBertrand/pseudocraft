@@ -1,12 +1,14 @@
 //! Bounded raster-only admission. No text projection or publication uses this path.
-use lopdf::{Dictionary, Document, LoadOptions, Object, Stream, content::Content};
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream, content::Content};
 
 use super::{
-    MAX_PAGES, Refusal, check_xref, inflate, inherited, invalid, is_type, number, only_keys,
-    page_dimensions,
+    MAX_PAGES, OcrPageAdmission, OcrPageKind, Refusal, check_xref, inflate, invalid, is_type,
+    number, only_keys, page_dimensions_with, validate_trailer,
 };
 
-const MAX_PREVIEW_DECODED: usize = 32 * 1024 * 1024;
+pub(super) const MAX_PREVIEW_DECODED: usize = 128 * 1024 * 1024;
+const MAX_PAGE_IMAGE_WORK: usize = 32 * 1024 * 1024;
+const MAX_PAGE_IMAGE_PAINTS: usize = 32;
 const MAX_PREVIEW_STREAM: usize = 12 * 1024 * 1024;
 
 // Some scanners count LF while serializing CRLF in the tiny image-paint stream.
@@ -60,7 +62,165 @@ pub(super) fn repair_scan_stream_length(bytes: &mut [u8]) -> Option<()> {
     Some(())
 }
 
-pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Refusal> {
+pub(super) struct RasterAdmission {
+    pub(super) replacement: Option<Vec<u8>>,
+    pub(super) pages: Vec<OcrPageAdmission>,
+}
+
+const MAX_PAGE_TREE_DEPTH: usize = 6;
+const MAX_PAGE_TREE_NODES: usize = 96;
+
+#[derive(Default, Clone, Copy)]
+struct Inherited<'a> {
+    media_box: Option<&'a Object>,
+    crop_box: Option<&'a Object>,
+    rotate: Option<&'a Object>,
+    resources: Option<&'a Object>,
+}
+
+impl<'a> Inherited<'a> {
+    fn through(self, dict: &'a Dictionary) -> Self {
+        Self {
+            media_box: dict.get(b"MediaBox").ok().or(self.media_box),
+            crop_box: dict.get(b"CropBox").ok().or(self.crop_box),
+            rotate: dict.get(b"Rotate").ok().or(self.rotate),
+            resources: dict.get(b"Resources").ok().or(self.resources),
+        }
+    }
+
+    fn get(self, key: &[u8]) -> Option<&'a Object> {
+        match key {
+            b"MediaBox" => self.media_box,
+            b"CropBox" => self.crop_box,
+            b"Rotate" => self.rotate,
+            b"Resources" => self.resources,
+            _ => None,
+        }
+    }
+}
+
+struct RasterPage<'a> {
+    id: ObjectId,
+    dict: &'a Dictionary,
+    inherited: Inherited<'a>,
+}
+
+struct PageTree<'a> {
+    doc: &'a Document,
+    seen: std::collections::BTreeSet<ObjectId>,
+    pages: Vec<RasterPage<'a>>,
+}
+
+impl<'a> PageTree<'a> {
+    fn new(doc: &'a Document) -> Self {
+        Self {
+            doc,
+            seen: std::collections::BTreeSet::new(),
+            pages: Vec::new(),
+        }
+    }
+
+    fn visit(
+        &mut self,
+        id: ObjectId,
+        parent: Option<ObjectId>,
+        inherited: Inherited<'a>,
+        depth: usize,
+    ) -> Result<(), Refusal> {
+        if depth > MAX_PAGE_TREE_DEPTH || self.seen.len() >= MAX_PAGE_TREE_NODES {
+            return Err(Refusal::StructureLimit);
+        }
+        let doc = self.doc;
+        let dict = doc.get_dictionary(id).map_err(invalid)?;
+        if !self.seen.insert(id)
+            || match parent {
+                Some(parent) => {
+                    dict.get(b"Parent").and_then(Object::as_reference).ok() != Some(parent)
+                }
+                None => dict.has(b"Parent"),
+            }
+        {
+            return Err(Refusal::InvalidPdf);
+        }
+        let unsupported = Refusal::UnsupportedProfile { page: None };
+        if is_type(dict, b"Page") {
+            if parent.is_none()
+                || !only_keys(
+                    dict,
+                    &[
+                        b"Type",
+                        b"Parent",
+                        b"MediaBox",
+                        b"CropBox",
+                        b"Rotate",
+                        b"Resources",
+                        b"Contents",
+                        b"Group",
+                        b"Annots",
+                    ],
+                )
+            {
+                return Err(unsupported);
+            }
+            if self.pages.len() >= MAX_PAGES {
+                return Err(Refusal::TooManyPages);
+            }
+            self.pages.push(RasterPage {
+                id,
+                dict,
+                inherited,
+            });
+            return Ok(());
+        }
+        if !is_type(dict, b"Pages")
+            || !only_keys(
+                dict,
+                &[
+                    b"Type",
+                    b"Parent",
+                    b"Count",
+                    b"Kids",
+                    b"Resources",
+                    b"MediaBox",
+                    b"CropBox",
+                    b"Rotate",
+                ],
+            )
+        {
+            return Err(unsupported);
+        }
+        let kids = dict
+            .get(b"Kids")
+            .and_then(Object::as_array)
+            .map_err(invalid)?;
+        let count = dict
+            .get(b"Count")
+            .and_then(Object::as_i64)
+            .map_err(invalid)?;
+        if kids.is_empty() || count < kids.len() as i64 {
+            return Err(Refusal::InvalidPdf);
+        }
+        if count > MAX_PAGES as i64 {
+            return Err(Refusal::TooManyPages);
+        }
+        let first = self.pages.len();
+        let inherited = inherited.through(dict);
+        for kid in kids {
+            self.visit(
+                kid.as_reference().map_err(invalid)?,
+                Some(id),
+                inherited,
+                depth + 1,
+            )?;
+        }
+        if count != (self.pages.len() - first) as i64 {
+            return Err(Refusal::InvalidPdf);
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn mixed(bytes: &[u8]) -> Result<Option<RasterAdmission>, Refusal> {
     let layout = check_xref(bytes)?;
     let mut doc = Document::load_mem_with_options(
         bytes.trim_ascii_end(),
@@ -71,74 +231,40 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Re
         },
     )
     .map_err(invalid)?;
-    layout.verify(&doc)?;
-    if doc.trailer.has(b"Encrypt") || doc.was_encrypted() {
-        return Err(Refusal::Encrypted);
-    }
+    validate_trailer(&doc, &layout)?;
     let catalog = doc.catalog().map_err(invalid)?;
-    if !is_type(catalog, b"Catalog") || !only_keys(catalog, &[b"Type", b"Pages"]) {
+    if !is_type(catalog, b"Catalog")
+        || catalog.iter().any(|(key, _)| {
+            !matches!(key.as_slice(), b"Type" | b"Pages")
+                && !super::passive::catalog_keys().contains(&key.as_slice())
+        })
+    {
         return Ok(None);
     }
     let root = catalog
         .get(b"Pages")
         .and_then(Object::as_reference)
         .map_err(invalid)?;
-    let tree = doc.get_dictionary(root).map_err(invalid)?;
-    if !is_type(tree, b"Pages")
-        || !only_keys(
-            tree,
-            &[
-                b"Type",
-                b"Count",
-                b"Kids",
-                b"Resources",
-                b"MediaBox",
-                b"CropBox",
-                b"Rotate",
-            ],
-        )
-    {
+    let mut tree = PageTree::new(&doc);
+    tree.visit(root, None, Inherited::default(), 0)?;
+    let pages = tree.pages;
+    if !super::passive::catalog_ok(catalog, &doc, pages.len()) {
         return Ok(None);
     }
-    let pages = tree
-        .get(b"Kids")
-        .and_then(Object::as_array)
-        .map_err(invalid)?;
-    if pages.len() > MAX_PAGES {
-        return Err(Refusal::TooManyPages);
-    }
-    if pages.is_empty()
-        || tree.get(b"Count").and_then(Object::as_i64).ok() != Some(pages.len() as i64)
-    {
-        return Err(Refusal::InvalidPdf);
-    }
-    let mut text = false;
     let mut image = false;
     let mut link_pages = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for (page, entry) in pages.iter().enumerate() {
-        let id = entry.as_reference().map_err(invalid)?;
-        let dict = doc.get_dictionary(id).map_err(invalid)?;
-        if !seen.insert(id)
-            || !is_type(dict, b"Page")
-            || dict.get(b"Parent").and_then(Object::as_reference).ok() != Some(root)
-            || !only_keys(
-                dict,
-                &[
-                    b"Type",
-                    b"Parent",
-                    b"MediaBox",
-                    b"CropBox",
-                    b"Rotate",
-                    b"Resources",
-                    b"Contents",
-                    b"Group",
-                    b"Annots",
-                ],
-            )
-        {
-            return Ok(None);
-        }
+    let mut no_render = Vec::new();
+    let mut admitted = Vec::with_capacity(pages.len());
+    for (
+        page,
+        RasterPage {
+            id,
+            dict,
+            inherited,
+        },
+    ) in pages.into_iter().enumerate()
+    {
+        let get = |key: &[u8]| dict.get(key).ok().or_else(|| inherited.get(key));
         if dict.has(b"Group")
             && !dict
                 .get_deref(b"Group", &doc)
@@ -157,13 +283,12 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Re
             }
             link_pages.push(id);
         }
-        let [x0, y0, x1, y1] = page_dimensions(dict, tree, page, &mut Vec::new())?.crop;
+        let display = page_dimensions_with(get, page, &mut Vec::new())?;
+        let [x0, y0, x1, y1] = display.crop;
         let w = ((x1 - x0) * (200.0 / 72.0)).ceil() + 1.0;
         let h = ((y1 - y0) * (200.0 / 72.0)).ceil() + 1.0;
-        if w > 3000.0 || h > 3000.0 || w * h > 6_000_000.0 {
-            return Err(Refusal::WorkLimit { page });
-        }
-        let resources = inherited(dict, tree, b"Resources")
+        let fits_raster = w <= 3000.0 && h <= 3000.0 && w * h <= 6_000_000.0;
+        let resources = get(b"Resources")
             .ok_or(Refusal::InvalidPdf)
             .and_then(|object| doc.dereference(object).map_err(invalid))?
             .1
@@ -208,6 +333,12 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Re
         };
         let mut budget = super::Budget::default();
         let mut operations = 0;
+        let mut page_text = false;
+        let mut page_image = false;
+        let mut strict_raster = true;
+        let mut depth = 0usize;
+        let mut paints = 0usize;
+        let mut image_work = 0usize;
         for stream in streams {
             let data = budget.decode_page(stream, &doc, page, false)?;
             let parsed = Content::decode_strict(&data).map_err(invalid)?;
@@ -217,7 +348,10 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Re
             }
             for op in parsed.operations {
                 match op.operator.as_str() {
-                    "Tj" | "TJ" | "'" | "\"" => text = true,
+                    "Tj" | "TJ" | "'" | "\"" => {
+                        page_text = true;
+                        strict_raster = false;
+                    }
                     "Do" => {
                         let [Object::Name(key)] = op.operands.as_slice() else {
                             return Ok(None);
@@ -231,30 +365,106 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Re
                         if name(&xobject.dict, b"Subtype") != Some(b"Image") {
                             return Ok(None);
                         }
-                        image = true;
+                        page_image = true;
+                        paints += 1;
+                        let Some(expanded) = image_limit(xobject, &doc) else {
+                            return Ok(None);
+                        };
+                        image_work = image_work
+                            .checked_add(expanded)
+                            .ok_or(Refusal::StructureLimit)?;
+                        strict_raster &= direct_raster_image(&xobject.dict);
                     }
+                    "q" if op.operands.is_empty() => {
+                        depth += 1;
+                        strict_raster &= depth <= 16;
+                    }
+                    "Q" if op.operands.is_empty() => {
+                        strict_raster &= depth != 0;
+                        depth = depth.saturating_sub(1);
+                    }
+                    "cm" if op.operands.len() == 6
+                        && op.operands.iter().all(|n| number(n).is_some()) => {}
                     "BI" | "ID" | "EI" | "sh" => return Ok(None),
-                    _ => {}
+                    _ => strict_raster = false,
                 }
             }
         }
+        let eligible = fits_raster
+            && paints <= MAX_PAGE_IMAGE_PAINTS
+            && image_work <= MAX_PAGE_IMAGE_WORK
+            && (page_text || page_image);
+        if !eligible {
+            no_render.push(id);
+        }
+        admitted.push(OcrPageAdmission {
+            kind: match (page_text, page_image) {
+                (true, false) => OcrPageKind::Native,
+                (false, true) => OcrPageKind::Scanned,
+                (true, true) => OcrPageKind::Mixed,
+                (false, false) => OcrPageKind::Indeterminate,
+            },
+            crop: display.crop,
+            pdf_rotation: display.rotation as u16,
+            image_bounds: None,
+            eligible,
+        });
+        image |= page_image;
+        // The new image-only path is not a general rendering fallback; every
+        // image-only page in it must use tightly scoped, direct image paint.
+        if page_image
+            && !page_text
+            && (!strict_raster
+                || depth != 0
+                || paints != 1
+                || !only_keys(resources, &[b"XObject", b"ProcSet"]))
+        {
+            return Ok(None);
+        }
     }
-    if !text || !image || !bounded_streams(&doc)? {
+    if !image || !bounded_streams(&doc)? {
         return Ok(None);
     }
-    let count = pages.len();
-    if link_pages.is_empty() {
-        return Ok(Some((None, count)));
+    if !admitted.iter().any(|page| page.eligible) {
+        return Err(Refusal::WorkLimit { page: 0 });
+    }
+    if link_pages.is_empty() && no_render.is_empty() {
+        return Ok(Some(RasterAdmission {
+            replacement: None,
+            pages: admitted,
+        }));
     }
     for page in link_pages {
         doc.get_dictionary_mut(page)
             .map_err(invalid)?
             .remove(b"Annots");
     }
+    if !no_render.is_empty() {
+        // Keep numbering, but never let the renderer interpret content from a
+        // skipped page. Empty resources also override inherited resources.
+        let empty = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
+        for page in no_render {
+            let dict = doc.get_dictionary_mut(page).map_err(invalid)?;
+            dict.set("Contents", Object::Reference(empty));
+            dict.set("Resources", Object::Dictionary(Dictionary::new()));
+        }
+    }
     let mut raster_source = Vec::new();
     doc.save_to(&mut raster_source)
         .map_err(|_| Refusal::InvalidPdf)?;
-    Ok(Some((Some(raster_source), count)))
+    Ok(Some(RasterAdmission {
+        replacement: Some(raster_source),
+        pages: admitted,
+    }))
+}
+
+fn direct_raster_image(dict: &Dictionary) -> bool {
+    !dict.has(b"Mask")
+        && !dict.has(b"ImageMask")
+        && matches!(
+            name(dict, b"ColorSpace"),
+            Some(b"DeviceGray" | b"DeviceRGB")
+        )
 }
 
 fn name<'a>(dict: &'a Dictionary, key: &[u8]) -> Option<&'a [u8]> {
@@ -389,4 +599,139 @@ fn predictor_ok(image: &Dictionary, doc: &Document, width: u32, bits: i64) -> bo
                     && matches!(value(b"Colors").unwrap_or(1), 1..=4)
                     && value(b"BitsPerComponent").unwrap_or(8) == bits
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use lopdf::{Document, Object, Stream, dictionary, xref::XrefType};
+
+    use crate::pdf::{self, OcrPageKind, Refusal};
+
+    fn plain_rasters(page_widths: &[i64], dimensions: (i64, i64), image_mask: bool) -> Vec<u8> {
+        let mut doc = Document::with_version("1.4");
+        doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+        let root = doc.new_object_id();
+        let (w, h) = dimensions;
+        let mut dict = dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "BitsPerComponent" => 8,
+            "ColorSpace" => "DeviceGray", "Width" => w, "Height" => h,
+        };
+        if image_mask {
+            dict.set("ImageMask", true);
+        }
+        let image = doc.add_object(Stream::new(dict, vec![111; (w * h) as usize]));
+        let paint = doc.add_object(Stream::new(
+            dictionary! {},
+            b"q 320 0 0 320 0 0 cm /Scan Do Q".to_vec(),
+        ));
+        let kids: Vec<_> = page_widths
+            .iter()
+            .map(|&width| {
+                Object::Reference(doc.add_object(dictionary! {
+                    "Type" => "Page", "Parent" => root, "Contents" => paint,
+                    "MediaBox" => vec![0.into(), 0.into(), width.into(), 360.into()],
+                    "Resources" => dictionary! { "XObject" => dictionary! { "Scan" => image } },
+                }))
+            })
+            .collect();
+        doc.set_object(
+            root,
+            dictionary! {
+                "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids,
+            },
+        );
+        let catalog = doc.add_object(dictionary! {"Type" => "Catalog", "Pages" => root});
+        doc.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn raster_preview_can_admit_a_large_unfiltered_scan_without_extending_production_input() {
+        let bytes = plain_rasters(&[360], (1100, 1000), false);
+        assert!(bytes.len() > pdf::MAX_INPUT);
+        assert!(matches!(
+            pdf::extract(bytes.clone()),
+            Err(Refusal::InputTooLarge)
+        ));
+        let admission = pdf::prepare_ocr(bytes.clone()).unwrap();
+        assert_eq!(admission.bytes, bytes);
+        assert_eq!(admission.pages.len(), 1);
+        assert!(admission.pages[0].eligible);
+        assert_eq!(admission.pages[0].kind, OcrPageKind::Scanned);
+    }
+
+    #[test]
+    fn oversized_page_is_explicitly_skipped_without_losing_page_number() {
+        let bytes = plain_rasters(&[360, 1500, 360], (16, 16), false);
+        let admission = pdf::prepare_ocr(bytes).unwrap();
+        assert_eq!(admission.pages.len(), 3);
+        assert!(admission.pages[0].eligible);
+        assert!(!admission.pages[1].eligible);
+        assert!(admission.pages[2].eligible);
+        assert_eq!(admission.pages[1].crop, [0.0, 0.0, 1500.0, 360.0]);
+        let sanitized = Document::load_mem(&admission.bytes).unwrap();
+        assert!(
+            sanitized
+                .get_page_content(sanitized.get_pages()[&2])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn nested_page_tree_checks_parent_links_counts_and_inheritance() {
+        let bytes = plain_rasters(&[360], (16, 16), false);
+        let mut doc = Document::load_mem(&bytes).unwrap();
+        let root = doc
+            .catalog()
+            .unwrap()
+            .get(b"Pages")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let page = doc.get_pages()[&1];
+        let media = doc
+            .get_dictionary_mut(page)
+            .unwrap()
+            .remove(b"MediaBox")
+            .unwrap();
+        let resources = doc
+            .get_dictionary_mut(page)
+            .unwrap()
+            .remove(b"Resources")
+            .unwrap();
+        let branch = doc.add_object(dictionary! {
+            "Type" => "Pages", "Parent" => root, "Count" => 1,
+            "Kids" => vec![Object::Reference(page)], "MediaBox" => media, "Resources" => resources,
+            "Rotate" => 90,
+        });
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("Kids", vec![Object::Reference(branch)]);
+        doc.get_dictionary_mut(page)
+            .unwrap()
+            .set("Parent", Object::Reference(branch));
+        let mut nested = Vec::new();
+        doc.save_to(&mut nested).unwrap();
+        let admission = pdf::prepare_ocr(nested).unwrap();
+        assert_eq!(admission.pages[0].pdf_rotation, 90);
+        assert!(admission.pages[0].eligible);
+        doc.get_dictionary_mut(branch).unwrap().set("Count", 2);
+        let mut inconsistent = Vec::new();
+        doc.save_to(&mut inconsistent).unwrap();
+        assert!(matches!(
+            pdf::prepare_ocr(inconsistent),
+            Err(Refusal::InvalidPdf)
+        ));
+    }
+
+    #[test]
+    fn raster_alternative_never_admits_a_masked_image_or_an_invalid_xref() {
+        assert!(pdf::prepare_ocr(plain_rasters(&[360], (16, 16), true)).is_err());
+        let mut bytes = plain_rasters(&[360], (16, 16), false);
+        let offset = bytes.iter().rposition(|&b| b == b's').unwrap();
+        bytes[offset] = b'x';
+        assert!(matches!(pdf::prepare_ocr(bytes), Err(Refusal::InvalidPdf)));
+    }
 }

@@ -60,6 +60,11 @@ pub(crate) fn read_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
     read_document(path, "pdf", crate::pdf::MAX_INPUT)
 }
 
+#[cfg(feature = "ocr-preview")]
+pub(crate) fn read_ocr_pdf_source(path: &Path) -> Result<(Source, Vec<u8>), Error> {
+    read_document(path, "pdf", crate::pdf::MAX_OCR_INPUT)
+}
+
 fn read_document(path: &Path, extension: &str, limit: usize) -> Result<(Source, Vec<u8>), Error> {
     require_extension(path, extension)?;
     validate_local(path, false)?;

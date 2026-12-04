@@ -4,6 +4,8 @@ use flate2::{Decompress, FlushDecompress, Status};
 use lopdf::{Dictionary, Document, Encoding, LoadOptions, Object, Stream, content::Content};
 
 use super::{MAX_INPUT, Refusal, Warning};
+#[cfg(feature = "ocr-preview")]
+use super::{MAX_OCR_INPUT, OcrPageAdmission, OcrPageKind, OcrSource};
 
 mod embedded;
 mod passive;
@@ -34,6 +36,8 @@ pub(super) struct Evidence {
     pub placements: Option<skia::Placements>,
     pub runs: Option<shape_layout::Recorder>,
     pub standard_alias: bool,
+    #[cfg(feature = "ocr-preview")]
+    pub admission: OcrPageAdmission,
 }
 
 pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
@@ -41,56 +45,46 @@ pub(super) fn check(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refus
 }
 
 #[cfg(feature = "ocr-preview")]
-pub(super) fn prepare_ocr(mut bytes: Vec<u8>) -> Result<(Vec<u8>, usize), Refusal> {
+pub(super) fn prepare_ocr(mut bytes: Vec<u8>) -> Result<OcrSource, Refusal> {
+    let source = |bytes, pages: Vec<Evidence>| OcrSource {
+        bytes,
+        pages: pages.into_iter().map(|page| page.admission).collect(),
+    };
     match check_mode(&bytes, true) {
-        Ok((pages, _)) => Ok((bytes, pages.len())),
+        Ok((pages, _)) => Ok(source(bytes, pages)),
         Err(Refusal::InvalidPdf) => {
             raster_preview::repair_scan_stream_length(&mut bytes).ok_or(Refusal::InvalidPdf)?;
             let (pages, _) = check_mode(&bytes, true)?;
-            Ok((bytes, pages.len()))
+            Ok(source(bytes, pages))
         }
-        Err(error @ (Refusal::UnsupportedProfile { .. } | Refusal::UnreliableMapping { .. })) => {
-            let Some((replacement, pages)) = raster_preview::mixed(&bytes)? else {
+        Err(
+            error @ (Refusal::UnsupportedProfile { .. }
+            | Refusal::UnreliableMapping { .. }
+            | Refusal::WorkLimit { .. }),
+        ) => {
+            let Some(admission) = raster_preview::mixed(&bytes)? else {
                 return Err(error);
             };
-            Ok((replacement.unwrap_or(bytes), pages))
+            Ok(OcrSource {
+                bytes: admission.replacement.unwrap_or(bytes),
+                pages: admission.pages,
+            })
         }
         Err(error) => Err(error),
     }
 }
 
-fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
-    #[cfg(not(feature = "ocr-preview"))]
-    debug_assert!(!ocr);
-    if bytes.len() > MAX_INPUT {
-        return Err(Refusal::InputTooLarge);
-    }
-    let original = bytes;
-    let bytes = bytes.trim_ascii_end();
-    let supported_version = bytes.strip_prefix(b"%PDF-").is_some_and(|version| {
-        matches!(
-            version.get(..3),
-            Some([b'1', b'.', b'0'..=b'7']) | Some(b"2.0")
-        )
-    });
-    if !supported_version || !matches!(bytes.get(8), Some(b'\n' | b'\r')) {
-        return Err(Refusal::InvalidPdf);
-    }
-    let structure = check_xref(original)?;
-    let doc = Document::load_mem_with_options(
-        bytes,
-        LoadOptions {
-            strict: true,
-            max_decompressed_size: Some(MAX_STREAM),
-            ..Default::default()
-        },
-    )
-    .map_err(|_| Refusal::InvalidPdf)?;
+#[cfg(feature = "ocr-preview")]
+pub(super) fn check_ocr_evidence(bytes: &[u8]) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
+    check_mode(bytes, true)
+}
+
+fn validate_trailer(doc: &Document, structure: &Structure) -> Result<(), Refusal> {
     if doc.trailer.has(b"Encrypt") || doc.was_encrypted() {
         return Err(Refusal::Encrypted);
     }
+    structure.verify(doc)?;
     let unsupported = Refusal::UnsupportedProfile { page: None };
-    structure.verify(&doc)?;
     if !only_keys(
         &doc.trailer,
         &[
@@ -123,6 +117,42 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
     {
         return Err(unsupported);
     }
+    Ok(())
+}
+
+fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), Refusal> {
+    #[cfg(not(feature = "ocr-preview"))]
+    debug_assert!(!ocr);
+    #[cfg(feature = "ocr-preview")]
+    let input_limit = if ocr { MAX_OCR_INPUT } else { MAX_INPUT };
+    #[cfg(not(feature = "ocr-preview"))]
+    let input_limit = MAX_INPUT;
+    if bytes.len() > input_limit {
+        return Err(Refusal::InputTooLarge);
+    }
+    let original = bytes;
+    let bytes = bytes.trim_ascii_end();
+    let supported_version = bytes.strip_prefix(b"%PDF-").is_some_and(|version| {
+        matches!(
+            version.get(..3),
+            Some([b'1', b'.', b'0'..=b'7']) | Some(b"2.0")
+        )
+    });
+    if !supported_version || !matches!(bytes.get(8), Some(b'\n' | b'\r')) {
+        return Err(Refusal::InvalidPdf);
+    }
+    let structure = check_xref(original)?;
+    let doc = Document::load_mem_with_options(
+        bytes,
+        LoadOptions {
+            strict: true,
+            max_decompressed_size: Some(MAX_STREAM),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| Refusal::InvalidPdf)?;
+    validate_trailer(&doc, &structure)?;
+    let unsupported = Refusal::UnsupportedProfile { page: None };
     let catalog = doc.catalog().map_err(|_| Refusal::InvalidPdf)?;
     let mut visual_catalog = catalog.clone();
     for key in passive::catalog_keys() {
@@ -216,8 +246,9 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
     let mut seen = BTreeSet::new();
     let mut evidence = Vec::with_capacity(pages.len());
     let mut warnings = vec![Warning::VisibleTextOnly];
+    // Account for expanded images across the document as well as each image’s header limits.
     #[cfg(feature = "ocr-preview")]
-    let mut scanned = false;
+    let mut scan_bytes = 0usize;
     for (page, entry) in pages.iter().enumerate() {
         let id = entry.as_reference().map_err(invalid)?;
         if !seen.insert(id) {
@@ -257,7 +288,13 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
                 return Err(Refusal::WorkLimit { page });
             }
             if resources.has(b"XObject") {
-                let name = scan_resource(resources, &doc, page)?;
+                let (name, expanded) = scan_resource(resources, &doc, page)?;
+                scan_bytes = scan_bytes
+                    .checked_add(expanded)
+                    .ok_or(Refusal::StructureLimit)?;
+                if scan_bytes > raster_preview::MAX_PREVIEW_DECODED {
+                    return Err(Refusal::StructureLimit);
+                }
                 let mut stripped = resources.clone();
                 stripped.remove(b"XObject");
                 if !stripped.has(b"Font") {
@@ -295,7 +332,7 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
             _ => return Err(Refusal::UnsupportedProfile { page: Some(page) }),
         }
         #[cfg(feature = "ocr-preview")]
-        let scanned_page = if let Some(name) = image_name {
+        let image_bounds = if let Some(name) = image_name {
             // Accept exactly one opaque JPEG painted first with an axis-aligned
             // placement wholly on the displayed page. Content after it still
             // goes through the native preflight, not a permissive fallback.
@@ -331,11 +368,12 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
             }
             parsed.operations.drain(..4);
             bytes = parsed.encode().map_err(invalid)?;
-            scanned = true;
-            true
+            Some([x, y, x + a, y + d])
         } else {
-            false
+            None
         };
+        #[cfg(feature = "ocr-preview")]
+        let scanned_page = image_bounds.is_some();
         #[cfg(not(feature = "ocr-preview"))]
         let scanned_page = false;
         let mut text = TextEvidence::default();
@@ -345,6 +383,19 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
             return Err(Refusal::NoNativeText { page });
         }
         evidence.push(Evidence {
+            #[cfg(feature = "ocr-preview")]
+            admission: OcrPageAdmission {
+                kind: match (scanned_page, text.glyphs.is_empty()) {
+                    (true, true) => OcrPageKind::Scanned,
+                    (true, false) => OcrPageKind::Mixed,
+                    (false, false) => OcrPageKind::Native,
+                    (false, true) => OcrPageKind::Indeterminate,
+                },
+                crop: display.crop,
+                pdf_rotation: display.rotation as u16,
+                image_bounds,
+                eligible: true,
+            },
             bounds,
             glyphs: text.glyphs,
             placements,
@@ -352,15 +403,15 @@ fn check_mode(bytes: &[u8], ocr: bool) -> Result<(Vec<Evidence>, Vec<Warning>), 
             standard_alias: alias,
         });
     }
-    #[cfg(feature = "ocr-preview")]
-    if ocr && !scanned {
-        return Err(Refusal::UnsupportedProfile { page: None });
-    }
     Ok((evidence, warnings))
 }
 
 #[cfg(feature = "ocr-preview")]
-fn scan_resource(resources: &Dictionary, doc: &Document, page: usize) -> Result<Vec<u8>, Refusal> {
+fn scan_resource(
+    resources: &Dictionary,
+    doc: &Document,
+    page: usize,
+) -> Result<(Vec<u8>, usize), Refusal> {
     let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
     let images = resources
         .get_deref(b"XObject", doc)
@@ -418,7 +469,7 @@ fn scan_resource(resources: &Dictionary, doc: &Document, page: usize) -> Result<
     {
         return Err(Refusal::DecodedResourceLimit { page });
     }
-    Ok(name.clone())
+    Ok((name.clone(), (w as usize) * (h as usize) * 4))
 }
 
 fn invalid(_: lopdf::Error) -> Refusal {
@@ -561,6 +612,14 @@ fn page_dimensions(
     page: usize,
     warnings: &mut Vec<Warning>,
 ) -> Result<DisplayBox, Refusal> {
+    page_dimensions_with(|key| inherited(dict, tree, key), page, warnings)
+}
+
+fn page_dimensions_with<'a>(
+    get: impl Fn(&[u8]) -> Option<&'a Object>,
+    page: usize,
+    warnings: &mut Vec<Warning>,
+) -> Result<DisplayBox, Refusal> {
     fn bounds(value: &Object) -> Option<[f32; 4]> {
         let [a, b, c, d] = value.as_array().ok()?.as_slice() else {
             return None;
@@ -569,10 +628,8 @@ fn page_dimensions(
         (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
     }
     let unsupported = Refusal::UnsupportedProfile { page: Some(page) };
-    let media = inherited(dict, tree, b"MediaBox")
-        .and_then(bounds)
-        .ok_or(unsupported)?;
-    let [x0, y0, x1, y1] = if let Some(crop) = inherited(dict, tree, b"CropBox") {
+    let media = get(b"MediaBox").and_then(bounds).ok_or(unsupported)?;
+    let [x0, y0, x1, y1] = if let Some(crop) = get(b"CropBox") {
         let crop = bounds(crop).ok_or(unsupported)?;
         if crop[0] < media[0] || crop[1] < media[1] || crop[2] > media[2] || crop[3] > media[3] {
             return Err(unsupported);
@@ -582,7 +639,7 @@ fn page_dimensions(
     } else {
         media
     };
-    let rotation = inherited(dict, tree, b"Rotate")
+    let rotation = get(b"Rotate")
         .map(Object::as_i64)
         .transpose()
         .map_err(invalid)?
