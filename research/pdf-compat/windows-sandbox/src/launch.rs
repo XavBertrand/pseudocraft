@@ -71,6 +71,23 @@ use windows_sys::Win32::{
 const MEMORY_CAP: usize = 512 * 1024 * 1024;
 const STDOUT_CAP: usize = 16 * 1024;
 const STDERR_CAP: usize = 4 * 1024;
+pub(crate) const HTTP_PHASES: &[&str] = &[
+    "address",
+    "system_directory",
+    "load_library",
+    "resolve",
+    "open",
+    "timeouts",
+    "connect",
+    "request",
+    "disable_features",
+    "autologon",
+    "header_limit",
+    "send",
+    "receive",
+    "query_status",
+    "status",
+];
 
 #[derive(Debug)]
 pub(crate) enum Failure {
@@ -117,7 +134,7 @@ impl std::fmt::Display for Failure {
                 write!(out, "winsock_unqualified:{phase}:{}", code & 0xffff)
             }
             Self::Child(code) if code & 0xff00_0000 == 0x5400_0000 => {
-                let phase = crate::gate::HTTP_PHASES
+                let phase = HTTP_PHASES
                     .get(((code >> 16) & 0x7f) as usize)
                     .copied()
                     .unwrap_or("unknown_phase");
@@ -287,7 +304,7 @@ pub(crate) struct Profile {
 impl Profile {
     pub(crate) fn create(unique: &str) -> Result<Self, Failure> {
         let name = wide(OsStr::new(unique))?;
-        let label = wide(OsStr::new("PseudoCraft synthetic PDF sandbox proof"))?;
+        let label = wide(OsStr::new("PseudoCraft PDF sandbox"))?;
         let mut sid = null_mut();
         let code = unsafe {
             CreateAppContainerProfile(
@@ -639,6 +656,7 @@ pub(crate) enum BootstrapVariant {
     AppContainer,
     AppContainerDetached,
     Detached,
+    Production,
     NoHandles,
 }
 
@@ -765,6 +783,28 @@ pub(crate) fn run(
     )
 }
 
+#[allow(dead_code)] // called by the production library, not the probe binary
+pub(crate) fn render_transport(
+    profile: &Profile,
+    exe: &Path,
+    argv: &[OsString],
+    stage: &Path,
+    input: &[u8],
+) -> Result<Vec<u8>, Failure> {
+    let output = run_inner(
+        profile,
+        exe,
+        argv,
+        stage,
+        input,
+        Duration::from_secs(8),
+        (BootstrapVariant::Production, None),
+    )?;
+    crate::wfp_observation::bfe_running()?;
+    crate::net_policy::verify_no_loopback_exemption(&profile.sid_string()?)?;
+    Ok(output)
+}
+
 pub(crate) fn run_no_window_diagnostic(
     profile: &Profile,
     exe: &Path,
@@ -852,7 +892,9 @@ fn run_inner(
 ) -> Result<Vec<u8>, Failure> {
     // All exposed callers are analytical tests; buffer fits in a write before
     // resume even when a negative probe deliberately does not read.
-    if input.len() > 1024 {
+    let production = variant == BootstrapVariant::Production;
+    let input_max = if production { 16 * 1024 * 1024 } else { 1024 };
+    if input.len() > input_max {
         return Err(Failure::Protocol);
     }
     let lpac_required = !matches!(
@@ -862,12 +904,24 @@ fn run_inner(
     let use_handles = variant != BootstrapVariant::NoHandles;
     let console = if matches!(
         variant,
-        BootstrapVariant::Detached | BootstrapVariant::AppContainerDetached
+        BootstrapVariant::Production
+            | BootstrapVariant::Detached
+            | BootstrapVariant::AppContainerDetached
     ) {
         DETACHED_PROCESS
     } else {
         CREATE_NO_WINDOW
     };
+    if production {
+        let sid = profile.sid_string()?;
+        crate::wfp_observation::bfe_running()?;
+        crate::net_policy::verify_no_loopback_exemption(&sid)?;
+        for (_, counts, _) in crate::wfp_observation::inventory(&sid) {
+            if counts.permit != 0 {
+                return Err(Failure::Io("explicit_sid_permit_requires_review"));
+            }
+        }
+    }
     let job = job()?;
     let (stdin_r, stdin_w) = pipe(false)?;
     let (stdout_r, stdout_w) = pipe(true)?;
@@ -972,25 +1026,48 @@ fn run_inner(
     drop(stdout_w);
     drop(stderr_w);
     let mut writer = stdin_w.file();
-    writer
-        .write_all(input)
-        .map_err(|_| Failure::Io("write_input"))?;
-    drop(writer);
     let (send, receive) = mpsc::channel();
+    if production {
+        // The worker has to run to drain a document larger than the pipe.
+        // On any failure KillGuard and the job close the child's endpoints,
+        // unblocking this writer. No PDF is written to the filesystem.
+        let input = input.to_vec();
+        let reply = send.clone();
+        thread::Builder::new()
+            .spawn(move || {
+                let result = writer
+                    .write_all(&input)
+                    .map(|()| Vec::new())
+                    .map_err(|_| Failure::Io("write_input"));
+                drop(writer);
+                let _ = reply.send((2, result));
+            })
+            .map_err(|_| Failure::Io("start_pipe_writer"))?;
+    } else {
+        writer
+            .write_all(input)
+            .map_err(|_| Failure::Io("write_input"))?;
+        drop(writer);
+    }
     let tx = send.clone();
     let out = stdout_r.file();
     let err = stderr_r.file();
-    thread::spawn(move || {
-        let _ = tx.send((0, capture(out, STDOUT_CAP)));
-    });
-    thread::spawn(move || {
-        let _ = send.send((1, capture(err, STDERR_CAP)));
-    });
+    let cap = if production { 6_000_064 } else { STDOUT_CAP };
+    thread::Builder::new()
+        .spawn(move || {
+            let _ = tx.send((0, capture(out, cap)));
+        })
+        .map_err(|_| Failure::Io("start_stdout_reader"))?;
+    thread::Builder::new()
+        .spawn(move || {
+            let _ = send.send((1, capture(err, STDERR_CAP)));
+        })
+        .map_err(|_| Failure::Io("start_stderr_reader"))?;
     if unsafe { ResumeThread(primary_thread.0) } != 1 {
         return Err(last("resume_thread"));
     }
     let deadline = Instant::now() + timeout;
-    let mut packets: [Option<Vec<u8>>; 2] = [None, None];
+    let mut packets: [Option<Vec<u8>>; 3] = [None, None, (!production).then(Vec::new)];
     loop {
         while let Ok((index, data)) = receive.try_recv() {
             if matches!(data, Err(Failure::PipeLimit)) {
