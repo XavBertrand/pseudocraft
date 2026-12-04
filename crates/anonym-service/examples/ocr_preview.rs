@@ -40,6 +40,7 @@ fn main() -> Result<(), String> {
             "ms":start.elapsed().as_secs_f64()*1000.0,
         });
         if !stat {
+            fields["tableCandidate"] = serde_json::json!(&page.structure.table_candidate);
             fields["lines"] = serde_json::json!(
                 page.lines
                     .iter()

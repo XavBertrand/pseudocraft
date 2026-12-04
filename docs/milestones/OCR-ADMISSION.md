@@ -44,6 +44,14 @@ bornées ; une deuxième peinture d’image ou conversion arbitraire du PDF
 n’est pas un mécanisme de réparation. Les liens URI passifs déjà permis en
 revue sont retirés de la copie en mémoire avant rendu ; ils ne sont pas suivis.
 
+Une correction de compatibilité en mémoire est réservée aux petits flux
+de peinture JPEG où le scanner a compté des fins de ligne LF au lieu de
+CRLF. Le moteur vérifie la séquence unique de peinture et conserve la largeur
+de chaque champ de longueur, le nombre d’octets du fichier et tous ses
+offsets. Il collecte au plus 32 corrections avant de les appliquer,
+puis rejoue l’intégralité du profil strict. Un décalage d’objet xref n’est pas
+corrigé par ce mécanisme.
+
 Les tests synthétiques du module vérifient notamment qu’un scan de plus d’un
 Mio peut entrer en revue sans ouvrir la voie native, que l’héritage d’un
 arbre conforme n’autorise pas des comptes contradictoires, qu’un numéro de

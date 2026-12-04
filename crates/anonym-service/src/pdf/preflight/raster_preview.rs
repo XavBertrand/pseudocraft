@@ -11,55 +11,77 @@ const MAX_PAGE_IMAGE_WORK: usize = 32 * 1024 * 1024;
 const MAX_PAGE_IMAGE_PAINTS: usize = 32;
 const MAX_PREVIEW_STREAM: usize = 12 * 1024 * 1024;
 
-// Some scanners count LF while serializing CRLF in the tiny image-paint stream.
-// Keep object offsets unchanged and run the entire single-image profile afterward.
+// Some scanners count LF while serializing CRLF in tiny image-paint streams.
+// Collect every bounded candidate before changing bytes. The entire strict
+// single-image profile is revalidated by prepare_ocr, with xref offsets intact.
 pub(super) fn repair_scan_stream_length(bytes: &mut [u8]) -> Option<()> {
-    let (range, length) = bytes
-        .windows(b"/Length ".len())
-        .enumerate()
-        .filter(|(_, key)| *key == b"/Length ")
-        .find_map(|(index, key)| {
-            let start = index + key.len();
-            let tail = &bytes[start..];
-            let digits = tail.iter().take_while(|byte| byte.is_ascii_digit()).count();
-            let old = std::str::from_utf8(&tail[..digits])
-                .ok()?
-                .parse::<usize>()
-                .ok()?;
-            if old > 256 {
+    const KEY: &[u8] = b"/Length ";
+    const MAX_CANDIDATE_BYTES: usize = 320;
+    let mut repairs = Vec::new();
+    for (index, key) in bytes.windows(KEY.len()).enumerate() {
+        if key != KEY {
+            continue;
+        }
+        let start = index + KEY.len();
+        let tail = &bytes[start..(start + MAX_CANDIDATE_BYTES).min(bytes.len())];
+        if let Some((digits, length)) = scanner_stream_length(tail) {
+            if repairs.len() == MAX_PAGES {
                 return None;
             }
-            let raw = tail[digits..]
-                .trim_ascii_start()
-                .strip_prefix(b">>")?
-                .trim_ascii_start();
-            let raw = raw
-                .strip_prefix(b"stream\r\n")
-                .or_else(|| raw.strip_prefix(b"stream\n"))?;
-            let end = raw[..raw.len().min(256)]
-                .windows(9)
-                .position(|part| part == b"endstream")?;
-            let body = &raw[..end];
-            let crlf = body.windows(2).filter(|pair| *pair == b"\r\n").count();
-            if end <= old || crlf > 8 || !(0..=1).contains(&old.checked_sub(end - crlf)?) {
-                return None;
-            }
-            let parsed = Content::decode_strict(body).ok()?;
-            let [save, matrix, paint, restore] = parsed.operations.as_slice() else {
-                return None;
-            };
-            if save.operator != "q"
-                || matrix.operator != "cm"
-                || paint.operator != "Do"
-                || restore.operator != "Q"
-            {
-                return None;
-            }
-            let length = end.to_string();
-            (length.len() == digits).then_some((start..start + digits, length))
-        })?;
-    bytes[range].copy_from_slice(length.as_bytes());
+            repairs.push((start..start + digits, length));
+        }
+    }
+    if repairs.is_empty() {
+        return None;
+    }
+    for (range, length) in repairs {
+        bytes[range].copy_from_slice(length.as_bytes());
+    }
     Some(())
+}
+
+fn scanner_stream_length(tail: &[u8]) -> Option<(usize, String)> {
+    let digits = tail.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let old = std::str::from_utf8(&tail[..digits])
+        .ok()?
+        .parse::<usize>()
+        .ok()?;
+    if old > 256 {
+        return None;
+    }
+    let raw = tail[digits..]
+        .trim_ascii_start()
+        .strip_prefix(b">>")?
+        .trim_ascii_start();
+    let raw = raw
+        .strip_prefix(b"stream\r\n")
+        .or_else(|| raw.strip_prefix(b"stream\n"))?;
+    let end = raw[..raw.len().min(256)]
+        .windows(9)
+        .position(|part| part == b"endstream")?;
+    let body = &raw[..end];
+    let crlf = body.windows(2).filter(|pair| *pair == b"\r\n").count();
+    if end <= old || crlf > 8 || !(0..=1).contains(&old.checked_sub(end - crlf)?) {
+        return None;
+    }
+    let parsed = Content::decode_strict(body).ok()?;
+    let [save, matrix, paint, restore] = parsed.operations.as_slice() else {
+        return None;
+    };
+    if save.operator != "q"
+        || !save.operands.is_empty()
+        || matrix.operator != "cm"
+        || matrix.operands.len() != 6
+        || !matrix.operands.iter().all(|n| number(n).is_some())
+        || paint.operator != "Do"
+        || !matches!(paint.operands.as_slice(), [Object::Name(_)])
+        || restore.operator != "Q"
+        || !restore.operands.is_empty()
+    {
+        return None;
+    }
+    let length = end.to_string();
+    (digits == length.len()).then_some((digits, length))
 }
 
 pub(super) struct RasterAdmission {
@@ -672,10 +694,18 @@ mod tests {
         assert!(admission.pages[2].eligible);
         assert_eq!(admission.pages[1].crop, [0.0, 0.0, 1500.0, 360.0]);
         let sanitized = Document::load_mem(&admission.bytes).unwrap();
+        let page = sanitized.get_dictionary(sanitized.get_pages()[&2]).unwrap();
+        let stream = page
+            .get_deref(b"Contents", &sanitized)
+            .unwrap()
+            .as_stream()
+            .unwrap();
+        assert!(stream.content.is_empty());
         assert!(
             sanitized
                 .get_page_content(sanitized.get_pages()[&2])
-                .is_empty()
+                .iter()
+                .all(u8::is_ascii_whitespace)
         );
     }
 
@@ -724,6 +754,79 @@ mod tests {
             pdf::prepare_ocr(inconsistent),
             Err(Refusal::InvalidPdf)
         ));
+    }
+
+    #[test]
+    fn corrects_each_scanner_length_in_a_multi_page_document_without_moving_xref() {
+        let bytes = plain_rasters(&[360, 360, 360], (8, 8), false);
+        let mut doc = Document::load_mem(&bytes).unwrap();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&[240; 64], 8, 8, image::ColorType::L8.into())
+            .unwrap();
+        let image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "BitsPerComponent" => 8,
+                "ColorSpace" => "DeviceGray", "Filter" => "DCTDecode", "Width" => 8, "Height" => 8,
+            },
+            jpeg,
+        ));
+        let content = b"q\r\n320 0 0 320 0 0 cm\r\n/Scan Do\r\nQ\r\n\t";
+        for page in doc.get_pages().into_values() {
+            let paint = doc.add_object(Stream::new(dictionary! {}, content.to_vec()));
+            let page = doc.get_dictionary_mut(page).unwrap();
+            page.set("Contents", Object::Reference(paint));
+            page.set(
+                "Resources",
+                dictionary! { "XObject" => dictionary! { "Scan" => image } },
+            );
+        }
+        let mut malformed = Vec::new();
+        doc.save_to(&mut malformed).unwrap();
+        let key = format!("/Length {}", content.len());
+        let positions: Vec<_> = malformed
+            .windows(key.len())
+            .enumerate()
+            .filter_map(|(i, part)| {
+                (part == key.as_bytes()
+                    && malformed
+                        .get(i + key.len())
+                        .is_some_and(|b| !b.is_ascii_digit()))
+                .then_some(i + "/Length ".len())
+            })
+            .collect();
+        assert_eq!(positions.len(), 3);
+        let old = (content.len() - 3).to_string();
+        for pos in positions {
+            malformed[pos..pos + old.len()].copy_from_slice(old.as_bytes());
+        }
+        assert!(matches!(
+            pdf::extract(malformed.clone()),
+            Err(Refusal::InvalidPdf)
+        ));
+        let admission = pdf::prepare_ocr(malformed.clone()).unwrap();
+        assert_eq!(admission.bytes.len(), malformed.len());
+        let xref = malformed.windows(4).position(|w| w == b"xref").unwrap();
+        assert_eq!(admission.bytes[xref..], malformed[xref..]);
+        assert_eq!(admission.pages.len(), 3);
+        assert!(
+            admission
+                .pages
+                .iter()
+                .all(|page| page.eligible && page.image_bounds.is_some())
+        );
+    }
+
+    #[test]
+    fn scanner_patch_count_is_bounded_and_excess_does_not_mutate_input() {
+        let stream =
+            b"/Length 34>>\nstream\nq\r\n320 0 0 320 0 0 cm\r\n/Scan Do\r\nQ\r\n\t\nendstream\n";
+        // Check the fixture is accepted on its own, so the bound is meaningful.
+        assert!(super::repair_scan_stream_length(&mut stream.to_vec()).is_some());
+        let mut repeated = stream.repeat(super::MAX_PAGES + 1);
+        let original = repeated.clone();
+        assert!(super::repair_scan_stream_length(&mut repeated).is_none());
+        assert_eq!(repeated, original);
     }
 
     #[test]
