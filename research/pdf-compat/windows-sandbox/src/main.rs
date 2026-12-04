@@ -1,6 +1,10 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 #[cfg(windows)]
+mod dpapi_canary;
+#[cfg(windows)]
 mod launch;
+#[cfg(windows)]
+mod net_policy;
 
 #[cfg(windows)]
 mod gate {
@@ -18,7 +22,7 @@ mod gate {
 
     use crate::launch::{
         BootstrapVariant, Failure, Profile, host_pipe, is_access_denied, run, run_bootstrap,
-        run_no_window_diagnostic, windows_dir,
+        run_dpapi_canary, run_no_window_diagnostic, run_standard_diagnostic, windows_dir,
     };
 
     pub(super) static WINSOCK_FAILURE: std::sync::atomic::AtomicU32 =
@@ -184,6 +188,37 @@ mod gate {
                     return Err(Failure::Protocol);
                 }
                 loopback_control(addr, false)?;
+            }
+            (Some("dpapi_blob"), [path]) => {
+                if !crate::dpapi_canary::child_blob_denied(Path::new(path)) {
+                    return Err(Failure::Io("dpapi_blob_access_not_denied"));
+                }
+            }
+            (Some("winsock_catalog"), []) => {
+                // Diagnostic only: a read-only open of a specific system
+                // key. No values are read, no change to registry permissions.
+                use windows_sys::Win32::System::Registry::{
+                    HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, RegCloseKey, RegOpenKeyExW,
+                };
+                let key: Vec<u16> =
+                    r"SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9"
+                        .encode_utf16()
+                        .chain([0])
+                        .collect();
+                let mut handle = std::ptr::null_mut();
+                let status = unsafe {
+                    RegOpenKeyExW(
+                        HKEY_LOCAL_MACHINE,
+                        key.as_ptr(),
+                        0,
+                        KEY_QUERY_VALUE,
+                        &mut handle,
+                    )
+                };
+                if status != 0 {
+                    return Err(winsock_failure(4, status as i32));
+                }
+                unsafe { RegCloseKey(handle) };
             }
             (Some("named_pipe"), [foreign_pipe]) => {
                 // A fixture server is alive outside the container during this check.
@@ -413,6 +448,18 @@ mod gate {
             })(),
         );
         record(
+            "dpapi_and_handle_allowlist",
+            (|| {
+                let canaries = crate::dpapi_canary::BrokerCanaries::create(&scratch.0)
+                    .map_err(|_| Failure::Io("create_synthetic_dpapi_control"))?;
+                let reply = run_dpapi_canary(&profile, &exe, &stage, TIMEOUT, &canaries)?;
+                if reply != CHECKED {
+                    return Err(Failure::Protocol);
+                }
+                Ok(())
+            })(),
+        );
+        record(
             "named_pipe",
             (|| {
                 let path = OsString::from(format!(r"\\.\pipe\{name}"));
@@ -453,6 +500,24 @@ mod gate {
         record(
             "crash",
             expect_error("--probe-crash", TIMEOUT, |e| matches!(e, Failure::Child(_))),
+        );
+
+        record(
+            "no_configured_loopback_exemption",
+            profile
+                .sid_string()
+                .and_then(|sid| crate::net_policy::verify_no_loopback_exemption(&sid)),
+        );
+        let diagnostic = |label: &str, result: Result<Vec<u8>, Failure>| match result {
+            Ok(reply) if reply == CHECKED => println!("qualification_diagnostic:{label}:pass"),
+            Ok(_) => println!("qualification_diagnostic:{label}:unexpected_reply"),
+            Err(error) => println!("qualification_diagnostic:{label}:fail:{error}"),
+        };
+        let catalog = ["--probe".into(), "winsock_catalog".into()];
+        diagnostic("lpac_catalog_open", child(&catalog));
+        diagnostic(
+            "standard_catalog_open",
+            run_standard_diagnostic(&profile, &exe, &catalog, &stage, TIMEOUT),
         );
 
         for (family, listen, label, check) in [
@@ -505,6 +570,15 @@ mod gate {
                         } else {
                             Err(Failure::Protocol)
                         }),
+                    );
+                    let comparison = ["--probe".into(), check.into(), addr.to_string().into()];
+                    diagnostic(
+                        if check == "net4" {
+                            "standard_appcontainer_ipv4"
+                        } else {
+                            "standard_appcontainer_ipv6"
+                        },
+                        run_standard_diagnostic(&profile, &exe, &comparison, &stage, TIMEOUT),
                     );
                 }
                 Err(error) => {

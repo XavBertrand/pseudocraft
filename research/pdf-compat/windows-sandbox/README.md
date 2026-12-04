@@ -220,3 +220,36 @@ donne pas accès à la console du parent. L'ancienne variante est conservée
 uniquement dans la matrice zéro document. Toute la qualification de
 confinement et le rendu de la fixture PDFium doivent encore passer dans
 le mode détaché ; le démarrage du bootstrap seul ne suffit pas.
+
+### Vérifications indépendantes en LPAC détaché
+
+Le même problème a été reproduit sur un Windows 11 standard non modifié :
+en mode détaché, la sonde de démarrage passe et Winsock échoue avec 10107
+à l'initialisation. Le [run 47310981428](https://github.com/XavBertrand/pseudocraft/actions/runs/47310981428)
+mesure indépendamment le rendu en sandbox : **3 nouveaux processus PDFium
+par runner**, DLL vérifiée et fixture synthétique transmise par les pipes.
+Le rendu, les ACL fichiers, le pipe extérieur, l'interdiction de créer des
+enfants, les plafonds mémoire/sortie, le délai et la récupération après crash
+passent sur Server 2022 et 2025. Les contrôles Winsock IPv4/IPv6 hors LPAC
+se connectent aux serveurs témoins locaux ; sous LPAC, 10107 empêche
+d'atteindre l'opération à qualifier. Le statut global reste négatif.
+
+Les comparaisons suivantes sont séparées de la preuve dynamique :
+
+- [Lire la configuration des exemptions](https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationgetappcontainerconfig)
+  pour le SID frais, sans changer de règle ni autoriser le réseau.
+- Tester l'ouverture en lecture d'une clé du catalogue Winsock et comparer
+  avec un AppContainer standard détaché sur de brèves sondes sans PDF.
+  Un écart d'accès localise une différence, pas l'appel interne responsable
+  de [10107](https://learn.microsoft.com/fr-fr/windows/desktop/winsock/windows-sockets-error-codes-2).
+- Créer un blob fictif DPAPI dont le courtier vérifie le cycle exact,
+  puis vérifier que l'enfant ne peut même pas lire son fichier. Cela ne
+  prétend pas que DPAPI est globalement indisponible sous LPAC.
+- Vérifier sur l'enfant suspendu qu'un pipe explicitement autorisé est le
+  même objet noyau, et qu'un événement anonyme délibérément héritable mais
+  exclu de la liste de handles n'est pas le même objet et n'a pas franchi
+  la frontière. Les vérifications n'ouvrent aucun dossier ni secret réel.
+
+Un échec de démarrage Winsock n'est ni un refus effectif de socket, ni une
+connexion autorisée. Sans mesure dynamique suffisante et qualification de
+la cible Windows 11, aucun PDF client n'est accepté dans cette voie.

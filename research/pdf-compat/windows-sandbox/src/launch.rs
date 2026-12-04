@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::dpapi_canary::{BrokerCanaries, child_handle_matches};
+
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
@@ -109,6 +111,7 @@ impl std::fmt::Display for Failure {
                     1 => "startup",
                     2 => "socket",
                     3 => "connect",
+                    4 => "catalog_open",
                     _ => "unknown_phase",
                 };
                 write!(out, "winsock_unqualified:{phase}:{}", code & 0xffff)
@@ -622,6 +625,7 @@ pub(crate) fn suppress_critical_error_ui() -> Result<(), Failure> {
 pub(crate) enum BootstrapVariant {
     NoWindow,
     AppContainer,
+    AppContainerDetached,
     Detached,
     NoHandles,
 }
@@ -745,7 +749,7 @@ pub(crate) fn run(
         // No console inheritance. Unlike CREATE_NO_WINDOW, this mode
         // does not request the console initialization path seen to fail
         // for even a Kernel32-only executable with this AppContainer.
-        BootstrapVariant::Detached,
+        (BootstrapVariant::Detached, None),
     )
 }
 
@@ -763,7 +767,7 @@ pub(crate) fn run_no_window_diagnostic(
         stage,
         b"",
         timeout,
-        BootstrapVariant::NoWindow,
+        (BootstrapVariant::NoWindow, None),
     )
 }
 
@@ -776,7 +780,53 @@ pub(crate) fn run_bootstrap(
     timeout: Duration,
     variant: BootstrapVariant,
 ) -> Result<Vec<u8>, Failure> {
-    run_inner(profile, exe, &[], stage, b"", timeout, variant)
+    run_inner(profile, exe, &[], stage, b"", timeout, (variant, None))
+}
+
+pub(crate) fn run_standard_diagnostic(
+    profile: &Profile,
+    exe: &Path,
+    argv: &[OsString],
+    stage: &Path,
+    timeout: Duration,
+) -> Result<Vec<u8>, Failure> {
+    if !matches!(argv, [m, c, _] if m == "--probe" && (c == "net4" || c == "net6"))
+        && !matches!(argv, [m, c] if m == "--probe" && c == "winsock_catalog")
+    {
+        return Err(Failure::Protocol);
+    }
+    run_inner(
+        profile,
+        exe,
+        argv,
+        stage,
+        b"",
+        timeout,
+        (BootstrapVariant::AppContainerDetached, None),
+    )
+}
+
+pub(crate) fn run_dpapi_canary(
+    profile: &Profile,
+    exe: &Path,
+    stage: &Path,
+    timeout: Duration,
+    canaries: &BrokerCanaries,
+) -> Result<Vec<u8>, Failure> {
+    let argv = [
+        "--probe".into(),
+        "dpapi_blob".into(),
+        canaries.blob_path().as_os_str().to_owned(),
+    ];
+    run_inner(
+        profile,
+        exe,
+        &argv,
+        stage,
+        b"",
+        timeout,
+        (BootstrapVariant::Detached, Some(canaries)),
+    )
 }
 
 fn run_inner(
@@ -786,16 +836,22 @@ fn run_inner(
     stage: &Path,
     input: &[u8],
     timeout: Duration,
-    variant: BootstrapVariant,
+    (variant, canaries): (BootstrapVariant, Option<&BrokerCanaries>),
 ) -> Result<Vec<u8>, Failure> {
     // All exposed callers are analytical tests; buffer fits in a write before
     // resume even when a negative probe deliberately does not read.
     if input.len() > 1024 {
         return Err(Failure::Protocol);
     }
-    let lpac_required = variant != BootstrapVariant::AppContainer;
+    let lpac_required = !matches!(
+        variant,
+        BootstrapVariant::AppContainer | BootstrapVariant::AppContainerDetached
+    );
     let use_handles = variant != BootstrapVariant::NoHandles;
-    let console = if variant == BootstrapVariant::Detached {
+    let console = if matches!(
+        variant,
+        BootstrapVariant::Detached | BootstrapVariant::AppContainerDetached
+    ) {
         DETACHED_PROCESS
     } else {
         CREATE_NO_WINDOW
@@ -880,6 +936,20 @@ fn run_inner(
         return Err(Failure::Protocol);
     }
     token_flags(process.0.0, profile, lpac_required)?;
+    if let Some(canaries) = canaries {
+        if !child_handle_matches(process.0.0, stdin_r.0)
+            .map_err(|_| Failure::Io("allowed_pipe_compare"))?
+        {
+            return Err(Failure::Io("allowed_pipe_not_inherited"));
+        }
+        if !canaries
+            .handle_not_inherited(process.0.0)
+            .map_err(|_| Failure::Io("canary_handle_compare"))?
+        {
+            return Err(Failure::Io("unexpected_handle_inherited"));
+        }
+    }
+
     drop(stdin_r);
     drop(stdout_w);
     drop(stderr_w);
