@@ -7,15 +7,16 @@ différent : il ne peut pas ouvrir de document utilisateur.
 1. Dézipper l’archive dans un dossier local (ne pas lancer directement depuis
    le ZIP), ou installer le Setup pour le compte courant. Ne pas exécuter
    en administrateur et ne modifier aucune protection Windows.
-2. Lancer PseudoCraft. Faire le premier provisionnement normal des modèles OCR
-   si l’application l’indique ; les modèles déjà provisionnés fonctionnent
-   hors ligne. PDFium et son worker sont livrés dans le sous-dossier
-   `assets` et n’ont pas à être installés ni téléchargés sur le poste.
-3. Dans un dossier de test, choisir **Aperçu OCR** et ouvrir d’abord un PDF
-   synthétique textuel ou scanné, puis une page tournée ou un PDF mixte.
-   La notice « Lecture de l’image de la page avec PDFium » identifie le nouveau
-   parcours. Vérifier la première et la dernière page, le changement de page
-   et la correction manuelle d’orientation.
+2. Lancer PseudoCraft et ouvrir **Options → Modèles locaux** si un modèle
+   manque. Les modèles déjà installés sont réutilisés sans réseau. Le
+   téléchargement est explicite ; l’[import hors ligne](../../docs/models-hors-ligne.md)
+   est disponible sur un poste aux accès restreints. PDFium et son worker sont
+   inclus dans le sous-dossier `assets`.
+3. Dans un dossier de test, déposer un PDF fictif ou utiliser **le même bouton
+   de sélection que pour un TXT**. Vérifier la revue de texte pour un PDF natif
+   admis, puis le passage automatique à la lecture seule pour un scan et un PDF
+   mixte. La notice PDFium identifie le rendu confiné. Contrôler la première
+   et la dernière page, le changement de page et la rotation manuelle.
 4. Si ça passe, tester les dix documents localement, sans les joindre à un
    ticket ni les téléverser. Noter seulement un identifiant D01…D10, les pages
    en échec et les libellés, sans recopier de texte confidentiel.
@@ -50,3 +51,17 @@ ou un unique raster P5 à longueur exacte. Aucun droit n’est ajouté au worker
 pour les dossiers utilisateur ou le réseau. Une exception, un refus de
 confinement, une empreinte erronée, un délai ou un protocole invalide ne
 déclenche ni analyse hors sandbox ni repli automatique de ce parcours.
+
+
+## Import et modèles : essais de non-régression
+
+- Annuler la boîte de fichiers, puis annuler en cours d’analyse. Aucun
+  brouillon ne doit être publié et les actions redeviennent disponibles
+  après la fin de l’étape native en cours. L’annulation est coopérative,
+  pas un arrêt forcé du modèle en cours d’inférence.
+- Sans modèles OCR, ouvrir un TXT puis un PDF textuel admis avec GLiNER.
+  Le scan doit indiquer le modèle manquant et rester non exportable.
+- Sans GLiNER mais avec les deux modèles OCR, ouvrir le scan dans l’aperçu.
+  Sans orientation mais avec OCR, vérifier la rotation manuelle.
+- Déconnecter le réseau, importer les fichiers épinglés depuis une source
+  locale approuvée puis refaire l’essai. Un fichier altéré doit être refusé.
