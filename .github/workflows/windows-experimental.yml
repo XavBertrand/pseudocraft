@@ -94,15 +94,8 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows NSIS setup executable.' }
           Copy-Item -LiteralPath $installers[0].FullName -Destination 'target/PseudoCraft-Windows-x64-Setup.exe'
-      - name: Upload the portable ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: target/PseudoCraft-Windows-x64-Portable.zip
-          archive: false
-          if-no-files-found: error
-      - name: Upload the setup executable
-        uses: actions/upload-artifact@v7
-        with:
-          path: target/PseudoCraft-Windows-x64-Setup.exe
-          archive: false
-          if-no-files-found: error
+      - name: Report Windows package sizes and hashes (public binary freeze)
+        run: |
+          Get-ChildItem -LiteralPath 'target' -File | Where-Object Name -Match '^PseudoCraft-Windows-x64-(Portable|Setup)' | ForEach-Object {
+            Write-Host "$($_.Name): $($_.Length) bytes; SHA256 $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+          }

@@ -40,9 +40,11 @@ jobs:
           }
           Copy-Item -LiteralPath 'target/x86_64-pc-windows-msvc/release/gliner-bench.exe' -Destination 'benchmark-artifact'
           Copy-Item -LiteralPath 'tools/m2/runtime-assets.json','tools/m2/measured-graph.json' -Destination 'benchmark-artifact'
-      - name: Upload the headless M2 benchmark
+      - name: Upload benchmark metadata (no executables)
         uses: actions/upload-artifact@v7
         with:
-          name: PseudoCraft-M2-GLiNER-Windows-x64
-          path: benchmark-artifact
+          name: PseudoCraft-M2-GLiNER-Windows-metadata
+          path: |
+            benchmark-artifact/runtime-assets.json
+            benchmark-artifact/measured-graph.json
           if-no-files-found: error

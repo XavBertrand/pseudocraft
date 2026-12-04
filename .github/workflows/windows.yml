@@ -51,12 +51,6 @@ jobs:
           }
           New-Item -ItemType Directory -Path 'artifacts' -Force | Out-Null
           Copy-Item -LiteralPath $binary.FullName -Destination 'artifacts/PseudoCraft-DEMONSTRATION.exe'
-      - name: Upload the demonstration executable
-        uses: actions/upload-artifact@v7
-        with:
-          name: PseudoCraft-Windows-x64-DEMONSTRATION
-          path: artifacts/PseudoCraft-DEMONSTRATION.exe
-          if-no-files-found: error
       - name: Bundle the optional offline NSIS installer
         if: github.event_name == 'workflow_dispatch' && inputs.installer
         working-directory: apps/desktop
@@ -69,10 +63,5 @@ jobs:
             throw "Expected one NSIS setup executable, found $($installers.Count)"
           }
           Copy-Item -LiteralPath $installers[0].FullName -Destination 'artifacts/PseudoCraft-DEMONSTRATION-setup.exe'
-      - name: Upload the demonstration installer
-        if: github.event_name == 'workflow_dispatch' && inputs.installer
-        uses: actions/upload-artifact@v7
-        with:
-          name: PseudoCraft-Windows-x64-DEMONSTRATION-installer
-          path: artifacts/PseudoCraft-DEMONSTRATION-setup.exe
-          if-no-files-found: error
+      - name: Report demonstration hashes (public binary freeze)
+        run: Get-ChildItem -LiteralPath 'artifacts' -File | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize

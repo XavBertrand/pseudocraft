@@ -1,0 +1,30 @@
+name: Retire inventoried Windows test binaries
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/retire-windows-artifacts-20261204.yml']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  retire:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.event.before == 'b511cc60fa56c196444e2b49b375148b222519d0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm inventory and preserve diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/retire-windows-artifacts-20261204.py preserve
+      - name: Preserve reports and digest inventory before removal
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-artifact-retirement-evidence
+          path: retirement-evidence/*.json
+          if-no-files-found: error
+      - name: Withdraw the exact inventoried artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/retire-windows-artifacts-20261204.py retire
