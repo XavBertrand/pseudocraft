@@ -22,12 +22,15 @@ use windows_sys::Win32::{
     Security::{
         Authorization::ConvertSidToStringSidW,
         FreeSid, GetTokenInformation,
-        Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
+        Isolation::{
+            CreateAppContainerProfile, DeleteAppContainerProfile, GetAppContainerFolderPath,
+        },
         PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, TOKEN_QUERY, TokenCapabilities,
         TokenIsAppContainer, TokenIsLessPrivilegedAppContainer,
     },
     Storage::FileSystem::PIPE_ACCESS_DUPLEX,
     System::{
+        Com::CoTaskMemFree,
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
             JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
@@ -63,6 +66,8 @@ const STDERR_CAP: usize = 4 * 1024;
 pub(crate) enum Failure {
     Win32(&'static str, u32),
     Profile(i32),
+    ProfileFolder(i32),
+    ProfileFolderMismatch,
     Io(&'static str),
     Token,
     PipeLimit,
@@ -76,6 +81,8 @@ impl std::fmt::Display for Failure {
         match self {
             Self::Win32(stage, code) => write!(out, "{stage}:win32:{code}"),
             Self::Profile(code) => write!(out, "profile:hresult:{code:#x}"),
+            Self::ProfileFolder(code) => write!(out, "profile_folder:hresult:{code:#x}"),
+            Self::ProfileFolderMismatch => out.write_str("profile_folder_outside_fresh_container"),
             Self::Io(stage) => write!(out, "io:{stage}"),
             Self::Token => out.write_str("unexpected_token"),
             Self::PipeLimit => out.write_str("output_limit"),
@@ -104,6 +111,59 @@ fn wide(s: &OsStr) -> Result<Vec<u16>, Failure> {
         return Err(Failure::Protocol);
     }
     result.push(0);
+    Ok(result)
+}
+
+fn profile_local_dir(path: &Path, unique: &OsStr) -> bool {
+    use std::path::{Component, Prefix};
+
+    let local_volume = matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    let equals = |value: &OsStr, expected: &OsStr| {
+        value
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy())
+    };
+    let parent = path.parent();
+    path.is_absolute()
+        && local_volume
+        && !path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+        && path
+            .file_name()
+            .is_some_and(|v| equals(v, OsStr::new("AC")))
+        && parent
+            .and_then(Path::file_name)
+            .is_some_and(|v| equals(v, unique))
+        && parent
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|v| equals(v, OsStr::new("Packages")))
+}
+
+fn environment_block(system_root: &Path, local: &Path) -> Result<Vec<u16>, Failure> {
+    let temp = local.join("Temp");
+    // Ordered by key using Windows' case-insensitive environment ordering.
+    // Never inherit the broker's PATH, USERPROFILE, tokens or other variables.
+    let mut result = Vec::new();
+    for (key, value) in [
+        ("LOCALAPPDATA=", local),
+        ("SystemRoot=", system_root),
+        ("TEMP=", temp.as_path()),
+        ("TMP=", temp.as_path()),
+    ] {
+        let mut item = OsString::from(key);
+        item.push(value);
+        result.extend(wide(&item)?);
+    }
+    result.push(0);
+    if result.len() > 32767 {
+        return Err(Failure::Protocol);
+    }
     Ok(result)
 }
 
@@ -183,6 +243,28 @@ impl Profile {
             return Err(Failure::Token);
         }
         Ok(Self { name, sid })
+    }
+
+    fn local_data(&self) -> Result<PathBuf, Failure> {
+        let sid = wide(OsStr::new(&self.sid_string()?))?;
+        let mut raw = null_mut();
+        let code = unsafe { GetAppContainerFolderPath(sid.as_ptr(), &mut raw) };
+        if code < 0 || raw.is_null() {
+            if !raw.is_null() {
+                unsafe { CoTaskMemFree(raw.cast()) };
+            }
+            return Err(Failure::ProfileFolder(code));
+        }
+        let count = (0..32768).find(|&n| unsafe { *raw.add(n) == 0 });
+        let path = count.map(|n| {
+            PathBuf::from(OsString::from_wide(unsafe {
+                std::slice::from_raw_parts(raw, n)
+            }))
+        });
+        unsafe { CoTaskMemFree(raw.cast()) };
+        let unique = OsString::from_wide(&self.name[..self.name.len() - 1]);
+        path.filter(|p| profile_local_dir(p, &unique))
+            .ok_or(Failure::ProfileFolderMismatch)
     }
 
     pub(crate) fn sid_string(&self) -> Result<String, Failure> {
@@ -497,10 +579,7 @@ pub(crate) fn run(
     let app = wide(exe.as_os_str())?;
     let cwd = wide(stage.as_os_str())?;
     let mut cmd = command_line(exe, argv)?;
-    let mut system_root = OsString::from("SystemRoot=");
-    system_root.push(windows_dir()?);
-    let mut env = wide(&system_root)?;
-    env.push(0);
+    let env = environment_block(&windows_dir()?, &profile.local_data()?)?;
     ok(
         unsafe {
             CreateProcessW(
@@ -600,4 +679,40 @@ pub(crate) fn run(
 
 pub(crate) fn is_access_denied(error: io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5 | 10013))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn environment_contains_only_system_and_ephemeral_profile_locations() {
+        let profile = Path::new(r"C:\Users\éxample\AppData\Local\Packages\probe.1\AC");
+        assert!(profile_local_dir(profile, OsStr::new("Probe.1")));
+        assert!(!profile_local_dir(profile, OsStr::new("Probe.2")));
+        assert!(!profile_local_dir(
+            Path::new(r"C:\Users\éxample\AppData\Local"),
+            OsStr::new("Probe.1")
+        ));
+        assert!(!profile_local_dir(
+            Path::new(r"\\host\share\Packages\Probe.1\AC"),
+            OsStr::new("Probe.1")
+        ));
+        let block = environment_block(Path::new(r"C:\Windows"), profile).unwrap();
+        assert_eq!(&block[block.len() - 2..], &[0, 0]);
+        let pairs = block[..block.len() - 2]
+            .split(|c| *c == 0)
+            .map(String::from_utf16)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            pairs,
+            [
+                r"LOCALAPPDATA=C:\Users\éxample\AppData\Local\Packages\probe.1\AC",
+                r"SystemRoot=C:\Windows",
+                r"TEMP=C:\Users\éxample\AppData\Local\Packages\probe.1\AC\Temp",
+                r"TMP=C:\Users\éxample\AppData\Local\Packages\probe.1\AC\Temp",
+            ]
+        );
+    }
 }
