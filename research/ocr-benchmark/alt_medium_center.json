@@ -1,0 +1,690 @@
+{
+  "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "runtime": "1.22.1",
+  "tier": "medium",
+  "orientation": "center",
+  "cpu_intra_op_threads": 2,
+  "cpu_inter_op_threads": 1,
+  "init_ms": 1156.6740779999236,
+  "peak_rss_mib_process": 722.2578125,
+  "weights_bytes": {
+    "PP-OCRv6_medium_det_onnx": 62032837,
+    "PP-OCRv6_medium_rec_onnx": 76554979,
+    "PP-LCNet_x1_0_doc_ori_onnx": 6788069
+  },
+  "rows": [
+    {
+      "synthetic_id": "clean",
+      "angle": 0,
+      "angle_score": 0.9230232834815979,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 391,
+        "word_errors": 0,
+        "ref_words": 57,
+        "words_present": 57,
+        "accented_total": 16,
+        "accented_present": 16,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 35.53829099996619,
+          "orientation": 10.977102999959243,
+          "detection": 2144.5634330000303,
+          "recognition": 3633.782043999986,
+          "total": 5824.870667000027
+        },
+        "hot": {
+          "decode": 50.78039249997346,
+          "orientation": 17.15479299997469,
+          "detection": 1431.4990849999845,
+          "recognition": 3842.91887400002,
+          "total": 5342.36427549996
+        }
+      }
+    },
+    {
+      "synthetic_id": "columns",
+      "angle": 0,
+      "angle_score": 0.9261782169342041,
+      "detected": 13,
+      "metrics": {
+        "char_errors": 140,
+        "ref_chars": 241,
+        "word_errors": 24,
+        "ref_words": 38,
+        "words_present": 38,
+        "accented_total": 9,
+        "accented_present": 9,
+        "fields_exact": 8,
+        "fields_total": 8,
+        "fields_by_type": {
+          "name": {
+            "exact": 2,
+            "total": 2
+          },
+          "address": {
+            "exact": 2,
+            "total": 2
+          },
+          "date": {
+            "exact": 2,
+            "total": 2
+          },
+          "reference": {
+            "exact": 2,
+            "total": 2
+          }
+        },
+        "anchors_found": 12,
+        "anchors_total": 12,
+        "anchor_pairs_total": 11,
+        "anchor_pairs_ok": 10,
+        "anchor_order_ok": false
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 63.03763100004289,
+          "orientation": 14.84686399999191,
+          "detection": 1779.3563909999648,
+          "recognition": 2400.7253229999606,
+          "total": 4257.973801000048
+        },
+        "hot": {
+          "decode": 37.115578999930676,
+          "orientation": 15.58813150001015,
+          "detection": 1650.049531000036,
+          "recognition": 2511.7367495000167,
+          "total": 4214.499059499929
+        }
+      }
+    },
+    {
+      "synthetic_id": "degraded",
+      "angle": 0,
+      "angle_score": 0.9242452383041382,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 6,
+        "ref_chars": 391,
+        "word_errors": 9,
+        "ref_words": 57,
+        "words_present": 48,
+        "accented_total": 16,
+        "accented_present": 15,
+        "fields_exact": 3,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 0,
+            "total": 1
+          }
+        },
+        "anchors_found": 2,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 1,
+        "anchor_order_ok": null
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 33.766846000048645,
+          "orientation": 8.224749999953929,
+          "detection": 1966.1948870000288,
+          "recognition": 3322.9412150000144,
+          "total": 5331.135280000012
+        },
+        "hot": {
+          "decode": 33.506084999999075,
+          "orientation": 15.140523500008385,
+          "detection": 987.8454574999864,
+          "recognition": 1928.0139574999566,
+          "total": 2964.514044999987
+        }
+      }
+    },
+    {
+      "synthetic_id": "en-columns",
+      "angle": 0,
+      "angle_score": 0.926108181476593,
+      "detected": 13,
+      "metrics": {
+        "char_errors": 128,
+        "ref_chars": 216,
+        "word_errors": 20,
+        "ref_words": 33,
+        "words_present": 33,
+        "accented_total": 0,
+        "accented_present": 0,
+        "fields_exact": 8,
+        "fields_total": 8,
+        "fields_by_type": {
+          "name": {
+            "exact": 2,
+            "total": 2
+          },
+          "address": {
+            "exact": 2,
+            "total": 2
+          },
+          "date": {
+            "exact": 2,
+            "total": 2
+          },
+          "reference": {
+            "exact": 2,
+            "total": 2
+          }
+        },
+        "anchors_found": 12,
+        "anchors_total": 12,
+        "anchor_pairs_total": 11,
+        "anchor_pairs_ok": 10,
+        "anchor_order_ok": false
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 35.80199500004255,
+          "orientation": 7.323522999968191,
+          "detection": 887.686515999917,
+          "recognition": 1497.689029000071,
+          "total": 2428.5103170000184
+        },
+        "hot": {
+          "decode": 35.327451499938434,
+          "orientation": 10.1806824999926,
+          "detection": 908.431405999977,
+          "recognition": 1612.3890545000563,
+          "total": 2566.3378990000183
+        }
+      }
+    },
+    {
+      "synthetic_id": "left270",
+      "angle": 270,
+      "angle_score": 0.9256376624107361,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 397,
+        "word_errors": 0,
+        "ref_words": 57,
+        "words_present": 57,
+        "accented_total": 16,
+        "accented_present": 16,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 36.2038460000349,
+          "orientation": 40.085146000024,
+          "detection": 925.8019119999972,
+          "recognition": 2272.0080440000174,
+          "total": 3274.11061600003
+        },
+        "hot": {
+          "decode": 36.131122500023594,
+          "orientation": 40.935255999954734,
+          "detection": 825.3266404999522,
+          "recognition": 2368.60099799992,
+          "total": 3271.004031500013
+        }
+      }
+    },
+    {
+      "synthetic_id": "merged",
+      "angle": 0,
+      "angle_score": 0.9102810621261597,
+      "detected": 17,
+      "metrics": {
+        "char_errors": 2,
+        "ref_chars": 267,
+        "word_errors": 1,
+        "ref_words": 41,
+        "words_present": 40,
+        "accented_total": 11,
+        "accented_present": 11,
+        "fields_exact": 11,
+        "fields_total": 12,
+        "fields_by_type": {
+          "name": {
+            "exact": 4,
+            "total": 4
+          },
+          "address": {
+            "exact": 4,
+            "total": 4
+          },
+          "date": {
+            "exact": 0,
+            "total": 0
+          },
+          "reference": {
+            "exact": 3,
+            "total": 4
+          }
+        },
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_pairs_total": 4,
+        "anchor_pairs_ok": 4,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 36.22417700000824,
+          "orientation": 6.713891000003969,
+          "detection": 999.0772639999932,
+          "recognition": 1905.9084980000307,
+          "total": 2947.931801999971
+        },
+        "hot": {
+          "decode": 33.52074750000611,
+          "orientation": 9.860372500043013,
+          "detection": 901.4062210000588,
+          "recognition": 1898.1448920000048,
+          "total": 2842.940481000028
+        }
+      }
+    },
+    {
+      "synthetic_id": "mixed",
+      "angle": 0,
+      "angle_score": 0.9219768047332764,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 398,
+        "word_errors": 0,
+        "ref_words": 59,
+        "words_present": 59,
+        "accented_total": 16,
+        "accented_present": 16,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 31.752395000012257,
+          "orientation": 15.394642999922326,
+          "detection": 1002.4059529999931,
+          "recognition": 2351.3040760000194,
+          "total": 3400.86549800003
+        },
+        "hot": {
+          "decode": 40.968586999952095,
+          "orientation": 9.179188000018712,
+          "detection": 986.4316465000229,
+          "recognition": 2322.1502619999796,
+          "total": 3358.7378199999876
+        }
+      }
+    },
+    {
+      "synthetic_id": "right90",
+      "angle": 90,
+      "angle_score": 0.9241914749145508,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 392,
+        "word_errors": 0,
+        "ref_words": 57,
+        "words_present": 57,
+        "accented_total": 16,
+        "accented_present": 16,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 31.964911000045504,
+          "orientation": 33.83911200000966,
+          "detection": 942.7330089999941,
+          "recognition": 2558.1565579999506,
+          "total": 3566.734219999944
+        },
+        "hot": {
+          "decode": 62.452856499987774,
+          "orientation": 75.10696399998551,
+          "detection": 1071.8543830000158,
+          "recognition": 2577.5334689999454,
+          "total": 3787.079234000032
+        }
+      }
+    },
+    {
+      "synthetic_id": "ruled",
+      "angle": 0,
+      "angle_score": 0.9102810621261597,
+      "detected": 16,
+      "metrics": {
+        "char_errors": 2,
+        "ref_chars": 237,
+        "word_errors": 1,
+        "ref_words": 36,
+        "words_present": 35,
+        "accented_total": 10,
+        "accented_present": 10,
+        "fields_exact": 11,
+        "fields_total": 12,
+        "fields_by_type": {
+          "name": {
+            "exact": 4,
+            "total": 4
+          },
+          "address": {
+            "exact": 4,
+            "total": 4
+          },
+          "date": {
+            "exact": 0,
+            "total": 0
+          },
+          "reference": {
+            "exact": 3,
+            "total": 4
+          }
+        },
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_pairs_total": 4,
+        "anchor_pairs_ok": 4,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 31.117424000058236,
+          "orientation": 9.288930000025175,
+          "detection": 869.2529780000768,
+          "recognition": 1968.692246000046,
+          "total": 2878.3592209999824
+        },
+        "hot": {
+          "decode": 30.85718300002327,
+          "orientation": 6.693351500018707,
+          "detection": 1099.7219024999936,
+          "recognition": 1850.2015084999925,
+          "total": 2987.4812560000805
+        }
+      }
+    },
+    {
+      "synthetic_id": "skew4",
+      "angle": 0,
+      "angle_score": 0.9209677577018738,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 392,
+        "word_errors": 0,
+        "ref_words": 57,
+        "words_present": 57,
+        "accented_total": 15,
+        "accented_present": 15,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 44.06023499996081,
+          "orientation": 14.461492000009457,
+          "detection": 947.37619,
+          "recognition": 2395.661636,
+          "total": 3401.5688459999183
+        },
+        "hot": {
+          "decode": 40.8467780000592,
+          "orientation": 9.029842999950688,
+          "detection": 883.2712500000071,
+          "recognition": 2796.8316710000636,
+          "total": 3729.9882710000247
+        }
+      }
+    },
+    {
+      "synthetic_id": "unruled",
+      "angle": 0,
+      "angle_score": 0.9256581664085388,
+      "detected": 16,
+      "metrics": {
+        "char_errors": 2,
+        "ref_chars": 237,
+        "word_errors": 1,
+        "ref_words": 36,
+        "words_present": 35,
+        "accented_total": 10,
+        "accented_present": 10,
+        "fields_exact": 11,
+        "fields_total": 12,
+        "fields_by_type": {
+          "name": {
+            "exact": 4,
+            "total": 4
+          },
+          "address": {
+            "exact": 4,
+            "total": 4
+          },
+          "date": {
+            "exact": 0,
+            "total": 0
+          },
+          "reference": {
+            "exact": 3,
+            "total": 4
+          }
+        },
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_pairs_total": 4,
+        "anchor_pairs_ok": 4,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 39.073249000011856,
+          "orientation": 12.520809999955418,
+          "detection": 1451.0455180000008,
+          "recognition": 2309.3194860000494,
+          "total": 3811.967457000037
+        },
+        "hot": {
+          "decode": 36.50515250001263,
+          "orientation": 7.714417499983028,
+          "detection": 1136.1995675000003,
+          "recognition": 1931.316766000009,
+          "total": 3111.745777500005
+        }
+      }
+    },
+    {
+      "synthetic_id": "upside180",
+      "angle": 180,
+      "angle_score": 0.9281425476074219,
+      "detected": 12,
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 393,
+        "word_errors": 0,
+        "ref_words": 57,
+        "words_present": 57,
+        "accented_total": 15,
+        "accented_present": 15,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "fields_by_type": {
+          "name": {
+            "exact": 1,
+            "total": 1
+          },
+          "address": {
+            "exact": 1,
+            "total": 1
+          },
+          "date": {
+            "exact": 1,
+            "total": 1
+          },
+          "reference": {
+            "exact": 1,
+            "total": 1
+          }
+        },
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_pairs_total": 2,
+        "anchor_pairs_ok": 2,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "decode": 32.34356999996635,
+          "orientation": 33.32146999991892,
+          "detection": 1030.9274469999536,
+          "recognition": 2731.586360999927,
+          "total": 3828.187691000039
+        },
+        "hot": {
+          "decode": 36.52523749997272,
+          "orientation": 34.6250079999777,
+          "detection": 876.2211119999961,
+          "recognition": 2491.0884320000264,
+          "total": 3438.4689280000202
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "import_ms": 85.3,
+  "init_session_ms": 1613.4,
+  "first_page_ms": 866.3,
+  "cases": {
+    "clean": {
+      "hot_doc_ms": [
+        461.3,
+        782.2,
+        459.2
+      ],
+      "hot_doc_p50_ms": 461.3
+    },
+    "columns": {
+      "hot_doc_ms": [
+        334.6,
+        380.5,
+        286.1
+      ],
+      "hot_doc_p50_ms": 334.6
+    },
+    "degraded": {
+      "hot_doc_ms": [
+        317.8,
+        404.8,
+        355.3
+      ],
+      "hot_doc_p50_ms": 355.3
+    },
+    "en-columns": {
+      "hot_doc_ms": [
+        326.3,
+        298.2,
+        257.4
+      ],
+      "hot_doc_p50_ms": 298.2
+    },
+    "left270": {
+      "hot_doc_ms": [
+        399.6,
+        279.1,
+        341.2
+      ],
+      "hot_doc_p50_ms": 341.2
+    },
+    "merged": {
+      "hot_doc_ms": [
+        315.0,
+        236.0,
+        341.2
+      ],
+      "hot_doc_p50_ms": 315.0
+    },
+    "mixed": {
+      "hot_doc_ms": [
+        291.4,
+        266.1,
+        216.0
+      ],
+      "hot_doc_p50_ms": 266.1
+    },
+    "right90": {
+      "hot_doc_ms": [
+        318.5,
+        347.1,
+        241.2
+      ],
+      "hot_doc_p50_ms": 318.5
+    },
+    "ruled": {
+      "hot_doc_ms": [
+        257.1,
+        599.7,
+        288.9
+      ],
+      "hot_doc_p50_ms": 288.9
+    },
+    "skew4": {
+      "hot_doc_ms": [
+        244.0,
+        243.3,
+        241.5
+      ],
+      "hot_doc_p50_ms": 243.3
+    },
+    "unruled": {
+      "hot_doc_ms": [
+        282.9,
+        460.6,
+        498.8
+      ],
+      "hot_doc_p50_ms": 460.6
+    },
+    "upside180": {
+      "hot_doc_ms": [
+        797.3,
+        577.8,
+        740.0
+      ],
+      "hot_doc_p50_ms": 740.0
+    }
+  },
+  "peak_self_mib": 507.5
+}

@@ -1,0 +1,124 @@
+{
+  "init_ms": 5383.8,
+  "params": {
+    "device": "cpu",
+    "cpu_threads": 1,
+    "enable_mkldnn": false,
+    "use_doc_orientation_classify": true,
+    "use_doc_unwarping": false,
+    "use_textline_orientation": false,
+    "use_region_detection": false,
+    "use_seal_recognition": false,
+    "use_formula_recognition": false,
+    "use_chart_recognition": false,
+    "use_table_recognition": true,
+    "text_detection_model_name": "PP-OCRv6_small_det",
+    "text_recognition_model_name": "PP-OCRv6_small_rec",
+    "text_det_limit_side_len": 1024,
+    "text_det_limit_type": "max",
+    "wired_table_structure_recognition_model_name": "SLANet_plus"
+  },
+  "peak_rss_mib": 1412.97265625,
+  "cases": {
+    "left270": {
+      "ms": [
+        16142.5
+      ],
+      "char_errors": 1,
+      "chars": 397,
+      "word_errors": 1,
+      "words": 57,
+      "words_present": 56,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "mixed": {
+      "ms": [
+        13037.4
+      ],
+      "char_errors": 0,
+      "chars": 398,
+      "word_errors": 0,
+      "words": 59,
+      "words_present": 59,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "right90": {
+      "ms": [
+        13777.6
+      ],
+      "char_errors": 0,
+      "chars": 392,
+      "word_errors": 0,
+      "words": 57,
+      "words_present": 57,
+      "accented_words": 16,
+      "accented_present": 16,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "skew4": {
+      "ms": [
+        12445.3
+      ],
+      "char_errors": 0,
+      "chars": 392,
+      "word_errors": 0,
+      "words": 57,
+      "words_present": 57,
+      "accented_words": 15,
+      "accented_present": 15,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    },
+    "upside180": {
+      "ms": [
+        14143.3
+      ],
+      "char_errors": 0,
+      "chars": 393,
+      "word_errors": 0,
+      "words": 57,
+      "words_present": 57,
+      "accented_words": 15,
+      "accented_present": 15,
+      "fields_total": 4,
+      "fields_exact": 4,
+      "order_pairs": 2,
+      "order_pairs_ok": 2,
+      "rows_total": 0,
+      "rows_colocated": 0,
+      "table_count": 0,
+      "table_html": []
+    }
+  }
+}

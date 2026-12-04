@@ -1,0 +1,531 @@
+{
+  "init_ms": 1634.6920099999807,
+  "peak_rss_mib_process": 1485.1015625,
+  "cpu_intra_op_threads": 2,
+  "weights_bytes": {
+    "PP-LCNet_x1_0_doc_ori_onnx": 6788069,
+    "PP-DocLayoutV3_onnx": 130502049,
+    "PP-OCRv6_small_det_onnx": 9880512,
+    "PP-OCRv6_small_rec_onnx": 21159378,
+    "SLANet_plus_onnx": 7782138
+  },
+  "rows": [
+    {
+      "synthetic_id": "clean",
+      "angle": 0,
+      "orientation_score": 0.9230232834815979,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 391,
+        "word_errors": 0,
+        "ref_words": 57,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 13.08674400002019,
+          "layout": 2744.95265500002,
+          "detection": 755.6651869999769,
+          "recognition": 1180.0981950000278,
+          "table_and_order": 0.31740399992941093,
+          "total": 4729.780638999955,
+          "decode": 35.660453999980746
+        },
+        "hot": {
+          "orientation": 8.49025200000142,
+          "layout": 2713.676102500017,
+          "detection": 652.611031000049,
+          "recognition": 1064.988459999995,
+          "table_and_order": 0.29190599997264144,
+          "total": 4483.654899500096,
+          "decode": 43.597148000060315
+        }
+      }
+    },
+    {
+      "synthetic_id": "columns",
+      "angle": 0,
+      "orientation_score": 0.9261782169342041,
+      "layout_boxes": 13,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 137,
+        "ref_chars": 241,
+        "word_errors": 24,
+        "ref_words": 38,
+        "fields_exact": 8,
+        "fields_total": 8,
+        "anchors_found": 12,
+        "anchors_total": 12,
+        "anchor_order_ok": false
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 17.132178999986536,
+          "layout": 2545.3943740000113,
+          "detection": 298.8793890000352,
+          "recognition": 704.4925159999593,
+          "table_and_order": 0.4234120000319308,
+          "total": 3601.105212000107,
+          "decode": 34.783342000082484
+        },
+        "hot": {
+          "orientation": 15.958815499971024,
+          "layout": 2324.436124500039,
+          "detection": 623.0297189999874,
+          "recognition": 741.3062015000378,
+          "table_and_order": 0.24987299997292212,
+          "total": 3737.7094360000456,
+          "decode": 32.72870250003734
+        }
+      }
+    },
+    {
+      "synthetic_id": "degraded",
+      "angle": 0,
+      "orientation_score": 0.9242452383041382,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 26,
+        "ref_chars": 391,
+        "word_errors": 38,
+        "ref_words": 57,
+        "fields_exact": 2,
+        "fields_total": 4,
+        "anchors_found": 0,
+        "anchors_total": 3,
+        "anchor_order_ok": null
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 15.776223000102618,
+          "layout": 3815.123244999995,
+          "detection": 562.589217999971,
+          "recognition": 1498.7780619999285,
+          "table_and_order": 0.44909100006407243,
+          "total": 5979.056742000012,
+          "decode": 86.34090299995023
+        },
+        "hot": {
+          "orientation": 20.053574000030494,
+          "layout": 2892.503328000032,
+          "detection": 416.85884800000395,
+          "recognition": 914.6309044999725,
+          "table_and_order": 0.27340399998365683,
+          "total": 4300.152322500026,
+          "decode": 55.83226400000285
+        }
+      }
+    },
+    {
+      "synthetic_id": "en-columns",
+      "angle": 0,
+      "orientation_score": 0.926108181476593,
+      "layout_boxes": 13,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 128,
+        "ref_chars": 216,
+        "word_errors": 20,
+        "ref_words": 33,
+        "fields_exact": 8,
+        "fields_total": 8,
+        "anchors_found": 12,
+        "anchors_total": 12,
+        "anchor_order_ok": false
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 19.12820199993348,
+          "layout": 3111.28205,
+          "detection": 493.77761900007044,
+          "recognition": 645.8893229998921,
+          "table_and_order": 0.29794500005664304,
+          "total": 4303.340104999961,
+          "decode": 32.964966000008644
+        },
+        "hot": {
+          "orientation": 13.535084000011466,
+          "layout": 2774.6210189999942,
+          "detection": 469.39397199997757,
+          "recognition": 849.7323159999723,
+          "table_and_order": 0.20665900001404225,
+          "total": 4146.586834499999,
+          "decode": 39.09778450002932
+        }
+      }
+    },
+    {
+      "synthetic_id": "left270",
+      "angle": 270,
+      "orientation_score": 0.9256376624107361,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 397,
+        "word_errors": 0,
+        "ref_words": 57,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 60.809060999986286,
+          "layout": 3851.276430999974,
+          "detection": 729.5749950000072,
+          "recognition": 1794.2461449999882,
+          "table_and_order": 0.24945200004822254,
+          "total": 6478.169364999985,
+          "decode": 42.01328099998136
+        },
+        "hot": {
+          "orientation": 115.76925649995928,
+          "layout": 4585.480913500021,
+          "detection": 748.7934019999898,
+          "recognition": 1830.3712300000257,
+          "table_and_order": 0.47896649999756846,
+          "total": 7401.773396500004,
+          "decode": 120.87962800001151
+        }
+      }
+    },
+    {
+      "synthetic_id": "merged",
+      "angle": 0,
+      "orientation_score": 0.9102810621261597,
+      "layout_boxes": 2,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [
+        {
+          "layout_score": 0.9584647417068481,
+          "cells_detected": 16,
+          "ocr_lines_unassigned_inside_table": 0,
+          "predicted_cells_by_row": [
+            1,
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "colspan3_detected": true,
+          "associated_fields_exact": 11,
+          "associated_fields_total": 12
+        }
+      ],
+      "metrics": {
+        "char_errors": 1,
+        "ref_chars": 267,
+        "word_errors": 1,
+        "ref_words": 41,
+        "fields_exact": 11,
+        "fields_total": 12,
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 6.049279000080787,
+          "layout": 2521.2813779999124,
+          "detection": 452.8315920000523,
+          "recognition": 1837.660481999933,
+          "table_and_order": 296.86787600007847,
+          "total": 5145.1046710001265,
+          "decode": 30.41406400006963
+        },
+        "hot": {
+          "orientation": 18.59674650006582,
+          "layout": 2688.4493769999267,
+          "detection": 673.7969360000307,
+          "recognition": 980.6325650000076,
+          "table_and_order": 199.2429895000214,
+          "total": 4641.978946500047,
+          "decode": 81.26033249999409
+        }
+      }
+    },
+    {
+      "synthetic_id": "mixed",
+      "angle": 0,
+      "orientation_score": 0.9219768047332764,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 398,
+        "word_errors": 0,
+        "ref_words": 59,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 16.288087000020823,
+          "layout": 3104.929482999978,
+          "detection": 410.02618499999244,
+          "recognition": 1086.7208639999717,
+          "table_and_order": 0.19546200007880543,
+          "total": 4653.109020000102,
+          "decode": 34.94893900005991
+        },
+        "hot": {
+          "orientation": 17.146775499952582,
+          "layout": 2606.6445895000356,
+          "detection": 677.9453280000212,
+          "recognition": 1240.58878149998,
+          "table_and_order": 0.2659119999748327,
+          "total": 4578.99935599994,
+          "decode": 36.407969499975934
+        }
+      }
+    },
+    {
+      "synthetic_id": "right90",
+      "angle": 90,
+      "orientation_score": 0.9241914749145508,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 392,
+        "word_errors": 0,
+        "ref_words": 57,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 44.34275599999182,
+          "layout": 2298.1613650000554,
+          "detection": 410.8480810000401,
+          "recognition": 892.8930739999714,
+          "table_and_order": 0.2869989999680911,
+          "total": 3700.1553879999847,
+          "decode": 53.62311299995781
+        },
+        "hot": {
+          "orientation": 37.24098150001964,
+          "layout": 3052.865190000034,
+          "detection": 581.9224905000056,
+          "recognition": 1594.11255349994,
+          "table_and_order": 0.23163150007121658,
+          "total": 5306.653577500072,
+          "decode": 40.28073050000103
+        }
+      }
+    },
+    {
+      "synthetic_id": "ruled",
+      "angle": 0,
+      "orientation_score": 0.9102810621261597,
+      "layout_boxes": 2,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [
+        {
+          "layout_score": 0.9645955562591553,
+          "cells_detected": 15,
+          "ocr_lines_unassigned_inside_table": 0,
+          "predicted_cells_by_row": [
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "colspan3_detected": false,
+          "associated_fields_exact": 10,
+          "associated_fields_total": 12
+        }
+      ],
+      "metrics": {
+        "char_errors": 2,
+        "ref_chars": 237,
+        "word_errors": 2,
+        "ref_words": 36,
+        "fields_exact": 10,
+        "fields_total": 12,
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 15.633391999926971,
+          "layout": 3328.79467500004,
+          "detection": 534.8678850000397,
+          "recognition": 704.1322369999534,
+          "table_and_order": 180.86596099999497,
+          "total": 4852.395823999927,
+          "decode": 88.10167399997226
+        },
+        "hot": {
+          "orientation": 22.123202000045694,
+          "layout": 2883.974448999936,
+          "detection": 487.20609350004906,
+          "recognition": 960.4895354999599,
+          "table_and_order": 120.58388899998818,
+          "total": 4518.0981274999685,
+          "decode": 43.72095849998914
+        }
+      }
+    },
+    {
+      "synthetic_id": "skew4",
+      "angle": 0,
+      "orientation_score": 0.9209677577018738,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 392,
+        "word_errors": 0,
+        "ref_words": 57,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 13.273443000002771,
+          "layout": 2699.4556349999357,
+          "detection": 457.3902320000798,
+          "recognition": 1499.483214999941,
+          "table_and_order": 0.31104499998946267,
+          "total": 4716.968500000007,
+          "decode": 47.05493000005845
+        },
+        "hot": {
+          "orientation": 17.05262100000482,
+          "layout": 2336.697526499961,
+          "detection": 347.69779000004064,
+          "recognition": 1059.6234805000222,
+          "table_and_order": 0.2181909999308118,
+          "total": 3842.4595394999415,
+          "decode": 81.169930499982
+        }
+      }
+    },
+    {
+      "synthetic_id": "unruled",
+      "angle": 0,
+      "orientation_score": 0.9256581664085388,
+      "layout_boxes": 2,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [
+        {
+          "layout_score": 0.8085545301437378,
+          "cells_detected": 15,
+          "ocr_lines_unassigned_inside_table": 0,
+          "predicted_cells_by_row": [
+            3,
+            3,
+            3,
+            3,
+            3
+          ],
+          "colspan3_detected": false,
+          "associated_fields_exact": 10,
+          "associated_fields_total": 12
+        }
+      ],
+      "metrics": {
+        "char_errors": 2,
+        "ref_chars": 237,
+        "word_errors": 2,
+        "ref_words": 36,
+        "fields_exact": 10,
+        "fields_total": 12,
+        "anchors_found": 5,
+        "anchors_total": 5,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 13.861475999988215,
+          "layout": 2321.9826349999266,
+          "detection": 390.53840500002934,
+          "recognition": 884.5343930000809,
+          "table_and_order": 198.57622499989702,
+          "total": 3842.4020369999425,
+          "decode": 32.90890300002047
+        },
+        "hot": {
+          "orientation": 20.394524500034095,
+          "layout": 3030.520530999979,
+          "detection": 403.89564200000905,
+          "recognition": 795.1232940000068,
+          "table_and_order": 123.56125650001104,
+          "total": 4430.10799950008,
+          "decode": 56.612751500040304
+        }
+      }
+    },
+    {
+      "synthetic_id": "upside180",
+      "angle": 180,
+      "orientation_score": 0.9281425476074219,
+      "layout_boxes": 12,
+      "ocr_lines_outside_all_blocks": 0,
+      "tables": [],
+      "metrics": {
+        "char_errors": 0,
+        "ref_chars": 393,
+        "word_errors": 0,
+        "ref_words": 57,
+        "fields_exact": 4,
+        "fields_total": 4,
+        "anchors_found": 3,
+        "anchors_total": 3,
+        "anchor_order_ok": true
+      },
+      "latency_ms": {
+        "first": {
+          "orientation": 58.29180099999576,
+          "layout": 2122.5206220000246,
+          "detection": 325.9593729999324,
+          "recognition": 767.0783020000727,
+          "table_and_order": 0.3402279999136226,
+          "total": 3306.6866019998997,
+          "decode": 32.496275999960744
+        },
+        "hot": {
+          "orientation": 40.73210300003893,
+          "layout": 1949.787803999925,
+          "detection": 270.66971649998095,
+          "recognition": 1024.04565650005,
+          "table_and_order": 0.29682850004064676,
+          "total": 3339.745826000012,
+          "decode": 54.21371749997661
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "clean": {
+    "admission_and_open_ms": 1.0,
+    "session_init_ms": 196.977,
+    "render_ocr_and_encode_ms": [
+      1275.542425,
+      1501.324054,
+      1049.06053,
+      1400.8329589999998
+    ],
+    "process_wall_ms": 5463.1,
+    "peak_child_mib": 312.2
+  },
+  "columns": {
+    "admission_and_open_ms": 0.906,
+    "session_init_ms": 135.412,
+    "render_ocr_and_encode_ms": [
+      1093.076838,
+      1656.0361320000002,
+      1114.202859,
+      1525.3264149999998
+    ],
+    "process_wall_ms": 5574.0,
+    "peak_child_mib": 415.6
+  },
+  "degraded": {
+    "admission_and_open_ms": 1.23,
+    "session_init_ms": 130.801,
+    "render_ocr_and_encode_ms": [
+      1694.031591,
+      1189.856776,
+      1780.5970530000002,
+      962.672432
+    ],
+    "process_wall_ms": 5791.2,
+    "peak_child_mib": 315.4
+  },
+  "mixed": {
+    "admission_and_open_ms": 1.138,
+    "session_init_ms": 99.871,
+    "render_ocr_and_encode_ms": [
+      1300.7852520000001,
+      1227.743048,
+      1301.463786,
+      1040.6263680000002
+    ],
+    "process_wall_ms": 5012.1,
+    "peak_child_mib": 320.0
+  },
+  "ruled": {
+    "admission_and_open_ms": 0.941,
+    "session_init_ms": 128.075,
+    "render_ocr_and_encode_ms": [
+      1634.456432,
+      1353.1472330000001,
+      1180.8709820000001,
+      1265.274067
+    ],
+    "process_wall_ms": 5598.8,
+    "peak_child_mib": 387.1
+  }
+}

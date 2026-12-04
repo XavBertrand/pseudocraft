@@ -1,0 +1,698 @@
+{
+  "D01": {
+    "pages": 1,
+    "with_text": 0,
+    "with_image": 1,
+    "native_preview": {
+      "exit": 0,
+      "render_infer_doc_ms": 6302.8,
+      "peak_child_mib": 218.1,
+      "pages_returned": 1,
+      "refusal": null
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 522,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 2831.7000000000003,
+        "peak_child_mib": 58.5,
+        "page_ms_p50": 2831.7,
+        "page_ms_max": 2831.7
+      },
+      "tess-1": {
+        "words_emitted": 522,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 3197.0,
+        "peak_child_mib": 90.2,
+        "page_ms_p50": 3197.0,
+        "page_ms_max": 3197.0
+      },
+      "native": {
+        "words_emitted": 566,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 6302.8,
+        "peak_child_mib": 218.1
+      },
+      "small-raw": {
+        "words_emitted": 578,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 8373.2,
+        "page_ms_p50": 8373.2,
+        "page_ms_max": 8373.2
+      },
+      "small-lcnet": {
+        "words_emitted": 578,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 8503.7,
+        "page_ms_p50": 8503.7,
+        "page_ms_max": 8503.7
+      },
+      "indra": {
+        "words_emitted": 594,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 2298.5,
+        "peak_child_mib": 473.2
+      },
+      "ocria": {
+        "words_emitted": 581,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 3066.4,
+        "peak_child_mib": 244.8
+      }
+    }
+  },
+  "D02": {
+    "pages": 1,
+    "with_text": 0,
+    "with_image": 1,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 17.3,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "Pdf(InvalidPdf)"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 119,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1109.3,
+        "peak_child_mib": 57.9,
+        "page_ms_p50": 1109.3,
+        "page_ms_max": 1109.3
+      },
+      "tess-1": {
+        "words_emitted": 119,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1434.9,
+        "peak_child_mib": 89.5,
+        "page_ms_p50": 1434.9,
+        "page_ms_max": 1434.9
+      },
+      "small-raw": {
+        "words_emitted": 118,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 2555.3,
+        "page_ms_p50": 2555.3,
+        "page_ms_max": 2555.3
+      },
+      "small-lcnet": {
+        "words_emitted": 114,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 3478.4,
+        "page_ms_p50": 3478.4,
+        "page_ms_max": 3478.4
+      },
+      "indra": {
+        "words_emitted": 98,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1961.7,
+        "peak_child_mib": 460.1
+      },
+      "ocria": {
+        "words_emitted": 104,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 4040.5,
+        "peak_child_mib": 336.6
+      }
+    }
+  },
+  "D03": {
+    "pages": 1,
+    "with_text": 0,
+    "with_image": 1,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.6,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "Pdf(InvalidPdf)"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 258,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1766.6,
+        "peak_child_mib": 67.4,
+        "page_ms_p50": 1766.6,
+        "page_ms_max": 1766.6
+      },
+      "tess-1": {
+        "words_emitted": 258,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 2048.7,
+        "peak_child_mib": 99.3,
+        "page_ms_p50": 2048.7,
+        "page_ms_max": 2048.7
+      },
+      "small-raw": {
+        "words_emitted": 242,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 4280.5,
+        "page_ms_p50": 4280.5,
+        "page_ms_max": 4280.5
+      },
+      "small-lcnet": {
+        "words_emitted": 242,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 4224.4,
+        "page_ms_p50": 4224.4,
+        "page_ms_max": 4224.4
+      },
+      "indra": {
+        "words_emitted": 240,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1927.1,
+        "peak_child_mib": 486.8
+      },
+      "ocria": {
+        "words_emitted": 240,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1295.5,
+        "peak_child_mib": 335.7
+      }
+    }
+  },
+  "D04": {
+    "pages": 2,
+    "with_text": 0,
+    "with_image": 2,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.8,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "Pdf(InvalidPdf)"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 375,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 3234.4,
+        "peak_child_mib": 62.4,
+        "page_ms_p50": 1617.2,
+        "page_ms_max": 2000.6
+      },
+      "tess-1": {
+        "words_emitted": 375,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 3630.0,
+        "peak_child_mib": 94.0,
+        "page_ms_p50": 1815.0,
+        "page_ms_max": 2120.0
+      },
+      "small-raw": {
+        "words_emitted": 335,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 6250.7,
+        "page_ms_p50": 3125.3,
+        "page_ms_max": 4452.9
+      },
+      "small-lcnet": {
+        "words_emitted": 335,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 6726.4,
+        "page_ms_p50": 3363.2,
+        "page_ms_max": 4851.3
+      },
+      "indra": {
+        "words_emitted": 350,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 2131.0,
+        "peak_child_mib": 485.7
+      },
+      "ocria": {
+        "words_emitted": 344,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 2,
+        "doc_ms": 2265.1,
+        "peak_child_mib": 316.4
+      }
+    }
+  },
+  "D05": {
+    "pages": 1,
+    "with_text": 0,
+    "with_image": 1,
+    "native_preview": {
+      "exit": 0,
+      "render_infer_doc_ms": 3589.8,
+      "peak_child_mib": 217.9,
+      "pages_returned": 1,
+      "refusal": null
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 374,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1776.0,
+        "peak_child_mib": 54.3,
+        "page_ms_p50": 1776.0,
+        "page_ms_max": 1776.0
+      },
+      "tess-1": {
+        "words_emitted": 374,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 2000.6,
+        "peak_child_mib": 85.9,
+        "page_ms_p50": 2000.6,
+        "page_ms_max": 2000.6
+      },
+      "native": {
+        "words_emitted": 387,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 3589.8,
+        "peak_child_mib": 217.9
+      },
+      "small-raw": {
+        "words_emitted": 400,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 6407.2,
+        "page_ms_p50": 6407.2,
+        "page_ms_max": 6407.2
+      },
+      "small-lcnet": {
+        "words_emitted": 400,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 7300.3,
+        "page_ms_p50": 7300.3,
+        "page_ms_max": 7300.3
+      },
+      "indra": {
+        "words_emitted": 409,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1897.2,
+        "peak_child_mib": 475.7
+      },
+      "ocria": {
+        "words_emitted": 398,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 1,
+        "doc_ms": 1252.7,
+        "peak_child_mib": 239.8
+      }
+    }
+  },
+  "D06": {
+    "pages": 4,
+    "with_text": 4,
+    "with_image": 1,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.8,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "UnsupportedProfile"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 1053,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 992,
+        "pages_observed": 4,
+        "doc_ms": 5653.1,
+        "peak_child_mib": 64.9,
+        "page_ms_p50": 1420.3,
+        "page_ms_max": 1982.6
+      },
+      "tess-1": {
+        "words_emitted": 1053,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 992,
+        "pages_observed": 4,
+        "doc_ms": 6958.6,
+        "peak_child_mib": 96.6,
+        "page_ms_p50": 1697.5,
+        "page_ms_max": 2381.0
+      },
+      "small-raw": {
+        "words_emitted": 1046,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 1001,
+        "pages_observed": 4,
+        "doc_ms": 24812.1,
+        "page_ms_p50": 5974.8,
+        "page_ms_max": 8939.0
+      },
+      "small-lcnet": {
+        "words_emitted": 1046,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 1001,
+        "pages_observed": 4,
+        "doc_ms": 29374.1,
+        "page_ms_p50": 8093.5,
+        "page_ms_max": 9572.9
+      },
+      "indra": {
+        "words_emitted": 1061,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 1039,
+        "pages_observed": 4,
+        "doc_ms": 2014.7,
+        "peak_child_mib": 477.7
+      },
+      "ocria": {
+        "words_emitted": 1066,
+        "reference_tokens": 1060,
+        "reference_tokens_matched": 1050,
+        "pages_observed": 4,
+        "doc_ms": 1395.3,
+        "peak_child_mib": 266.5
+      }
+    }
+  },
+  "D07": {
+    "pages": 9,
+    "with_text": 0,
+    "with_image": 9,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.6,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "FileTooLarge"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 2332,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 16273.199999999999,
+        "peak_child_mib": 54.2,
+        "page_ms_p50": 1759.0,
+        "page_ms_max": 3124.1
+      },
+      "tess-1": {
+        "words_emitted": 2332,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 19243.4,
+        "peak_child_mib": 85.8,
+        "page_ms_p50": 2142.0,
+        "page_ms_max": 3776.1
+      },
+      "small-raw": {
+        "words_emitted": 2437,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 71101.9,
+        "page_ms_p50": 8721.5,
+        "page_ms_max": 11121.5
+      },
+      "small-lcnet": {
+        "words_emitted": 2366,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 64586.5,
+        "page_ms_p50": 7645.5,
+        "page_ms_max": 10882.0
+      },
+      "indra": {
+        "words_emitted": 2427,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 8874.5,
+        "peak_child_mib": 549.1
+      },
+      "ocria": {
+        "words_emitted": 2363,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 9,
+        "doc_ms": 11930.3,
+        "peak_child_mib": 382.9
+      }
+    }
+  },
+  "D08": {
+    "pages": 7,
+    "with_text": 0,
+    "with_image": 7,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.8,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "FileTooLarge"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 2099,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 15329.9,
+        "peak_child_mib": 54.7,
+        "page_ms_p50": 2062.9,
+        "page_ms_max": 3149.8
+      },
+      "tess-1": {
+        "words_emitted": 2099,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 18698.800000000003,
+        "peak_child_mib": 86.3,
+        "page_ms_p50": 2871.2,
+        "page_ms_max": 3414.3
+      },
+      "small-raw": {
+        "words_emitted": 2000,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 47897.0,
+        "page_ms_p50": 5106.9,
+        "page_ms_max": 14827.5
+      },
+      "small-lcnet": {
+        "words_emitted": 2020,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 46218.2,
+        "page_ms_p50": 4841.7,
+        "page_ms_max": 14089.3
+      },
+      "indra": {
+        "words_emitted": 2050,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 9276.8,
+        "peak_child_mib": 534.9
+      },
+      "ocria": {
+        "words_emitted": 2025,
+        "reference_tokens": 0,
+        "reference_tokens_matched": 0,
+        "pages_observed": 7,
+        "doc_ms": 12941.1,
+        "peak_child_mib": 340.6
+      }
+    }
+  },
+  "D09": {
+    "pages": 7,
+    "with_text": 7,
+    "with_image": 7,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 15.8,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "Pdf(InvalidPdf)"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 2258,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2073,
+        "pages_observed": 7,
+        "doc_ms": 13824.699999999999,
+        "peak_child_mib": 61.5,
+        "page_ms_p50": 1979.7,
+        "page_ms_max": 2669.7
+      },
+      "tess-1": {
+        "words_emitted": 2258,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2073,
+        "pages_observed": 7,
+        "doc_ms": 16589.4,
+        "peak_child_mib": 93.2,
+        "page_ms_p50": 2685.1,
+        "page_ms_max": 3009.7
+      },
+      "small-raw": {
+        "words_emitted": 2459,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2387,
+        "pages_observed": 7,
+        "doc_ms": 33626.4,
+        "page_ms_p50": 5306.0,
+        "page_ms_max": 6887.2
+      },
+      "small-lcnet": {
+        "words_emitted": 2459,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2387,
+        "pages_observed": 7,
+        "doc_ms": 33897.7,
+        "page_ms_p50": 5390.4,
+        "page_ms_max": 6766.6
+      },
+      "indra": {
+        "words_emitted": 2507,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2487,
+        "pages_observed": 7,
+        "doc_ms": 5530.5,
+        "peak_child_mib": 594.9
+      },
+      "ocria": {
+        "words_emitted": 2495,
+        "reference_tokens": 2492,
+        "reference_tokens_matched": 2485,
+        "pages_observed": 7,
+        "doc_ms": 2977.2,
+        "peak_child_mib": 284.0
+      }
+    }
+  },
+  "D10": {
+    "pages": 2,
+    "with_text": 2,
+    "with_image": 2,
+    "native_preview": {
+      "exit": 1,
+      "render_infer_doc_ms": 16.0,
+      "peak_child_mib": 0.0,
+      "pages_returned": 0,
+      "refusal": "UnsupportedProfile"
+    },
+    "engines": {
+      "tess-3": {
+        "words_emitted": 824,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 755,
+        "pages_observed": 2,
+        "doc_ms": 6045.799999999999,
+        "peak_child_mib": 65.0,
+        "page_ms_p50": 3022.9,
+        "page_ms_max": 3347.3
+      },
+      "tess-1": {
+        "words_emitted": 824,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 755,
+        "pages_observed": 2,
+        "doc_ms": 6954.299999999999,
+        "peak_child_mib": 96.6,
+        "page_ms_p50": 3477.1,
+        "page_ms_max": 3823.2
+      },
+      "small-raw": {
+        "words_emitted": 800,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 774,
+        "pages_observed": 2,
+        "doc_ms": 14558.1,
+        "page_ms_p50": 7279.0,
+        "page_ms_max": 8391.7
+      },
+      "small-lcnet": {
+        "words_emitted": 800,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 774,
+        "pages_observed": 2,
+        "doc_ms": 14084.0,
+        "page_ms_p50": 7042.0,
+        "page_ms_max": 8198.0
+      },
+      "indra": {
+        "words_emitted": 808,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 791,
+        "pages_observed": 2,
+        "doc_ms": 2648.1,
+        "peak_child_mib": 555.3
+      },
+      "ocria": {
+        "words_emitted": 804,
+        "reference_tokens": 796,
+        "reference_tokens_matched": 792,
+        "pages_observed": 2,
+        "doc_ms": 1992.1,
+        "peak_child_mib": 285.2
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "PP-DocLayoutV3_onnx": {
+    "revision": "46bbdf188bb0a772c08aed74882ce7e51a8f1ea6",
+    "files": {
+      "inference.onnx": "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",
+      "inference.yml": "506fcfac13b3b546ae40d7886b44126420f392adb694e3f8bb6a6286a1f90fdc"
+    }
+  },
+  "PP-LCNet_x1_0_doc_ori_onnx": {
+    "revision": "7330ab7039123e46af2dc03154b9969aa412c61d",
+    "files": {
+      "inference.onnx": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+      "inference.yml": "9e195eb729a8173588cd0e8a852c8b373aa606e79e77b4ac7d8346f5426caf26"
+    }
+  },
+  "PP-OCRv6_medium_det_onnx": {
+    "revision": "61323801669c338b7891481ec7bac61ce31b576a",
+    "files": {
+      "inference.onnx": "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+      "inference.yml": "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871"
+    }
+  },
+  "PP-OCRv6_medium_rec_onnx": {
+    "revision": "50c7eacafc52fa7bcf4194e8cd08e46f8558504b",
+    "files": {
+      "inference.onnx": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+      "inference.yml": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
+    }
+  },
+  "PP-OCRv6_small_det_onnx": {
+    "revision": "28fe5895c24fd108c19eb3e8479f4ab385fbfc62",
+    "files": {
+      "inference.onnx": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "inference.yml": "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+    }
+  },
+  "PP-OCRv6_small_rec_onnx": {
+    "revision": "b8f84f0b80c529de40b4fbb3544b84fa7233a513",
+    "files": {
+      "inference.onnx": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "inference.yml": "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+    }
+  },
+  "SLANet_plus_onnx": {
+    "revision": "7dbe640e127602bf506815e822c09758de73c482",
+    "files": {
+      "inference.onnx": "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
+      "inference.yml": "8a6372d3269a6f112fe13a2da7952a84da6e112c10a3146cbb43de5bd01d19fa"
+    }
+  }
+}
