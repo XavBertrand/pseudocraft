@@ -55,6 +55,9 @@ pub enum Notice {
     AmbiguousLayout,
     UnverifiedTable,
     AnalysisLimit,
+    ConflictingSources,
+    UnverifiedTextLayer,
+    UncoveredRegion,
 }
 
 #[derive(Clone, Debug)]

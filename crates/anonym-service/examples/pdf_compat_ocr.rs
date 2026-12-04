@@ -5,12 +5,14 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{io::Read, path::PathBuf, time::Instant};
 use unicode_normalization::UnicodeNormalization;
+#[path = "pdf_compat_ocr/metrics.rs"]
+mod metrics;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Truth {
     List(Vec<String>),
-    Fixture { fields: Vec<String> },
+    Fixture(metrics::Synthetic),
 }
 
 fn normal(text: &str) -> String {
@@ -45,6 +47,7 @@ fn field_count(reference: &[String], text: &str) -> usize {
 fn run() -> Result<serde_json::Value, &'static str> {
     let mut manual = None;
     let mut truth = None;
+    let mut reference = None;
     let mut paths = Vec::new();
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -55,6 +58,9 @@ fn run() -> Result<serde_json::Value, &'static str> {
                     .and_then(|n| QuarterTurn::try_from(n).ok())
                     .ok_or("usage")?,
             );
+        } else if arg == "--comparison-reference" && reference.is_none() {
+            let path = PathBuf::from(args.next().ok_or("usage")?);
+            reference = Some(metrics::Reference::load(&path)?);
         } else if arg == "--synthetic-fields" && truth.is_none() {
             let file = std::fs::File::open(args.next().ok_or("usage")?).map_err(|_| "truth")?;
             let mut bytes = Vec::new();
@@ -64,13 +70,17 @@ fn run() -> Result<serde_json::Value, &'static str> {
             if bytes.len() > 65_536 {
                 return Err("truth");
             }
-            let fields = match serde_json::from_slice::<Truth>(&bytes).map_err(|_| "truth")? {
-                Truth::List(fields) | Truth::Fixture { fields } => fields,
+            let fixture = match serde_json::from_slice::<Truth>(&bytes).map_err(|_| "truth")? {
+                Truth::List(fields) => metrics::Synthetic {
+                    fields,
+                    ..Default::default()
+                },
+                Truth::Fixture(value) => value,
             };
-            if fields.len() > 128 || fields.iter().any(|f| f.len() > 512 || f.trim().is_empty()) {
+            if !fixture.valid() {
                 return Err("truth");
             }
-            truth = Some(fields);
+            truth = Some(fixture);
         } else {
             paths.push(PathBuf::from(arg));
             if paths.len() > 2 {
@@ -104,9 +114,13 @@ fn run() -> Result<serde_json::Value, &'static str> {
         "modelInitMs": model_init_ms,
         "recognitionMs": recognition_ms,
     });
-    if let Some(fields) = truth {
-        result["fieldsExact"] = json!(field_count(&fields, &page.structure.text));
-        result["fieldsTotal"] = json!(fields.len());
+    if let Some(reference) = reference {
+        result["referenceMetrics"] = reference.score(&page.structure);
+    }
+    if let Some(fixture) = truth {
+        result["fieldsExact"] = json!(field_count(&fixture.fields, &page.structure.text));
+        result["fieldsTotal"] = json!(fixture.fields.len());
+        result["syntheticMetrics"] = fixture.score(&page.structure);
     }
     Ok(result)
 }

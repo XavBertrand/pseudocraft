@@ -23,6 +23,8 @@ const MAX_WORDS: usize = 1500;
 const MAX_WIDTH: usize = 2048;
 const HEIGHT: usize = 48;
 pub mod cache;
+#[cfg(feature = "pdf-compat-research")]
+pub mod compat_fusion;
 pub mod orientation;
 pub mod structure;
 
