@@ -89,8 +89,8 @@ impl Geometry {
     }
 }
 
-fn read_frame(bytes: &[u8], expected: [u32; 2]) -> Result<frame::Frame, Error> {
-    let frame = frame::Frame::read(Cursor::new(bytes)).map_err(|_| Error::Render)?;
+fn read_frame(bytes: &[u8], expected: [u32; 2]) -> Result<Frame, Error> {
+    let frame = Frame::read(Cursor::new(bytes)).map_err(|_| Error::Render)?;
     if frame.dimensions() != expected {
         return Err(Error::Render);
     }
@@ -215,7 +215,7 @@ impl Document {
         self.pages.len()
     }
 
-    fn raster(&mut self, page: usize, dpi: u16) -> Result<frame::Frame, Error> {
+    fn raster(&mut self, page: usize, dpi: u16) -> Result<Frame, Error> {
         let expected = self
             .pages
             .get(page)
@@ -440,7 +440,9 @@ mod tests {
         std::fs::write(path, b"changed after load").unwrap();
         let mut preview = input.open(assets).expect("LPAC application transport");
         assert_eq!(preview.page_count(), 1);
-        let opened = preview.pdfium.as_mut().expect("confined PDFium route");
+        let PreviewSource::Confined(opened) = &mut preview.0 else {
+            panic!("expected confined PDFium route");
+        };
         let image = opened
             .raster(0, 72)
             .expect("LPAC PDFium render on an independent PDF");
