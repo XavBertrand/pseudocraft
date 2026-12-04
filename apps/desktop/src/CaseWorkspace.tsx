@@ -477,7 +477,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               {work === "ocr" ? "Lecture OCR locale…" : "Aperçu OCR d’un PDF scanné ou mixte (expérimental)"}
             </button>}
             {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
-              onPage={(page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page))}
+              onPage={backend.ocrPreviewPage
+                ? (page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page)) : undefined}
+              onRotation={backend.ocrPreviewPage
+                ? (rotation) => void updateOcr((scope) => rotation === undefined
+                  ? backend.ocrPreviewPage!(scope, ocr.page) : backend.ocrPreviewPage!(scope, ocr.page, rotation)) : undefined}
               onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope); return null; })} />}
           </section>
           <Feedback notice={notice} />

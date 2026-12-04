@@ -289,6 +289,14 @@ impl State {
             Ok(()) => ModelStatus::Ready,
             Err(error) => ModelStatus::Failed { error },
         });
+        // The optional, pinned classifier must not disable base OCR for an
+        // existing offline installation. Cache publication is atomic.
+        if result.is_ok()
+            && let Ok(cache) = model_cache::directory("ocr")
+            && let Ok(_lock) = model_cache::lock(&cache)
+        {
+            let _ = ocr_preview::cache::prepare_orientation(&cache);
+        }
         result
     }
 
@@ -596,6 +604,7 @@ async fn get_ocr_preview_page(
     app: AppHandle,
     selection: Selection,
     page: usize,
+    rotation: Option<u16>,
 ) -> Result<ocr_preview::Page, Error> {
     exclusive(app, move |state| {
         let _ = state.workspace()?.import_revision(&selection)?;
@@ -604,7 +613,13 @@ async fn get_ocr_preview_page(
             .as_mut()
             .filter(|s| s.selection == selection)
             .ok_or(Error::ReviewExpired)?;
-        Ok(session.source.preview(&mut session.reader, page)?)
+        let rotation = rotation
+            .map(ocr_preview::orientation::QuarterTurn::try_from)
+            .transpose()
+            .map_err(|_| Error::InvalidSelection)?;
+        Ok(session
+            .source
+            .preview_with_rotation(&mut session.reader, page, rotation)?)
     })
     .await
 }

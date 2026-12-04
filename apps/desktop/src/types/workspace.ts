@@ -193,11 +193,28 @@ export interface RestoreTarget {
   operationId: string | null;
 }
 
+export type OcrRotation = 0 | 90 | 180 | 270;
+
 export interface OcrPreviewPage {
   page: number;
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
+  pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
+  coverage?: "needs_review" | "not_processed";
+  notices?: string[];
+  structure?: {
+    // The Rust response projects this array to lines in the same order.
+    lines: { source: "native" | "ocr" }[];
+    layout?: "lines" | "columns" | "tableCandidate" | "ambiguous";
+    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit")[];
+  } | null;
+  orientation?: {
+    applied: OcrRotation;
+    predicted?: OcrRotation | null;
+    confidence?: number | null;
+    status: "automatic" | "uncertain" | "manual" | "unavailable";
+  } | null;
 }
 
 export interface CaseBackend {
@@ -210,7 +227,7 @@ export interface CaseBackend {
   modelStatus(): Promise<ModelStatus>;
   retryModel(): Promise<void>;
   pickOcrPreview?(selection: CaseSelection): Promise<OcrPreviewPage | null>;
-  ocrPreviewPage?(selection: CaseSelection, page: number): Promise<OcrPreviewPage>;
+  ocrPreviewPage?(selection: CaseSelection, page: number, rotation?: OcrRotation): Promise<OcrPreviewPage>;
   closeOcrPreview?(selection: CaseSelection): Promise<void>;
   pickReview(selection: CaseSelection): Promise<CaseReview | null>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;

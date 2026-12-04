@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord,
+  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, OcrPreviewPage,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -137,6 +137,131 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Fermer l’aperçu OCR"));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Aperçu OCR local" })).toBeNull());
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
+  });
+
+  it("reruns a mixed preview with an explicit turn or automatic orientation, without editing the source", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      page: 0, pageCount: 1, image: "AA==", pageKind: "mixed", coverage: "needs_review",
+      orientation: { applied: 0, status: "uncertain" },
+      notices: ["rotation_uncertain", "unreadable_lines"],
+      lines: [
+        { text: "Titre d’origine", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "Texte simulé", bounds: [0.1, 0.2, 0.8, 0.3] },
+      ],
+      structure: { lines: [{ source: "native" }, { source: "ocr" }], layout: "tableCandidate" },
+    };
+    service.pickOcrPreview = vi.fn().mockResolvedValue(page);
+    service.ocrPreviewPage = vi.fn<NonNullable<CaseBackend["ocrPreviewPage"]>>(async (_, __, rotation) => ({
+      ...page, orientation: rotation === undefined
+        ? { applied: 90, status: "automatic" } : { applied: rotation, status: "manual" },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    const preview = await screen.findByRole("region", { name: "Aperçu OCR local" });
+    expect(await within(preview).findByText("Type de page : Texte natif et image.")).toBeTruthy();
+    expect(within(preview).getByText("Lecture à vérifier.")).toBeTruthy();
+    expect(within(preview).getByText(/Orientation incertaine/)).toBeTruthy();
+    expect(within(preview).getByText(/Certaines zones repérées/)).toBeTruthy();
+    expect(within(preview).getByText(/Tableau possible/)).toBeTruthy();
+    expect(within(preview).getByRole("button", { name: /Titre d’origine Texte natif/ })).toBeTruthy();
+    const line = within(preview).getByRole("button", { name: /Texte simulé Lu par OCR/ });
+    fireEvent.click(line);
+    expect(line.getAttribute("aria-pressed")).toBe("true");
+
+    const rotation = within(preview).getByRole<HTMLSelectElement>("combobox", { name: "Rotation de lecture" });
+    expect(Array.from(rotation.options, (option) => option.value)).toEqual(["auto", "0", "90", "180", "270"]);
+    fireEvent.change(rotation, { target: { value: "270" } });
+    expect(service.ocrPreviewPage).not.toHaveBeenCalled();
+    fireEvent.click(button("Relancer la lecture"));
+    await within(preview).findByText(/Rotation manuelle appliquée à la lecture : 270°/);
+    expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, 270);
+    expect(line.getAttribute("aria-pressed")).toBe("false");
+    expect(within(preview).getByRole("img", { name: "Vue d’origine de la page 1" }).getAttribute("src"))
+      .toBe("data:image/png;base64,AA==");
+
+    fireEvent.change(rotation, { target: { value: "0" } });
+    fireEvent.click(button("Relancer la lecture"));
+    await within(preview).findByText(/Rotation manuelle appliquée à la lecture : 0°/);
+    expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, 0);
+
+    fireEvent.change(rotation, { target: { value: "auto" } });
+    fireEvent.click(button("Relancer la lecture"));
+    await within(preview).findByText(/Rotation automatique appliquée à la lecture : 90°/);
+    expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0);
+    expect(service.pickReview).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("labels an unprocessed page without rendering a broken image, and can continue to a native page", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      page: 0, pageCount: 2, image: "", lines: [], pageKind: "indeterminate", coverage: "not_processed",
+      notices: ["render_unavailable", "unknown_future_notice"],
+    };
+    service.pickOcrPreview = vi.fn().mockResolvedValue(page);
+    service.ocrPreviewPage = vi.fn().mockResolvedValue({
+      ...page, page: 1, pageKind: "native", coverage: "needs_review", notices: [],
+      image: "AA==", lines: [{ text: "Texte natif exemple", bounds: [0, 0, 1, 1] }],
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    const preview = await screen.findByRole("region", { name: "Aperçu OCR local" });
+    expect(within(preview).getByText("Page non traitée.")).toBeTruthy();
+    expect(within(preview).getByText(/Aucune image disponible/)).toBeTruthy();
+    expect(within(preview).getByText(/Une limite de lecture a été signalée/)).toBeTruthy();
+    expect(within(preview).queryByRole("img")).toBeNull();
+    expect(within(preview).queryByRole("combobox", { name: "Rotation de lecture" })).toBeNull();
+    fireEvent.click(button("Page suivante"));
+    await screen.findByText("Type de page : Texte natif.");
+    expect(button("Texte natif exemple")).toBeTruthy();
+    expect(service.ocrPreviewPage).toHaveBeenCalledWith(selection, 1);
+    expect(service.pickReview).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("allows temporary corrections only for OCR lines and discards them on re-reading or leaving a page", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      page: 0, pageCount: 2, image: "AA==", pageKind: "mixed", coverage: "needs_review",
+      orientation: { applied: 0, status: "automatic" },
+      lines: [
+        { text: "Titre natif", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "Réf. TEST-0O51I", bounds: [0.1, 0.2, 0.8, 0.3] },
+      ],
+      structure: { lines: [{ source: "native" }, { source: "ocr" }] },
+    };
+    service.pickOcrPreview = vi.fn().mockResolvedValue(page);
+    service.ocrPreviewPage = vi.fn<NonNullable<CaseBackend["ocrPreviewPage"]>>(async (_, index) => ({ ...page, page: index }));
+    await openFirst(service);
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    const preview = await screen.findByRole("region", { name: "Aperçu OCR local" });
+    const editor = () => within(preview).queryByRole<HTMLTextAreaElement>("textbox", { name: "Correction temporaire de la ligne OCR" });
+    const ocrLine = /Réf\. TEST-0O51I Lu par OCR/;
+    fireEvent.click(within(preview).getByRole("button", { name: "Titre natif Texte natif" }));
+    expect(editor()).toBeNull();
+    fireEvent.click(within(preview).getByRole("button", { name: ocrLine }));
+    expect(editor()?.value).toBe("Réf. TEST-0O51I");
+    fireEvent.change(editor()!, { target: { value: "Réf. TEST-OO51I" } });
+    expect(editor()?.value).toBe("Réf. TEST-OO51I");
+    expect(within(preview).getByText("Texte lu : Réf. TEST-0O51I")).toBeTruthy();
+    expect(service.ocrPreviewPage).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+
+    fireEvent.click(button("Relancer la lecture"));
+    await waitFor(() => expect(editor()).toBeNull());
+    fireEvent.click(within(preview).getByRole("button", { name: ocrLine }));
+    expect(editor()?.value).toBe("Réf. TEST-0O51I");
+    fireEvent.change(editor()!, { target: { value: "Valeur provisoire" } });
+    fireEvent.click(button("Page suivante"));
+    await screen.findByText("Page 2 sur 2");
+    fireEvent.click(button("Page précédente"));
+    await screen.findByText("Page 1 sur 2");
+    const revisited = screen.getByRole("region", { name: "Aperçu OCR local" });
+    fireEvent.click(within(revisited).getByRole("button", { name: ocrLine }));
+    expect(within(revisited).getByRole<HTMLTextAreaElement>("textbox", { name: "Correction temporaire de la ligne OCR" }).value)
+      .toBe("Réf. TEST-0O51I");
   });
 
   it("offers a startup retry after an OCR-only download failure and keeps normal import available", async () => {
