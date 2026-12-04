@@ -26,6 +26,8 @@ pub mod cache;
 #[cfg(feature = "pdf-compat-research")]
 pub mod compat_fusion;
 pub mod orientation;
+#[cfg(windows)]
+mod pdfium;
 pub mod structure;
 
 use orientation::{Classifier, Decision, QuarterTurn};
@@ -45,7 +47,9 @@ pub enum Error {
 }
 
 pub struct Document {
-    renderer: PageRenderer,
+    renderer: Option<PageRenderer>,
+    #[cfg(windows)]
+    pdfium: Option<pdfium::Document>,
     pages: Vec<pdf::OcrPageAdmission>,
     // Only the pre-existing strict native extractor may populate this field.
     native: Option<pdf::Projection>,
@@ -177,7 +181,28 @@ fn native_lines(
 
 impl Document {
     pub fn page_count(&self) -> usize {
+        #[cfg(windows)]
+        if let Some(pdfium) = self.pdfium.as_ref() {
+            return pdfium.page_count();
+        }
         self.pages.len()
+    }
+
+    /// The packaged Windows OCR preview uses only the broker on this route.
+    /// No fallback to a different token or in-process parser on its failure.
+    pub fn open_desktop(path: &Path, assets: &Path) -> Result<Self, Error> {
+        #[cfg(windows)]
+        if option_env!("PSEUDOCRAFT_PDFIUM_WORKER_SHA256").is_some() {
+            let (_, bytes) = files::read_ocr_pdf_source(path).map_err(Error::File)?;
+            return Ok(Self {
+                renderer: None,
+                pdfium: Some(pdfium::Document::open(bytes, assets)?),
+                pages: Vec::new(),
+                native: None,
+            });
+        }
+        let _ = assets;
+        Self::open(path)
     }
 
     pub fn open(path: &Path) -> Result<Self, Error> {
@@ -202,7 +227,9 @@ impl Document {
             .then(|| pdf::verified_ocr_text(&bytes, &mut renderer))
             .flatten();
         Ok(Self {
-            renderer,
+            renderer: Some(renderer),
+            #[cfg(windows)]
+            pdfium: None,
             pages,
             native,
         })
@@ -218,6 +245,10 @@ impl Document {
         page: usize,
         manual: Option<QuarterTurn>,
     ) -> Result<Page, Error> {
+        #[cfg(windows)]
+        if let Some(pdfium) = self.pdfium.as_mut() {
+            return pdfium.preview(engine, page, manual);
+        }
         let admission = *self.pages.get(page).ok_or(Error::OutOfRange)?;
         let page_kind = admission.kind;
         let mut result = Page {
@@ -237,12 +268,16 @@ impl Document {
             result.notices.push("page_not_admitted");
             return Ok(result);
         }
-        let raster = self.renderer.render(RenderRequest {
-            page,
-            kind: RequestKind::Pixels,
-            scale: DPI / 72.0,
-            ..Default::default()
-        });
+        let raster = self
+            .renderer
+            .as_mut()
+            .ok_or(Error::Render)?
+            .render(RenderRequest {
+                page,
+                kind: RequestKind::Pixels,
+                scale: DPI / 72.0,
+                ..Default::default()
+            });
         let (w, h) = (raster.width, raster.height);
         if raster.error.is_some() || !raster.warnings.is_empty() {
             result.notices.push("render_unavailable");
@@ -710,7 +745,7 @@ pub(crate) fn jpeg_dimensions(raw: &[u8]) -> Option<(u32, u32)> {
 
 /// Research-only bridge for a single supervised worker frame. Never used by
 /// the desktop or by either document import/export entry point.
-#[cfg(feature = "pdf-compat-research")]
+#[cfg(any(feature = "pdf-compat-research", windows))]
 pub mod compat_research {
     use super::*;
     use std::io::Read;
@@ -784,6 +819,13 @@ pub mod compat_research {
                 height,
                 pixels,
             })
+        }
+
+        #[cfg(windows)]
+        pub(super) fn write_png(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+            PngEncoder::new(out)
+                .write_image(&self.pixels, self.width, self.height, ColorType::L8.into())
+                .map_err(|_| Error::Render)
         }
 
         pub fn dimensions(&self) -> [u32; 2] {

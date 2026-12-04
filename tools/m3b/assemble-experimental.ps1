@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][string] $Executable,
     [Parameter(Mandatory = $true)][string] $RuntimeDirectory,
     [Parameter(Mandatory = $true)][string] $Destination,
-    [string] $CrtDirectory
+    [string] $CrtDirectory,
+    [string] $PdfiumDirectory
 )
 $ErrorActionPreference = 'Stop'
 $exe = Get-Item -LiteralPath $Executable
@@ -68,6 +69,23 @@ try {
     }
     foreach ($name in 'DeBERTa-MIT.txt', 'GLiNER-Apache-2.0.txt', 'MODEL-NOTICE.txt', 'Microsoft-CRT.txt') {
         Copy-Verified (Join-Path $PSScriptRoot "licenses/$name") "licenses/$name"
+    }
+    if ($PdfiumDirectory) {
+        $pin = $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256
+        if ($pin -cnotmatch '^[0-9a-f]{64}$') { throw 'Expected a baked-in PDFium worker checksum.' }
+        $worker = Join-Path $PdfiumDirectory 'pseudocraft-pdfium-worker.exe'
+        $pdfium = Join-Path $PdfiumDirectory 'pdfium.dll'
+        if (!(Test-X64Pe $worker) -or !(Test-X64Pe $pdfium)) { throw 'Expected Windows x64 PDFium assets.' }
+        Copy-Verified $worker 'assets/pseudocraft-pdfium-worker.exe' $pin
+        Copy-Verified $pdfium 'assets/pdfium.dll' '42d87f68957d745ce9377dfb1d8d63691e19082a7ec29ff421d22779d3142b29'
+        $noticeDir = Join-Path $PdfiumDirectory 'licenses'
+        foreach ($notice in (Get-ChildItem -LiteralPath $noticeDir -File -Recurse)) {
+            $relative = [IO.Path]::GetRelativePath($noticeDir, $notice.FullName).Replace([char]92, [char]47)
+            $leaf = "licenses/pdfium/$relative"
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $stage $leaf)) | Out-Null
+            Copy-Verified $notice.FullName $leaf
+        }
+        if (!$inventory.Contains('licenses/pdfium/BUILD_LICENSES/pdfium.txt')) { throw 'Missing PDFium notices.' }
     }
     Copy-Verified $exe.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe'
     Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/M3B-tasks.md') 'M3B-tasks.md'

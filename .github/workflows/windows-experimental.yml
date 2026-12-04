@@ -10,6 +10,8 @@ on:
       - '!apps/desktop/docs/**'
       - 'crates/anonym-core/**'
       - 'crates/anonym-service/**'
+      - 'research/pdf-compat/pdfium-worker/**'
+      - 'research/pdf-compat/windows-sandbox/**'
       - 'crates/gliner-bench/Cargo.toml'
       - 'tests/fixtures/**'
       - 'tools/m2/*.json'
@@ -48,6 +50,27 @@ jobs:
           npm run check:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test
+      - name: Build the confined PDFium worker and pin the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wheel = Join-Path $env:RUNNER_TEMP 'pypdfium2-5.15.2-py3-none-win_amd64.whl'
+          Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl' -OutFile $wheel -TimeoutSec 60
+          $files = Join-Path $env:RUNNER_TEMP 'pseudocraft-pdfium'
+          py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel $files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          cargo build --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path research/pdf-compat/pdfium-worker/Cargo.toml --features windows-confined
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $worker = Join-Path $files 'pseudocraft-pdfium-worker.exe'
+          Copy-Item 'target/production-pdfium/x86_64-pc-windows-msvc/release/pseudocraft-pdfium-worker.exe' $worker
+          $hash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          "PSEUDOCRAFT_PDFIUM_WORKER_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PSEUDOCRAFT_PDFIUM_TEST_ASSETS=$files" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Test real application IPC against the pinned Windows worker
+        shell: pwsh
+        run: |
+          cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::pdfium::tests::packaged_worker -- --ignored --nocapture
       - name: Check and test experimental Rust commands on Windows
         run: |
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
@@ -90,7 +113,8 @@ jobs:
           ./tools/m3b/assemble-experimental.ps1 `
             -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
-            -Destination target/experimental-package
+            -Destination target/experimental-package `
+            -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
       - name: Create the portable ZIP
         run: Compress-Archive -Path 'target/experimental-package/*' -DestinationPath 'target/PseudoCraft-Windows-x64-Portable.zip'
       - name: Build the NSIS installer from the same verified runtime files
