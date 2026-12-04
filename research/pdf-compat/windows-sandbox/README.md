@@ -253,3 +253,37 @@ Les comparaisons suivantes sont séparées de la preuve dynamique :
 Un échec de démarrage Winsock n'est ni un refus effectif de socket, ni une
 connexion autorisée. Sans mesure dynamique suffisante et qualification de
 la cible Windows 11, aucun PDF client n'est accepté dans cette voie.
+
+### Vérification réseau indépendante de l'appel direct à WSAStartup
+
+Sur un Windows 11 standard non modifié, le dernier kit a reproduit la
+différence observée sur Server 2022 et 2025 : rendu PDFium répété seulement
+sur la fixture, DPAPI fictif, handles, restrictions de processus et de
+fichiers réussis ; ouverture du catalogue Winsock refusée en LPAC (5) mais
+accordée en AppContainer standard. L'échec 10107 dans les deux familles
+réseau est compatible avec cette différence de droits, mais
+[10107 est générique](https://learn.microsoft.com/fr-fr/windows/desktop/winsock/windows-sockets-error-codes-2) :
+l'observation seule ne désigne pas le sous-appel interne fautif.
+
+Le nouveau banc invite à comparer des signaux différents. Il ne modifie
+aucune politique Windows :
+
+- [Diagnostic AppContainer de Windows](https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationdiagnoseconnectfailureandgetinfo)
+  dans l'enfant LPAC, avec deux littéraux de boucle locale. Il donne un avis
+  de capacité, pas un événement de filtrage.
+- [WinHTTP sans proxy](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpopen)
+  sur des récepteurs HTTP synthétiques éphémères, limités à 127.0.0.1 et ::1.
+  Même méthode, requête fixe et réponse 204 hors conteneur puis dans le LPAC.
+  Pas de résolution de noms, d'authentification, de redirection ni de trafic
+  extérieur. Le code et la phase sont séparés ; un timeout ou une erreur
+  générique n'est pas un refus de connexion démontré.
+- Consultation facultative et en lecture seule des
+  [événements WFP](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmneteventenum2)
+  déjà disponibles. Un drop n'est retenu que s'il correspond au SID exact
+  du profil neuf, au binaire enfant, à la direction sortante TCP, à l'IP,
+  au port et à la courte fenêtre de la tentative. S'il n'y a pas de trace
+  ou si son accès est refusé, la preuve reste non concluante.
+
+Ces diagnostics ne remplacent pas automatiquement les épreuves requises.
+Une connexion HTTP inattendue fait échouer le kit ; l'absence de réception
+ne suffit pas à le qualifier. Aucun PDF ni contenu utilisateur n'est utilisé.

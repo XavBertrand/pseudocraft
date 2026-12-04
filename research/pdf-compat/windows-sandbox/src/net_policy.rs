@@ -159,3 +159,38 @@ pub(crate) fn verify_no_loopback_exemption(fresh_sid: &str) -> Result<(), Failur
     }
     Ok(())
 }
+
+/// Windows' network-isolation diagnosis for a literal loopback address.
+/// This is advisory, never equivalent to observing a packet denied by WFP.
+pub(crate) fn diagnose_loopback(v4: bool) -> Result<u32, Failure> {
+    type Diagnose = unsafe extern "system" fn(*const u16, *mut i32) -> u32;
+    let dll: Vec<u16> = "FirewallAPI.dll".encode_utf16().chain([0]).collect();
+    let module = unsafe { LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    if module.is_null() {
+        return Err(Failure::Win32("load_system_firewall_api", unsafe {
+            GetLastError()
+        }));
+    }
+    let module = Module(module);
+    let symbol = unsafe {
+        GetProcAddress(
+            module.0,
+            c"NetworkIsolationDiagnoseConnectFailureAndGetInfo"
+                .as_ptr()
+                .cast(),
+        )
+    }
+    .ok_or(Failure::Io("network_diagnose_export_unavailable"))?;
+    let diagnose =
+        unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Diagnose>(symbol) };
+    let literal: Vec<u16> = (if v4 { "127.0.0.1" } else { "::1" })
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let mut kind = -1;
+    let status = unsafe { diagnose(literal.as_ptr(), &mut kind) };
+    if status != 0 {
+        return Err(Failure::Win32("network_diagnose_query", status));
+    }
+    u32::try_from(kind).map_err(|_| Failure::Protocol)
+}

@@ -116,6 +116,18 @@ impl std::fmt::Display for Failure {
                 };
                 write!(out, "winsock_unqualified:{phase}:{}", code & 0xffff)
             }
+            Self::Child(code) if code & 0xff00_0000 == 0x5400_0000 => {
+                let phase = crate::gate::HTTP_PHASES
+                    .get(((code >> 16) & 0x7f) as usize)
+                    .copied()
+                    .unwrap_or("unknown_phase");
+                let detail = if code & 0x0080_0000 != 0 {
+                    ":extended_winsock_10013"
+                } else {
+                    ""
+                };
+                write!(out, "winhttp:{phase}:{}{detail}", code & 0xffff)
+            }
             Self::Child(code @ (130..=138 | 160..=168)) => {
                 let (kind, base) = if *code >= 160 {
                     ("panic", 160)
