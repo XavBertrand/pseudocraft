@@ -499,6 +499,11 @@ fn is_smoke_fixture(input: &[u8]) -> bool {
 }
 
 fn run() -> Result<(), Failure> {
+    if WINDOWS_SMOKE_ONLY && env::args_os().skip(1).eq(["--startup-canary"]) {
+        // Test the production worker image's static imports without loading
+        // PDFium, reading a page, or offering another channel for user data.
+        return writeln!(io::stdout().lock(), "lpac_worker_started").map_err(|_| Failure::Io);
+    }
     if env::args_os().skip(1).eq(["--self-test"]) {
         seal::install()?;
         seal::test_denials()?;

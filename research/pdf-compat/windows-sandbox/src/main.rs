@@ -316,10 +316,75 @@ mod gate {
         Ok(())
     }
 
+    fn diagnose_startup() -> Result<(), Failure> {
+        let original = env::current_exe().map_err(|_| Failure::Io("self_path"))?;
+        let source = original.parent().ok_or(Failure::Protocol)?;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| Failure::Protocol)?
+            .as_nanos();
+        let name = format!("PseudoCraft.Startup.{}.{stamp}", process::id());
+        let scratch_path = env::temp_dir().join(&name);
+        fs::create_dir(&scratch_path).map_err(|_| Failure::Io("create_scratch"))?;
+        let scratch = Scratch(scratch_path);
+        let stage = scratch.0.join("worker");
+        fs::create_dir(&stage).map_err(|_| Failure::Io("create_stage"))?;
+        let profile = Profile::create(&name)?;
+        grant_read_execute(&stage, &profile)?;
+
+        struct StartupCase {
+            label: &'static str,
+            image: std::path::PathBuf,
+            args: &'static [&'static str],
+            expected: &'static [u8],
+        }
+        let cases = [
+            StartupCase {
+                label: "kernel32_only",
+                image: source.join("pseudocraft-lpac-bootstrap.exe"),
+                args: &[],
+                expected: b"lpac_bootstrap_started\n",
+            },
+            StartupCase {
+                label: "pdfium_worker_image",
+                image: source.join("pseudocraft-pdfium-worker.exe"),
+                args: &["--startup-canary"],
+                expected: b"lpac_worker_started\n",
+            },
+            StartupCase {
+                label: "rust_broker_image",
+                image: original,
+                args: &["--probe-startup"],
+                expected: STARTED,
+            },
+        ];
+        for StartupCase {
+            label: stage_name,
+            image,
+            args,
+            expected,
+        } in cases
+        {
+            let staged = stage.join(format!("{stage_name}.exe"));
+            let result = stage_file(image, &staged).and_then(|()| {
+                let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+                run(&profile, &staged, &args, &stage, b"", TIMEOUT)
+            });
+            match result {
+                Ok(marker) if marker == expected => println!("startup_matrix:{stage_name}:pass"),
+                Ok(_) => println!("startup_matrix:{stage_name}:unexpected_reply"),
+                Err(error) => println!("startup_matrix:{stage_name}:{error}"),
+            }
+        }
+        // Diagnostic matrix deliberately cannot yield a qualified verdict.
+        Ok(())
+    }
+
     pub(crate) fn entry() -> Result<(), Failure> {
         let args: Vec<OsString> = env::args_os().skip(1).collect();
         match args.as_slice() {
             [mode] if mode == "qualify" => qualify(None),
+            [mode] if mode == "diagnose-startup" => diagnose_startup(),
             [mode, worker, exe, lib, dll]
                 if mode == "qualify" && worker == "--worker" && lib == "--library" =>
             {
