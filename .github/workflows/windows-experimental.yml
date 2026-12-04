@@ -53,6 +53,13 @@ jobs:
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p anonymapp -p anonym-core -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc
+      - name: Check opt-in PDF raster bridge on Windows
+        run: |
+          cargo clippy --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --lib ocr_preview::compat_research::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr
       - name: Build and link experimental Windows x64 release
         working-directory: apps/desktop
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
