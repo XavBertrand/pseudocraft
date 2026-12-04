@@ -1,0 +1,49 @@
+name: Windows model provisioning verification
+on:
+  push:
+    branches: [audit/windows-model-provisioning-6b8d26f]
+    paths: ['.github/workflows/check-windows-model-provisioning.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6b8d26ff86d8b661b2106ac88c87cb84b30c34bb
+          persist-credentials: false
+      - name: Select the original MSVC toolchain
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+      - name: Exercise the real GLiNER downloader, integrity check and cache
+        run: |
+          @'
+
+          #[cfg(test)]
+          mod windows_release_smoke {
+              use super::*;
+              #[test]
+              fn windows_live_model_release() {
+                  assert!(verified_cache().is_err(), "expected an empty CI model cache");
+                  let path = prepare(|_, _| {}).expect("install exact GLiNER GitHub release");
+                  assert_eq!(verified_cache().expect("verify extracted model and tokenizer"), path);
+                  assert_eq!(prepare(|_, _| panic!("should reuse cached model")).expect("reuse cache"), path);
+              }
+          }
+          '@ | Add-Content -Encoding utf8 apps/desktop/src-tauri/src/experimental/model_cache.rs
+          cargo test --locked -p anonymapp --features experimental --target x86_64-pc-windows-msvc windows_live_model_release
+      - name: Import the three verified models locally under Windows
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'models-offline'
+          py -3 tools/m3b/prepare-offline-models.py $dest ocr orientation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $dest 'orientation/PP-LCNet_x1_0_doc_ori.onnx') (Join-Path $dest 'ocr')
+          $env:PSEUDOCRAFT_OFFLINE_OCR_TEST_DIR = Join-Path $dest 'ocr'
+          $env:HTTPS_PROXY = 'http://127.0.0.1:9'
+          $env:HTTP_PROXY = 'http://127.0.0.1:9'
+          $env:NO_PROXY = ''
+          cargo test --offline --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::cache::tests::imports_the_pinned_models_without_network -- --ignored
