@@ -76,6 +76,17 @@ def main():
     rotated = run(fixture(width=72, height=144, rotate=90), "render", "0", "72")
     assert rotated.returncode == 0, rotated.stderr
     assert rotated.stdout.startswith(b"P5\n144 72\n255\n")
+    if not windows:  # Fractional fixture is not allowlisted in the Windows research build.
+        for angle in (0, 90, 180, 270):
+            fractional = fixture(width=71.0004, height=84.0004, rotate=angle)
+            size = (85, 72) if angle in (90, 270) else (72, 85)
+            report = run(fractional, "inspect")
+            assert report.returncode == 0, report.stderr
+            page = json.loads(report.stdout)["pages"][0]
+            assert page["width_pt"] % 1 and page["height_pt"] % 1
+            frame = run(fractional, "render", "0", "72")
+            assert frame.returncode == 0, frame.stderr
+            assert frame.stdout.startswith(f"P5\n{size[0]} {size[1]}\n255\n".encode())
     rejected(run(fixture(33), "inspect"), "page_count_limit")
     rejected(run(fixture(width=1200), "render", "0", "200"), "page_geometry_limit")
     rejected(run(b"not PDF", "inspect"), "parse_refused")

@@ -162,6 +162,7 @@ pub(crate) fn verify_no_loopback_exemption(fresh_sid: &str) -> Result<(), Failur
 
 /// Windows' network-isolation diagnosis for a literal loopback address.
 /// This is advisory, never equivalent to observing a packet denied by WFP.
+#[cfg(feature = "probe")]
 pub(crate) fn diagnose_loopback(v4: bool) -> Result<u32, Failure> {
     type Diagnose = unsafe extern "system" fn(*const u16, *mut i32) -> u32;
     let dll: Vec<u16> = "FirewallAPI.dll".encode_utf16().chain([0]).collect();

@@ -1,13 +1,16 @@
 //! Shared Windows launcher. Diagnostic entry points exist only in the probe binary.
 #![cfg(windows)]
-// The probe exercises other items in the same source modules.
+// The production build has no diagnostic entry points or socket probes.
+// Some otherwise unused hooks are referenced by the binary of the same crate.
+#[cfg(feature = "probe")]
+#[path = "probe/dpapi_canary.rs"]
 #[allow(dead_code)]
 mod dpapi_canary;
-#[allow(dead_code)]
+#[cfg_attr(feature = "probe", allow(dead_code))]
 mod launch;
-#[allow(dead_code)]
+#[cfg_attr(feature = "probe", allow(dead_code))]
 mod net_policy;
-#[allow(dead_code)]
+#[cfg_attr(feature = "probe", allow(dead_code))]
 mod wfp_observation;
 
 use launch::{Failure, Profile};
