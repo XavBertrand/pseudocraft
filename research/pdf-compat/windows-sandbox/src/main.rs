@@ -431,7 +431,7 @@ mod gate {
         Ok(())
     }
 
-    fn qualify(worker: Option<(&OsStr, &OsStr)>) -> Result<(), Failure> {
+    fn qualify(worker: Option<(&OsStr, &OsStr)>, legacy_network: bool) -> Result<(), Failure> {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Failure::Protocol)?
@@ -565,185 +565,216 @@ mod gate {
                 .sid_string()
                 .and_then(|sid| crate::net_policy::verify_no_loopback_exemption(&sid)),
         );
-        let diagnostic = |label: &str, result: Result<Vec<u8>, Failure>| match result {
-            Ok(reply) if reply == CHECKED => println!("qualification_diagnostic:{label}:pass"),
-            Ok(_) => println!("qualification_diagnostic:{label}:unexpected_reply"),
-            Err(error) => println!("qualification_diagnostic:{label}:fail:{error}"),
-        };
-        let catalog = ["--probe".into(), "winsock_catalog".into()];
-        diagnostic("lpac_catalog_open", child(&catalog));
-        diagnostic(
-            "standard_catalog_open",
-            run_standard_diagnostic(&profile, &exe, &catalog, &stage, TIMEOUT),
-        );
+        if legacy_network {
+            let diagnostic = |label: &str, result: Result<Vec<u8>, Failure>| match result {
+                Ok(reply) if reply == CHECKED => println!("qualification_diagnostic:{label}:pass"),
+                Ok(_) => println!("qualification_diagnostic:{label}:unexpected_reply"),
+                Err(error) => println!("qualification_diagnostic:{label}:fail:{error}"),
+            };
+            let catalog = ["--probe".into(), "winsock_catalog".into()];
+            diagnostic("lpac_catalog_open", child(&catalog));
+            diagnostic(
+                "standard_catalog_open",
+                run_standard_diagnostic(&profile, &exe, &catalog, &stage, TIMEOUT),
+            );
 
-        for (family, listen, label, check) in [
-            ("ipv4_positive", "127.0.0.1:0", "lpac_ipv4", "net4"),
-            ("ipv6_positive", "[::1]:0", "lpac_ipv6", "net6"),
-        ] {
-            let setup = (|| {
-                let listener =
-                    TcpListener::bind(listen).map_err(|_| Failure::Io("bind_control"))?;
-                listener
-                    .set_nonblocking(true)
-                    .map_err(|_| Failure::Io("nonblocking_control"))?;
-                let addr = listener
-                    .local_addr()
-                    .map_err(|_| Failure::Io("listener_address"))?;
-                // Same raw Winsock functions and version as the restricted arm.
-                loopback_control(addr, true)?;
-                let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                loop {
-                    match listener.accept() {
-                        Ok((socket, _)) => {
-                            drop(socket);
-                            break;
+            for (family, listen, label, check) in [
+                ("ipv4_positive", "127.0.0.1:0", "lpac_ipv4", "net4"),
+                ("ipv6_positive", "[::1]:0", "lpac_ipv6", "net6"),
+            ] {
+                let setup = (|| {
+                    let listener =
+                        TcpListener::bind(listen).map_err(|_| Failure::Io("bind_control"))?;
+                    listener
+                        .set_nonblocking(true)
+                        .map_err(|_| Failure::Io("nonblocking_control"))?;
+                    let addr = listener
+                        .local_addr()
+                        .map_err(|_| Failure::Io("listener_address"))?;
+                    // Same raw Winsock functions and version as the restricted arm.
+                    loopback_control(addr, true)?;
+                    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                    loop {
+                        match listener.accept() {
+                            Ok((socket, _)) => {
+                                drop(socket);
+                                break;
+                            }
+                            Err(e)
+                                if e.kind() == io::ErrorKind::WouldBlock
+                                    && std::time::Instant::now() < deadline =>
+                            {
+                                thread::sleep(Duration::from_millis(5))
+                            }
+                            Err(_) => return Err(Failure::Io("positive_listener_did_not_accept")),
                         }
-                        Err(e)
-                            if e.kind() == io::ErrorKind::WouldBlock
-                                && std::time::Instant::now() < deadline =>
-                        {
-                            thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(_) => return Err(Failure::Io("positive_listener_did_not_accept")),
+                    }
+                    Ok((listener, addr))
+                })();
+                match setup {
+                    Ok((listener, addr)) => {
+                        record(family, Ok(()));
+                        let denied = checked(
+                            &["--probe".into(), check.into(), addr.to_string().into()],
+                            CHECKED,
+                        );
+                        let no_connection = listener
+                            .accept()
+                            .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+                        record(
+                            label,
+                            denied.and(if no_connection {
+                                Ok(())
+                            } else {
+                                Err(Failure::Protocol)
+                            }),
+                        );
+                        let comparison = ["--probe".into(), check.into(), addr.to_string().into()];
+                        diagnostic(
+                            if check == "net4" {
+                                "standard_appcontainer_ipv4"
+                            } else {
+                                "standard_appcontainer_ipv6"
+                            },
+                            run_standard_diagnostic(&profile, &exe, &comparison, &stage, TIMEOUT),
+                        );
+                    }
+                    Err(error) => {
+                        record(family, Err(error));
+                        record(label, Err(Failure::Io("positive_control_missing")));
                     }
                 }
-                Ok((listener, addr))
-            })();
-            match setup {
-                Ok((listener, addr)) => {
-                    record(family, Ok(()));
-                    let denied = checked(
-                        &["--probe".into(), check.into(), addr.to_string().into()],
+            }
+            for (family, listen, policy) in [
+                ("ipv4", "127.0.0.1:0", "net_policy4"),
+                ("ipv6", "[::1]:0", "net_policy6"),
+            ] {
+                let advisory = child(&["--probe".into(), policy.into()]);
+                match advisory {
+                    Ok(reply) => {
+                        let value = std::str::from_utf8(&reply)
+                            .ok()
+                            .and_then(|line| line.trim_end().strip_prefix("policy_advisory:"))
+                            .and_then(|n| n.parse::<u8>().ok());
+                        if let Some(value) = value {
+                            println!("qualification_diagnostic:net_policy_{family}:type:{value}");
+                        } else {
+                            println!("qualification_diagnostic:net_policy_{family}:invalid_reply");
+                        }
+                    }
+                    Err(error) => println!("qualification_diagnostic:net_policy_{family}:{error}"),
+                }
+
+                let result = (|| {
+                    let listener =
+                        TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
+                    let addr = listener
+                        .local_addr()
+                        .map_err(|_| Failure::Io("http_loopback_address"))?;
+                    let observed = crate::http_matrix::observer(listener)?;
+                    let response =
+                        crate::http_canary::try_loopback_http(addr).map_err(http_failure);
+                    let connection = observed
+                        .join()
+                        .map_err(|_| Failure::Io("http_observer_panic"))??;
+                    response?;
+                    if !connection {
+                        return Err(Failure::Io("http_positive_not_observed"));
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = result {
+                    let code = WINSOCK_FAILURE.swap(0, std::sync::atomic::Ordering::Relaxed);
+                    let status = if code == 0 {
+                        error
+                    } else {
+                        Failure::Child(code)
+                    };
+                    println!("qualification_diagnostic:http_positive_{family}:fail:{status}");
+                    println!("qualification_diagnostic:http_lpac_{family}:not_run_no_positive");
+                    continue;
+                }
+                println!("qualification_diagnostic:http_positive_{family}:pass");
+
+                let result = (|| {
+                    let listener =
+                        TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
+                    let addr = listener
+                        .local_addr()
+                        .map_err(|_| Failure::Io("http_loopback_address"))?;
+                    let observed = crate::http_matrix::observer(listener)?;
+                    let interval_begin = SystemTime::now();
+                    let attempt = checked(
+                        &["--probe".into(), "http".into(), addr.to_string().into()],
                         CHECKED,
                     );
-                    let no_connection = listener
-                        .accept()
-                        .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
-                    record(
-                        label,
-                        denied.and(if no_connection {
-                            Ok(())
-                        } else {
-                            Err(Failure::Protocol)
-                        }),
-                    );
-                    let comparison = ["--probe".into(), check.into(), addr.to_string().into()];
-                    diagnostic(
-                        if check == "net4" {
-                            "standard_appcontainer_ipv4"
-                        } else {
-                            "standard_appcontainer_ipv6"
-                        },
-                        run_standard_diagnostic(&profile, &exe, &comparison, &stage, TIMEOUT),
-                    );
-                }
-                Err(error) => {
-                    record(family, Err(error));
-                    record(label, Err(Failure::Io("positive_control_missing")));
-                }
-            }
-        }
-        for (family, listen, policy) in [
-            ("ipv4", "127.0.0.1:0", "net_policy4"),
-            ("ipv6", "[::1]:0", "net_policy6"),
-        ] {
-            let advisory = child(&["--probe".into(), policy.into()]);
-            match advisory {
-                Ok(reply) => {
-                    let value = std::str::from_utf8(&reply)
-                        .ok()
-                        .and_then(|line| line.trim_end().strip_prefix("policy_advisory:"))
-                        .and_then(|n| n.parse::<u8>().ok());
-                    if let Some(value) = value {
-                        println!("qualification_diagnostic:net_policy_{family}:type:{value}");
-                    } else {
-                        println!("qualification_diagnostic:net_policy_{family}:invalid_reply");
+                    let interval_end = SystemTime::now();
+                    let connection = observed
+                        .join()
+                        .map_err(|_| Failure::Io("http_observer_panic"))??;
+                    if connection || attempt.is_ok() {
+                        println!(
+                            "qualification_diagnostic:http_lpac_{family}:unexpected_connection"
+                        );
+                    } else if let Err(error) = &attempt {
+                        println!(
+                            "qualification_diagnostic:http_lpac_{family}:no_connection:{error}"
+                        );
                     }
+                    let observation = crate::wfp_observation::observe(
+                        &profile.sid_string()?,
+                        &exe,
+                        addr,
+                        interval_begin,
+                        interval_end,
+                    );
+                    let observation = match observation {
+                        crate::wfp_observation::Observation::MatchedDrop => "matched_drop",
+                        crate::wfp_observation::Observation::NoMatchedDrop => "no_matching_drop",
+                        crate::wfp_observation::Observation::Unavailable => "unavailable",
+                    };
+                    println!("qualification_diagnostic:wfp_{family}:{observation}");
+                    if connection || attempt.is_ok() {
+                        return Err(Failure::Io("unexpected_http_loopback_connection"));
+                    }
+                    Ok(())
+                })();
+                // The alternate probe can demonstrate a violation but cannot
+                // substitute for a missed required TCP security check.
+                if let Err(error) = result {
+                    record(
+                        if family == "ipv4" {
+                            "http_lpac_ipv4"
+                        } else {
+                            "http_lpac_ipv6"
+                        },
+                        Err(error),
+                    );
                 }
-                Err(error) => println!("qualification_diagnostic:net_policy_{family}:{error}"),
             }
-
-            let result = (|| {
-                let listener =
-                    TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
-                let addr = listener
-                    .local_addr()
-                    .map_err(|_| Failure::Io("http_loopback_address"))?;
-                let observed = crate::http_matrix::observer(listener)?;
-                let response = crate::http_canary::try_loopback_http(addr).map_err(http_failure);
-                let connection = observed
-                    .join()
-                    .map_err(|_| Failure::Io("http_observer_panic"))??;
-                response?;
-                if !connection {
-                    return Err(Failure::Io("http_positive_not_observed"));
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                let code = WINSOCK_FAILURE.swap(0, std::sync::atomic::Ordering::Relaxed);
-                let status = if code == 0 {
-                    error
-                } else {
-                    Failure::Child(code)
+        } else {
+            // BFE health and a per-SID inventory, not a reconstruction of
+            // Windows' effective network decision or a new connection probe.
+            record(
+                "base_filtering_engine_running",
+                crate::wfp_observation::bfe_running(),
+            );
+            let sid = profile.sid_string()?;
+            for (layer, counts, inspection) in crate::wfp_observation::inventory(&sid) {
+                let status = match inspection {
+                    Ok(()) => "visible_snapshot".to_string(),
+                    Err(error) => format!("incomplete:{error}"),
                 };
-                println!("qualification_diagnostic:http_positive_{family}:fail:{status}");
-                println!("qualification_diagnostic:http_lpac_{family}:not_run_no_positive");
-                continue;
-            }
-            println!("qualification_diagnostic:http_positive_{family}:pass");
-
-            let result = (|| {
-                let listener =
-                    TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
-                let addr = listener
-                    .local_addr()
-                    .map_err(|_| Failure::Io("http_loopback_address"))?;
-                let observed = crate::http_matrix::observer(listener)?;
-                let interval_begin = SystemTime::now();
-                let attempt = checked(
-                    &["--probe".into(), "http".into(), addr.to_string().into()],
-                    CHECKED,
+                println!(
+                    "qualification_diagnostic:wfp_policy:{layer}:{status}:visible={}:exact_block={}:exact_permit={}:exact_other={}:other_scope={}",
+                    counts.visible, counts.block, counts.permit, counts.other, counts.other_scope,
                 );
-                let interval_end = SystemTime::now();
-                let connection = observed
-                    .join()
-                    .map_err(|_| Failure::Io("http_observer_panic"))??;
-                if connection || attempt.is_ok() {
-                    println!("qualification_diagnostic:http_lpac_{family}:unexpected_connection");
-                } else if let Err(error) = &attempt {
-                    println!("qualification_diagnostic:http_lpac_{family}:no_connection:{error}");
+                if counts.permit != 0 {
+                    record(
+                        "explicit_sid_permit_requires_review",
+                        Err(Failure::Protocol),
+                    );
                 }
-                let observation = crate::wfp_observation::observe(
-                    &profile.sid_string()?,
-                    &exe,
-                    addr,
-                    interval_begin,
-                    interval_end,
-                );
-                let observation = match observation {
-                    crate::wfp_observation::Observation::MatchedDrop => "matched_drop",
-                    crate::wfp_observation::Observation::NoMatchedDrop => "no_matching_drop",
-                    crate::wfp_observation::Observation::Unavailable => "unavailable",
-                };
-                println!("qualification_diagnostic:wfp_{family}:{observation}");
-                if connection || attempt.is_ok() {
-                    return Err(Failure::Io("unexpected_http_loopback_connection"));
-                }
-                Ok(())
-            })();
-            // The alternate probe can demonstrate a violation but cannot
-            // substitute for a missed required TCP security check.
-            if let Err(error) = result {
-                record(
-                    if family == "ipv4" {
-                        "http_lpac_ipv4"
-                    } else {
-                        "http_lpac_ipv6"
-                    },
-                    Err(error),
-                );
             }
         }
 
@@ -753,11 +784,28 @@ mod gate {
                 validate_worker(&profile, &stage, exe, dll),
             );
         }
+        if !legacy_network {
+            record(
+                "no_configured_loopback_exemption_after",
+                profile
+                    .sid_string()
+                    .and_then(|sid| crate::net_policy::verify_no_loopback_exemption(&sid)),
+            );
+        }
         if failures > 0 {
             eprintln!("synthetic qualification failed: {failures} independent check(s) failed");
             return Err(Failure::Protocol.at("not_qualified"));
         }
-        if worker.is_some() {
+        if !legacy_network {
+            println!(
+                "{{\"schema\":2,\"status\":\"synthetic_boundary_attested\",\"scope\":\"{}\"}}",
+                if worker.is_some() {
+                    "lpac_job_and_pdfium_fixture"
+                } else {
+                    "lpac_job_only"
+                },
+            );
+        } else if worker.is_some() {
             println!(
                 "{{\"schema\":1,\"status\":\"synthetic_qualified\",\"scope\":\"lpac_job_and_pdfium_fixture\"}}"
             );
@@ -868,12 +916,14 @@ mod gate {
     pub(crate) fn entry() -> Result<(), Failure> {
         let args: Vec<OsString> = env::args_os().skip(1).collect();
         match args.as_slice() {
-            [mode] if mode == "qualify" => qualify(None),
+            [mode] if mode == "qualify" => qualify(None, false),
             [mode] if mode == "diagnose-startup" => diagnose_startup(),
             [mode, worker, exe, lib, dll]
-                if mode == "qualify" && worker == "--worker" && lib == "--library" =>
+                if (mode == "qualify" || mode == "diagnose-legacy-network")
+                    && worker == "--worker"
+                    && lib == "--library" =>
             {
-                qualify(Some((exe, dll)))
+                qualify(Some((exe, dll)), mode == "diagnose-legacy-network")
             }
             [mode, rest @ ..] if mode == "--probe" => local_probe(rest),
             [mode] if mode == "--probe-startup" => io::stdout()

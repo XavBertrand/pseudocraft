@@ -35,7 +35,7 @@ use windows_sys::Win32::{
         TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
         TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer,
     },
-    Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+    Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType, PIPE_ACCESS_DUPLEX},
     System::{
         Com::CoTaskMemFree,
         Diagnostics::Debug::{
@@ -948,18 +948,24 @@ fn run_inner(
         return Err(Failure::Protocol);
     }
     token_flags(process.0.0, profile, lpac_required)?;
-    if let Some(canaries) = canaries {
-        if !child_handle_matches(process.0.0, stdin_r.0)
-            .map_err(|_| Failure::Io("allowed_pipe_compare"))?
-        {
-            return Err(Failure::Io("allowed_pipe_not_inherited"));
+    // The full explicit allowlist comes only from the three local CreatePipe
+    // calls above. Verify the identities in this actual suspended child.
+    if use_handles {
+        for handle in handles {
+            if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE
+                || !child_handle_matches(process.0.0, handle)
+                    .map_err(|_| Failure::Io("allowed_pipe_compare"))?
+            {
+                return Err(Failure::Io("allowlisted_pipe_not_inherited"));
+            }
         }
-        if !canaries
+    }
+    if let Some(canaries) = canaries
+        && !canaries
             .handle_not_inherited(process.0.0)
             .map_err(|_| Failure::Io("canary_handle_compare"))?
-        {
-            return Err(Failure::Io("unexpected_handle_inherited"));
-        }
+    {
+        return Err(Failure::Io("unexpected_handle_inherited"));
     }
 
     drop(stdin_r);
