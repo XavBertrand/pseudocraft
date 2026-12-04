@@ -190,3 +190,42 @@ certifie pas la fusion native/OCR des documents hybrides et reste hors
 export. Une annulation invalide le résultat à une frontière entre étapes
 et ne force pas l’interruption immédiate d’une inférence en cours.
 Les originaux et la base du dossier ne changent pas en cas d’annulation.
+
+
+## Taille des principaux fichiers refactorisés
+
+Instantanés **avant** (`0570bfa`, dernier candidat avant consolidation) et
+**après** (`e4fe1fa`, candidat consolidé), indépendamment des modifications
+documentaires ultérieures. Comptage des lignes physiques, commentaires,
+lignes vides et tests inclus. Pour un fichier déplacé, comparer son point
+d’entrée à l’ancien chemin, puis lire les modules extraits à droite.
+
+| Fichier ou responsabilité | Avant | Après | Où est passée la responsabilité |
+| --- | ---: | ---: | --- |
+| Pont Tauri : `experimental/mod.rs` | 1 099 | 848 (−23 %) | Import commun et annulation : `import_document.rs` (350) ; commandes de modèles : `model_commands.rs` (198). |
+| Façade du service : `ocr_preview.rs` | 1 022 | 609 (−40 %) | Validation du raster : `frame.rs` (205) ; préparation d’image et reconnaissance : `recognizer.rs` (245). L’admission du document est dans `document.rs` (274). |
+| Lanceur LPAC : `windows-sandbox/src/launch.rs` | 1 152 | 530 (−54 %) | `launch/ipc.rs` (208), `profile.rs` (199), `token.rs` (190), `probe.rs` (181, qualification seulement). |
+| Entrée de la sonde : `windows-sandbox/src/main.rs` | 963 | 60 (−94 %) | `probe/gate.rs` (607) et `probe/legacy_network.rs` (325), exclus du build du produit. |
+| Inventaire WFP : `wfp_observation.rs` | 648 | 387 (−40 %) | La collecte historique d’événements est dans `wfp_observation/events.rs` (287, qualification). |
+| Adaptateur de rendu : `ocr_preview/pdfium.rs` | 342 | 453 (+32 %) | Contrats géométriques explicités et tests de validation du raster, plus la fixture d’intégration qui passe par l’admission commune. |
+| Cache GLiNER : `experimental/model_cache.rs` | 375 | 473 (+26 %) | Vérification locale et import du pack, avec tests. |
+| Cache OCR : `ocr_preview/cache.rs` | 265 | 357 (+35 %) | Import local des fichiers épinglés et de l’orientation facultative, avec tests. |
+| Orchestration frontend : `CaseWorkspace.tsx` | 652 | 690 (+6 %) | Progression et annulation ; panneau de modèles distinct `ModelTools.tsx` (56). |
+| Affichage de revue : `OcrPreview.tsx` | 191 | 192 (+1) | Ajout du signalement de résolution réduite. |
+| Binaire de rendu PDFium : `pdfium-worker/src/main.rs` | 627 | 629 (+2) | Déplacé dans `crates/` ; même rôle et mêmes commandes. |
+
+La baisse porte sur les gros **points d’entrée**, pas sur la quantité
+totale de Rust : la séparation ajoute des interfaces, et l’import local
+ajoute du comportement et des tests. La séparation de la sonde réseau
+s’appuie sur la feature Cargo `probe`, pas sur une simple convention de
+nommage. Ces tailles mesurent ce que l’on doit lire fichier par fichier ;
+elles ne mesurent ni la complexité cyclomatique ni la qualité OCR.
+
+Exemples pour reproduire les comptages :
+
+```sh
+git show 0570bfa:apps/desktop/src-tauri/src/experimental/mod.rs | wc -l
+git show e4fe1fa:apps/desktop/src-tauri/src/experimental/mod.rs | wc -l
+git show 0570bfa:research/pdf-compat/windows-sandbox/src/launch.rs | wc -l
+git show e4fe1fa:crates/windows-sandbox/src/launch.rs | wc -l
+```
