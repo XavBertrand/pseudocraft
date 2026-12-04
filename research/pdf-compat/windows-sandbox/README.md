@@ -31,10 +31,24 @@ et la longueur du raster P5 ainsi que deux pixels attendus. La DLL
 est vérifiée par le worker avant chargement ; ce superviseur ne doit
 recevoir que des binaires de compilation que l'opérateur a sélectionnés.
 
-Avant de reprendre le thread suspendu, le superviseur exige le jeton
-AppContainer **et** LPAC, vérifie zéro capacités et confirme l'attachement
-au Job. Aucune rétrogradation vers un jeton de bureau ou un AppContainer
-moins strict n'est proposée. Le Job a une seule place de processus et
+Avant de reprendre le thread suspendu, le superviseur confirme que le
+jeton est AppContainer, porte **exactement le SID du profil créé**, ne
+contient aucune capacité et appartient au Job. Il exige l'opt-out LPAC
+à la création et en vérifie l'effet sur le jeton réel via
+[AccessCheck](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck)
+sur deux descripteurs de sécurité construits en mémoire : le contrôle
+avec le SID du conteneur doit autoriser la lecture, celui avec
+`ALL_APPLICATION_PACKAGES` (`S-1-15-2-1`) doit la refuser. Les deux
+accordent la même lecture à `Everyone` du côté utilisateur/groupes.
+Un résultat ambigu, un refus du contrôle ou une erreur API ne compte
+jamais comme preuve. Aucun descripteur du système n’est modifié et le
+superviseur n’usurpe pas le jeton du worker. Cette preuve d’accès ciblée
+n’est pas une API universelle « IsLPAC ». Elle remplace la requête
+Win32 sans contrat publié `TokenIsLessPrivilegedAppContainer`, qui
+retournait 87 sur le runner Windows.
+
+Aucune rétrogradation vers un jeton de bureau ou un AppContainer moins
+strict n'est proposée. Le Job a une seule place de processus et
 aucune autorisation de s'en détacher, ferme les processus restants quand
 le handle est fermé, limite la validation à 512 Mio de mémoire
 engagée et 4 s CPU utilisateur. Le temps mural est aussi limité. Les
