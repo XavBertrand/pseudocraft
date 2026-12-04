@@ -16,7 +16,10 @@ mod gate {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
-    use crate::launch::{Failure, Profile, host_pipe, is_access_denied, run, windows_dir};
+    use crate::launch::{
+        BootstrapVariant, Failure, Profile, host_pipe, is_access_denied, run, run_bootstrap,
+        windows_dir,
+    };
 
     const TIMEOUT: Duration = Duration::from_secs(8);
     const STARTED: &[u8] = b"lpac_probe_started\n";
@@ -353,7 +356,7 @@ mod gate {
             },
             StartupCase {
                 label: "rust_broker_image",
-                image: original,
+                image: original.clone(),
                 args: &["--probe-startup"],
                 expected: STARTED,
             },
@@ -374,6 +377,38 @@ mod gate {
                 Ok(marker) if marker == expected => println!("startup_matrix:{stage_name}:pass"),
                 Ok(_) => println!("startup_matrix:{stage_name}:unexpected_reply"),
                 Err(error) => println!("startup_matrix:{stage_name}:{error}"),
+            }
+        }
+        // A separate Kernel32-only executable returns a fixed exit code
+        // without ever asking for a standard handle.
+        let staged = stage.join("bootstrap-exit.exe");
+        let zero = stage_file(source.join("pseudocraft-lpac-bootstrap-exit.exe"), &staged)
+            .and_then(|()| {
+                run_bootstrap(
+                    &profile,
+                    &staged,
+                    &stage,
+                    TIMEOUT,
+                    BootstrapVariant::NoHandles,
+                )
+            });
+        match zero {
+            Err(Failure::Child(138)) => println!("startup_matrix:lpac_no_handles:pass"),
+            Err(error) => println!("startup_matrix:lpac_no_handles:{error}"),
+            Ok(_) => println!("startup_matrix:lpac_no_handles:unexpected_reply"),
+        }
+        let staged = stage.join("bootstrap-alternates.exe");
+        stage_file(source.join("pseudocraft-lpac-bootstrap.exe"), &staged)?;
+        for (label, variant) in [
+            ("lpac_detached_console", BootstrapVariant::Detached),
+            ("standard_appcontainer", BootstrapVariant::AppContainer),
+        ] {
+            match run_bootstrap(&profile, &staged, &stage, TIMEOUT, variant) {
+                Ok(marker) if marker == b"lpac_bootstrap_started\n" => {
+                    println!("startup_matrix:{label}:pass")
+                }
+                Ok(_) => println!("startup_matrix:{label}:unexpected_reply"),
+                Err(error) => println!("startup_matrix:{label}:{error}"),
             }
         }
         // Diagnostic matrix deliberately cannot yield a qualified verdict.
@@ -409,7 +444,7 @@ mod gate {
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    if let Err(error) = gate::entry() {
+    if let Err(error) = launch::suppress_critical_error_ui().and_then(|()| gate::entry()) {
         eprintln!("synthetic qualification failed: {error}");
         return std::process::ExitCode::FAILURE;
     }

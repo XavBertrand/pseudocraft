@@ -2,11 +2,15 @@
 #![no_std]
 #![no_main]
 
-use core::{ffi::c_void, panic::PanicInfo, ptr};
+use core::panic::PanicInfo;
+#[cfg(not(pc_no_stdio))]
+use core::{ffi::c_void, ptr};
 
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
+    #[cfg(not(pc_no_stdio))]
     fn GetStdHandle(which: u32) -> *mut c_void;
+    #[cfg(not(pc_no_stdio))]
     fn WriteFile(
         handle: *mut c_void,
         buffer: *const u8,
@@ -23,6 +27,14 @@ fn abort(_: &PanicInfo<'_>) -> ! {
     unsafe { ExitProcess(3) }
 }
 
+#[cfg(pc_no_stdio)]
+#[unsafe(no_mangle)]
+pub extern "system" fn pseudocraft_bootstrap_entry() -> ! {
+    // SAFETY: synthetic canary result with no input, output or child.
+    unsafe { ExitProcess(138) }
+}
+
+#[cfg(not(pc_no_stdio))]
 #[unsafe(no_mangle)]
 pub extern "system" fn pseudocraft_bootstrap_entry() -> ! {
     let reply = b"lpac_bootstrap_started\n";
