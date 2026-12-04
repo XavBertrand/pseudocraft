@@ -44,6 +44,8 @@ def run_corpus(args):
     docs = {}
     for number in range(1, args.documents + 1):
         key = f"D{number:02}"
+        if args.select and number not in args.select:
+            continue
         directory = input_dir / key
         contents = [f for f in directory.iterdir() if f.is_file() and not f.is_symlink()] if directory.is_dir() else []
         if len(contents) != 1 or not 0 < contents[0].stat().st_size <= MAX_DOCUMENT_BYTES:
@@ -141,6 +143,7 @@ def main():
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--hybrid", action="store_true")
+    parser.add_argument("--select", nargs="+", type=int, choices=range(1,21), metavar="N")
     parser.add_argument("--mupdf-packages", type=Path)
     parser.add_argument("--tessdata", type=Path)
     parser.add_argument("--dpi", type=int, choices=range(72, 201), default=200, metavar="72..200")

@@ -39,6 +39,7 @@ pub struct FusionStats {
     pub unverified_native_candidates: usize,
     pub unresolved_raster_regions: usize,
     pub painted_candidate_lines: usize,
+    pub corroborated_native_fragments: usize,
 }
 
 #[derive(Serialize)]
@@ -78,6 +79,35 @@ fn regions_overlap(a: Bounds, b: Bounds) -> bool {
     valid(a) && valid(b) && intersection(a, b) >= 0.25 * area(a).min(area(b))
 }
 
+fn exact_unique_fragment(fragment: &SourceLine, region: OcrRegion<'_>) -> bool {
+    let a = fragment.bounds;
+    let b = region.source_bounds;
+    if intersection(a, b) < 0.65 * area(a)
+        || (a[1] + a[3]) * 0.5 < b[1]
+        || (a[1] + a[3]) * 0.5 > b[3]
+    {
+        return false;
+    }
+    let native = normalized(&fragment.text);
+    let primary = normalized(region.text);
+    if native == primary || native.chars().filter(|c| c.is_alphanumeric()).count() < 3 {
+        return false;
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    primary
+        .match_indices(&native)
+        .filter(|(start, hit)| {
+            !primary[..*start].chars().next_back().is_some_and(word)
+                && !primary[*start + hit.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(word)
+        })
+        .take(2)
+        .count()
+        == 1
+}
+
 /// Hypotheses must have original displayed page bounds and bounds rectified
 /// to the same reading orientation. Use OCR over all raster areas (or the
 /// full page when inventory or projection is unknown) before calling.
@@ -103,6 +133,7 @@ pub fn fuse(
         unverified_native_candidates: 0,
         unresolved_raster_regions: unread_regions,
         painted_candidate_lines: 0,
+        corroborated_native_fragments: 0,
     };
     let mut used = vec![false; ocr.len()];
     let mut lines = Vec::with_capacity(native.len() + ocr.len());
@@ -130,6 +161,15 @@ pub fn fuse(
             .filter(|(_, other)| regions_overlap(line.bounds, other.source_bounds))
             .collect();
         if let [(i, ocr)] = overlaps.as_slice() {
+            if evidence == NativeEvidence::PaintedCandidate
+                && !used[*i]
+                && exact_unique_fragment(&line, **ocr)
+            {
+                fusion.corroborated_native_fragments += 1;
+                // The exact field already occurs once in this same OCR box.
+                // Keep the entire OCR line; do not emit its fragment twice.
+                continue;
+            }
             if !used[*i]
                 && same_position(line.bounds, ocr.source_bounds)
                 && normalized(&line.text) == normalized(ocr.text)
@@ -225,6 +265,35 @@ mod tests {
         assert_eq!(preview.structure.lines[0].source, Source::Native);
         assert_eq!(preview.structure.lines[1].source, Source::Ocr);
         assert_eq!(preview.structure.coverage, Coverage::Unverified);
+    }
+
+    #[test]
+    fn exact_unique_local_fragment_does_not_duplicate_a_wider_ocr_line() {
+        let ocr_bounds = [0.1, 0.1, 0.8, 0.2];
+        let n_bounds = [0.32, 0.11, 0.48, 0.19];
+        let simple = fuse(
+            vec![native(
+                "TÉMO-411",
+                n_bounds,
+                NativeEvidence::PaintedCandidate,
+            )],
+            &[ocr("Pièce TÉMO-411 : texte à conserver", ocr_bounds)],
+            0,
+        )
+        .unwrap();
+        assert_eq!(simple.structure.lines.len(), 1);
+        assert_eq!(simple.fusion.corroborated_native_fragments, 1);
+        let repeated = fuse(
+            vec![native(
+                "TÉMO-411",
+                n_bounds,
+                NativeEvidence::PaintedCandidate,
+            )],
+            &[ocr("TÉMO-411 : TÉMO-411", ocr_bounds)],
+            0,
+        )
+        .unwrap();
+        assert_eq!(repeated.fusion.conflicting_native_candidates, 1);
     }
 
     #[test]
