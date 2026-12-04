@@ -14,12 +14,13 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
     kind: "ocr",
     name: "Lecture des PDF numérisés",
     note: "Facultatif pour les TXT et PDF textuels. Import local : dossier contenant text-detection.onnx et latin_PP-OCRv5_rec_mobile.onnx.",
+    source: "https://github.com/XavBertrand/pseudocraft/releases/tag/models-ocr-v1",
   },
   {
     kind: "orientation",
     name: "Orientation automatique",
     note: "Facultative, même pour l’OCR. Import local : fichier ONNX officiel. La rotation manuelle reste disponible.",
-    source: "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/tree/7330ab7039123e46af2dc03154b9969aa412c61d",
+    source: "https://github.com/XavBertrand/pseudocraft/releases/tag/models-ocr-v1",
   },
 ];
 

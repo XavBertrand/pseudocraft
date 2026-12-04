@@ -16,37 +16,21 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 HERE = Path(__file__).resolve().parent
 GLINER = json.loads((HERE / "model-release.json").read_text(encoding="utf-8"))
+OCR = json.loads((HERE / "ocr-model-release.json").read_text(encoding="utf-8"))
+
+
+def release_spec(release, asset):
+    name = asset["file"]
+    url = f'https://github.com/{release["repository"]}/releases/download/{release["tag"]}/{name}'
+    return name, url, asset["bytes"], asset["sha256"]
+
+
 SPECS = {
-    "gliner": (
-        (
-            GLINER["file"],
-            f'https://github.com/{GLINER["repository"]}/releases/download/{GLINER["tag"]}/{GLINER["file"]}',
-            GLINER["bytes"],
-            GLINER["sha256"],
-        ),
-    ),
-    "ocr": (
-        (
-            "text-detection.onnx",
-            "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
-            2499479,
-            "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
-        ),
-        (
-            "latin_PP-OCRv5_rec_mobile.onnx",
-            "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
-            7904513,
-            "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",
-        ),
-    ),
-    "orientation": (
-        (
-            "PP-LCNet_x1_0_doc_ori.onnx",
-            "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
-            6788069,
-            "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
-        ),
-    ),
+    "gliner": (release_spec(GLINER, GLINER),),
+    **{
+        pack: tuple(release_spec(OCR, asset) for asset in OCR["assets"] if asset["pack"] == pack)
+        for pack in ("ocr", "orientation")
+    },
 }
 
 

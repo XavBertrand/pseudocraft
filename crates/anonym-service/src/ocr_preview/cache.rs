@@ -23,21 +23,21 @@ pub(super) const DETECTOR: Asset = Asset {
     name: "text-detection.onnx",
     bytes: 2_499_479,
     sha256: "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
-    url: "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/text-detection.onnx",
 };
 
 pub(super) const LATIN: Asset = Asset {
     name: "latin_PP-OCRv5_rec_mobile.onnx",
     bytes: 7_904_513,
     sha256: "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",
-    url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/latin_PP-OCRv5_rec_mobile.onnx",
 };
 
 pub(super) const ORIENTATION: Asset = Asset {
     name: "PP-LCNet_x1_0_doc_ori.onnx",
     bytes: 6_788_069,
     sha256: "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
-    url: "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/PP-LCNet_x1_0_doc_ori.onnx",
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,11 +342,15 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fetches the two real models over HTTPS"]
+    #[ignore = "fetches the three pinned GitHub assets over HTTPS"]
     fn fetches_the_pinned_models_by_https() {
         let cache = tempfile::tempdir().unwrap();
         prepare(cache.path(), None).unwrap();
-        for spec in [DETECTOR, LATIN] {
+        assert!(base_ready(cache.path()).unwrap());
+        assert!(!orientation_ready(cache.path()).unwrap());
+        prepare_orientation(cache.path()).unwrap();
+        assert!(orientation_ready(cache.path()).unwrap());
+        for spec in [DETECTOR, LATIN, ORIENTATION] {
             assert!(valid(&cache.path().join(spec.name), spec).unwrap());
             install::<Cursor<&[u8]>>(cache.path(), None, spec, || {
                 panic!("verified models must be reusable offline")
