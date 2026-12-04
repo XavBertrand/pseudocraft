@@ -388,7 +388,6 @@ mod tests {
 use crate::launch::Failure;
 use windows_sys::Win32::Foundation::GetLastError;
 
-type GetBfeState = unsafe extern "system" fn() -> FWPM_SERVICE_STATE;
 type CreateFilters =
     unsafe extern "system" fn(HANDLE, *const FWPM_FILTER_ENUM_TEMPLATE0, *mut HANDLE) -> u32;
 type EnumFilters =
@@ -411,9 +410,44 @@ macro_rules! policy_export {
 }
 
 pub(crate) fn bfe_running() -> Result<(), Failure> {
-    let wfp = Wfp::load().ok_or(Failure::Io("load_system_wfp"))?;
-    let state = policy_export!(wfp, c"FwpmBfeStateGet0", GetBfeState);
-    if unsafe { state() } == FWPM_SERVICE_RUNNING {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE,
+        SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+    };
+
+    struct ServiceHandle(SC_HANDLE);
+    impl Drop for ServiceHandle {
+        fn drop(&mut self) {
+            unsafe { CloseServiceHandle(self.0) };
+        }
+    }
+
+    fn queried(raw: SC_HANDLE, stage: &'static str) -> Result<ServiceHandle, Failure> {
+        if raw.is_null() {
+            Err(Failure::Win32(stage, unsafe { GetLastError() }))
+        } else {
+            Ok(ServiceHandle(raw))
+        }
+    }
+
+    // Only the local SCM and only the status of the named service, using
+    // the caller's existing rights. FwpmBfeStateGet0 is kernel-mode only.
+    let manager = queried(
+        unsafe { OpenSCManagerW(null(), null(), SC_MANAGER_CONNECT) },
+        "bfe_open_service_manager",
+    )?;
+    let bfe = [b'B' as u16, b'F' as u16, b'E' as u16, 0];
+    let service = queried(
+        unsafe { OpenServiceW(manager.0, bfe.as_ptr(), SERVICE_QUERY_STATUS) },
+        "bfe_open_service_status",
+    )?;
+    let mut status = SERVICE_STATUS::default();
+    if unsafe { QueryServiceStatus(service.0, &mut status) } == 0 {
+        return Err(Failure::Win32("bfe_query_service_status", unsafe {
+            GetLastError()
+        }));
+    }
+    if status.dwCurrentState == SERVICE_RUNNING {
         Ok(())
     } else {
         Err(Failure::Io("base_filtering_engine_not_running"))

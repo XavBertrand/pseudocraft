@@ -1,5 +1,9 @@
 # Qualification synthétique du bac à sable Windows (recherche)
 
+L’attestation actuelle est décrite dans [NETWORK-BOUNDARY.md](NETWORK-BOUNDARY.md).
+Les essais de connexion documentés plus bas sont historiques et ne font plus
+partie du verdict par défaut.
+
 Ce projet séparé ne reçoit **aucun PDF utilisateur**, ne modifie pas
 PseudoCraft et n'active aucun chemin de compatibilité. Son seul mode
 superviseur `qualify` copie au besoin deux binaires **de confiance** dans
@@ -62,8 +66,8 @@ Le programme synthétique vérifie effectivement, lorsqu'il s'exécute :
 - lecture accordée au fichier factice du répertoire réservé et refus
   de lire et modifier le fichier sentinelle (en dehors de ce répertoire) ;
 - refus de créer un fichier dans la zone lecture/exécution ;
-- refus de joindre deux serveurs **actifs** appartenant au superviseur,
-  sur IPv4 et IPv6 locales, sans envoyer de requête à un service externe ;
+- BFE actif selon le gestionnaire de services, sans changer l’état du service ;
+- absence d’exemption pour le SID et inventaire WFP visible en lecture seule ;
 - absence d'accès au canal nommé local du superviseur ;
 - refus d'un processus enfant et de dépasser la mémoire engagée ;
 - échec géré pour un dépassement de délai, un dépassement de sortie
