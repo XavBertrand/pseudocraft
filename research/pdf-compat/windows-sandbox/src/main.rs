@@ -19,6 +19,7 @@ mod gate {
     use crate::launch::{Failure, Profile, host_pipe, is_access_denied, run, windows_dir};
 
     const TIMEOUT: Duration = Duration::from_secs(8);
+    const STARTED: &[u8] = b"lpac_probe_started\n";
     const SHORT: Duration = Duration::from_millis(300);
     const EXPECTED: &[u8] = b"read_allowed read_denied write_denied loopback4_denied loopback6_denied host_pipe_denied child_denied memory_denied\n";
 
@@ -202,7 +203,8 @@ mod gate {
             stage,
             &fixture(),
             TIMEOUT,
-        )?;
+        )
+        .map_err(|error| error.at("pdfium_render"))?;
         let pixels = frame
             .strip_prefix(b"P5\n72 72\n255\n")
             .ok_or(Failure::Protocol)?;
@@ -236,6 +238,22 @@ mod gate {
             env::current_exe().map_err(|_| Failure::Io("self_path"))?,
             &exe,
         )?;
+        // Same binary and strict launch as the other probes, but no file,
+        // registry, network, external DLL, or document operations. Its exact
+        // reply proves that the child reached application code.
+        if run(
+            &profile,
+            &exe,
+            &[OsString::from("--probe-startup")],
+            &stage,
+            b"",
+            TIMEOUT,
+        )
+        .map_err(|error| error.at("lpac_startup"))?
+            != STARTED
+        {
+            return Err(Failure::Protocol.at("lpac_startup"));
+        }
         // A live listener means refusals cannot be mistaken for "no server".
         let ipv4 = TcpListener::bind("127.0.0.1:0").map_err(|_| Failure::Io("bind_ipv4"))?;
         let ipv6 = TcpListener::bind("[::1]:0").map_err(|_| Failure::Io("bind_ipv6"))?;
@@ -262,7 +280,8 @@ mod gate {
             &stage,
             b"",
             TIMEOUT,
-        )?;
+        )
+        .map_err(|error| error.at("lpac_restrictions"))?;
         if outputs != EXPECTED || forbidden.exists() {
             return Err(Failure::Protocol);
         }
@@ -307,6 +326,9 @@ mod gate {
                 qualify(Some((exe, dll)))
             }
             [mode, rest @ ..] if mode == "--probe" => local_probe(rest),
+            [mode] if mode == "--probe-startup" => io::stdout()
+                .write_all(STARTED)
+                .map_err(|_| Failure::Io("startup_reply")),
             [mode] if mode == "--probe-delay" => {
                 thread::sleep(Duration::from_secs(30));
                 Err(Failure::Protocol)

@@ -80,6 +80,7 @@ pub(crate) enum Failure {
     Timeout,
     Protocol,
     Child(u32),
+    Stage(&'static str, Box<Failure>),
 }
 
 impl std::fmt::Display for Failure {
@@ -95,8 +96,18 @@ impl std::fmt::Display for Failure {
             Self::PipeLimit => out.write_str("output_limit"),
             Self::Timeout => out.write_str("timeout"),
             Self::Protocol => out.write_str("protocol"),
+            Self::Child(0xC000_0142) => {
+                out.write_str("worker_exit:0xc0000142:status_dll_init_failed")
+            }
             Self::Child(code) => write!(out, "worker_exit:{code}"),
+            Self::Stage(stage, error) => write!(out, "{stage}:{error}"),
         }
+    }
+}
+
+impl Failure {
+    pub(crate) fn at(self, stage: &'static str) -> Self {
+        Self::Stage(stage, Box::new(self))
     }
 }
 
