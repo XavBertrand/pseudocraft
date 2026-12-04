@@ -143,6 +143,33 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
   });
 
+  it("keeps M6 history and restoration separate from the OCR preview", async () => {
+    const service = backend();
+    vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
+    service.pickOcrPreview = vi.fn().mockResolvedValue({ page: 0, pageCount: 1, image: "AA==", lines: [] });
+    service.closeOcrPreview = vi.fn().mockResolvedValue(undefined);
+    await openFirst(service);
+
+    goTo("Restaurer une réponse");
+    const restore = screen.getByRole("region", { name: "Restaurer une réponse IA" });
+    fireEvent.change(within(restore).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Brouillon M6" } });
+    goTo("Pseudonymiser");
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    await screen.findByRole("region", { name: "Aperçu OCR local" });
+    const nav = within(screen.getByRole("navigation", { name: "Parcours du dossier" }));
+    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(true);
+    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Restaurer une réponse" }).disabled).toBe(true);
+    expect(service.exportFile).not.toHaveBeenCalled();
+
+    fireEvent.click(button("Fermer l’aperçu OCR"));
+    await waitFor(() => expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(false));
+    goTo("Documents");
+    expect(screen.getByText(published.sourceName)).toBeTruthy();
+    goTo("Restaurer une réponse");
+    expect(within(restore).getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" }).value).toBe("Brouillon M6");
+    expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
+  });
+
   it("reruns a mixed preview with an explicit turn or automatic orientation, without editing the source", async () => {
     const service = backend();
     const page: OcrPreviewPage = {
