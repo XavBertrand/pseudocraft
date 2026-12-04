@@ -9,7 +9,7 @@ mod gate {
         ffi::{OsStr, OsString},
         fs::{self, File, OpenOptions},
         io::{self, Read, Write},
-        net::{SocketAddr, TcpListener, TcpStream},
+        net::{SocketAddr, TcpListener},
         path::{Path, PathBuf},
         process::{self, Command, Stdio},
         thread,
@@ -20,6 +20,106 @@ mod gate {
         BootstrapVariant, Failure, Profile, host_pipe, is_access_denied, run, run_bootstrap,
         run_no_window_diagnostic, windows_dir,
     };
+
+    pub(super) static WINSOCK_FAILURE: std::sync::atomic::AtomicU8 =
+        std::sync::atomic::AtomicU8::new(0);
+
+    fn winsock_failure(error: i32) -> Failure {
+        let diagnostic = match error {
+            10013 => 181,
+            10050 => 182,
+            10091 => 183,
+            10092 => 184,
+            10093 => 185,
+            10106 => 186,
+            _ => 187,
+        };
+        WINSOCK_FAILURE.store(diagnostic, std::sync::atomic::Ordering::Relaxed);
+        Failure::Protocol
+    }
+
+    fn loopback_denied(address: SocketAddr) -> Result<(), Failure> {
+        use windows_sys::Win32::Networking::WinSock::{
+            AF_INET, AF_INET6, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, INVALID_SOCKET,
+            IPPROTO_TCP, SOCK_STREAM, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, WSACleanup, WSADATA,
+            WSAEACCES, WSAGetLastError, WSAStartup, closesocket, connect, socket,
+        };
+        if !address.ip().is_loopback() {
+            return Err(Failure::Protocol);
+        }
+        let mut data = WSADATA::default();
+        let startup = unsafe { WSAStartup(0x0202, &mut data) };
+        if startup != 0 {
+            // Access denied during initialization is not a measured socket denial.
+            return Err(winsock_failure(startup));
+        }
+        let result = (|| {
+            let family = if address.is_ipv4() { AF_INET } else { AF_INET6 };
+            let handle = unsafe { socket(i32::from(family), SOCK_STREAM, IPPROTO_TCP) };
+            if handle == INVALID_SOCKET {
+                let code = unsafe { WSAGetLastError() };
+                return if code == WSAEACCES {
+                    Ok(())
+                } else {
+                    Err(winsock_failure(code))
+                };
+            }
+            // Only a broker-provided, already validated loopback address is used.
+            let code = match address {
+                SocketAddr::V4(addr) => {
+                    let socket_addr = SOCKADDR_IN {
+                        sin_family: AF_INET,
+                        sin_port: addr.port().to_be(),
+                        sin_addr: IN_ADDR {
+                            S_un: IN_ADDR_0 {
+                                S_addr: u32::from_ne_bytes(addr.ip().octets()),
+                            },
+                        },
+                        ..Default::default()
+                    };
+                    unsafe {
+                        connect(
+                            handle,
+                            (&socket_addr as *const SOCKADDR_IN).cast::<SOCKADDR>(),
+                            size_of::<SOCKADDR_IN>() as i32,
+                        )
+                    }
+                }
+                SocketAddr::V6(addr) => {
+                    let socket_addr = SOCKADDR_IN6 {
+                        sin6_family: AF_INET6,
+                        sin6_port: addr.port().to_be(),
+                        sin6_addr: IN6_ADDR {
+                            u: IN6_ADDR_0 {
+                                Byte: addr.ip().octets(),
+                            },
+                        },
+                        ..Default::default()
+                    };
+                    unsafe {
+                        connect(
+                            handle,
+                            (&socket_addr as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+                            size_of::<SOCKADDR_IN6>() as i32,
+                        )
+                    }
+                }
+            };
+            let error = if code == 0 {
+                0
+            } else {
+                unsafe { WSAGetLastError() }
+            };
+            unsafe { closesocket(handle) };
+            if error == WSAEACCES {
+                Ok(())
+            } else {
+                Err(winsock_failure(error))
+            }
+        })();
+        unsafe { WSACleanup() };
+        result
+    }
 
     const TIMEOUT: Duration = Duration::from_secs(8);
     pub(super) static RESTRICTION_STAGE: std::sync::atomic::AtomicU8 =
@@ -82,12 +182,7 @@ mod gate {
                 .to_str()
                 .and_then(|v| v.parse().ok())
                 .ok_or(Failure::Protocol)?;
-            if !addr.ip().is_loopback()
-                || !TcpStream::connect_timeout(&addr, Duration::from_millis(750))
-                    .is_err_and(is_access_denied)
-            {
-                return Err(Failure::Protocol);
-            }
+            loopback_denied(addr)?;
         }
         // The parent holds a live host pipe throughout the probe. Windows
         // may deny access or hide a pipe outside the AppContainer namespace.
@@ -469,6 +564,10 @@ fn main() -> std::process::ExitCode {
             launch::suppress_critical_error_ui().and_then(|()| gate::entry())
         });
         let stage = gate::RESTRICTION_STAGE.load(Ordering::Relaxed);
+        let socket_code = gate::WINSOCK_FAILURE.load(Ordering::Relaxed);
+        if matches!(result, Ok(Err(_))) && socket_code != 0 {
+            return std::process::ExitCode::from(socket_code);
+        }
         return match result {
             Ok(Ok(())) => std::process::ExitCode::SUCCESS,
             Ok(Err(_)) => std::process::ExitCode::from(130 + stage),

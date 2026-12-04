@@ -104,6 +104,18 @@ impl std::fmt::Display for Failure {
             Self::Child(0xC000_0142) => {
                 out.write_str("worker_exit:0xc0000142:status_dll_init_failed")
             }
+            Self::Child(code @ 181..=187) => {
+                let label = [
+                    "wsaeacces",
+                    "wsaenetdown",
+                    "wsasysnotready",
+                    "wsavernotsupported",
+                    "wsanotinitialised",
+                    "wsaproviderfailedinit",
+                    "unexpected_result",
+                ][(*code - 181) as usize];
+                write!(out, "winsock_unqualified:{label}")
+            }
             Self::Child(code @ (130..=138 | 160..=168)) => {
                 let (kind, base) = if *code >= 160 {
                     ("panic", 160)
