@@ -375,6 +375,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
     <header className="review-header">
       <div className="review-frame">
+        <ol className="review-steps" aria-label={language === "fr" ? "Étapes du document" : "Document steps"}>
+          <li>{language === "fr" ? "01  Importer" : "01  Import"}</li>
+          <li aria-current={approved ? undefined : "step"}>{language === "fr" ? "02  Vérifier" : "02  Review"}</li>
+          <li aria-current={approved ? "step" : undefined}>{language === "fr" ? "03  Exporter" : "03  Export"}</li>
+        </ol>
         <div className="review-title-row">
           <div className="review-doc-heading">
             <FileText size={23} aria-hidden="true" />
@@ -406,6 +411,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
 
     <div className="review-scroll" ref={body}>
       <div className="review-frame review-content">
+        {!approved && <p className="review-local-note">
+          {language === "fr"
+            ? "Sur les documents synthétiques, comparez les substitutions au texte original. Des passages peuvent ne pas avoir été repérés."
+            : "On synthetic documents, compare the proposed substitutions with the original text. Some passages may not have been detected."}
+        </p>}
         {approved ? <>
           <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
@@ -503,9 +513,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           <div className="review-controls">
             <p className="review-meta">{!approved && unresolved.length === 0 && active.length === 0
               ? copy.needSubstitution : copy.experimental}</p>
-            {approved ? <button className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
+            {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
               {exporting ? copy.exporting : copy.export}
-            </button> : <button className="button primary" type="button" disabled={busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0} onClick={submit}>
+            </button> : <button key="preview" className="button primary" type="button" disabled={busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0} onClick={(event) => { event.preventDefault(); submit(); }}>
               {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
             </button>}
           </div>

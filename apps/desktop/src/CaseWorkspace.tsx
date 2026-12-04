@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { AlertTriangle, Clipboard, FileUp, LoaderCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clipboard, FileScan, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
+import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -48,6 +49,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
+  const [destination, setDestination] = useState<Destination>("protect");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<"create" | "rename" | null>(null);
   const [name, setName] = useState("");
@@ -61,12 +63,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
+  const focusRestoration = useRef(false);
   const restorationHeading = useRef<HTMLHeadingElement>(null);
 
   function chooseRestoration(documentId: string | null) {
     setHistoricalId(documentId);
-    restorationHeading.current?.focus();
+    if (destination === "restore") restorationHeading.current?.focus();
+    else {
+      focusRestoration.current = true;
+      setDestination("restore");
+    }
   }
+
+  useEffect(() => {
+    if (destination === "restore" && focusRestoration.current) {
+      focusRestoration.current = false;
+      restorationHeading.current?.focus();
+    }
+  }, [destination]);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const selection = active?.selection;
@@ -106,6 +120,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setApproved(null);
     setNameForm(null);
     setHistoricalId(null);
+    focusRestoration.current = false;
+    setDestination("protect");
     setChecks({});
     if (view) updateSummary(view.case, true);
   }
@@ -359,6 +375,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setApproved(null);
         setDraft(null);
         if (record.state !== "published") throw "recovery_required";
+        setDestination("history");
         setNotice({ text: "Fichier TXT exporté." });
         try {
           await refreshHistory(selection);
@@ -411,13 +428,32 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           setDeleteError(null);
         }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
       <main className="workspace">
+        <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
+          <details className="desk-settings">
+            <summary><Settings2 size={16} aria-hidden="true" /> Options</summary>
+            <div className="desk-settings-content">
+              <label className="review-language">{reviewStrings[reviewLanguage].language}
+                <select value={reviewLanguage} onChange={(event) => setReviewLanguage(event.target.value as ReviewLanguage)}>
+                  <option value="fr">Français</option><option value="en">English</option>
+                </select>
+              </label>
+              <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
+              <button className="button" disabled={blocked || !storageReady || Boolean(deleting)}
+                onClick={() => void initialize(true)}>Vérifier les exports interrompus</button>
+            </div>
+          </details>
+        </div>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
-        {storageReady && <>
+        {storageReady && (["loading", "downloading", "failed"].includes(model.state) || ["loading", "downloading", "failed"].includes(model.ocr.state)) && <section className="model-station" aria-label="Préparation des outils locaux">
           {model.state === "downloading" && <>
             <p role="status">Téléchargement de GLiNER…</p>
             <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />
           </>}
           {model.state === "loading" && <p role="status">Préparation du modèle GLiNER…</p>}
+          {model.ocr.state === "downloading" && <>
+            <p role="status">Téléchargement des modèles OCR…</p>
+            <progress aria-label="Téléchargement des modèles OCR" max={model.ocr.total} value={model.ocr.received} />
+          </>}
           {model.ocr.state === "loading" && <p role="status">Préparation des modèles OCR…</p>}
           {model.state === "failed" && <p className="feedback error" role="alert">
             {messageFor(model.error, "Impossible de préparer GLiNER.", true)}
@@ -429,62 +465,85 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             onClick={() => void run("model", async () => {
               try { await backend.retryModel(); } catch { /* The model status carries the error. */ }
             })}>Réessayer le chargement</button>}
-        </>}
-        <section className="document-panel" aria-labelledby="case-heading">
-          <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
+        </section>}
+        <section className="case-masthead" aria-labelledby="case-heading">
+          <div className="case-heading-row"><div>
+            <p className="eyebrow">{active ? "Dossier de pseudonymisation" : "Votre espace de travail"}</p>
+            <h1 id="case-heading">{active?.case.name ?? "Dossiers de pseudonymisation"}</h1>
+            {active && <p className="case-meta">{(() => { const count = active.documents.filter((entry) => entry.state === "published").length; return `${count} ${count === 1 ? "document exporté" : "documents exportés"}`; })()}
+              <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
+          </div>
           {active && <div className="result-actions">
             <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => {
               setName(active.case.name);
               setNameForm("rename");
             }}>Renommer</button>
             <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => void open(null)}>Fermer le dossier</button>
-          </div>}
+          </div>}</div>
           {nameForm && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
             <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
               value={name} onChange={(event) => setName(event.target.value)} /></label>
             <button className="button primary" disabled={!name.trim() || blocked || !storageReady}>{nameForm === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
             <button type="button" className="button" disabled={blocked} onClick={() => setNameForm(null)}>Annuler</button>
           </form>}
-          {active && <p className="result-note">{active.documents.filter((entry) => entry.state === "published").length} document(s) exporté(s) · {active.mappingCount} correspondance(s)</p>}
           {work === "storage" && <p role="status">Ouverture des dossiers et vérification des exports…</p>}
-          {(storageReady || (work !== "storage" && !storageReady)) && <button className="button" disabled={blocked || Boolean(draft || deleting)}
-            onClick={() => void initialize(true)}>{storageReady ? "Vérifier les exports interrompus" : "Réessayer l’ouverture des dossiers"}</button>}
+          {!storageReady && work !== "storage" && <button className="button" disabled={blocked}
+            onClick={() => void initialize(true)}>Réessayer l’ouverture des dossiers</button>}
           {startup && startup.issues.length > 0 && <div className="feedback error" role="status">
             <strong>Des exports nécessitent une intervention.</strong>
             <ul>{startup.issues.map(({ operationId, error }) => <li key={operationId}>
               {messageFor(error, "Cet export n’a pas pu être vérifié.", true)}
             </li>)}</ul>
           </div>}
-          {!active && storageReady && !nameForm && <p>Sélectionnez un dossier ou créez-en un pour commencer.</p>}
+          {!active && storageReady && !nameForm && <div className="desk-welcome">
+            <div className="desk-welcome-icon"><FolderOpen size={27} aria-hidden="true" /></div>
+            <h2>Un dossier par affaire</h2>
+            <p>Sélectionnez un dossier ou créez-en un pour commencer.</p>
+            <p>Les documents d’une même affaire partagent leur dictionnaire. Vous pourrez rétablir les noms dans la réponse de votre outil IA.</p>
+            <button type="button" className="button primary" disabled={blocked} onClick={() => { setName(""); setNameForm("create"); }}>
+              Créer un dossier <ArrowRight size={17} aria-hidden="true" />
+            </button>
+          </div>}
         </section>
 
         {active && <>
-          <section className="document-panel" aria-labelledby="protect">
-            <h2 id="protect">1. Pseudonymiser un document</h2>
-            <label className="review-language">{reviewStrings[reviewLanguage].language}
-              <select value={reviewLanguage} onChange={(event) => setReviewLanguage(event.target.value as ReviewLanguage)}>
-                <option value="fr">Français</option><option value="en">English</option>
-              </select>
-            </label>
-            {model.state === "ready" && <p className="result-note">Moteur local prêt · CPU</p>}
-            <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
-              onClick={() => void pick()}>
-              {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
-                : <><FileUp size={25} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour parcourir</small></span></>}
-            </button>
-            {backend.pickOcrPreview && !ocr && <button className="button" disabled={!storageReady || blocked || model.ocr.state !== "ready" || Boolean(draft || approved || deleting || hasInterrupted)}
-              onClick={() => void updateOcr((scope) => backend.pickOcrPreview!(scope))}>
-              {work === "ocr" ? "Lecture OCR locale…" : "Aperçu OCR d’un PDF scanné ou mixte (expérimental)"}
-            </button>}
-            {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
-              onPage={(page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page))}
-              onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope); return null; })} />}
-          </section>
+          <WorkspaceNavigation current={destination} disabled={Boolean(work || dropping || deleting || ocr)} onSelect={setDestination} />
           <Feedback notice={notice} />
-          <CaseHistory documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
-            onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration} />
-          <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
-            headingRef={restorationHeading} onUseCase={() => chooseRestoration(null)} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+          <div id="section-protect" hidden={destination !== "protect"}>
+            <section className="document-panel protect-panel" aria-labelledby="protect">
+              <p className="eyebrow">01 / Préparer le document</p>
+              <h2 id="protect">Pseudonymiser un document</h2>
+              <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie en TXT. L’original ne change pas.</p>
+              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
+                onClick={() => void pick()}>
+                {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
+                  : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
+              </button>
+              {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={blocked}
+                onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
+              {backend.pickOcrPreview && !ocr && <div className="ocr-route">
+                <FileScan size={22} aria-hidden="true" />
+                <div><strong>Le document est un scan ?</strong><p>L’aperçu permet de confronter la lecture au scan original. Il ne crée pas de fichier exportable.</p></div>
+                <button className="button" disabled={!storageReady || blocked || model.ocr.state !== "ready" || Boolean(draft || approved || deleting || hasInterrupted)}
+                  aria-label="Aperçu OCR d’un PDF scanné ou mixte (expérimental)"
+                  onClick={() => void updateOcr((scope) => backend.pickOcrPreview!(scope))}>
+                  {work === "ocr" ? "Lecture OCR locale…" : "Ouvrir l’aperçu OCR"}
+                </button>
+              </div>}
+              {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
+                onPage={(page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page))}
+                onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope); return null; })} />}
+            </section>
+          </div>
+          <div id="section-history" hidden={destination !== "history"}>
+            <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
+              onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration}
+              onImport={() => setDestination("protect")} />
+          </div>
+          <div id="section-restore" hidden={destination !== "restore"}>
+            <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
+              headingRef={restorationHeading} onUseCase={() => chooseRestoration(null)} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+          </div>
         </>}
         {!active && <Feedback notice={notice} />}
       </main>
@@ -536,7 +595,9 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
   }
 
   return <section className="restore-panel" aria-labelledby="restore">
-    <h2 id="restore" ref={headingRef} tabIndex={-1}>2. Restaurer une réponse IA</h2>
+    <p className="eyebrow">03 / Rétablir les correspondances</p>
+    <h2 id="restore" ref={headingRef} tabIndex={-1}>Restaurer une réponse IA</h2>
+    <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
     {historicalId !== null && <div className="restoration-context">
       <p role="status">{historic
@@ -546,7 +607,7 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
     </div>}
     <div className="text-grid">
       <div className="text-column">
-        <label className="sr-only" htmlFor="llm-response">Réponse IA</label>
+        <label className="text-label" htmlFor="llm-response">Réponse IA</label>
         <textarea id="llm-response" value={input} disabled={!revision} readOnly={copying || disabled} autoComplete="off" spellCheck={false}
           placeholder="Coller la réponse de ChatGPT, Claude ou Gemini…"
           onPaste={(event) => {
@@ -565,6 +626,7 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
         <div className="inline-actions"><button disabled={!input || copying} onClick={() => { setInput(""); setCopy(null); }}>Effacer</button></div>
       </div>
       <div className="text-column">
+        <p className="text-label" aria-hidden="true">Résultat local</p>
         <div className="text-output" role="region" aria-label="Texte restauré" aria-busy={pending} tabIndex={0}>
           {result ? result.segments.map((segment, index) => segment.is_restored
             ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>

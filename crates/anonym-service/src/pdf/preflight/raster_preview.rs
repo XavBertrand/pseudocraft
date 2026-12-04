@@ -60,7 +60,10 @@ pub(super) fn repair_scan_stream_length(bytes: &mut [u8]) -> Option<()> {
     Some(())
 }
 
-pub(super) fn mixed(bytes: &[u8]) -> Result<Option<(Option<Vec<u8>>, usize)>, Refusal> {
+// Optional sanitized raster source and the validated page count.
+pub(super) type RasterPreview = (Option<Vec<u8>>, usize);
+
+pub(super) fn mixed(bytes: &[u8]) -> Result<Option<RasterPreview>, Refusal> {
     let layout = check_xref(bytes)?;
     let mut doc = Document::load_mem_with_options(
         bytes.trim_ascii_end(),
