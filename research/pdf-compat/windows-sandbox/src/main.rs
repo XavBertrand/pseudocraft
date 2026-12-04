@@ -38,7 +38,7 @@ mod gate {
         Failure::Protocol
     }
 
-    fn loopback_denied(address: SocketAddr) -> Result<(), Failure> {
+    fn loopback_control(address: SocketAddr, expected_connect: bool) -> Result<(), Failure> {
         use windows_sys::Win32::Networking::WinSock::{
             AF_INET, AF_INET6, IN_ADDR, IN_ADDR_0, IN6_ADDR, IN6_ADDR_0, INVALID_SOCKET,
             IPPROTO_TCP, SOCK_STREAM, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, WSACleanup, WSADATA,
@@ -58,7 +58,7 @@ mod gate {
             let handle = unsafe { socket(i32::from(family), SOCK_STREAM, IPPROTO_TCP) };
             if handle == INVALID_SOCKET {
                 let code = unsafe { WSAGetLastError() };
-                return if code == WSAEACCES {
+                return if !expected_connect && code == WSAEACCES {
                     Ok(())
                 } else {
                     Err(winsock_failure(2, code))
@@ -111,7 +111,9 @@ mod gate {
                 unsafe { WSAGetLastError() }
             };
             unsafe { closesocket(handle) };
-            if error == WSAEACCES {
+            if (expected_connect && code == 0)
+                || (!expected_connect && code != 0 && error == WSAEACCES)
+            {
                 Ok(())
             } else {
                 Err(winsock_failure(3, error))
@@ -131,7 +133,7 @@ mod gate {
 
     const STARTED: &[u8] = b"lpac_probe_started\n";
     const SHORT: Duration = Duration::from_millis(300);
-    const EXPECTED: &[u8] = b"read_allowed read_denied write_denied loopback4_denied loopback6_denied host_pipe_denied child_denied memory_denied\n";
+    const CHECKED: &[u8] = b"fixed_check_pass\n";
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {
@@ -141,84 +143,93 @@ mod gate {
     }
 
     fn local_probe(args: &[OsString]) -> Result<(), Failure> {
-        let [
-            host_file,
-            allowed_file,
-            forbidden_write,
-            ipv4,
-            ipv6,
-            foreign_pipe,
-        ] = args
-        else {
+        let [check, tail @ ..] = args else {
             return Err(Failure::Protocol);
         };
-        restriction_stage(1);
-        let mut allowed = Vec::new();
-        File::open(allowed_file)
-            .map_err(|_| Failure::Io("read_expected_grant"))?
-            .take(32)
-            .read_to_end(&mut allowed)
-            .map_err(|_| Failure::Io("read_expected_bytes"))?;
-        if allowed != b"analytical fixture" {
-            return Err(Failure::Protocol);
-        }
-        restriction_stage(2);
-        if !File::open(host_file).is_err_and(is_access_denied)
-            || !OpenOptions::new()
-                .append(true)
-                .open(host_file)
-                .is_err_and(is_access_denied)
-            || !OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(forbidden_write)
-                .is_err_and(is_access_denied)
-        {
-            return Err(Failure::Protocol);
-        }
-        for (i, item) in [ipv4, ipv6].into_iter().enumerate() {
-            restriction_stage(3 + i as u8);
-            let addr: SocketAddr = item
-                .to_str()
-                .and_then(|v| v.parse().ok())
-                .ok_or(Failure::Protocol)?;
-            loopback_denied(addr)?;
-        }
-        // The parent holds a live host pipe throughout the probe. Windows
-        // may deny access or hide a pipe outside the AppContainer namespace.
-        restriction_stage(5);
-        if !File::open(foreign_pipe).is_err_and(|e| matches!(e.raw_os_error(), Some(2 | 5))) {
-            return Err(Failure::Protocol);
-        }
-        restriction_stage(6);
-        let self_path = env::current_exe().map_err(|_| Failure::Io("probe_path"))?;
-        match Command::new(self_path).arg("--probe-delay").spawn() {
-            Err(error) if matches!(error.raw_os_error(), Some(5 | 367 | 1816)) => {}
-            _ => return Err(Failure::Protocol),
-        }
-        // Reserve+commit above the job ceiling without touching any physical
-        // pages. This tests that the committed-memory limit is effective.
-        restriction_stage(7);
-        use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
-        };
-        unsafe {
-            let ptr = VirtualAlloc(
-                std::ptr::null(),
-                600 * 1024 * 1024,
-                MEM_COMMIT | MEM_RESERVE,
-                PAGE_READWRITE,
-            );
-            if !ptr.is_null() {
-                VirtualFree(ptr, 0, MEM_RELEASE);
-                return Err(Failure::Protocol);
+        match (check.to_str(), tail) {
+            (Some("files"), [host_file, allowed_file, forbidden_write]) => {
+                restriction_stage(1);
+                let mut allowed = Vec::new();
+                File::open(allowed_file)
+                    .map_err(|_| Failure::Io("read_expected_grant"))?
+                    .take(32)
+                    .read_to_end(&mut allowed)
+                    .map_err(|_| Failure::Io("read_expected_bytes"))?;
+                if allowed != b"analytical fixture" {
+                    return Err(Failure::Protocol);
+                }
+                restriction_stage(2);
+                if !File::open(host_file).is_err_and(is_access_denied)
+                    || !OpenOptions::new()
+                        .append(true)
+                        .open(host_file)
+                        .is_err_and(is_access_denied)
+                    || !OpenOptions::new()
+                        .create_new(true)
+                        .write(true)
+                        .open(forbidden_write)
+                        .is_err_and(is_access_denied)
+                {
+                    return Err(Failure::Protocol);
+                }
             }
+            (Some("net4" | "net6"), [addr]) => {
+                let v4 = check == "net4";
+                restriction_stage(if v4 { 3 } else { 4 });
+                let addr: SocketAddr = addr
+                    .to_str()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or(Failure::Protocol)?;
+                if addr.is_ipv4() != v4 {
+                    return Err(Failure::Protocol);
+                }
+                loopback_control(addr, false)?;
+            }
+            (Some("named_pipe"), [foreign_pipe]) => {
+                // A fixture server is alive outside the container during this check.
+                restriction_stage(5);
+                if !File::open(foreign_pipe).is_err_and(|e| matches!(e.raw_os_error(), Some(2 | 5)))
+                {
+                    return Err(Failure::Protocol);
+                }
+            }
+            (Some("child"), []) => {
+                restriction_stage(6);
+                let self_path = env::current_exe().map_err(|_| Failure::Io("probe_path"))?;
+                match Command::new(self_path).arg("--probe-delay").spawn() {
+                    Err(error) if matches!(error.raw_os_error(), Some(5 | 367 | 1816)) => {}
+                    Ok(mut child) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(Failure::Protocol);
+                    }
+                    Err(_) => return Err(Failure::Protocol),
+                }
+            }
+            (Some("memory"), []) => {
+                restriction_stage(7);
+                use windows_sys::Win32::System::Memory::{
+                    MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+                };
+                unsafe {
+                    let ptr = VirtualAlloc(
+                        std::ptr::null_mut(),
+                        600 * 1024 * 1024,
+                        MEM_COMMIT | MEM_RESERVE,
+                        PAGE_READWRITE,
+                    );
+                    if !ptr.is_null() {
+                        VirtualFree(ptr, 0, MEM_RELEASE);
+                        return Err(Failure::Protocol);
+                    }
+                }
+            }
+            _ => return Err(Failure::Protocol),
         }
         restriction_stage(8);
         io::stdout()
-            .write_all(EXPECTED)
-            .map_err(|_| Failure::Io("probe_reply"))?;
-        Ok(())
+            .write_all(CHECKED)
+            .map_err(|_| Failure::Io("probe_reply"))
     }
 
     fn grant_read_execute(stage: &Path, profile: &Profile) -> Result<(), Failure> {
@@ -302,26 +313,28 @@ mod gate {
         let copy = stage.join("pdfium.dll");
         stage_file(worker, &path)?;
         stage_file(dll, &copy)?;
-        let frame = run(
-            profile,
-            &path,
-            &[
-                OsString::from("--library"),
-                copy.into_os_string(),
-                OsString::from("render"),
-                OsString::from("0"),
-                OsString::from("72"),
-            ],
-            stage,
-            &fixture(),
-            TIMEOUT,
-        )
-        .map_err(|error| error.at("pdfium_render"))?;
-        let pixels = frame
-            .strip_prefix(b"P5\n72 72\n255\n")
-            .ok_or(Failure::Protocol)?;
-        if pixels.len() != 72 * 72 || pixels[0] != 255 || pixels[71 * 72] != 0 {
-            return Err(Failure::Protocol);
+        for _ in 0..3 {
+            let frame = run(
+                profile,
+                &path,
+                &[
+                    OsString::from("--library"),
+                    copy.as_os_str().to_owned(),
+                    OsString::from("render"),
+                    OsString::from("0"),
+                    OsString::from("72"),
+                ],
+                stage,
+                &fixture(),
+                TIMEOUT,
+            )
+            .map_err(|error| error.at("pdfium_render"))?;
+            let pixels = frame
+                .strip_prefix(b"P5\n72 72\n255\n")
+                .ok_or(Failure::Protocol)?;
+            if pixels.len() != 72 * 72 || pixels[0] != 255 || pixels[71 * 72] != 0 {
+                return Err(Failure::Protocol);
+            }
         }
         Ok(())
     }
@@ -350,73 +363,167 @@ mod gate {
             env::current_exe().map_err(|_| Failure::Io("self_path"))?,
             &exe,
         )?;
-        // Same binary and strict launch as the other probes, but no file,
-        // registry, network, external DLL, or document operations. Its exact
-        // reply proves that the child reached application code.
-        if run(
-            &profile,
-            &exe,
-            &[OsString::from("--probe-startup")],
-            &stage,
-            b"",
-            TIMEOUT,
-        )
-        .map_err(|error| error.at("lpac_startup"))?
-            != STARTED
-        {
-            return Err(Failure::Protocol.at("lpac_startup"));
-        }
-        // A live listener means refusals cannot be mistaken for "no server".
-        let ipv4 = TcpListener::bind("127.0.0.1:0").map_err(|_| Failure::Io("bind_ipv4"))?;
-        let ipv6 = TcpListener::bind("[::1]:0").map_err(|_| Failure::Io("bind_ipv6"))?;
-        let address = |listener: &TcpListener| {
-            listener
-                .local_addr()
-                .map(|addr| OsString::from(addr.to_string()))
-                .map_err(|_| Failure::Io("test_addr"))
+        let child = |args: &[OsString]| run(&profile, &exe, args, &stage, b"", TIMEOUT);
+        let checked = |args: &[OsString], expected: &[u8]| {
+            child(args).and_then(|reply| {
+                if reply == expected {
+                    Ok(())
+                } else {
+                    Err(Failure::Protocol)
+                }
+            })
         };
-        let pipe_path = OsString::from(format!(r"\\.\pipe\{name}"));
-        let _foreign_pipe = host_pipe(&pipe_path)?;
-        let outputs = run(
+        let mut failures = 0;
+        let mut record = |label: &str, result: Result<(), Failure>| match result {
+            Ok(()) => println!("qualification_check:{label}:pass"),
+            Err(error) => {
+                failures += 1;
+                println!("qualification_check:{label}:fail:{error}");
+            }
+        };
+
+        // These are independent cases: a network problem must not conceal a
+        // working PDFium render, or make unrelated safety checks appear passed.
+        record(
+            "lpac_startup",
+            checked(&["--probe-startup".into()], STARTED),
+        );
+        record(
+            "files",
+            (|| {
+                if fs::read(&host).map_err(|_| Failure::Io("host_sentinel_control"))?
+                    != b"analytic outside sandbox"
+                {
+                    return Err(Failure::Protocol);
+                }
+                checked(
+                    &[
+                        "--probe".into(),
+                        "files".into(),
+                        host.as_os_str().to_owned(),
+                        allowed.as_os_str().to_owned(),
+                        forbidden.as_os_str().to_owned(),
+                    ],
+                    CHECKED,
+                )?;
+                if forbidden.exists() {
+                    return Err(Failure::Protocol);
+                }
+                Ok(())
+            })(),
+        );
+        record(
+            "named_pipe",
+            (|| {
+                let path = OsString::from(format!(r"\\.\pipe\{name}"));
+                let _fixture = host_pipe(&path)?;
+                checked(&["--probe".into(), "named_pipe".into(), path], CHECKED)
+            })(),
+        );
+        record(
+            "child_creation",
+            checked(&["--probe".into(), "child".into()], CHECKED),
+        );
+        record(
+            "memory_limit",
+            checked(&["--probe".into(), "memory".into()], CHECKED),
+        );
+        let expect_error = |argument: &str, delay, expected: fn(&Failure) -> bool| match run(
             &profile,
             &exe,
-            &[
-                OsString::from("--probe"),
-                host.into_os_string(),
-                allowed.into_os_string(),
-                forbidden.as_os_str().to_owned(),
-                address(&ipv4)?,
-                address(&ipv6)?,
-                pipe_path,
-            ],
+            &[argument.into()],
             &stage,
             b"",
-            TIMEOUT,
-        )
-        .map_err(|error| error.at("lpac_restrictions"))?;
-        if outputs != EXPECTED || forbidden.exists() {
-            return Err(Failure::Protocol);
-        }
-        for listener in [ipv4, ipv6] {
-            listener
-                .set_nonblocking(true)
-                .map_err(|_| Failure::Io("listener_nonblocking"))?;
-            if !listener
-                .accept()
-                .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
-            {
-                return Err(Failure::Protocol);
+            delay,
+        ) {
+            Err(error) if expected(&error) => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(Failure::Protocol),
+        };
+        record(
+            "timeout",
+            expect_error("--probe-delay", SHORT, |e| matches!(e, Failure::Timeout)),
+        );
+        record(
+            "output_limit",
+            expect_error("--probe-output", TIMEOUT, |e| {
+                matches!(e, Failure::PipeLimit)
+            }),
+        );
+        record(
+            "crash",
+            expect_error("--probe-crash", TIMEOUT, |e| matches!(e, Failure::Child(_))),
+        );
+
+        for (family, listen, label, check) in [
+            ("ipv4_positive", "127.0.0.1:0", "lpac_ipv4", "net4"),
+            ("ipv6_positive", "[::1]:0", "lpac_ipv6", "net6"),
+        ] {
+            let setup = (|| {
+                let listener =
+                    TcpListener::bind(listen).map_err(|_| Failure::Io("bind_control"))?;
+                listener
+                    .set_nonblocking(true)
+                    .map_err(|_| Failure::Io("nonblocking_control"))?;
+                let addr = listener
+                    .local_addr()
+                    .map_err(|_| Failure::Io("listener_address"))?;
+                // Same raw Winsock functions and version as the restricted arm.
+                loopback_control(addr, true)?;
+                let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                loop {
+                    match listener.accept() {
+                        Ok((socket, _)) => {
+                            drop(socket);
+                            break;
+                        }
+                        Err(e)
+                            if e.kind() == io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            thread::sleep(Duration::from_millis(5))
+                        }
+                        Err(_) => return Err(Failure::Io("positive_listener_did_not_accept")),
+                    }
+                }
+                Ok((listener, addr))
+            })();
+            match setup {
+                Ok((listener, addr)) => {
+                    record(family, Ok(()));
+                    let denied = checked(
+                        &["--probe".into(), check.into(), addr.to_string().into()],
+                        CHECKED,
+                    );
+                    let no_connection = listener
+                        .accept()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+                    record(
+                        label,
+                        denied.and(if no_connection {
+                            Ok(())
+                        } else {
+                            Err(Failure::Protocol)
+                        }),
+                    );
+                }
+                Err(error) => {
+                    record(family, Err(error));
+                    record(label, Err(Failure::Io("positive_control_missing")));
+                }
             }
         }
-        let negative = |a: &str, wait| run(&profile, &exe, &[OsString::from(a)], &stage, b"", wait);
-        if !matches!(negative("--probe-delay", SHORT), Err(Failure::Timeout))
-            || !matches!(negative("--probe-output", TIMEOUT), Err(Failure::PipeLimit))
-            || !matches!(negative("--probe-crash", TIMEOUT), Err(Failure::Child(_)))
-        {
-            return Err(Failure::Protocol);
-        }
         if let Some((exe, dll)) = worker {
-            validate_worker(&profile, &stage, exe, dll)?;
+            record(
+                "pdfium_render_3x",
+                validate_worker(&profile, &stage, exe, dll),
+            );
+        }
+        if failures > 0 {
+            eprintln!("synthetic qualification failed: {failures} independent check(s) failed");
+            return Err(Failure::Protocol.at("not_qualified"));
+        }
+        if worker.is_some() {
             println!(
                 "{{\"schema\":1,\"status\":\"synthetic_qualified\",\"scope\":\"lpac_job_and_pdfium_fixture\"}}"
             );

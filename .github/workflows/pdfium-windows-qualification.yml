@@ -89,8 +89,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = (Resolve-Path 'target-pdfium/kit').Path
-          $verdict = & "$dir/pseudocraft-windows-sandbox-probe.exe" qualify --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $lines = @(& "$dir/pseudocraft-windows-sandbox-probe.exe" qualify --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll")
+          $status = $LASTEXITCODE
+          $lines | Write-Host
+          if ($status -ne 0) { exit $status }
+          $verdict = $lines | Select-Object -Last 1
           $result = $verdict | ConvertFrom-Json
           if ($result.schema -ne 1 -or $result.status -ne 'synthetic_qualified' -or $result.scope -ne 'lpac_job_and_pdfium_fixture') { throw 'Synthetic confinement was not confirmed' }
           $verdict | Set-Content -Encoding utf8 "$dir/CI-synthetic.json"
