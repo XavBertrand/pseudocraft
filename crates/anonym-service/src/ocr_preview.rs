@@ -722,6 +722,7 @@ pub mod compat_research {
         Payload,
     }
 
+    #[derive(Clone)]
     pub struct Frame {
         width: u32,
         height: u32,
@@ -787,6 +788,34 @@ pub mod compat_research {
 
         pub fn dimensions(&self) -> [u32; 2] {
             [self.width, self.height]
+        }
+
+        /// Count dark pixels in a finite normalized rectangle, stopping near
+        /// immediately once the caller's threshold has been met. Invalid boxes
+        /// are unknown, not blank. This is never proof a region holds text.
+        pub fn dark_pixels(&self, [l, t, r, b]: [f32; 4], tone: u8, stop: usize) -> Option<usize> {
+            if !(0. <= l && l < r && r <= 1. && 0. <= t && t < b && b <= 1.) || stop == 0 {
+                return None;
+            }
+            let w = self.width as usize;
+            let h = self.height as usize;
+            let scale = |p, n| (f64::from(p) * n as f64).clamp(0.0, n as f64);
+            let x0 = scale(l, w).floor() as usize;
+            let x1 = scale(r, w).ceil() as usize;
+            let y0 = scale(t, h).floor() as usize;
+            let y1 = scale(b, h).ceil() as usize;
+            let mut found = 0;
+            for y in y0..y1 {
+                for &v in &self.pixels[y * w + x0..y * w + x1] {
+                    if v < tone {
+                        found += 1;
+                        if found == stop {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+            Some(found)
         }
     }
 
