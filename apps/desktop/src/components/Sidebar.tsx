@@ -1,4 +1,5 @@
-import { FileSpreadsheet, FileText, Folder, Presentation, Shield, Trash2, WifiOff } from "lucide-react";
+import { useState } from "react";
+import { FileSpreadsheet, FileText, Folder, Presentation, Plus, Search, ShieldCheck, Trash2, WifiOff } from "lucide-react";
 import type { BackendInfo, FileKind } from "../types/workspace";
 
 export const shortDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -24,15 +25,24 @@ interface Props {
 }
 
 export function Sidebar({ entries, selectedId, info, disabled, onSelect, onDelete, onCreate, canCreate }: Props) {
+  const [query, setQuery] = useState("");
+  const filtered = entries.filter(({ name }) => name.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
   return (
     <aside className="sidebar">
-      <div className="brand"><Shield aria-hidden="true" size={21} fill="#dbe5ef" /> PseudoCraft</div>
-      {onCreate && <button className="button primary new-case" disabled={disabled || !canCreate} onClick={onCreate}>Nouveau dossier</button>}
+      <div className="brand"><span className="brand-mark"><ShieldCheck aria-hidden="true" size={24} /></span>
+        <span><strong>PseudoCraft</strong><small>ATELIER DE CONFIDENTIALITÉ</small></span>
+      </div>
+      {onCreate && <button className="button primary new-case" disabled={disabled || !canCreate} onClick={() => { setQuery(""); onCreate(); }}><Plus size={18} aria-hidden="true" /> Nouveau dossier</button>}
       <section className="recent" aria-labelledby="recents">
         <h2 id="recents">{onCreate ? "Mes dossiers" : "Dossiers récents"}</h2>
         {entries.length === 0 && <p className="empty-recent">{onCreate ? "Aucun dossier enregistré" : "Aucun dossier récent"}</p>}
+        {onCreate && (entries.length >= 5 || query) && <label className="desk-search">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" aria-label="Rechercher un dossier" placeholder="Rechercher…" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </label>}
+        {query && !filtered.length && <p className="empty-recent">Aucun dossier ne correspond.</p>}
         <ul>
-          {entries.map((entry) => {
+          {filtered.map((entry) => {
             const Icon = icons[entry.kind];
             const used = new Date(entry.date);
             return (
@@ -53,7 +63,7 @@ export function Sidebar({ entries, selectedId, info, disabled, onSelect, onDelet
           })}
         </ul>
       </section>
-      {info?.local_only && <p className="offline"><WifiOff size={15} aria-hidden="true" /> {info.mode === "native_experimental" ? "TXT expérimental local" : "Démonstration locale"}</p>}
+      {info?.local_only && <p className="offline"><WifiOff size={15} aria-hidden="true" /> {info.mode === "native_experimental" ? "Traitement local" : "Démonstration locale"}</p>}
     </aside>
   );
 }
