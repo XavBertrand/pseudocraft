@@ -149,6 +149,70 @@ def extra(target):
     return extra_specs
 
 
+def rotation_holdout(target):
+    """Asymmetric authored table with independent PDF and logical coordinates."""
+    crop = (73, 89, 537, 727)
+    tx, ty, sx, sy = 113, 581, 1.17, 0.86
+    table = cell_table([
+        ["Épreuve", "Delta"],
+        ["Arc violet", "-73,41"],
+        ["Arc sable", "19,83"],
+    ], [113, 94], [43, 61, 49], x=19, y=27)
+    logical = copy.deepcopy(tensor(table))
+
+    def logical_bbox(bbox):
+        l, t, r, b = bbox
+        ox, oy = tx - crop[0], crop[3] - ty
+        return [ox + sx*l, oy + sy*t, ox + sx*r, oy + sy*b]
+
+    logical["bbox"] = logical_bbox(logical["bbox"])
+    for cell in logical["cells"]:
+        cell["bbox"] = logical_bbox(cell["bbox"])
+
+    def drawing(local_turn):
+        out = io.BytesIO()
+        canvas = Canvas(out, pagesize=(WIDTH, HEIGHT), invariant=1, pageCompression=1)
+        canvas.saveState()
+        canvas.translate(tx, ty)
+        canvas.scale(sx, sy)
+        canvas.setLineWidth(0.65)
+        l, t, r, b = table["bbox"]
+        rows = {c["bbox"][1] for c in table["cells"]} | {b}
+        columns = {c["bbox"][0] for c in table["cells"]} | {r}
+        for y in sorted(rows):
+            canvas.line(l, -y, r, -y)
+        for x in sorted(columns):
+            canvas.line(x, -t, x, -b)
+        canvas.setFont("Helvetica", 11)
+        for cell in table["cells"]:
+            l, t, _, b = cell["bbox"]
+            if local_turn and (cell["row"], cell["col"]) == (1, 1):
+                canvas.saveState()
+                canvas.translate(l + 23, -b + 9)
+                canvas.rotate(90)
+                canvas.drawString(0, 0, cell["text"])
+                canvas.restoreState()
+            else:
+                canvas.drawString(l + 8, -t - 24, cell["text"])
+        canvas.restoreState()
+        canvas.showPage()
+        canvas.save()
+        return out.getvalue()
+
+    cases = []
+    for turn, local_turn in [(0, False), (90, False), (180, False), (270, False), (270, True)]:
+        expected = test_page(
+            "native", table, pdf_cropbox=list(crop), pdf_declared_rotation=turn,
+            geometry_expected="abstain" if local_turn else "exact",
+        )
+        expected.update(width=crop[2]-crop[0], height=crop[3]-crop[1], tables=[logical])
+        case_id = "holdout_rotation_local_conflict" if local_turn else f"holdout_rotation_{turn:03d}"
+        cases.append(write_case(
+            target, case_id, transformed_pdf(drawing(local_turn), crop=crop, rotation=turn), [expected]
+        ))
+    return cases
+
+
 def generate(target):
     target = Path(target)
     target.mkdir(parents=True, exist_ok=True)
@@ -165,6 +229,9 @@ def generate(target):
         truth.append(entry)
     for entry in extra(target):
         entry["cohort"] = "M6C.4"
+        truth.append(entry)
+    for entry in rotation_holdout(target):
+        entry["cohort"] = "M6C.4-orientation"
         truth.append(entry)
     for entry in truth:
         entry["sha256"] = hashlib.sha256((target / entry["file"]).read_bytes()).hexdigest()

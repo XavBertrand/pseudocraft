@@ -50,8 +50,9 @@ pub struct Page {
     pub skipped_fragments: usize,
     /// Confidential. Never serialize this type in an aggregate diagnostic.
     pub fragments: Vec<String>,
-    /// Element IDs local to `fragments`; this is the provisional view, not
-    /// the IDs in the document-level geometry index.
+    /// Logical CropBox-relative points, before the PDF's page rotation.
+    /// Element IDs are local to `fragments`; the document-level index uses
+    /// displayed points for bounds and owns separate element IDs.
     pub tables: Vec<dg::Table>,
     pub literal: Vec<usize>,
 }
@@ -195,6 +196,35 @@ pub(super) fn native_frame(bytes: &[u8], page: usize, dims: [f32; 2]) -> Result<
     Ok(n)
 }
 
+// Invert the attested PDF display transform on the integer grid before
+// scaling. Local text direction is checked by the geometry worker; a page
+// rotation alone does not attest that text follows the authored axes.
+fn reading_grid([x, y]: [i32; 2], rotation: u16) -> [i32; 2] {
+    match rotation {
+        90 => [y, GRID - x],
+        180 => [GRID - x, GRID - y],
+        270 => [GRID - y, x],
+        _ => [x, y], // The closed validator has already checked 0/90/180/270.
+    }
+}
+
+fn rect<T: Copy + PartialOrd>([x, y]: [T; 2], [u, v]: [T; 2]) -> [T; 4] {
+    let order = |a, b| if a <= b { (a, b) } else { (b, a) };
+    let (l, r) = order(x, u);
+    let (t, b) = order(y, v);
+    [l, t, r, b]
+}
+
+fn displayed_rect([l, t, r, b]: [f32; 4], rotation: u16, [w, h]: [f32; 2]) -> [f32; 4] {
+    let display = |[x, y]| match rotation {
+        90 => [w - y, x],
+        180 => [w - x, h - y],
+        270 => [y, h - x],
+        _ => [x, y],
+    };
+    rect(display([l, t]), display([r, b]))
+}
+
 fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f32; 4]>) {
     let candidate = !native.lines.is_empty();
     let raster = !native.image_bounds.is_empty();
@@ -221,6 +251,26 @@ fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f3
             [l, t, r, b]
         })
         .collect();
+    let [logical_w, logical_h] = if matches!(geom.rotation, 90 | 270) {
+        [geom.height_pt, geom.width_pt]
+    } else {
+        [geom.width_pt, geom.height_pt]
+    };
+    let logical = |point| {
+        let [x, y] = reading_grid(point, geom.rotation);
+        [
+            x as f32 * logical_w / GRID as f32,
+            y as f32 * logical_h / GRID as f32,
+        ]
+    };
+    let logical_bounds: Vec<_> = native
+        .lines
+        .iter()
+        .map(|line| {
+            let [l, t, r, b] = line.bounds;
+            rect(logical([l, t]), logical([r, b]))
+        })
+        .collect();
     // Coincident/overlaid positioned text is retained in literal order. It
     // must not silently become two competing cell owners.
     let overlap = |a: [f32; 4], b: [f32; 4]| {
@@ -231,20 +281,20 @@ fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f3
     let tables = if geom.complete
         && kind == PageKind::Native
         && skipped_fragments == 0
-        && !bounds
+        && !logical_bounds
             .iter()
             .enumerate()
-            .any(|(i, &a)| bounds[..i].iter().any(|&b| overlap(a, b)))
+            .any(|(i, &a)| logical_bounds[..i].iter().any(|&b| overlap(a, b)))
     {
         let edges: Vec<_> = geom
             .strokes
             .iter()
             .map(|&[a, b]| native_table::Stroke {
-                from: scale(a),
-                to: scale(b),
+                from: logical(a),
+                to: logical(b),
             })
             .collect();
-        let runs: Vec<_> = bounds
+        let runs: Vec<_> = logical_bounds
             .iter()
             .enumerate()
             .map(|(i, &bounds)| native_table::Run {
@@ -378,10 +428,16 @@ pub(super) fn assemble(frames: Vec<Option<(GeometryV1, NativeV1)>>) -> Result<Do
             )?);
         }
         let mut document_tables = page.tables.clone();
-        for cell in document_tables.iter_mut().flat_map(|t| &mut t.cells) {
-            if let dg::CellContent::Elements(ids) = &mut cell.content {
-                for id in ids {
-                    *id = *roots.get(*id).ok_or(Error::Response)?;
+        let (_, rotation) = frame.pdf_viewport.ok_or(Error::Response)?;
+        let dims = frame.displayed_points.ok_or(Error::Response)?;
+        for table in &mut document_tables {
+            table.bounds = displayed_rect(table.bounds, rotation, dims);
+            for cell in &mut table.cells {
+                cell.bounds = displayed_rect(cell.bounds, rotation, dims);
+                if let dg::CellContent::Elements(ids) = &mut cell.content {
+                    for id in ids {
+                        *id = *roots.get(*id).ok_or(Error::Response)?;
+                    }
                 }
             }
         }
@@ -469,6 +525,33 @@ pub(super) mod tests {
                 4
             );
         }
+    }
+
+    #[test]
+    fn reading_grid_and_display_rect_are_inverse_without_changing_authored_axes() {
+        let points = [
+            (0, [27_000, 63_000]),
+            (90, [37_000, 27_000]),
+            (180, [73_000, 37_000]),
+            (270, [63_000, 73_000]),
+        ];
+        for (rotation, observed) in points {
+            assert_eq!(reading_grid(observed, rotation), [27_000, 63_000]);
+        }
+        let bounds = [10., 20., 45., 70.];
+        assert_eq!(displayed_rect(bounds, 0, [90., 120.]), bounds);
+        assert_eq!(
+            displayed_rect(bounds, 90, [120., 90.]),
+            [50., 10., 100., 45.]
+        );
+        assert_eq!(
+            displayed_rect(bounds, 180, [90., 120.]),
+            [45., 50., 80., 100.]
+        );
+        assert_eq!(
+            displayed_rect(bounds, 270, [120., 90.]),
+            [20., 45., 70., 80.]
+        );
     }
 
     fn geom() -> serde_json::Value {

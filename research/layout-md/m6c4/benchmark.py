@@ -263,7 +263,10 @@ SCORE_FIELDS = (
 
 
 def score_confined(cli, assets, work, doc, timeout):
-    truth = {"sha256": doc["sha256"], "pages": doc["pages"]}
+    # The original rotated fixture carries both frames; keep the PDF and
+    # annotations fixed, and compare the logical prototype to authored axes.
+    pages = [{**p, "tables": p.get("upright_tables", p["tables"])} for p in doc["pages"]]
+    truth = {"sha256": doc["sha256"], "pages": pages}
     command = [str(cli), str(verified_path(work, doc)), str(assets)]
     try:
         tool = subprocess.run(command, input=json.dumps(truth).encode("utf-8"),
@@ -305,6 +308,7 @@ def run(cli, assets, timeout, aggregates_only, score_cli=None):
                 index = truth["page"]
                 details.append(dict(index=index, expected_kind=truth["kind"], observed=report["pages"].get(index),
                                     expected_tables=len(truth["tables"]),
+                                    geometry_expected=truth.get("geometry_expected"),
                                     evaluated=scores.get(index) if score_cli else (
                                         exact_score_page(truth,predicted[index]) if index in predicted else None)))
             results.append(dict(id=doc["id"],cohort=doc["cohort"],pages=details,
@@ -431,8 +435,21 @@ def main():
         summary = {"schema":1,"mode":"confined_windows_diagnostic","aggregates_only":args.aggregates_only, "in_memory_score":args.score_cli is not None,
                    "cohorts":summarize(results),"documents":results}
     print(json.dumps(summary,ensure_ascii=False,indent=2))
-    if args.score_cli and not any(page["evaluated"] is not None for doc in results for page in doc["pages"]):
-        parser.exit(1, "No synthetic page produced a valid in-memory score.\n")
+    if args.score_cli:
+        all_pages = [page for doc in results for page in doc["pages"]]
+        if not all_pages or any(p["evaluated"] is None for p in all_pages):
+            parser.exit(1, "Some synthetic pages were not scored.\n")
+        if any(p["evaluated"]["incorrect_or_extra_numeric_tokens_in_cells"] for p in all_pages):
+            parser.exit(1, "At least one emitted cell has an incorrect numeric value.\n")
+        for p in all_pages:
+            given = p["evaluated"]
+            expected = p["geometry_expected"]
+            if ((expected == "exact" and (
+                    given["exact_grids"] != p["expected_tables"]
+                    or given["preserved_exact_fragments"] != given["expected_fragments"]
+                    or given["correctly_associated_numeric_tokens"] != given["expected_numeric_tokens"]
+                )) or (expected == "abstain" and given["emitted_tables"] != 0)):
+                parser.exit(1, "Independent logical orientation qualification failed.\n")
 
 
 if __name__=="__main__":

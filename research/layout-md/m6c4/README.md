@@ -9,8 +9,11 @@ Ce banc de recherche ne change ni l'import utilisateur ni la projection pseudony
 | M6A principal | 11 | 7 | 5 | 0 |
 | M6A difficile | 4 | 2 | 2 | 0 |
 | Extensions M6C.4 | 5 | 4 | 1 | 1 |
+| Lot indépendant d’orientation | 5 | 5 | 0 | 0 |
 
 Les cas M6C.4 ajoutent une CropBox non triviale, un `/Rotate 90` (distinct d'une image physiquement tournée), deux Form XObjects avec transformations imbriquées, une page avec table native et annexe raster, et un PDF de deux pages (native puis scannée). La vérité terrain des pages M6A reprend leurs générateurs. Ne pas traiter les PDF M6A ou les extensions générées sur le même moteur comme du corpus de réception indépendant.
+
+L’itération orientation rejoue les 20 PDF d’origine séparément des 5 PDF indépendants. Ceux-ci portent une table asymétrique et combinent /Rotate, un CropBox décentré, une translation et une échelle non uniforme. Quatre quarts de tour doivent restituer l’ordre auteur et les valeurs ; une valeur tournée localement impose l’abstention sur la grille. La CI exige un score sur toutes les pages et zéro valeur numérique incorrecte ou supplémentaire dans toute cellule émise. Le rapport Windows initial est figé au commit mesuré, sans compter le lot nouveau dans son dénominateur.
 
 La vérité terrain contient les cellules, des montants numériques distinctifs et les fragments textuels des **tables**, pas une transcription manuelle exhaustive du reste d'une page. Les fichiers proviennent exclusivement du générateur autonome ; aucun document fourni par un utilisateur ne fait partie du protocole.
 

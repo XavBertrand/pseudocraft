@@ -64,6 +64,16 @@ impl Matrix {
         p.into_iter().all(bounded).then_some(p)
     }
 
+    fn upright_text(&self) -> bool {
+        [self.a, self.b, self.c, self.d, self.e, self.f]
+            .into_iter()
+            .all(|v| bounded(f64::from(v)))
+            && self.a > 0.
+            && self.d > 0.
+            && self.b == 0.
+            && self.c == 0.
+    }
+
     fn max_scale(&self) -> f64 {
         f64::from(
             self.a
@@ -335,6 +345,15 @@ impl Api {
                     {
                         return None;
                     }
+                    // PDF page rotation is separate from the text object's
+                    // matrix. Do not assign logical cells on pages with local
+                    // turned, reflected or skewed text. The independent
+                    // native inventory still preserves candidate fragments.
+                    let mut matrix = Matrix::default();
+                    if unsafe { (self.matrix)(object, &mut matrix) } != 1 || !matrix.upright_text()
+                    {
+                        return None;
+                    }
                     text_bounds.push(self.out_bounds(object)?);
                 }
                 PATH => self.path(page, object, crop, &mut evidence)?,
@@ -385,6 +404,38 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_text_requires_positive_axes_without_local_rotation_or_reflection() {
+        let good = || Matrix {
+            a: 2.,
+            d: 3.,
+            e: -13.,
+            f: 29.,
+            ..Matrix::default()
+        };
+        assert!(good().upright_text());
+        assert!(!Matrix { a: -2., ..good() }.upright_text());
+        assert!(!Matrix { d: -3., ..good() }.upright_text());
+        assert!(!Matrix { b: 0.001, ..good() }.upright_text());
+        assert!(
+            !Matrix {
+                a: 0.,
+                d: 0.,
+                b: 1.,
+                c: -1.,
+                ..good()
+            }
+            .upright_text()
+        );
+        assert!(
+            !Matrix {
+                f: f32::NAN,
+                ..good()
+            }
+            .upright_text()
+        );
+    }
 
     #[test]
     fn only_orthogonal_nondegenerate_affine_matrices_are_used() {

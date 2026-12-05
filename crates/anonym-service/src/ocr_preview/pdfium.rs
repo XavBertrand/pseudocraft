@@ -671,7 +671,16 @@ mod tests {
                     [180., 200.]
                 })
             );
-            assert_eq!(d.pages[0].fragments.len(), 4);
+            let page = &d.pages[0];
+            assert_eq!(page.fragments.len(), 4);
+            assert_eq!(page.status, diagnostic::Status::Structured);
+            assert_eq!(page.tables.len(), 1);
+            let table = &page.tables[0];
+            assert_eq!((table.rows, table.columns), (2, 2));
+            assert!(
+                matches!(&table.cells[3].content, crate::document_geometry::CellContent::Elements(ids)
+                if ids.len() == 1 && page.fragments[ids[0]] == "-19.60")
+            );
         }
     }
 }
