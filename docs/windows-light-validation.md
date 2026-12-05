@@ -101,12 +101,14 @@ Get-FileHash .\PseudoCraft-Windows-x64-Portable.zip, .\PseudoCraft-Windows-x64-S
 
 | Windows x64 | Précédent [build de référence](https://github.com/XavBertrand/pseudocraft/actions/runs/47383991187) | Nouveau |
 | --- | ---: | --- |
-| ZIP portable | 24 110 144 octets | 25 407 329 octets (+5,38 %) |
-| Setup | 315 373 094 octets | 16 712 741 octets (−94,70 %) |
+| ZIP portable | 24 110 144 octets | 25 407 377 octets (+5,38 %) |
+| Setup | 315 373 094 octets | 16 708 992 octets (−94,70 %) |
 
-Mesures du [candidat `47b5d20`](https://github.com/XavBertrand/pseudocraft/actions/runs/47406179910/artifacts/15880802764).
-Le relevé des octets ne valide pas à lui seul l’installation et la charge.
-Les vérifications Windows portant sur la version suivante restent distinctes.
+Mesures du [candidat `083de90`](https://github.com/XavBertrand/pseudocraft/actions/runs/47411174870/artifacts/15884511170).
+Les paquets et les notices ont passé le contrôle CI. Le runner
+Windows Server 2022 a exercé le refus du Setup sans prérequis valide.
+Il n’a pas exercé l’installation interactive avec prérequis valides,
+le démarrage en VM Windows 11 propre ou le traitement hors ligne complet.
 
 **Statut de publication :** un build ou un test réussi n’autorise pas à
 redistribuer les binaires. Maintenir le verrou tant que les droits

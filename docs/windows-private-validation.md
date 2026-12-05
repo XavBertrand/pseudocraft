@@ -22,7 +22,7 @@ paquets ; les publications autorisées se limitent aux preuves.
    Dans un clone neuf, ouvrir PowerShell 7 à la racine :
    ```powershell
    git fetch origin feat/document-ocr-pipeline
-   git switch --detach 47b5d20b5850a06d06c6e73af14a4c6a72a1a8c4
+   git switch --detach 083de9045aa55a739f448b6e7c82d255e35a839e
    $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'target'
    $env:RUNNER_TEMP = Join-Path $env:TEMP ("pseudocraft-local-" + [guid]::NewGuid())
    New-Item -ItemType Directory -Path $env:RUNNER_TEMP | Out-Null
@@ -30,7 +30,7 @@ paquets ; les publications autorisées se limitent aux preuves.
    Installer Rust 1.95.0 MSVC, Node.js 24 et Python 3 (ce dernier sert
    **uniquement à la fabrication**), ainsi que NSIS 3.10 et 7-Zip pour
    reproduire la qualification de ce candidat. Suivre les blocs PowerShell
-   du [workflow à cette révision](https://github.com/XavBertrand/pseudocraft/blob/47b5d20b5850a06d06c6e73af14a4c6a72a1a8c4/.github/workflows/windows-experimental.yml)
+   du [workflow à cette révision](https://github.com/XavBertrand/pseudocraft/blob/083de9045aa55a739f448b6e7c82d255e35a839e/.github/workflows/windows-experimental.yml)
    dans le même ordre de compilation/assemblage. Respecter les
    `working-directory` : les étapes npm s’exécutent sous
    `apps/desktop`, les autres à la racine. Dans l’étape PDFium, les

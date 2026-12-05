@@ -701,3 +701,44 @@ constitue ni un test des deux profils Windows 11 vierges, ni un essai du
 bureau hors ligne, ni une autorisation de redistribution. Le retrait des
 132 anciens artefacts est documenté par [le run de retrait et ses
 preuves](https://github.com/XavBertrand/pseudocraft/actions/runs/47406947658/artifacts/15879263523).
+
+### Qualification CI du paquet Windows léger terminé
+
+[Run 47411174870](https://github.com/XavBertrand/pseudocraft/actions/runs/47411174870), commit `083de9045aa55a739f448b6e7c82d255e35a839e`.
+[Preuves JSON, sans exécutables](https://github.com/XavBertrand/pseudocraft/actions/runs/47411174870/artifacts/15884511170).
+Runner GitHub hébergé Windows Server 2022, image `win22/20261129.381`.
+
+| Paquet x64 | Référence (octets) | Candidat vérifié (octets) | Écart |
+| --- | ---: | ---: | ---: |
+| ZIP portable | 24 110 144 | 25 407 377 | +1 297 233 (+5,38 %) |
+| Setup | 315 373 094 | 16 708 992 | −298 664 102 (−94,70 %) |
+
+- ZIP SHA-256 : `c0752e66a1bb4b050d28cfc69f5682afd83a7b96a9eee79f38c1f621f1db4e2d`.
+- Setup SHA-256 : `7c04ffe3d042539d253fb2e142359e9b888869f89607d0b18242a1238fb5c28b`.
+
+Le contrôle a réextrait les deux charges, retrouvé **723 fichiers
+de notices identiques à la préparation** et vérifié la charge
+applicative, le diagnostic dans les deux paquets, l’absence des binaires
+Microsoft exclus, la compression NSIS et les empreintes des plugins.
+L’inspection PE et l’IPC du worker réel ont passé. La carte du worker
+confirme 172 entrées bibliothèque:membre distinctes, pour `libcmt`,
+`libucrt` et `libvcruntime`. Les 49 tests frontend et le téléchargement
+des trois modèles OCR/orientation verrouillés ont passé ; la disponibilité
+de GLiNER est contrôlée par une requête HEAD dans ce run, distincte du
+téléchargement complet vérifié auparavant.
+
+Le diagnostic a renvoyé **3** sur le runner (au moins un prérequis
+non satisfait). Le Setup silencieux a donc testé le refus avant
+l’installation et **pas** le parcours d’installation sur une machine
+prête. Les cas simulés du diagnostic ont passé ; le parcours interactif
+Windows 11 x64 avec runtimes valides, le démarrage du portable sur ce
+poste et le traitement complet hors ligne après import des modèles
+restent à valider selon le [protocole](windows-light-validation.md).
+
+La preuve de conformité des notices n’est pas une autorisation de
+diffuser le code objet statique. Le droit d’utiliser l’outillage hébergé,
+la concession de distribution du CRT statique et les éventuelles
+conditions d’acceptation doivent encore être confirmés. La clause CPL
+applicable à une offre commerciale LZMA reste distincte. Aucun binaire
+public ; le [parcours local d’essai](windows-private-validation.md)
+reste la voie proposée.
