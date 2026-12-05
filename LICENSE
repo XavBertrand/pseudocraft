@@ -1,0 +1,20 @@
+PseudoCraft — License scope notice
+
+PseudoCraft's own source code:
+No license grant for the first-party code is stated in this repository at
+the audited revision. Public access to the repository is not an open-source
+license. This notice does not grant, choose, or change a software license.
+Existing third-party code and bundled dependencies retain their own terms.
+
+Separately distributed third-party models:
+- Ocrs text-detection.onnx: CC BY-SA 4.0.
+- RapidOCR ONNX export of PP-OCRv5 Latin and PaddlePaddle PP-LCNet
+  document orientation ONNX: Apache License 2.0.
+- PseudoCraft M2 GLiNER pack: GLiNER checkpoint/export under Apache
+  License 2.0; Microsoft mDeBERTa-v3-base materials retain the MIT license
+  and Microsoft copyright notice.
+
+The licenses and notices supplied with those assets govern their use.
+Nothing in this notice, or in the application's model integrity checks,
+adds restrictions on exercise of the rights granted by those licenses.
+See docs/model-license-audit.md for provenance, notices, and scope.
