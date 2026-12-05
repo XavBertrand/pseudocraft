@@ -224,6 +224,33 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("marks handwritten OCR regions locally without hiding neighbouring print or exporting", async () => {
+    const service = backend();
+    service.pickOcrPreview = vi.fn().mockResolvedValue({
+      page: 0, pageCount: 1, image: "AA==", pageKind: "mixed", coverage: "needs_review",
+      lines: [
+        { text: "Texte imprimé intact", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "Lecture douteuse", bounds: [0.1, 0.5, 0.8, 0.6] },
+        { text: "", bounds: [0.1, 0.7, 0.8, 0.8] },
+      ],
+      structure: { lines: [{ source: "native" }, { source: "ocr" }, { source: "ocr" }] },
+    } satisfies OcrPreviewPage);
+    await openFirst(service);
+    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
+    const preview = within(await screen.findByRole("region", { name: "Aperçu OCR local" }));
+    expect(preview.getByRole("button", { name: /Zone repérée, lecture impossible/ })).toBeTruthy();
+    fireEvent.click(preview.getByRole("button", { name: /Lecture douteuse Lu par OCR/ }));
+    fireEvent.click(preview.getByRole("button", { name: "Marquer cette zone comme manuscrite" }));
+    expect(preview.getByRole("button", { name: /ZONE MANUSCRITE NON TRANSCRITE/ })).toBeTruthy();
+    expect(preview.getByRole("button", { name: /Texte imprimé intact/ })).toBeTruthy();
+    expect(preview.queryByRole("button", { name: /Lecture douteuse/ })).toBeNull();
+    fireEvent.click(preview.getByRole("button", { name: "Rétablir la lecture OCR" }));
+    expect(preview.getByRole("button", { name: /Lecture douteuse/ })).toBeTruthy();
+    fireEvent.click(preview.getByRole("button", { name: "Signaler du manuscrit non repéré" }));
+    expect(preview.getByText(/Page 1, emplacement à vérifier/)).toBeTruthy();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("labels an unprocessed page without rendering a broken image, and can continue to a native page", async () => {
     const service = backend();
     const page: OcrPreviewPage = {
