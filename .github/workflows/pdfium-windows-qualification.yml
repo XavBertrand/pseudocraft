@@ -62,6 +62,7 @@ jobs:
           Copy-Item "$bins/pseudocraft-pdfium-worker.exe","$bins/pseudocraft-windows-sandbox-probe.exe","$bins/pseudocraft-lpac-bootstrap.exe","$bins/pseudocraft-lpac-bootstrap-exit.exe" 'target-pdfium/kit'
           Copy-Item 'research/pdf-compat/Verifier-PDFium.cmd' 'target-pdfium/kit'
           Copy-Item 'research/pdf-compat/windows-sandbox/README.md' 'target-pdfium/kit/Qualification.md'
+          Copy-Item 'research/pdf-compat/windows-sandbox/NETWORK-BOUNDARY.md' 'target-pdfium/kit/NETWORK-BOUNDARY.md'
       - name: Test the exact synthetic fixture gate
         id: smoke
         shell: pwsh

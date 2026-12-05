@@ -35,7 +35,7 @@ canaux auxiliaires ne sont pas couverts par cette attestation.
 | Contrôle | Statut / signification |
 |---|---|
 | Jeton effectif | Avant chaque reprise, SID d'AppContainer exact, nombre de capacités effectives égal à zéro, et contrôle d'accès en mémoire : le SID propre ouvre la ressource témoin, ALL APPLICATION PACKAGES ne l'ouvre pas. On ne déduit pas le jeton des arguments du lanceur. |
-| Moteur Windows | Le broker vérifie que BFE est en cours d'exécution. Ce prérequis n'est pas, seul, une preuve que chaque filtre est chargé ou actif. |
+| Moteur Windows | Le broker vérifie que BFE est en cours d’exécution via [QueryServiceStatus](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-queryservicestatus), avec le seul droit de lecture du statut. Ce prérequis n'est pas, seul, une preuve que chaque filtre est chargé ou actif. |
 | Exceptions | Lecture du profil par le broker avant et après les essais, sans modification ; exemption présente ou lecture impossible = échec. |
 | Politique WFP visible | Lecture seule de six couches ALE (connect, listen, receive/accept, en IPv4 et IPv6). Classification des conditions d'égalité sur le SID exact, sans journaliser les identifiants, noms, chemins, adresses ni le contenu des règles. Un permit explicite visible pour le SID demande examen, même si d'autres conditions peuvent en limiter la portée. Une lecture indisponible ou tronquée est affichée séparément, sans être comptée comme preuve favorable. Les règles plus larges ne sont pas évaluées par le banc. |
 | Handles réseau hérités | Liste d'héritage Windows fermée, composée uniquement de trois extrémités de pipes anonymes créés localement. Le lanceur confirme pour chacune le type du handle source et l'identité de l'objet dans l'enfant suspendu. Un événement héritable volontairement hors liste est refusé par le contrôle existant. Ce n'est pas un inventaire de tous les objets jamais ouverts par l'enfant. |
@@ -83,3 +83,15 @@ et Setup classiques n'intègrent pas ce worker dans ce changement.
 Si le LPAC n'est pas attestable sur un poste, conserver le lecteur existant,
 signaler clairement l'indisponibilité du parcours PDFium et ne pas analyser le
 document avec PDFium hors confinement.
+
+
+### Retour du premier run du schéma 2
+
+Sur les deux [runners Windows 2022 et 2025](https://github.com/XavBertrand/pseudocraft/actions/runs/47318357792),
+les six couches WFP étaient lisibles et n'exposaient aucune règle d'autorisation
+explicite pour le SID testé. Les exemptions, les handles et les rendus passaient.
+Le contrôle BFE échouait seul sur l'erreur 127 : le symbole recherché est une
+API de pilote, pas un export Win32, ce qui ne renseigne pas sur l'état de BFE.
+Le contrôle reste obligatoire et passe désormais par l'API du gestionnaire
+de services, avec droits de lecture uniquement. Ce changement ne valide pas
+le kit tant qu'il n'a pas été rejoué.
