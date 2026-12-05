@@ -1,0 +1,6 @@
+pypdfium2==5.15.2
+pdfplumber==0.11.9
+Pillow==13.0.0
+reportlab==4.4.9
+numpy==2.3.5
+scipy==1.17.0

@@ -1,0 +1,52 @@
+{
+  "model_revision": "7dbe640e127602bf506815e822c09758de73c482",
+  "weights_bytes": 7782138,
+  "oracle_crop": true,
+  "oracle_orientation": true,
+  "margin_px": 12,
+  "dpi": 144,
+  "model_init_wall_ms": 90.09,
+  "p50_wall_ms": 102.33,
+  "p95_wall_ms": 117.03,
+  "process_peak_kib": 228452,
+  "runtime": "1.24.3",
+  "pdfium": "159.0.8149.0@sourcebuild-toolchained",
+  "tables": [
+    {
+      "id": "stress_scan_skew3",
+      "page": 1,
+      "table": 1,
+      "expected": 15,
+      "predicted": 15,
+      "hit": 15,
+      "exact": true,
+      "spans_hit": 0,
+      "spans_expected": 0,
+      "p50_wall_ms": 103.53
+    },
+    {
+      "id": "stress_scan_interrupted_rule",
+      "page": 1,
+      "table": 1,
+      "expected": 20,
+      "predicted": 20,
+      "hit": 20,
+      "exact": true,
+      "spans_hit": 0,
+      "spans_expected": 0,
+      "p50_wall_ms": 102.79
+    },
+    {
+      "id": "stress_native_sparse_multiline",
+      "page": 1,
+      "table": 1,
+      "expected": 20,
+      "predicted": 20,
+      "hit": 20,
+      "exact": true,
+      "spans_hit": 0,
+      "spans_expected": 0,
+      "p50_wall_ms": 100.58
+    }
+  ]
+}

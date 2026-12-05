@@ -1,0 +1,4 @@
+-r requirements-lab.txt
+opencv-python-headless==4.10.0.84
+onnxruntime==1.24.3
+PyYAML==6.0.3
