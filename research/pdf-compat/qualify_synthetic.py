@@ -34,7 +34,7 @@ def main():
             if args.hybrid:
                 status, inventory, _, _, _ = run(
                     ["/pdfium-worker", "--library", "/pdfium/libpdfium.so", "native", "0"],
-                    render_mounts, payload, timeout=20, output=512*1024)
+                    render_mounts, payload, timeout=20, output=512*1024, stdout_pipe=True)
                 if status:
                     raise SystemExit("Synthetic native extraction failed: " + case)
                 extra = ["--native-inventory", "/native.json"]

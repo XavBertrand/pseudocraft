@@ -411,8 +411,7 @@ fn parse_args() -> Result<(PathBuf, Mode), Failure> {
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         [flag, lib, mode, page] if flag == "--library" && mode == "native" => {
-            use std::io::IsTerminal;
-            if io::stdout().is_terminal() {
+            if !native::stdout_is_pipe() {
                 return Err(Failure::Usage);
             }
             Ok((lib.into(), Mode::Native(page_index(page)?)))

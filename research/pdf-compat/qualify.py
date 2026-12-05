@@ -92,7 +92,7 @@ def run_corpus(args):
                 native_rss = 0
                 if args.hybrid:
                     ret, native_json, _, native_ms, native_rss = run(
-                        base + ["native", str(n - 1)], assets, blob, timeout=20, output=512*1024)
+                        base + ["native", str(n - 1)], assets, blob, timeout=20, output=512*1024, stdout_pipe=True)
                     inventory = get_object(native_json) if ret == 0 else {}
                     if (inventory.get("index"), inventory.get("status"), inventory.get("coverage")) == (n-1, "native_unverified", "unverified"):
                         scratch.append((native_json, "/native.json"))

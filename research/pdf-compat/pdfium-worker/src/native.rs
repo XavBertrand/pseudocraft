@@ -269,6 +269,17 @@ fn finish(lines: &mut Vec<Line>, active: &mut Option<Line>) -> Result<(), Failur
     Ok(())
 }
 
+/// Native text may leave the worker only via a supervisor-captured pipe.
+/// Redirecting to a regular file or terminal is not supported.
+pub(super) fn stdout_is_pipe() -> bool {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: fstat fills stat on success; no filesystem path is traversed.
+    unsafe {
+        libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) == 0
+            && stat.assume_init().st_mode & libc::S_IFMT == libc::S_IFIFO
+    }
+}
+
 pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Result<(), Failure> {
     let api = NativeApi::load(&page.doc.api._lib)?;
     let (w, h) = page.size()?;

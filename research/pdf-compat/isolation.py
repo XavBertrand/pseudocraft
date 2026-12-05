@@ -5,6 +5,7 @@ import errno
 import os
 from pathlib import Path
 import resource
+import select
 import signal
 import subprocess
 import tempfile
@@ -50,7 +51,7 @@ LIMIT_OUTPUT = 40 * 1024 * 1024
 LIBS = ("/usr/lib", "/lib", "/lib64", "/usr/share/fonts",
         "/usr/share/fontconfig", "/etc/fonts")
 
-def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIMIT_OUTPUT, data_mounts=()):
+def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIMIT_OUTPUT, data_mounts=(), stdout_pipe=False):
     import psutil
     if len(inp) > 40 * 1024**2:
         raise ValueError("input beyond qualification budget")
@@ -90,23 +91,44 @@ def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIM
             inherited.append(fm.fileno())
             extra+=['--ro-bind-data',str(fm.fileno()),dst]
         args=flags[:-2]+extra+flags[-2:]+['--seccomp',str(bf.fileno()),'--',*map(str,command)]
-        with subprocess.Popen(args,stdin=fi,stdout=fo,stderr=fe,preexec_fn=limits,
-                              pass_fds=tuple(inherited),start_new_session=True) as child:
+        with subprocess.Popen(args, stdin=fi, stdout=subprocess.PIPE if stdout_pipe else fo,
+                              stderr=fe, preexec_fn=limits, pass_fds=tuple(inherited),
+                              start_new_session=True) as child:
             peak=0
             process=psutil.Process(child.pid)
-            while child.poll() is None and time.monotonic()-start<timeout:
+            collected=bytearray()
+            deadline=start+timeout
+            pipe=child.stdout
+            forced=None
+            while child.poll() is None or pipe is not None:
+                remaining=deadline-time.monotonic()
+                if remaining <= 0:
+                    forced=124
+                    break
                 try:
                     family=[process]+process.children(recursive=True)
                     peak=max(peak,sum(x.memory_info().rss for x in family))
                 except (psutil.NoSuchProcess,psutil.AccessDenied):
                     pass
-                time.sleep(.015)
-            if child.poll() is None:
+                if pipe is None:
+                    time.sleep(min(.015, remaining))
+                elif select.select([pipe], [], [], min(.015, remaining))[0]:
+                    sample=os.read(pipe.fileno(), min(65536, output - len(collected) + 1))
+                    if not sample:
+                        pipe=None
+                        continue
+                    collected.extend(sample)
+                    if len(collected) > output:
+                        forced=125
+                        break
+            if forced is not None:
                 try: os.killpg(child.pid,signal.SIGKILL)
                 except ProcessLookupError: pass
                 child.wait()
-                code=124
+                code=forced
+                collected.clear()
             else:
                 code=child.returncode
+
         fo.seek(0); fe.seek(0)
-        return code,fo.read(output+1),fe.read(64000),round((time.monotonic()-start)*1000,1),round(peak/1048576,1)
+        return code,bytes(collected) if stdout_pipe else fo.read(output+1),fe.read(64000),round((time.monotonic()-start)*1000,1),round(peak/1048576,1)
