@@ -106,7 +106,7 @@ function Assert-LocalDirectory([string] $Path) {
     # Exclude redirection including in the output directory's ancestors.
     $item = Get-Item -LiteralPath $Path -Force
     while ($null -ne $item) {
-        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Dossier Windows redirigé ou invalide.'
         }
         $item = $item.Parent
@@ -177,7 +177,7 @@ Copy-Item -LiteralPath (Join-Path $workerTarget "$target/release/pseudocraft-pdf
 $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
 
 $appTarget = Join-Path $root 'target/geometry-diagnostic'
-Invoke-Checked 'Compilation de l’exemple avec le worker épinglé' 'cargo.exe' @(
+Invoke-Checked "Compilation de l’exemple avec le worker épinglé" 'cargo.exe' @(
     'build', '--locked', '--release', '--target', $target, '--target-dir', $appTarget,
     '-p', 'anonym-service', '--features', 'ocr-preview', '--example', 'pdfium_geometry_diagnostic'
 )
