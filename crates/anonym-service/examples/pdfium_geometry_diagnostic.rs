@@ -544,6 +544,9 @@ mod windows_entry {
             fs::write(&output, "original").unwrap();
             assert_eq!(destination.write(b"confidential"), Err("output_exists"));
             assert_eq!(fs::read(&output).unwrap(), b"original");
+            // Release the pinned directory handles before staging the next
+            // case: NTFS hard-link creation needs a share denied by that pin.
+            drop(destination);
             let hardlink = root.join("hardlink.md");
             fs::hard_link(&output, &hardlink).unwrap();
             assert!(Output::prepare(&hardlink).is_err());
