@@ -47,25 +47,45 @@ jobs:
           Copy-Item "$bins/pseudocraft-pdfium-worker.exe","$bins/pseudocraft-windows-sandbox-probe.exe" 'target-pdfium/kit'
           Copy-Item 'research/pdf-compat/Verifier-PDFium.cmd' 'target-pdfium/kit'
           Copy-Item 'research/pdf-compat/windows-sandbox/README.md' 'target-pdfium/kit/Qualification.md'
-      - name: Test PDFium with pinned public fixtures and validate Windows confinement
+      - name: Test the exact synthetic fixture gate
+        id: smoke
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = (Resolve-Path 'target-pdfium/kit').Path
           py -3 research/pdf-compat/pdfium-worker/smoke.py --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$dir/*.exe","$dir/*.dll" -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii "$dir/SHA256SUMS.txt"
+      - name: Validate Windows confinement with synthetic input
+        id: isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'target-pdfium/kit').Path
           $verdict = & "$dir/pseudocraft-windows-sandbox-probe.exe" qualify --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = $verdict | ConvertFrom-Json
           if ($result.schema -ne 1 -or $result.status -ne 'synthetic_qualified' -or $result.scope -ne 'lpac_job_and_pdfium_fixture') { throw 'Synthetic confinement was not confirmed' }
           $verdict | Set-Content -Encoding utf8 "$dir/CI-synthetic.json"
-          Get-ChildItem "$dir/*.exe","$dir/*.dll" -File | Sort-Object Name | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding ascii "$dir/SHA256SUMS.txt"
       - name: Upload qualification kit (synthetic only)
         uses: actions/upload-artifact@v7
         with:
           name: PseudoCraft-PDFium-Synthetic-Qualification-Windows-x64
+          path: target-pdfium/kit/
+          if-no-files-found: error
+      - name: Mark diagnostic kit as unqualified
+        if: ${{ failure() && steps.smoke.outcome == 'success' && steps.isolation.outcome == 'failure' }}
+        shell: pwsh
+        run: |
+          '{"schema":1,"status":"unqualified","scope":"synthetic_only"}' | Set-Content -Encoding ascii 'target-pdfium/kit/CI-synthetic.json'
+          'Diagnostic uniquement. Le test de confinement CI a echoue. Aucun document utilisateur.' | Set-Content -Encoding ascii 'target-pdfium/kit/ISOLATION-NON-QUALIFIEE.txt'
+      - name: Upload separate synthetic diagnostic kit (not qualified)
+        if: ${{ failure() && steps.smoke.outcome == 'success' && steps.isolation.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-PDFium-Synthetic-Diagnostic-NOT-QUALIFIED
           path: target-pdfium/kit/
           if-no-files-found: error
