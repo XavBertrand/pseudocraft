@@ -441,6 +441,8 @@ def main():
             parser.exit(1, "Some synthetic pages were not scored.\n")
         if any(p["evaluated"]["incorrect_or_extra_numeric_tokens_in_cells"] for p in all_pages):
             parser.exit(1, "At least one emitted cell has an incorrect numeric value.\n")
+        if any(p["evaluated"]["unmatched_emitted_tables"] for p in all_pages):
+            parser.exit(1, "At least one emitted table has no matching reference.\n")
         for p in all_pages:
             given = p["evaluated"]
             expected = p["geometry_expected"]
@@ -449,7 +451,7 @@ def main():
                     or given["preserved_exact_fragments"] != given["expected_fragments"]
                     or given["correctly_associated_numeric_tokens"] != given["expected_numeric_tokens"]
                 )) or (expected == "abstain" and given["emitted_tables"] != 0)):
-                parser.exit(1, "Independent logical orientation qualification failed.\n")
+                parser.exit(1, "Independent geometry qualification failed.\n")
 
 
 if __name__=="__main__":

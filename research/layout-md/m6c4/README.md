@@ -58,3 +58,9 @@ Les mesures locales détaillées Windows restent séparées : un test Rust posit
 ### Précision de la grille IPC
 
 Le worker part du même point entier `q ∈ [0, 100000]` issu de PDFium. Le prototype Linux sérialise `q/100000` avec cinq décimales, le protocole Windows envoie `q` directement. Le test exhaustif du worker vérifie l’égalité en `f64` pour les 100 001 coordonnées possibles : aucune nouvelle quantification. Le pas est de 0,04096 pt à la largeur maximale admissible de 4096 pt. Le demi-pas d’arrondi préexistant vaut au plus 0,02048 pt (0,00723 mm) par axe, ou environ 0,00149 mm sur la hauteur A4. Cette borne porte sur la grille relativement à la position calculée par PDFium, pas sur la justesse physique des boîtes ou des associations.
+
+## Qualification des rectangles et suite du produit
+
+Le lot séparé `M6C.4-filled-rectangles` comprend une grille dense dont les segments bruts excèdent le plafond IPC et une grille après rotation/recadrage (positifs), ainsi que styles incompatibles, fusion sans preuve, surpeinture, clip, formulaire et lignes espacées (abstention attendue). La CI ne doit émettre ni grille non appariée ni valeur numérique erronée. Les lots précédents restent le contrôle de non-régression.
+
+Les essais M6D attendent la validation et la fusion de la PR #26. La suite doit privilégier une intégration unique : géométrie d’abord, SLANet+ seulement sur les régions non résolues, texte natif positionné prioritaire et OCR existant en relecture ciblée. Le modèle propose une topologie, jamais du texte. En cas d’incertitude, conserver le texte, sa provenance et un avertissement. Pas de nouveau détecteur lourd sans besoin mesuré. Objectif suivant : mettre un premier Markdown structuré pseudonymisé à l’épreuve dans l’interface, sans raccourci sur la protection ou la persistance de la révision.

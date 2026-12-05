@@ -213,6 +213,107 @@ def rotation_holdout(target):
     return cases
 
 
+def filled_rectangle_holdout(target):
+    """Known cells plus cases for which borderline paint cannot attest a grid."""
+    dense = cell_table([
+        [f"Bloc {r + 1} / {c + 1}" if c != 6 else str(701 + r * 37)
+         for c in range(7)]
+        for r in range(10)
+    ], [59] * 7, [28] * 10, x=67, y=143)
+    small = cell_table([
+        ["Matière", "Valeur", "Statut"],
+        ["Calcédoine", "453,21", "Stable"],
+        ["Ambre", "-207,46", "Actif"],
+    ], [114, 93, 120], [34, 39, 43], x=93, y=177)
+    fused = copy.deepcopy(small)
+    head, next_cell = fused["cells"][0:2]
+    head["colspan"] = 2
+    head["bbox"][2] = next_cell["bbox"][2]
+    del fused["cells"][1]
+
+    def render(table, variant):
+        out = io.BytesIO()
+        cv = Canvas(out, pagesize=(WIDTH, HEIGHT), invariant=1, pageCompression=1)
+        cv.setLineWidth(0.65)
+        if variant == "clip":
+            cv.saveState()
+            l, t, r, b = table["bbox"]
+            clip = cv.beginPath()
+            clip.rect(l + 11, HEIGHT - b - 2, r - l - 9, b - t + 4)
+            cv.clipPath(clip, stroke=0, fill=0)
+        for j, cell in enumerate(table["cells"]):
+            l, t, r, b = cell["bbox"]
+            cv.setFillColorRGB(*((0.79, 0.88, 0.97) if j % 2 == 0 else (0.95, 0.9, 0.75)))
+            if variant == "style_conflict" and j == 1:
+                cv.setLineWidth(1.05)
+                cv.setStrokeColorRGB(0.22, 0.06, 0.1)
+            else:
+                cv.setLineWidth(0.65)
+                cv.setStrokeColorRGB(0.05, 0.05, 0.05)
+            cv.rect(l, HEIGHT - b, r - l, b - t, stroke=1, fill=1)
+        if variant == "clip":
+            cv.restoreState()
+        if variant == "overpaint":
+            x = table["cells"][0]["bbox"][2]
+            _, t, _, b = table["bbox"]
+            cv.setFillColorRGB(1, 1, 1)
+            cv.rect(x - 2, HEIGHT - b + 5, 4, b - t - 10, stroke=0, fill=1)
+        cv.setFillColorRGB(0, 0, 0)
+        cv.setFont("Helvetica", 8)
+        for cell in table["cells"]:
+            l, t, _, _ = cell["bbox"]
+            cv.drawString(l + 8, HEIGHT - t - 18, cell["text"])
+        cv.save()
+        return out.getvalue()
+
+    cases = []
+    for label, table, variant, expect in [
+        ("dense", dense, "plain", "exact"),
+        ("style_conflict", small, "style_conflict", "abstain"),
+        ("fused_unproven", fused, "plain", "abstain"),
+        ("overpaint", small, "overpaint", "abstain"),
+        ("clip", small, "clip", "abstain"),
+    ]:
+        cases.append(write_case(
+            target, "holdout_rect_" + label, render(table, variant),
+            [test_page("native", table, geometry_expected=expect)],
+        ))
+    crop = (53, 61, WIDTH - 33, HEIGHT - 67)
+    rotated = test_page("native", small, pdf_cropbox=list(crop), pdf_declared_rotation=270,
+                        geometry_expected="exact")
+    rotated.update(width=crop[2] - crop[0], height=crop[3] - crop[1],
+                   tables=[transformed_table(small, origin=(crop[0], HEIGHT - crop[3]))])
+    cases.append(write_case(
+        target, "holdout_rect_rotated_crop",
+        transformed_pdf(render(small, "plain"), crop=crop, rotation=270), [rotated],
+    ))
+
+    # These are independent boxes and repeated bands, not an accepted grid.
+    # Preserve the physical gutters, even when row and column anchors align.
+    for label, boxes in [
+        ("decorative_form", [(67, 151, 185, 35), (271, 151, 102, 35),
+                             (67, 229, 100, 34), (214, 242, 123, 34),
+                             (76, 329, 188, 50)]),
+        ("spaced_rows", [(67 + c * 114, 151 + r * 39, 114, 36)
+                         for r in range(5) for c in range(2)]),
+    ]:
+        out = io.BytesIO()
+        cv = Canvas(out, pagesize=(WIDTH, HEIGHT), invariant=1, pageCompression=1)
+        cv.setLineWidth(0.65)
+        for l, t, w, h in boxes:
+            cv.setFillColorRGB(0.89, 0.94, 0.77)
+            cv.rect(l, HEIGHT - t - h, w, h, fill=1, stroke=1)
+        cv.setFillColorRGB(0, 0, 0)
+        cv.setFont("Helvetica", 9)
+        for j, (l, t, _, _) in enumerate(boxes):
+            cv.drawString(l + 9, HEIGHT - t - 19, f"Rubrique {j + 1}")
+        cv.save()
+        expected = test_page("native", small, geometry_expected="abstain")
+        expected["tables"] = []
+        cases.append(write_case(target, "holdout_rect_" + label, out.getvalue(), [expected]))
+    return cases
+
+
 def generate(target):
     target = Path(target)
     target.mkdir(parents=True, exist_ok=True)
@@ -232,6 +333,9 @@ def generate(target):
         truth.append(entry)
     for entry in rotation_holdout(target):
         entry["cohort"] = "M6C.4-orientation"
+        truth.append(entry)
+    for entry in filled_rectangle_holdout(target):
+        entry["cohort"] = "M6C.4-filled-rectangles"
         truth.append(entry)
     for entry in truth:
         entry["sha256"] = hashlib.sha256((target / entry["file"]).read_bytes()).hexdigest()

@@ -13,7 +13,8 @@ use std::{
 
 const GRID: c_int = 100_000;
 const OBJECT_LIMIT: c_int = 2_048;
-const STROKE_LIMIT: usize = 128;
+const STROKE_LIMIT: usize = 128; // unchanged IPC / solver bound
+const RAW_LIMIT: usize = 512; // bounded input to visibility checks and exact union
 const TEXT: c_int = 1;
 const PATH: c_int = 2;
 const LINE: c_int = 0;
@@ -97,9 +98,123 @@ fn intersects(a: Bounds, b: Bounds) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Style {
+    rgb: [c_uint; 3],
+    pad: f64,
+    axis_widths: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    vertical: bool,
+    at: f64,
+    lo: f64,
+    hi: f64,
+    style: Style,
+}
+
+impl Edge {
+    fn new([x, y]: Point, [u, v]: Point, style: Style) -> Option<Self> {
+        let (vertical, at, lo, hi) = if x == u && y != v {
+            (true, x, y.min(v), y.max(v))
+        } else if y == v && x != u {
+            (false, y, x.min(u), x.max(u))
+        } else {
+            return None;
+        };
+        Some(Self {
+            vertical,
+            at,
+            lo,
+            hi,
+            style,
+        })
+    }
+
+    fn points(self) -> [Point; 2] {
+        if self.vertical {
+            [[self.at, self.lo], [self.at, self.hi]]
+        } else {
+            [[self.lo, self.at], [self.hi, self.at]]
+        }
+    }
+
+    fn ink(self) -> Bounds {
+        let (p, q) = (self.points()[0], self.points()[1]);
+        let d = self.style.pad;
+        [p[0] - d, p[1] - d, q[0] + d, q[1] + d]
+    }
+
+    fn enters(self, [l, b, r, t]: Bounds) -> bool {
+        let (x0, x1, a0, a1) = if self.vertical {
+            (l, r, b, t)
+        } else {
+            (b, t, l, r)
+        };
+        x0 < self.at && self.at < x1 && self.lo < a1 && a0 < self.hi
+    }
+}
+
+struct Fill {
+    area: Bounds,
+    outline: Option<Style>,
+}
+
+#[derive(Default)]
 struct Evidence {
-    stroke: Stroke,
-    ink: Bounds,
+    edges: Vec<Edge>,
+    fills: Vec<Fill>,
+}
+
+fn contains(outer: Bounds, inner: Bounds) -> bool {
+    inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3]
+}
+
+fn compact(mut edges: Vec<Edge>) -> Option<Vec<Edge>> {
+    edges.sort_by(|a, b| {
+        a.vertical
+            .cmp(&b.vertical)
+            .then(a.at.total_cmp(&b.at))
+            .then(a.lo.total_cmp(&b.lo))
+    });
+    let mut result: Vec<Edge> = Vec::new();
+    for edge in edges {
+        if let Some(last) = result.last_mut()
+            && last.vertical == edge.vertical
+            && last.at == edge.at
+            && last.hi >= edge.lo
+        {
+            // Different painted strokes meeting on one axis are not interchangeable.
+            if last.style != edge.style {
+                return None;
+            }
+            last.hi = last.hi.max(edge.hi);
+        } else {
+            result.push(edge);
+            if result.len() > STROKE_LIMIT {
+                return None;
+            }
+        }
+    }
+    Some(result)
+}
+
+fn visible(e: &Evidence, text: &[Bounds]) -> bool {
+    // Do not infer the result of paint order for overlapping fills. The only
+    // contacted outlines allowed are same-style borders at a true adjacency.
+    !e.fills
+        .iter()
+        .enumerate()
+        .any(|(i, a)| e.fills[..i].iter().any(|b| intersects(a.area, b.area)))
+        && !e.edges.iter().any(|&edge| {
+            let ink = edge.ink();
+            text.iter().any(|&t| intersects(ink, t))
+                || e.fills.iter().any(|f| {
+                    intersects(ink, f.area)
+                        && (f.outline != Some(edge.style) || edge.enters(f.area))
+                })
+        })
 }
 
 struct Api {
@@ -121,6 +236,7 @@ struct Api {
     line_cap: IntFn,
     line_join: IntFn,
     color: Color,
+    fill_color: Color,
     width: unsafe extern "system" fn(Handle, *mut f32) -> c_int,
     matrix: unsafe extern "system" fn(Handle, *mut Matrix) -> c_int,
     segment_count: IntFn,
@@ -158,6 +274,7 @@ impl Api {
             line_cap: sym(lib, b"FPDFPageObj_GetLineCap\0")?,
             line_join: sym(lib, b"FPDFPageObj_GetLineJoin\0")?,
             color: sym(lib, b"FPDFPageObj_GetStrokeColor\0")?,
+            fill_color: sym(lib, b"FPDFPageObj_GetFillColor\0")?,
             width: sym(lib, b"FPDFPageObj_GetStrokeWidth\0")?,
             matrix: sym(lib, b"FPDFPageObj_GetMatrix\0")?,
             segment_count: sym(lib, b"FPDFPath_CountSegments\0")?,
@@ -214,18 +331,13 @@ impl Api {
             .filter(|bounds| normalized_bounds(*bounds))
     }
 
-    fn path(
-        &self,
-        page: Handle,
-        obj: Handle,
-        crop: Bounds,
-        output: &mut Vec<Evidence>,
-    ) -> Option<()> {
+    fn path(&self, obj: Handle, crop: Bounds, output: &mut Evidence) -> Option<()> {
         let (mut fill, mut strokes) = (-1, -1);
         // SAFETY: live path returned by this page; no mutation or action APIs.
         if unsafe { (self.draw_mode)(obj, &mut fill, &mut strokes) } != 1
-            || fill != 0
-            || strokes != 1
+            || !(0..=2).contains(&fill)
+            || !(0..=1).contains(&strokes)
+            || (fill == 0 && strokes == 0)
             || unsafe { (self.marks)(obj) } != 0
             || unsafe { (self.transparent)(obj) } != 0
             || unsafe { (self.dash_count)(obj) } != 0
@@ -240,25 +352,36 @@ impl Api {
         if clip.is_null() || unsafe { (self.clip_count)(clip) } != -1 {
             return None;
         }
-        let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
-        if unsafe { (self.color)(obj, &mut r, &mut g, &mut b, &mut a) } != 1
-            || a != 255
-            || r != g
-            || g != b
-            || b > DARK
-        {
+        let mut matrix = Matrix::default();
+        if unsafe { (self.matrix)(obj, &mut matrix) } != 1 {
             return None;
         }
-        let (mut matrix, mut width) = (Matrix::default(), 0.);
-        if unsafe { (self.matrix)(obj, &mut matrix) } != 1
-            || unsafe { (self.width)(obj, &mut width) } != 1
-        {
-            return None;
-        }
-        let pad = f64::from(width) * matrix.max_scale() * 0.5;
-        if !(0.05..=1.5).contains(&pad) {
-            return None;
-        }
+        let style = if strokes == 1 {
+            let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
+            let mut width = 0.;
+            if unsafe { (self.color)(obj, &mut r, &mut g, &mut b, &mut a) } != 1
+                || a != 255
+                || [r, g, b].into_iter().any(|c| c > DARK)
+                || (fill == 0 && (r != g || r != b))
+                || unsafe { (self.width)(obj, &mut width) } != 1
+            {
+                return None;
+            }
+            let pad = f64::from(width) * matrix.max_scale() * 0.5;
+            if !(0.05..=1.5).contains(&pad) {
+                return None;
+            }
+            Some(Style {
+                rgb: [r, g, b],
+                pad,
+                axis_widths: [
+                    f64::from(width) * f64::from(matrix.a.abs().max(matrix.c.abs())),
+                    f64::from(width) * f64::from(matrix.b.abs().max(matrix.d.abs())),
+                ],
+            })
+        } else {
+            None
+        };
         let count = unsafe { (self.segment_count)(obj) };
         if !matches!(count, 2 | 4 | 5) {
             return None;
@@ -289,41 +412,48 @@ impl Api {
                 points.push(points[0]);
             }
         }
-        if points.len() != 2 && !rectangle(&points) {
+        let closed_rectangle = rectangle(&points);
+        if (fill != 0 || points.len() != 2) && !closed_rectangle {
             return None;
         }
-        for pair in points.windows(2) {
-            if output.len() >= STROKE_LIMIT {
+        if fill != 0 {
+            let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
+            if unsafe { (self.fill_color)(obj, &mut r, &mut g, &mut b, &mut a) } != 1
+                || a != 255
+                || [r, g, b].into_iter().any(|c| !(128..=255).contains(&c))
+                || output.fills.len() >= RAW_LIMIT
+            {
                 return None;
             }
-            let [a, b] = [pair[0], pair[1]];
-            let ink = [
-                a[0].min(b[0]) - pad,
-                a[1].min(b[1]) - pad,
-                a[0].max(b[0]) + pad,
-                a[1].max(b[1]) + pad,
-            ];
-            if !(ink[0] >= crop[0] && ink[1] >= crop[1] && ink[2] <= crop[2] && ink[3] <= crop[3]) {
+            let [x, y] = points[0];
+            let [u, v] = points[2];
+            let area = [x.min(u), y.min(v), x.max(u), y.max(v)];
+            if !contains(crop, area) {
                 return None;
             }
-            if (a[0] == b[0]) == (a[1] == b[1]) {
-                return None;
+            output.fills.push(Fill {
+                area,
+                outline: style,
+            });
+        }
+        if let Some(style) = style {
+            for pair in points.windows(2) {
+                let edge = Edge::new(pair[0], pair[1], style)?;
+                if output.edges.len() >= RAW_LIMIT || !contains(crop, edge.ink()) {
+                    return None;
+                }
+                output.edges.push(edge);
             }
-            let stroke = [self.device(page, a)?, self.device(page, b)?];
-            if stroke[0] == stroke[1] {
-                return None;
-            }
-            output.push(Evidence { stroke, ink });
         }
         Some(())
     }
 
-    fn collect(&self, page: Handle, crop: Bounds) -> Option<Vec<Evidence>> {
+    fn collect(&self, page: Handle, crop: Bounds) -> Option<Vec<Stroke>> {
         let n = unsafe { (self.obj_count)(page) };
         if !(0..=OBJECT_LIMIT).contains(&n) {
             return None;
         }
-        let mut evidence = Vec::new();
+        let mut evidence = Evidence::default();
         let mut text_bounds = Vec::new();
         for i in 0..n {
             let object = unsafe { (self.obj_get)(page, i) };
@@ -356,19 +486,33 @@ impl Api {
                     }
                     text_bounds.push(self.out_bounds(object)?);
                 }
-                PATH => self.path(page, object, crop, &mut evidence)?,
+                PATH => self.path(object, crop, &mut evidence)?,
                 // Images, forms/group matrices/clips, shadings, and unknown
                 // objects can occlude strokes or contain unobserved dividers.
                 _ => return None,
             }
         }
-        if evidence
-            .iter()
-            .any(|s| text_bounds.iter().any(|b| intersects(s.ink, *b)))
-        {
+        if !visible(&evidence, &text_bounds) {
             return None;
         }
-        Some(evidence)
+        let edges = if evidence.fills.is_empty() {
+            // Preserve the pre-existing stroke-only evidence and its cap.
+            if evidence.edges.len() > STROKE_LIMIT {
+                return None;
+            }
+            evidence.edges
+        } else {
+            // Union before integer projection: rounding must not join intervals.
+            compact(evidence.edges)?
+        };
+        edges
+            .into_iter()
+            .map(|edge| {
+                let [a, b] = edge.points();
+                let stroke = [self.device(page, a)?, self.device(page, b)?];
+                (stroke[0] != stroke[1]).then_some(stroke)
+            })
+            .collect()
     }
 }
 
@@ -390,7 +534,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
     let complete = evidence.is_some();
     write!(out, "{{\"version\":1,\"page\":{index},\"width_pt\":{w},\"height_pt\":{h},\"crop\":[{l},{b},{r},{t}],\"rotation\":{rotation},\"complete\":{complete},\"strokes\":[").map_err(|_| Failure::Io)?;
     for (i, e) in evidence.unwrap_or_default().into_iter().enumerate() {
-        let [[x, y], [a, b]] = e.stroke;
+        let [[x, y], [a, b]] = e;
         if i != 0 {
             write!(out, ",").map_err(|_| Failure::Io)?;
         }
@@ -404,6 +548,53 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pencil(pad: f64, rgb: [u32; 3]) -> Style {
+        Style {
+            rgb,
+            pad,
+            axis_widths: [pad * 2.; 2],
+        }
+    }
+
+    #[test]
+    fn exact_compaction_never_adds_missing_ink() {
+        let s = pencil(0.3, [0; 3]);
+        let line = |lo, hi| Edge::new([2., lo], [2., hi], s).unwrap();
+        let grouped = compact(vec![
+            line(4., 7.),
+            line(2., 4.),
+            line(3., 6.),
+            line(7.001, 8.),
+        ])
+        .unwrap();
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].points(), [[2., 2.], [2., 7.]]);
+        assert_eq!(grouped[1].lo, 7.001);
+        let other = Edge::new([2., 2.], [2., 3.], pencil(0.4, [0; 3])).unwrap();
+        assert!(compact(vec![line(2., 4.), other]).is_none());
+    }
+
+    #[test]
+    fn fills_do_not_certify_a_covered_or_conflicting_edge() {
+        let s = pencil(0.3, [0; 3]);
+        let edge = Edge::new([10., 0.], [10., 20.], s).unwrap();
+        let fill = |area, outline| Fill { area, outline };
+        let mut evidence = Evidence {
+            edges: vec![edge],
+            fills: vec![
+                fill([0., 0., 10., 20.], Some(s)),
+                fill([10., 0., 20., 20.], Some(s)),
+            ],
+        };
+        assert!(visible(&evidence, &[]));
+        assert!(!visible(&evidence, &[[9.9, 3., 11., 6.]]));
+        evidence.fills[1].outline = Some(pencil(0.3, [5, 15, 30]));
+        assert!(!visible(&evidence, &[]));
+        evidence.fills[1].outline = Some(s);
+        evidence.fills.push(fill([8., 4., 13., 7.], None));
+        assert!(!visible(&evidence, &[]));
+    }
 
     #[test]
     fn logical_text_requires_positive_axes_without_local_rotation_or_reflection() {
