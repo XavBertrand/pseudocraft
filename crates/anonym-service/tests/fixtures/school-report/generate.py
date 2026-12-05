@@ -2,6 +2,7 @@
 """Regenerate invented school-report fixtures; no real records are read."""
 import argparse
 import hashlib
+from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,8 +15,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
 FONT = REPO / "crates/anonym-service/assets/fonts/DejaVuSans.ttf"
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(REPO / "tools/m5b-native-pdf/fixtures"))
-from generate import make_pdf, run, stream  # noqa: E402
+spec = spec_from_file_location("native_pdf_helpers", REPO / "tools/m5b-native-pdf/fixtures/generate.py")
+native_pdf_helpers = module_from_spec(spec)
+spec.loader.exec_module(native_pdf_helpers)
+make_pdf, run, stream = native_pdf_helpers.make_pdf, native_pdf_helpers.run, native_pdf_helpers.stream
 
 STUDENT = "Aliénor Virelande"
 TEACHER = "Noémie Cendrelune"

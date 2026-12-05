@@ -65,6 +65,13 @@ ancres natives et les quatre ancres raster de l’annexe mixte chacune une seule
 fois. Ce témoin démontre un potentiel et un risque de faux positifs ; il ne
 mesure ni le pipeline Windows avant/après, ni le temps de son worker.
 
+Le lecteur Linux actuel a reproduit ces mêmes résultats avec les modèles
+OCR épinglés : 47/47 lignes natives du jumeau, trois lignes parasites
+sur les logos, 27/27 positions de cellules dans le candidat de mise en page,
+2/2 ancres natives et 4/4 raster sur l’annexe. Temps observés sur un seul
+passage : 358 ms (natif), 710 ms (logos), 411 ms (annexe), initialisation
+comprise. Le chemin de compatibilité Linux n’est pas le chemin LPAC Windows.
+
 Sur le bulletin de reproduction, contrôlé séparément en mémoire, le refus
 natif est `UnsupportedProfile` dès la première page et le code d’import
 bascule bien vers l’OCR. Deux extracteurs indépendants lisent du texte natif sur
