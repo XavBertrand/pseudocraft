@@ -214,3 +214,36 @@ dialog::backdrop { background: #132d25a6; }
 .model-tools h3 { font-size: 13px; }
 .model-tools progress { width: 100%; accent-color: var(--forest); }
 .model-tools .button { margin: 4px 5px 0 0; }
+
+/* The sidebar and work area share one shell throughout the case workflow.
+   Each pane scrolls independently so review actions and the case stay visible. */
+.case-shell.shell {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+}
+.case-shell > .sidebar {
+  position: static;
+  min-height: 0;
+  height: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.case-shell > .workspace {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.case-shell > .review-workspace { min-width: 0; min-height: 0; height: 100%; }
+.case-shell .review-header { max-height: 34dvh; overflow-y: auto; }
+.case-shell .review-footer { max-height: 30dvh; overflow-y: auto; }
+.case-shell .review-navigator select, .case-shell .review-export input { max-width: 100%; }
+.case-shell .review-footer .primary { white-space: normal; }
+@media (max-width: 550px) {
+  .case-shell.shell { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .case-shell > .sidebar { max-height: min(32dvh, 14rem); }
+  .case-shell .review-header { max-height: 27dvh; }
+  .case-shell .review-footer { max-height: 25dvh; }
+}

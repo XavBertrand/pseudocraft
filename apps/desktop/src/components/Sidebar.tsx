@@ -18,21 +18,25 @@ interface Props {
   selectedId: string;
   info?: BackendInfo;
   disabled: boolean;
+  mutationsDisabled?: boolean;
+  pinSelected?: boolean;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onCreate?: () => void;
   canCreate?: boolean;
 }
 
-export function Sidebar({ entries, selectedId, info, disabled, onSelect, onDelete, onCreate, canCreate }: Props) {
+export function Sidebar({ entries, selectedId, info, disabled, mutationsDisabled, pinSelected, onSelect, onDelete, onCreate, canCreate }: Props) {
   const [query, setQuery] = useState("");
-  const filtered = entries.filter(({ name }) => name.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
+  const matches = entries.filter(({ name }) => name.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
+  const filtered = pinSelected && !matches.some(({ id }) => id === selectedId)
+    ? [...entries.filter(({ id }) => id === selectedId), ...matches] : matches;
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label={onCreate ? "Dossiers" : undefined}>
       <div className="brand"><span className="brand-mark"><ShieldCheck aria-hidden="true" size={24} /></span>
         <span><strong>PseudoCraft</strong><small>ATELIER DE CONFIDENTIALITÉ</small></span>
       </div>
-      {onCreate && <button className="button primary new-case" disabled={disabled || !canCreate} onClick={() => { setQuery(""); onCreate(); }}><Plus size={18} aria-hidden="true" /> Nouveau dossier</button>}
+      {onCreate && <button className="button primary new-case" disabled={disabled || mutationsDisabled || !canCreate} onClick={() => { setQuery(""); onCreate(); }}><Plus size={18} aria-hidden="true" /> Nouveau dossier</button>}
       <section className="recent" aria-labelledby="recents">
         <h2 id="recents">{onCreate ? "Mes dossiers" : "Dossiers récents"}</h2>
         {entries.length === 0 && <p className="empty-recent">{onCreate ? "Aucun dossier enregistré" : "Aucun dossier récent"}</p>}
@@ -40,7 +44,7 @@ export function Sidebar({ entries, selectedId, info, disabled, onSelect, onDelet
           <Search size={16} aria-hidden="true" />
           <input type="search" aria-label="Rechercher un dossier" placeholder="Rechercher…" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>}
-        {query && !filtered.length && <p className="empty-recent">Aucun dossier ne correspond.</p>}
+        {query && !matches.length && <p className="empty-recent">{filtered.length ? "Aucun autre dossier ne correspond." : "Aucun dossier ne correspond."}</p>}
         <ul>
           {filtered.map((entry) => {
             const Icon = icons[entry.kind];
@@ -55,7 +59,7 @@ export function Sidebar({ entries, selectedId, info, disabled, onSelect, onDelet
                     <span className="session-meta">{entry.caption && `${entry.caption} · `}<time dateTime={used.toISOString()}>{shortDate.format(used)}</time></span>
                   </span>
                 </button>
-                <button className="delete-session" disabled={disabled} onClick={() => onDelete(entry.id)} aria-label={`Supprimer ${entry.name}`}>
+                <button className="delete-session" disabled={disabled || mutationsDisabled} onClick={() => onDelete(entry.id)} aria-label={`Supprimer ${entry.name}`}>
                   <Trash2 size={16} aria-hidden="true" />
                 </button>
               </li>

@@ -17,12 +17,14 @@ Service Rust       reconnaître le format, admettre ou refuser explicitement
         |             |                                |
         |        TXT / PDF texte vérifié         PDF scanné, mixte ou incertain
         |             |                                |
-        |        préparer une revue              ouvrir un aperçu OCR borné
-        |        avec anonym-core                      |
-        |             |                         aperçu, orientation, couverture
-        |        décision de l’utilisateur       PAS de brouillon ni d’export
-        |             |
-Stockage Rust      publier la révision validée et permettre la restauration
+        |        projection vérifiée            projection OCR page par page
+        |             |                         comparer/corriger ou signaler une omission
+        |             |                                |
+        |             +--------- revue des entités ---+
+        |                         décision de l’utilisateur
+        |                                |
+Stockage Rust      publier depuis la révision productrice et permettre la restauration
+                   PDF issu de l’OCR : reconstruire à partir du texte approuvé seulement
 ```
 
 - **React** : affichage, navigation, états locaux, sélection et verdicts de revue.
@@ -49,18 +51,19 @@ Stockage Rust      publier la révision validée et permettre la restauration
   jamais une preuve d’absence de données personnelles.
 - **Stockage / export** : les décisions approuvées sont associées à la bonne
   révision. SQLite/DPAPI, vérification de l’export et restauration sont distincts
-  de la lecture du document. Ne pas créer de brouillon exportable, fichier
-  pseudonymisé ou dictionnaire à partir d’un aperçu. La convergence des portes
-  d’entrée n’ajoute pas de nouveau format, et ne qualifie pas notamment l’export
-  Markdown ou OCR.
+  de la lecture du document. Ne jamais créer un brouillon exportable à partir
+  d’un aperçu seul. Une transcription OCR vérifiée rejoint la revue existante.
+  La lecture OCR et la revue humaine ne garantissent pas la détection exhaustive
+  des données personnelles. Le PDF issu de l’OCR est un document neuf, non une
+  retouche des pages originales. L’export Markdown reste hors périmètre.
 
 ## Points d’entrée dans le dépôt
 
 | Couche | Fichiers et contrat |
 | --- | --- |
-| Interface | [CaseWorkspace](apps/desktop/src/CaseWorkspace.tsx) envoie l’intention d’import. [OcrPreview](apps/desktop/src/components/OcrPreview.tsx) affiche le résultat vérifiable page par page, sans export; [ModelTools](apps/desktop/src/components/ModelTools.tsx) traite les actions sur les modèles hors de l’import. |
+| Interface | [CaseWorkspace](apps/desktop/src/CaseWorkspace.tsx) envoie l’intention d’import. [OcrPreview](apps/desktop/src/components/OcrPreview.tsx) affiche l’original et une transcription à corriger et confirmer page par page avant la revue des entités ; [ModelTools](apps/desktop/src/components/ModelTools.tsx) traite les actions sur les modèles hors de l’import. |
 | Adaptation native | [experimental/import_document.rs](apps/desktop/src-tauri/src/experimental/import_document.rs) partage l’orchestration entre le dialogue et le dépôt, publie un état borné et retourne des types distincts pour revue et aperçu OCR. |
-| Admission | [anonym-service/document.rs](crates/anonym-service/src/document.rs) charge un instantané local, vérifie le contenu et distingue `ReviewInput` de `OcrInput`. Seul le premier peut rejoindre la [revue du service](crates/anonym-service/src/storage/exports.rs); une ouverture PDFium ne requalifie pas un PDF en texte exportable. |
+| Admission | [anonym-service/document.rs](crates/anonym-service/src/document.rs) charge un instantané local, vérifie le contenu et distingue `ReviewInput` de `OcrInput`. Seul le premier rejoint directement la [revue du service](crates/anonym-service/src/storage/exports.rs) ; le second doit passer par une revue de transcription. Une ouverture PDFium ne requalifie pas un PDF en texte exportable. |
 | Cycle de vie des modèles | [model_commands.rs](apps/desktop/src-tauri/src/experimental/model_commands.rs) et [model_cache.rs](apps/desktop/src-tauri/src/experimental/model_cache.rs) gèrent les commandes et le cache GLiNER; [cache OCR](crates/anonym-service/src/ocr_preview/cache.rs) gère les paquets OCR et orientation distincts. Le démarrage vérifie les actifs locaux; télécharger un paquet ou en importer un depuis une source locale autorisée reste séparé de l’analyse. |
 | Aperçu et transport | [ocr_preview.rs](crates/anonym-service/src/ocr_preview.rs) est la façade qui expose les pages et coordonne [le reconnaisseur](crates/anonym-service/src/ocr_preview/recognizer.rs), [le protocole raster](crates/anonym-service/src/ocr_preview/frame.rs) et la structure. L’[adaptateur PDFium](crates/anonym-service/src/ocr_preview/pdfium.rs) vérifie les actifs et utilise uniquement `Inspect` et `Render` du broker Windows sur ce parcours. |
 | Confinement | [Interface runtime du sandbox](crates/windows-sandbox/src/lib.rs) et [transport IPC](crates/windows-sandbox/src/launch/ipc.rs). Les sondes de qualification relèvent du [binaire de probe](crates/windows-sandbox/src/main.rs) et de sa feature dédiée, pas du contrat d’import. Le worker PDFium demeure une cible séparée de la fenêtre Tauri. |

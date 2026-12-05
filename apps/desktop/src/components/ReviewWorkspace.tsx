@@ -427,8 +427,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
               }}>
               <option value="pdf">{copy.textPdf}</option><option value="txt">TXT</option>
             </select></label>}
-            <label>{copy.filename}<input required autoComplete="off" spellCheck={false} value={filename} disabled={busy}
-              onChange={(event) => onFilename(event.target.value)} /></label>
+            <p><strong>{copy.filename}</strong> <bdi>{filename}</bdi></p>
             <p>{copy.destination}</p>
           </form>
           <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>

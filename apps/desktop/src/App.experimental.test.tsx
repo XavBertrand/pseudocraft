@@ -173,14 +173,16 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
     service.ocrPreviewPage = vi.fn(async (_, index) => index === 1 ? next : page);
     service.approveOcrReview = vi.fn().mockRejectedValueOnce("model_missing").mockResolvedValue(ocrReview);
-    vi.mocked(service.approve).mockResolvedValue({ token: draft.token, filename: "document-7a29.anon.pdf", substitutions: 1, text: "Hélène Martin\nReste du texte" });
-    vi.mocked(service.exportFile).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\document-7a29.anon.pdf", format: "pdf" });
+    vi.mocked(service.approve).mockResolvedValue({ token: draft.token, filename: "scan-synthetique.anon.pdf", substitutions: 1, text: "Hélène Martin\nReste du texte" });
+    vi.mocked(service.exportFile).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\scan-synthetique.anon.pdf", format: "pdf" });
     await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
     fireEvent.click(button(/Glisser un fichier TXT/));
     const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
-    expect(button(second.name).disabled).toBe(true);
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(button(second.name).disabled).toBe(false);
     expect(button("Nouveau dossier").disabled).toBe(true);
-    expect(button("Fermer le dossier").disabled).toBe(true);
     const editor = () => within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     const confirmPage = () => within(review).getByRole<HTMLInputElement>("checkbox", { name: /J’ai comparé cette page/ });
     const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Continuer vers la pseudonymisation" });
@@ -218,6 +220,8 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(proceed());
 
     await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
     expect(service.approveOcrReview).toHaveBeenLastCalledWith(selection, page.sessionId, [
       { page: 0, pageVersion: 10, text: correctedText, resolution: "transcribed" },
       { page: 1, pageVersion: 11, text: "Suite imprimée", resolution: "transcribed" },
@@ -226,14 +230,17 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("button", { name: "Exporter le PDF" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
     const format = screen.getByRole("combobox", { name: "Format d’export" });
     fireEvent.change(format, { target: { value: "txt" } });
-    expect((screen.getByRole("textbox", { name: "Nom du fichier exporté" }) as HTMLInputElement).value)
-      .toBe("document-7a29.anon.txt");
+    expect(screen.getByText("scan-synthetique.anon.txt")).toBeTruthy();
     fireEvent.change(format, { target: { value: "pdf" } });
     fireEvent.click(button("Exporter le PDF"));
     await screen.findByText("Fichier PDF exporté.");
-    expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "document-7a29.anon.pdf");
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "scan-synthetique.anon.pdf");
   });
 
   it("keeps M6 history and restoration separate from the OCR review", async () => {
@@ -261,6 +268,65 @@ describe("persistent TXT desktop workspace", () => {
     goTo("Restaurer une réponse");
     expect(within(restore).getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" }).value).toBe("Brouillon M6");
     expect(service.closeOcrPreview).toHaveBeenCalledWith(selection, 2);
+  });
+
+  it("requires a confirmed case switch during OCR and retains corrections if the native close fails", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    service.closeOcrPreview = vi.fn().mockRejectedValueOnce("busy").mockResolvedValue(undefined);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      page: 0, pageCount: 1, sessionId: 23, pageVersion: 1, image: "AA==", lines: [],
+    }));
+    await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    const editor = within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor, { target: { value: "Texte corrigé, à ne pas perdre" } });
+
+    fireEvent.click(button(second.name));
+    let dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    expect(dialog.textContent).toContain(second.name);
+    expect(service.open).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer ici" }));
+    expect(editor.value).toBe("Texte corrigé, à ne pas perdre");
+    expect(service.closeOcrPreview).not.toHaveBeenCalled();
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+
+    fireEvent.click(button(second.name));
+    dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(editor.value).toBe("Texte corrigé, à ne pas perdre");
+    expect(service.open).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    await screen.findByRole("heading", { name: second.name });
+    expect(screen.queryByRole("region", { name: "Vérifier le texte du document" })).toBeNull();
+    expect(service.closeOcrPreview).toHaveBeenLastCalledWith(selection, 23);
+    expect(service.open).toHaveBeenLastCalledWith(second.id);
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(second.name).getAttribute("aria-current")).toBe("true");
+  });
+
+  it("keeps the active case visible through entity review and cancels that review before switching", async () => {
+    const service = backend();
+    await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(button("Supprimer Dossier B").disabled).toBe(true);
+
+    fireEvent.click(button(second.name));
+    const dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    expect(service.cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    await screen.findByRole("heading", { name: second.name });
+    expect(service.cancel).toHaveBeenCalledWith(selection, draft.token);
+    expect(vi.mocked(service.cancel).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(service.open).mock.invocationCallOrder[1]);
+    expect(button(second.name).getAttribute("aria-current")).toBe("true");
   });
 
   it("supports manual turn and explicit automatic re-read, resetting only that page's review", async () => {
@@ -449,7 +515,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(button(second.name).disabled).toBe(true);
     act(() => drop({ status: "finished", selection, result: { Ok: reviewResult(draft) } }));
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
-    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
+    expect(button(second.name).disabled).toBe(false);
     fireEvent.click(button("Texte original"));
     let preview = within(review).getByLabelText("Texte original du document");
     expect(preview.textContent).toBe(text);
@@ -714,7 +780,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button(/Associer à Élodie Brumelle/));
     fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("heading", { name: "Aperçu avant export" });
-    expect(screen.getByLabelText("Nom du fichier exporté")).toHaveProperty("value", "Contrat.anon.txt");
+    expect(screen.getByText("Contrat.anon.txt")).toBeTruthy();
     fireEvent.click(button("Exporter le TXT"));
     await waitFor(() => expect(service.exportFile).toHaveBeenCalledWith(selection, pdf.token, "Contrat.anon.txt"));
   });
@@ -737,23 +803,24 @@ describe("persistent TXT desktop workspace", () => {
     let finish!: () => void;
     vi.mocked(service.exportFile)
       .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(null); }))
-      .mockRejectedValueOnce("destination_occupied");
+      .mockRejectedValueOnce("destination_occupied")
+      .mockResolvedValueOnce({ ...published, destinationPath: "C:\\Autre dossier\\Transcription revue.txt" });
     await openFirst(service);
     await approveByPicker();
     fireEvent.click(button("Exporter le TXT"));
     expect(button("Export en cours…").disabled).toBe(true);
     fireEvent.click(button("Export en cours…"));
     expect(service.exportFile).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
+    expect(button(second.name).disabled).toBe(true);
     expect(screen.queryByText("Fichier TXT exporté.")).toBeNull();
     await act(async () => finish());
     await screen.findByText("Export annulé.");
     fireEvent.click(button("Exporter le TXT"));
     expect((await screen.findByRole("alert")).textContent).toContain("existe déjà");
-    fireEvent.change(screen.getByLabelText("Nom du fichier exporté"), { target: { value: "autre.txt" } });
     fireEvent.click(button("Exporter le TXT"));
     await screen.findByText("Fichier TXT exporté.");
-    expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "autre.txt");
+    // Renaming and selecting a folder now happen in the native dialog, not the WebView.
+    expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "synthétique.anon.txt");
   });
 
   it("refuses an obsolete revision and discards the approved plan", async () => {

@@ -4,6 +4,7 @@ import { OcrPreview } from "./components/OcrPreview";
 import { ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate } from "./components/CaseHistory";
+import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
 import { reviewStrings, type ReviewLanguage } from "./components/reviewStrings";
@@ -16,6 +17,7 @@ import type {
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
+type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
@@ -58,6 +60,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [nameForm, setNameForm] = useState<NameForm | null>(null);
   const [deleting, setDeleting] = useState<CaseSummary | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [caseSwitch, setCaseSwitch] = useState<CaseSwitch | null>(null);
+  const [caseSwitchError, setCaseSwitchError] = useState<string | null>(null);
   const [draft, setDraft] = useState<CaseReview | null>(null);
   const [reviewError, setReviewError] = useState<unknown>(null);
   const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
@@ -87,7 +91,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }, [destination]);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
-  const caseNavigationBlocked = !storageReady || blocked || Boolean(draft || deleting || ocr);
+  const caseSelectionBlocked = !storageReady || blocked || Boolean(deleting || caseSwitch);
+  const caseNavigationBlocked = caseSelectionBlocked || Boolean(draft || ocr);
   const selection = active?.selection;
   const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
 
@@ -124,6 +129,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setOcr(null);
     setApproved(null);
     setNameForm(null);
+    setCaseSwitch(null);
+    setCaseSwitchError(null);
     setHistoricalId(null);
     focusRestoration.current = false;
     setDestination("protect");
@@ -270,6 +277,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }, [backend, modelWorking, storageReady]);
 
   async function open(id: string | null) {
+    if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
+    if (draft || ocr) {
+      const target = id === null ? null : startup?.cases.find((item) => item.id === id);
+      if (id !== null && !target) return;
+      setCaseSwitchError(null);
+      setCaseSwitch({ id, name: target?.name ?? null });
+      return;
+    }
     await run("case", async () => {
       try {
         setCase(await backend.open(id));
@@ -279,9 +294,40 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function discardAndSwitch() {
+    if (!caseSwitch || !selection || !sameSelection(selectionRef.current, selection) || (!draft && !ocr)) return;
+    await run("case", async () => {
+      setCaseSwitchError(null);
+      try {
+        if (draft) await backend.cancel(draft.selection, draft.token);
+        else if (ocr && backend.closeOcrPreview) await backend.closeOcrPreview(selection, ocr.sessionId);
+        else throw "operation_unavailable";
+      } catch {
+        setCaseSwitchError("Impossible d’abandonner la vérification. Le dossier actuel reste ouvert.");
+        return;
+      }
+
+      // The native review no longer exists, even if opening the target fails.
+      // Never show a discarded review as if it could still be saved.
+      setDraft(null);
+      setApproved(null);
+      setOcr(null);
+      setReviewError(null);
+      setReviewConflict(null);
+      setFilename("");
+      setExportCancelled(false);
+      setCaseSwitch(null);
+      try {
+        setCase(await backend.open(caseSwitch.id));
+      } catch {
+        setNotice({ text: "La vérification a été abandonnée, mais le dossier demandé n’a pas pu être ouvert.", error: true });
+      }
+    });
+  }
+
   async function saveName() {
     const form = nameForm;
-    if (!form) return;
+    if (!form || caseNavigationBlocked) return;
     const value = form.value.trim();
     if (!value) return;
     await run("case", async () => {
@@ -494,23 +540,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     : importStage?.stage === "ocr" ? "Lecture du document…"
     : importStage?.stage === "review" ? "Préparation de la revue…"
     : "Ouverture et identification du document…";
-  if (draft) return <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
-    language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
-    exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
-    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)}
-    onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
-    onResolveIssue={() => setReviewConflict(null)} />;
 
   return (
-    <div className="shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
+    <div className="shell case-shell" onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
       <Sidebar entries={(startup?.cases ?? []).map((item) => ({
         id: item.id, name: item.name, date: item.lastUsedAt, kind: "folder",
       }))} selectedId={active?.case.id ?? ""} info={info}
-        disabled={caseNavigationBlocked}
+        disabled={caseSelectionBlocked} mutationsDisabled={caseNavigationBlocked} pinSelected
         onSelect={(id) => void open(id)} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
         }} canCreate={storageReady} onCreate={() => setNameForm({ mode: "create", value: "" })} />
+      {draft ?
+        <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
+    language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
+    exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
+    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)}
+    onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
+    onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
           <details className="desk-settings" ref={options}>
@@ -546,9 +593,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </div>
           {active && <div className="result-actions">
             <button className="button" disabled={caseNavigationBlocked} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
-            <button className="button" disabled={caseNavigationBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
+            <button className="button" disabled={caseSelectionBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
           </div>}</div>
-          {nameForm && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
+          {nameForm && !ocr && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
             <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
               value={nameForm.value} onChange={(event) => setNameForm({ ...nameForm, value: event.target.value })} /></label>
             <button type="submit" className="button primary" disabled={!nameForm.value.trim() || blocked || !storageReady}>{nameForm.mode === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
@@ -614,7 +661,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </div>
         </>}
         {!active && <Feedback notice={notice} />}
-      </main>
+      </main>}
+      {caseSwitch && <ConfirmCaseSwitch name={caseSwitch.name} busy={blocked} error={caseSwitchError}
+        onStay={() => setCaseSwitch(null)} onDiscard={() => void discardAndSwitch()} />}
       {deleting && <ConfirmDelete name={deleting.name} durable busy={blocked} error={deleteError}
         onClose={() => setDeleting(null)} onConfirm={() => void deleteConfirmed(deleting)} />}
     </div>
