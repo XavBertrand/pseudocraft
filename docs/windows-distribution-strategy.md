@@ -161,8 +161,8 @@ branches : télécharger un paquet applicatif léger, puis avoir un parcours
 de prérequis officiel et séparé seulement si le contrôle en révèle un
 manquant. On conserve l'usage hors ligne une fois préparé, le confinement
 inchangé et une voie vers la commercialisation, sans porter d'emblée
-les conditions associées à la redistribution des deux installateurs
-Microsoft. Cette recommandation n'est pas une autorisation de publier :
+les conditions associées à la redistribution des DLL CRT et de l’installeur
+Evergreen. Cette recommandation n'est pas une autorisation de publier :
 le CRT statique, le loader, les autres notices et l'usage de l'outillage
 doivent encore être qualifiés.
 
