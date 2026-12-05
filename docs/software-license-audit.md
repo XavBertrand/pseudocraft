@@ -379,26 +379,64 @@ documents. L'installation hors ligne ne signifie pas que le runtime
 Evergreen, s'il retrouve Internet, n'a jamais de mises à jour ou de
 communications propres à Microsoft.
 
-**Blocage restant :** le texte exact de la boîte de téléchargement
-développeur, qui fait foi pour cette vérification, n'a pas pu être lu
-jusqu'au bout depuis l'environnement d'audit. Ne pas substituer l'EULA
-Fixed Version, la page consommateur, un extrait ancien ni le téléchargement
-automatique de la CI à cette preuve. Le loader lié est à consigner séparément
-avec les conditions de la version WebView2 SDK employée par le build.
+**Texte Evergreen identifié le 4 décembre 2026.** La transcription
+fournie par le distributeur provient de la boîte « Download the Evergreen
+WebView2 Runtime Standalone Installer », avec le titre contractuel
+« Microsoft Edge WebView2 Runtime » et les sections 8 (mises à jour) et
+9 (avis). Ce n'est pas le contrat Fixed Version. Source de consultation :
+[page développeur WebView2 de Microsoft](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download).
+Cette transcription est une preuve du texte affiché lors de cette démarche,
+pas la preuve d'une acceptation ni de la version exacte du contrat lors
+d'un téléchargement CI antérieur.
 
-**Action concrète :** ouvrir la
-[page développeur WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)
-dans Edge sur Windows, puis **Evergreen Standalone Installer → x64**.
-Le premier clic ouvre la boîte des conditions selon Microsoft. **Avant
-« Accept and download »**, exporter le texte ou faire des captures intégrales
-(avec date et langue), notamment les clauses de distribution et de
-confidentialité. Vérifier si elles imposent un assentiment distinct ou des
-obligations de responsabilité, et décider si ton entité peut les accepter.
-Si tu décides d'accepter, archive le texte avec le fichier Microsoft intact,
-sa version, sa signature et son SHA-256 ; pour un téléchargement ultérieur
-différent, vérifier de nouveau au lieu d'associer rétroactivement des
-termes non datés au binaire audité. Aucun clic d'acceptation n'a été
-effectué en ton nom.
+- **§2(a)–(b) : droit conditionnel, pas d'interdiction commerciale
+  générale.** Le droit porte sur le code objet fourni avec une application
+  qui apporte une fonctionnalité principale significative. L'acquisition
+  doit être directe auprès de Microsoft. Les distributeurs et utilisateurs
+  externes doivent accepter des conditions protégeant le code et Microsoft
+  au moins autant que le contrat ; un fichier de notice seul ne matérialise
+  pas cet accord. Le distributeur doit aussi décider s'il peut assumer
+  l'obligation de défense et d'indemnisation, sauf pour une réclamation
+  fondée exclusivement sur le code redistribuable non modifié.
+- **§2(c) et §4 : restrictions.** Ne pas présenter un installeur Microsoft
+  autonome comme une offre PseudoCraft, ni suggérer l'approbation de
+  Microsoft. Éviter de livrer aux tiers des sites ou raccourcis Microsoft
+  donnant accès au redistribuable en lieu et place d'un Setup conforme
+  (§2(c)(iii)). Préserver les avis et les droits des composants tiers ;
+  ne pas soumettre le code Microsoft à la licence du code propre de
+  PseudoCraft. Le droit spécifique du §2 ne doit pas être lu comme une
+  autorisation générale de partage autonome au sens du §4.
+- **§5 : AVC.** L'avis vise la portée d'une licence de brevets H.264/AVC,
+  pas une interdiction générale de vendre PseudoCraft. Conserver l'avis.
+  Si l'application devait exploiter AVC ou diffuser des contenus AVC,
+  qualifier séparément les droits de brevet et le scénario ; ne pas
+  traiter le §2 comme une concession de ces droits.
+- **§3(b), §8 et §9.** Garder SmartScreen et fournir l'avis à tous les
+  utilisateurs : WebView2 inclut Microsoft Defender SmartScreen et
+  collecte/transmet à Microsoft des informations décrites dans la
+  [déclaration de confidentialité Microsoft](https://aka.ms/privacy)
+  et le [livre blanc Edge, rubrique SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen).
+  Ne pas promettre un runtime sans aucune communication quand le réseau
+  est disponible. Les mises à jour Evergreen viennent de Microsoft ou
+  de sources autorisées ; la mention supplémentaire du §9(b) vise les
+  utilisateurs de Windows 7/8.1, hors cible Windows 11 de ce candidat.
+
+**Action du distributeur avant une publication autonome :** décider,
+pour l'entité qui publie, d'accepter les obligations applicables ; conserver
+le texte intégral daté et l'associer au binaire Microsoft intact obtenu
+directement (URL d'origine, version, SHA-256 et signature) ; prévoir un
+assentiment explicite aux termes protecteurs et un avis SmartScreen
+visible avant utilisation. Le Setup hors ligne peut recueillir cet accord
+sans réseau ; cela n'est pas implémenté par ce rapport. Conserver séparément
+les conditions du loader WebView2 SDK. Pour le ZIP, qui n'embarque pas le
+Standalone Installer, distinguer l'usage d'un runtime déjà installé des
+droits sur les composants effectivement livrés, dont le loader et le CRT.
+
+**État :** le texte Evergreen n'est plus manquant et la redistribution
+avec le Setup est prévue sous conditions. Leur exécution et leur preuve
+par le distributeur restent ouvertes, de même que les points CRT/CI et
+NSIS exposés dans ce rapport. Le verrou de publication n'est pas levé.
+Aucune acceptation n'a été effectuée au nom du distributeur.
 
 ### NSIS : conditions documentaires, pas de licence Microsoft à accepter
 
