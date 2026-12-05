@@ -500,6 +500,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decimal_wire_and_integer_grid_have_identical_coordinates() {
+        for tick in 0..=GRID {
+            let from_integer = f64::from(tick) / f64::from(GRID);
+            let legacy_wire = format!("{from_integer:.5}");
+            assert_eq!(legacy_wire.parse::<f64>().unwrap(), from_integer);
+        }
+    }
+
+    #[test]
     fn bounds_match_each_platform_wire_contract() {
         let mut frame = Vec::new();
         let bounds = [1, 200, 30_000, GRID];

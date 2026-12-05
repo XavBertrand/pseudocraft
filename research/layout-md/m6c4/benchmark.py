@@ -254,17 +254,59 @@ def diagnose(cli, assets, work, doc, timeout, aggregates_only):
         return {**report,"markdown_status":"invalid"}, {}
 
 
-def run(cli, assets, timeout, aggregates_only):
+SCORE_FIELDS = (
+    "expected_tables", "emitted_tables", "matched_tables", "exact_grids", "missing_tables",
+    "unmatched_emitted_tables", "expected_fragments", "preserved_exact_fragments",
+    "expected_cells", "exact_cells", "expected_numeric_tokens",
+    "correctly_associated_numeric_tokens", "incorrect_or_extra_numeric_tokens_in_cells",
+)
+
+
+def score_confined(cli, assets, work, doc, timeout):
+    truth = {"sha256": doc["sha256"], "pages": doc["pages"]}
+    command = [str(cli), str(verified_path(work, doc)), str(assets)]
+    try:
+        tool = subprocess.run(command, input=json.dumps(truth).encode("utf-8"),
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+                              timeout=timeout)
+        if tool.returncode != 0 or len(tool.stdout) > MAX_OUTPUT:
+            return {}
+        response = json.loads(tool.stdout)
+        rows = response.get("pages", [])
+        if response.get("status") != "ok" or len(rows) != len(doc["pages"]):
+            raise ValueError("invalid score response")
+        results = {}
+        for page, row in zip(doc["pages"], rows):
+            if (set(row) != set(SCORE_FIELDS)
+                or any(type(v) is not int or not 0 <= v <= MAX_OUTPUT for v in row.values())
+                or row["expected_tables"] != len(page["tables"])
+                or row["expected_tables"] != row["matched_tables"] + row["missing_tables"]
+                or row["emitted_tables"] != row["matched_tables"] + row["unmatched_emitted_tables"]
+                or row["exact_grids"] > row["matched_tables"]
+                or row["preserved_exact_fragments"] > row["expected_fragments"]
+                or row["exact_cells"] > row["expected_cells"]
+                or row["correctly_associated_numeric_tokens"] > row["expected_numeric_tokens"]):
+                raise ValueError("invalid score counts")
+            results[page["page"]] = row
+        return results
+    except (ValueError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired):
+        return {}
+
+
+def run(cli, assets, timeout, aggregates_only, score_cli=None):
     results = []
     with TemporaryDirectory(prefix="pseudocraft-m6c4-synthetic-") as directory:
         work = Path(directory)
         for doc in generate(work):
             report, predicted = diagnose(cli, assets, work, doc, timeout, aggregates_only)
+            scores = score_confined(score_cli, assets, work, doc, timeout) if score_cli and report["status"]=="ok" else {}
             details = []
             for truth in doc["pages"]:
                 index = truth["page"]
                 details.append(dict(index=index, expected_kind=truth["kind"], observed=report["pages"].get(index),
-                                    evaluated=exact_score_page(truth,predicted[index]) if index in predicted else None))
+                                    expected_tables=len(truth["tables"]),
+                                    evaluated=scores.get(index) if score_cli else (
+                                        exact_score_page(truth,predicted[index]) if index in predicted else None)))
             results.append(dict(id=doc["id"],cohort=doc["cohort"],pages=details,
                                 **{k:v for k,v in report.items() if k!="pages"}))
     return results
@@ -292,7 +334,9 @@ def summarize(results):
             pages = [page for d in docs for page in d["pages"] if page["expected_kind"]==kind]
             summary["pages"][kind] = dict(
                 target=len(pages), diagnostics=sum(p["observed"] is not None for p in pages),
-                with_markdown=sum(p["evaluated"] is not None for p in pages),
+                scored_pages=sum(p["evaluated"] is not None for p in pages),
+                expected_tables=sum(p["expected_tables"] for p in pages),
+                expected_tables_not_scored=sum(p["expected_tables"] for p in pages if p["evaluated"] is None),
                 observed_kind=dict(Counter(p["observed"]["kind"] if p["observed"] else "not_reported" for p in pages)),
                 observed_status=dict(Counter(p["observed"]["status"] if p["observed"] else "not_reported" for p in pages)),
                 reported_counts={
@@ -365,6 +409,7 @@ def main():
     mode.add_argument("--cli",type=Path)
     mode.add_argument("--baseline-cli",type=Path)
     parser.add_argument("--assets",type=Path)
+    parser.add_argument("--score-cli",type=Path,help="score synthetic truth inside Rust and emit counts only")
     parser.add_argument("--aggregates-only",action="store_true",help="omit Markdown entirely, required in CI")
     parser.add_argument("--timeout",type=float,default=90)
     args = parser.parse_args()
@@ -372,6 +417,8 @@ def main():
         parser.error("Provide a positive timeout.")
     if not args.aggregates_only and args.cli is not None and "CI" in os.environ:
         parser.error("In CI, pass --aggregates-only (Markdown must not be generated).")
+    if args.score_cli is not None and (not args.score_cli.is_file() or args.cli is None or not args.aggregates_only):
+        parser.error("--score-cli requires a score binary, --cli and --aggregates-only.")
     if args.baseline_cli is not None:
         if not args.baseline_cli.is_file():
             parser.error("Provide the native_table_qualification binary.")
@@ -379,10 +426,13 @@ def main():
     else:
         if not args.cli.is_file() or args.assets is None or not args.assets.is_dir():
             parser.error("Provide a diagnostic CLI and an assets directory.")
-        results = run(args.cli.resolve(),args.assets.resolve(),args.timeout,args.aggregates_only)
-        summary = {"schema":1,"mode":"confined_windows_diagnostic","aggregates_only":args.aggregates_only,
+        results = run(args.cli.resolve(),args.assets.resolve(),args.timeout,args.aggregates_only,
+                      args.score_cli.resolve() if args.score_cli else None)
+        summary = {"schema":1,"mode":"confined_windows_diagnostic","aggregates_only":args.aggregates_only, "in_memory_score":args.score_cli is not None,
                    "cohorts":summarize(results),"documents":results}
     print(json.dumps(summary,ensure_ascii=False,indent=2))
+    if args.score_cli and not any(page["evaluated"] is not None for doc in results for page in doc["pages"]):
+        parser.exit(1, "No synthetic page produced a valid in-memory score.\n")
 
 
 if __name__=="__main__":
