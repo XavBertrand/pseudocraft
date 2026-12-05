@@ -27,6 +27,8 @@ pub enum Refusal {
     IncompleteExtraction { page: usize },
 }
 
+pub type PageRules = Option<Vec<[[f32; 2]; 2]>>;
+
 #[derive(PartialEq, Serialize)]
 pub struct Projection {
     pub text: String,
@@ -35,6 +37,9 @@ pub struct Projection {
     /// Original crop and clockwise /Rotate used by PDFCraft, per source page.
     #[serde(skip)]
     pub viewports: Vec<([f32; 4], u16)>,
+    /// Visible ruled-table evidence; never part of the text projection or wire format.
+    #[serde(skip)]
+    pub native_rules: Vec<PageRules>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -203,6 +208,7 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         spans: Vec::new(),
         warnings,
         viewports: pages.iter().map(|page| page.viewport).collect(),
+        native_rules: vec![None; pages.len()],
     };
     for (page, evidence) in pages.into_iter().enumerate() {
         append_verified_page(&mut renderer, &mut result, page, evidence)?;
@@ -251,6 +257,7 @@ fn verified_ocr_projection(
         spans: Vec::new(),
         warnings,
         viewports: pages.iter().map(|page| page.viewport).collect(),
+        native_rules: Vec::new(),
     };
     for (page, evidence) in pages.into_iter().enumerate() {
         if evidence.admission.kind == OcrPageKind::Scanned {
@@ -340,7 +347,15 @@ fn append_verified_page(
         return runs.append(result, &text, page);
     }
     if let Some(order) = order {
-        return append_skia(result, &text, order, page);
+        append_skia(result, &text, order, page)?;
+        if let Some(rules) = result.native_rules.get_mut(page) {
+            *rules = evidence
+                .placements
+                .as_ref()
+                .and_then(|p| p.ruled_strokes())
+                .map(<[_]>::to_vec);
+        }
+        return Ok(());
     }
     let gutters = gutters(&text);
     let mut row_of = text.line_of.clone();

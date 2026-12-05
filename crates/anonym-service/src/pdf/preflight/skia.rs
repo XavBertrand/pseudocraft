@@ -88,9 +88,17 @@ struct Placement {
 pub(in crate::pdf) struct Placements {
     glyphs: Vec<Placement>,
     strokes: Vec<Rect>,
+    ruled_strokes: Vec<[Point; 2]>,
+    unsupported_stroke: bool,
 }
 
 impl Placements {
+    /// Complete centerlines for the strict, visible ruled-stroke profile.
+    /// Unsupported paint or clipping invalidates this page's entire inventory.
+    pub(in crate::pdf) fn ruled_strokes(&self) -> Option<&[[[f32; 2]; 2]]> {
+        (!self.unsupported_stroke).then_some(self.ruled_strokes.as_slice())
+    }
+
     pub(in crate::pdf) fn match_glyphs(
         &mut self,
         glyphs: &[pdfcraft_render::TextGlyph],
@@ -139,6 +147,7 @@ impl Placements {
 #[derive(Clone, Copy)]
 pub(super) struct State {
     pub(super) fill: [f32; 3],
+    pub(super) stroke_color: [f32; 3],
     pub(super) width: f32,
     clip: Rect,
 }
@@ -162,6 +171,7 @@ impl Graphics {
         Self {
             state: State {
                 fill: [0.0; 3],
+                stroke_color: [0.0; 3],
                 width: 1.0,
                 clip,
             },
@@ -222,15 +232,26 @@ impl Graphics {
         if !(0.1..=2.0).contains(&width) {
             return false;
         }
-        self.placements.strokes.push(intersect(
-            self.state.clip,
-            [
-                x.min(*a) - width / 2.0,
-                y.min(*b) - width / 2.0,
-                x.max(*a) + width / 2.0,
-                y.max(*b) + width / 2.0,
-            ],
-        ));
+        let ink = [
+            x.min(*a) - width / 2.0,
+            y.min(*b) - width / 2.0,
+            x.max(*a) + width / 2.0,
+            y.max(*b) + width / 2.0,
+        ];
+        self.placements
+            .strokes
+            .push(intersect(self.state.clip, ink));
+        // Preserve the original occlusion check above. The separate table
+        // evidence is stricter: a clipped or visually ambiguous stroke may
+        // not be treated as an absent internal border of a merged cell.
+        if self.state.stroke_color == [0.0; 3]
+            && (x != a || y != b)
+            && intersect(self.state.clip, ink) == ink
+        {
+            self.placements.ruled_strokes.push([[*x, *y], [*a, *b]]);
+        } else {
+            self.placements.unsupported_stroke = true;
+        }
         self.line.clear();
         true
     }
@@ -318,5 +339,59 @@ impl Graphics {
     }
     pub(super) fn finished(&self) -> bool {
         self.marks.is_empty() && self.line.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IDENTITY: Rect = [1.0, 1.0, 0.0, 0.0];
+
+    fn stroke(graphics: &mut Graphics, a: Point, b: Point) {
+        assert!(graphics.line(true, a));
+        assert!(graphics.line(false, b));
+        assert!(graphics.stroke(IDENTITY));
+    }
+
+    #[test]
+    fn keeps_only_trusted_centerlines_in_display_coordinates() {
+        let display = DisplayBox {
+            crop: [10.0, 20.0, 110.0, 120.0],
+            rotation: 90,
+        };
+        let mut graphics = Graphics::new(display.project(display.crop));
+        graphics.save();
+        graphics.state.stroke_color = [1.0; 3];
+        graphics.restore();
+        let transform = [2.0, -2.0, 20.0, 80.0];
+        let a = point(transform, &display, [10.0, 20.0]);
+        let b = point(transform, &display, [20.0, 20.0]);
+        assert!(graphics.line(true, a));
+        assert!(graphics.line(false, b));
+        assert!(graphics.stroke(transform));
+        assert_eq!(
+            graphics.placements.ruled_strokes(),
+            Some([[[20.0, 30.0], [20.0, 50.0]]].as_slice())
+        );
+    }
+
+    #[test]
+    fn clipped_colored_or_degenerate_strokes_poison_only_sidecar() {
+        for case in 0..3 {
+            let mut graphics = Graphics::new([0.0, 0.0, 100.0, 100.0]);
+            stroke(&mut graphics, [20.0, 20.0], [80.0, 20.0]);
+            assert_eq!(graphics.placements.ruled_strokes().unwrap().len(), 1);
+            let mut end = [80.0, 30.0];
+            match case {
+                0 => graphics.clip([30.0, 0.0, 100.0, 100.0]),
+                1 => graphics.state.stroke_color = [1.0; 3],
+                _ => end = [20.0, 30.0],
+            }
+            stroke(&mut graphics, [20.0, 30.0], end);
+            assert!(graphics.placements.ruled_strokes().is_none());
+            assert_eq!(graphics.placements.strokes.len(), 2);
+            assert!(graphics.finished());
+        }
     }
 }
