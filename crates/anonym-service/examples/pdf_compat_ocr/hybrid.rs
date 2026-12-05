@@ -2,7 +2,7 @@ use anonym_service::ocr_preview::{
     compat_fusion::{FusedPreview, NativeEvidence, NativeLine, OcrRegion, fuse},
     compat_research::{Frame, ResultPage},
     orientation::QuarterTurn,
-    structure::{Source, SourceLine},
+    structure::{Coverage, Notice, Source, SourceLine},
 };
 use serde::Deserialize;
 use std::{io::Read, path::Path};
@@ -12,6 +12,12 @@ struct Candidate {
     text: String,
     bounds: [f32; 4],
     visibility: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct SkippedChars {
+    invisible: u32,
+    uncertain: u32,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +32,7 @@ pub struct Inventory {
     lines: Vec<Candidate>,
     image_bounds: Vec<[f32; 4]>,
     object_inventory_incomplete: bool,
+    skipped: SkippedChars,
 }
 
 impl Inventory {
@@ -48,6 +55,8 @@ impl Inventory {
             || [val.width_pt, val.height_pt]
                 .iter()
                 .any(|v| !(v.is_finite() && 0.0 < *v && *v <= 4096.))
+            || val.skipped.invisible > 32768
+            || val.skipped.uncertain > 32768
             || val.image_bounds.len() > 128
             || val.lines.len() > 512
             || val.lines.iter().any(|line| {
@@ -64,8 +73,13 @@ impl Inventory {
         Ok(val)
     }
 
-    pub fn measurements(&self) -> (usize, bool) {
-        (self.image_bounds.len(), self.object_inventory_incomplete)
+    pub fn measurements(&self) -> (usize, bool, u32, u32) {
+        (
+            self.image_bounds.len(),
+            self.object_inventory_incomplete,
+            self.skipped.invisible,
+            self.skipped.uncertain,
+        )
     }
 
     pub fn project(self, frame: &Frame, page: &ResultPage) -> Option<(FusedPreview, usize)> {
@@ -118,7 +132,17 @@ impl Inventory {
             .collect();
         // Full-page OCR remains in place. The object inventory is diagnostic
         // only, because forms and inline images may not be enumerated.
-        fuse(native, &ocr, 0).map(|preview| (preview, blank))
+        let mut preview = fuse(native, &ocr, 0)?;
+        if self.skipped.invisible + self.skipped.uncertain > 0
+            && !preview
+                .structure
+                .notices
+                .contains(&Notice::UnverifiedTextLayer)
+        {
+            preview.structure.notices.push(Notice::UnverifiedTextLayer);
+            preview.structure.coverage = Coverage::NeedsReview;
+        }
+        Some((preview, blank))
     }
 }
 
@@ -131,7 +155,7 @@ mod tests {
     use super::*;
     use anonym_service::ocr_preview::{
         orientation::Decision,
-        structure::{self, Notice, PageKind},
+        structure::{self, PageKind},
     };
 
     #[test]
@@ -164,6 +188,10 @@ mod tests {
             lines: Vec::new(),
             image_bounds: Vec::new(),
             object_inventory_incomplete: true,
+            skipped: SkippedChars {
+                invisible: 0,
+                uncertain: 0,
+            },
         };
         let (fusion, suppressed) = inventory.project(&frame, &page).unwrap();
         assert_eq!(suppressed, 1);

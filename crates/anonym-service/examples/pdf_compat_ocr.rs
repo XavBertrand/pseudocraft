@@ -137,12 +137,14 @@ fn run() -> Result<serde_json::Value, &'static str> {
     }
     if let (Some(Ok(native)), Some(original)) = (native, original) {
         let begin = Instant::now();
-        let (images, inventory_incomplete) = native.measurements();
+        let (images, inventory_incomplete, hidden, uncertain) = native.measurements();
         if let Some((candidate, proven_blank)) = native.project(&original, &page) {
             let mut metrics = json!({
                 "stats": candidate.fusion,
                 "imageObjects": images,
                 "objectInventoryIncomplete": inventory_incomplete,
+                "hiddenNativeChars": hidden,
+                "uncertainNativeChars": uncertain,
                 "provenBlankOcrRegions": proven_blank,
                 "layout": candidate.structure.layout,
                 "coverage": candidate.structure.coverage,
