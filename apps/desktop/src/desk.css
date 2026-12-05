@@ -247,3 +247,18 @@ dialog::backdrop { background: #132d25a6; }
   .case-shell .review-header { max-height: 27dvh; }
   .case-shell .review-footer { max-height: 25dvh; }
 }
+
+/* The primary review action is outside the scrollable document. */
+.review-workspace.review-with-action { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.review-action-bar { background: var(--mint); border-bottom: 1px solid var(--rule); }
+.review-action-bar .review-frame {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 5px 16px; padding-block: .45rem;
+}
+.review-action-bar p { font-size: .86rem; font-weight: 650; color: var(--forest-dark); margin: 0; }
+.review-action-bar .review-preview-action { white-space: normal; min-width: min(100%, 12rem); }
+.review-card h2[tabindex]:focus { outline-offset: 3px; }
+@media (max-width: 550px) {
+  .case-shell .review-with-action .review-header { max-height: 23dvh; }
+  .review-action-bar .review-frame { padding-block: .3rem; }
+}

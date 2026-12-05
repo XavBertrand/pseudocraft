@@ -556,13 +556,13 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.copyText).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: null }, "Léo");
   });
 
-  it("requires an explicit decision for every flagged identifier", async () => {
+  it("automatically advances through every identifier explicitly flagged for review", async () => {
     const service = backend();
     const prefix = "Contact : Éloïse\r\nIBAN : ";
     const value = "FR00 2004 1010 0505";
     const tail = "\r\nCarte : 5555 5555 5555 4445";
     const start = "Contact : ".length;
-    const ibanStart = prefix.length + 1; // Éloïse contains one extra UTF-8 byte.
+    const ibanStart = new TextEncoder().encode(prefix).length;
     const cardStart = ibanStart + value.length + "\r\nCarte : ".length;
     vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, text: prefix + value + tail,
@@ -581,8 +581,11 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Confirmer la conservation"));
     expect(approve.disabled).toBe(true);
     expect(service.approve).not.toHaveBeenCalled();
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("1 décision restante")).toBeTruthy();
+    expect(screen.getByText("5555 5555 5555 4445", { selector: "mark" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Faut-il masquer ce passage ?" }));
     fireEvent.click(button("Remplacer cette valeur"));
+    expect(document.activeElement).toBe(approve);
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
@@ -590,8 +593,10 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
-  it("applies one decision to complete repeated IBANs across display formats", async () => {
+  it("applies one explicit decision to grouped review entries across display formats", async () => {
     const service = backend();
+    // Force a manual payload to exercise grouping in the UI, not the native
+    // policy that can automatically classify a complete structured value.
     const values = ["FR00 0000 0000 0000 0000 0000 000", "FR00 00000 00000 00000000000 00"];
     const text = values.join("\n");
     vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
@@ -614,6 +619,27 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
+  it("leaves an automatic structured substitution editable without requiring a decision", async () => {
+    const service = backend();
+    const text = "IBAN : FR00 0000 0000 0000 0000 0000 000";
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text,
+      entities: [{ index: 0, start: 7, end: text.length, category: "iban", source: "model" }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Aperçu avant export" });
+    expect(approve.disabled).toBe(false);
+    expect(screen.getByText("Aucune décision à prendre.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remplacer cette valeur" })).toBeNull();
+    fireEvent.click(button("Substitutions automatiques"));
+    fireEvent.click((await screen.findByText("FR00 0000 0000 0000 0000 0000 000", { selector: "strong" })).closest("summary")!);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(approve.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(approve.disabled).toBe(false);
+  });
+
   it("shows the affected occurrence and sends the specific identity, separate and keep decisions", async () => {
     const service = backend();
     const text = "Mme Petit écrit. Mme Petit répond. Mme Petit signe.";
@@ -634,10 +660,14 @@ describe("persistent TXT desktop workspace", () => {
     expect(review.getByRole("button", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
     expect(review.getByRole("button", { name: /Sara Petit.*Lise Lenoir/ })).toBeTruthy();
     fireEvent.click(review.getByRole("button", { name: /Associer à Anne Petit/ }));
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("1 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(button("Créer une identité distincte"));
     expect(button("Aperçu avant export").disabled).toBe(true);
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
+    fireEvent.click(button("Décision précédente"));
+    expect(button("Créer une identité distincte").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(button(/Associer à Sara Petit/));
+    expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
     expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
     expect(button("Aperçu avant export").disabled).toBe(true);
@@ -646,7 +676,7 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByRole("button", { name: "Exporter le TXT" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [],
-      decisions: [{ action: "link", candidate: 0 }, { action: "separate" }, { action: "keep" }],
+      decisions: [{ action: "link", candidate: 0 }, { action: "link", candidate: 1 }, { action: "keep" }],
     });
   });
 
@@ -679,10 +709,8 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getAllByText("Petit", { selector: "mark" })).toHaveLength(3);
     fireEvent.click(button("Link all 2 occurrences to Anne Petit"));
     expect(screen.getByText("2 decisions remaining")).toBeTruthy();
-    fireEvent.click(button("Next decision"));
     expect(button(/Link to Sara Petit/)).toBeTruthy();
     fireEvent.click(button("Create a separate identity"));
-    fireEvent.click(button("Next decision"));
     expect(screen.getByRole("heading", { name: "Should this passage be masked?" })).toBeTruthy();
     fireEvent.click(button("Replace this value"));
     fireEvent.click(button("Preview before export"));
