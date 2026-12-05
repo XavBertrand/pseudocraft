@@ -1,10 +1,10 @@
 use super::{
     Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface,
-    explains_key, parse_date, preserve_whitespace, surname,
+    explains_key, neutral_identity, parse_date, preserve_whitespace, surname,
 };
 use crate::txt::{
     detection::Form,
-    review::{identity_category, separate_owner},
+    review::{identity_category, masked_owner_id, separate_owner},
 };
 use aho_corasick::AhoCorasick;
 use regex::Regex;
@@ -21,6 +21,7 @@ const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
 const ALIAS_OWNER_VERSION: u32 = 3;
 const IDENTITY_FORM_VERSION: u32 = 4;
 const REVIEWED_IDENTITY_VERSION: u32 = 5;
+const NEUTRAL_IDENTITY_VERSION: u32 = 6;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -93,7 +94,13 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if !dictionary.reviewed.is_empty() {
+            version: if dictionary
+                .reviewed
+                .values()
+                .any(|owners| owners.keys().any(|owner| masked_owner_id(owner).is_some()))
+            {
+                NEUTRAL_IDENTITY_VERSION
+            } else if !dictionary.reviewed.is_empty() {
                 REVIEWED_IDENTITY_VERSION
             } else if !dictionary.identity_forms.is_empty() {
                 IDENTITY_FORM_VERSION
@@ -153,6 +160,7 @@ impl TxtSession {
                 | ALIAS_OWNER_VERSION
                 | IDENTITY_FORM_VERSION
                 | REVIEWED_IDENTITY_VERSION
+                | NEUTRAL_IDENTITY_VERSION
         ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
@@ -214,7 +222,7 @@ impl TxtSession {
                 category,
                 Category::Person | Category::Organization | Category::Location
             ) || !(valid_surface(&original) && canonical(&original) == original
-                || version == REVIEWED_IDENTITY_VERSION
+                || version >= REVIEWED_IDENTITY_VERSION
                     && identity_category(category)
                     && separate_owner(&original))
                 || !valid_surface(&pseudonym)
@@ -232,7 +240,11 @@ impl TxtSession {
                 return Err(TxtError::Integrity);
             }
         }
-        if (version == REVIEWED_IDENTITY_VERSION) == reviewed.is_empty()
+        if (version >= REVIEWED_IDENTITY_VERSION) == reviewed.is_empty()
+            || (version == NEUTRAL_IDENTITY_VERSION)
+                != reviewed
+                    .iter()
+                    .any(|entry| masked_owner_id(&entry.owner).is_some())
             || (version < REVIEWED_IDENTITY_VERSION
                 && ((version >= ALIAS_OWNER_VERSION) == alias_owners.is_empty()
                     || (version == IDENTITY_FORM_VERSION)
@@ -278,16 +290,23 @@ impl TxtSession {
         } in reviewed
         {
             let key = (category, original);
-            let base = dictionary
-                .names
-                .get(&(category, owner.clone()))
-                .ok_or(TxtError::Integrity)?;
+            let explained = if let Some(marker) = neutral_identity(&owner, &key.1) {
+                version == NEUTRAL_IDENTITY_VERSION
+                    && identity_category(category)
+                    && form == Form::Full
+                    && marker == pseudonym
+            } else {
+                dictionary
+                    .names
+                    .get(&(category, owner.clone()))
+                    .is_some_and(|base| explains_key(category, base, form, &key.1, &pseudonym))
+            };
             let folded = canonical(&pseudonym);
             if !form.valid_for(category)
                 || !valid_surface(&key.1)
                 || !valid_replacement(&key.1, &pseudonym)
                 || folded == canonical(&key.1)
-                || !explains_key(category, base, form, &key.1, &pseudonym)
+                || !explained
                 || owners.contains_key(&folded)
                 || dictionary
                     .reviewed

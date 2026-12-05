@@ -5,6 +5,9 @@ const fr = {
   preview: "Aperçu avant export",
   language: "Langue de la revue",
   decisions: "Décisions",
+  automaticPending: "Les mentions non vérifiées seront masquées sans attribuer une identité incertaine.",
+  automaticMasks: (count: number) => count === 0 ? "Contrôle des noms connus et identifiants terminé."
+    : count === 1 ? "1 mention masquée sans rattachement certain." : `${count} mentions masquées sans rattachement certain.`,
   reviewProgress: (done: number, total: number) => `${done} / ${total} décisions vérifiées`,
   autoShortcut: "Substitutions automatiques",
   original: "Texte original",
@@ -78,6 +81,9 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
   preview: "Preview before export",
   language: "Review language",
   decisions: "Decisions",
+  automaticPending: "Unchecked mentions will be masked without assigning an uncertain identity.",
+  automaticMasks: (count) => count === 0 ? "Known name and identifier check complete."
+    : count === 1 ? "1 mention masked without assuming an identity." : `${count} mentions masked without assuming an identity.`,
   reviewProgress: (done, total) => `${done} of ${total} decisions reviewed`,
   autoShortcut: "Automatic substitutions",
   original: "Original text",
@@ -154,6 +160,8 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
 
 export const englishReviewErrors: Partial<Record<ServiceError, string>> = {
   invalid_review: "Select complete passages with no overlap or surrounding spaces.",
+  unmasked_critical: "A critical identifier would remain visible. Review its selection before exporting.",
+  unmasked_sensitive: "A sensitive passage would remain visible. Review the selection before exporting.",
   identifier_review_required: "Choose an action for each flagged passage.",
   no_substitutions: "Add or keep at least one substitution to export a file.",
   integrity: "The result failed verification. Review your selections and try the preview again.",

@@ -555,6 +555,16 @@ impl Store {
 }
 
 impl TxtDraft {
+    /// Resolve the optional desktop review against the pinned source bytes.
+    pub fn resolve_safe_export_review(
+        &self,
+        edited: &mut DetectionReport,
+        plan: &ReviewPlan,
+        decisions: &[ReviewDecision],
+    ) -> Result<usize, ExportError> {
+        Ok(edited.resolve_export_review(&self.input, plan, decisions, &self.report)?)
+    }
+
     #[cfg(any(windows, all(test, target_os = "linux")))]
     fn rewrite_txt(
         &self,

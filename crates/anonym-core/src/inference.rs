@@ -50,6 +50,16 @@ impl std::error::Error for InferenceError {}
 
 pub trait InferenceEngine {
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError>;
+
+    /// Optional, bounded person-only second pass. This does not change the
+    /// contract of engines that only support the first document-wide pass.
+    fn reread_people(
+        &mut self,
+        _excerpt: &str,
+        _threshold: f32,
+    ) -> Result<Option<Vec<EntitySpan>>, InferenceError> {
+        Ok(None)
+    }
 }
 
 impl EntitySpan {

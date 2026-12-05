@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 pub enum ReviewDecision {
     Substitute,
     Keep,
+    Automatic,
+    Mask,
     Separate,
     Link { candidate: usize },
 }
@@ -57,10 +59,22 @@ pub struct ReviewPlan {
 #[derive(Clone)]
 pub(super) enum IdentityChoice {
     Separate(String),
+    Mask(String),
     Link(Identity),
 }
 
 const SEPARATE_PREFIX: &str = "\0review-";
+
+const MASK_PREFIX: &str = "\0mask-";
+
+pub(super) fn masked_owner_id(owner: &str) -> Option<&str> {
+    owner.strip_prefix(MASK_PREFIX).filter(|id| {
+        id.len() == 64
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
+}
 
 pub(super) fn separate_owner(owner: &str) -> bool {
     owner.strip_prefix(SEPARATE_PREFIX).is_some_and(|id| {
@@ -110,6 +124,7 @@ impl DetectionReport {
                         .clone(),
                 )),
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
+                ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
                 _ => return Err(TxtError::InvalidSpan),
             };
             selected.push(Detection::manual(item.span, item.category));
@@ -159,22 +174,33 @@ impl DetectionReport {
     }
 
     fn separate_choice(&self, span: ByteSpan) -> Result<IdentityChoice, TxtError> {
+        Ok(IdentityChoice::Separate(format!(
+            "{SEPARATE_PREFIX}{}",
+            self.occurrence_id(span)?
+        )))
+    }
+
+    pub(super) fn mask_choice(&self, span: ByteSpan) -> Result<IdentityChoice, TxtError> {
+        Ok(IdentityChoice::Mask(format!(
+            "{MASK_PREFIX}{}",
+            self.occurrence_id(span)?
+        )))
+    }
+
+    fn occurrence_id(&self, span: ByteSpan) -> Result<String, TxtError> {
         let mut digest = Sha256::new();
         digest.update(self.source_digest);
         digest.update(self.dictionary_digest.ok_or(TxtError::StaleReport)?);
         digest.update((span.start as u64).to_le_bytes());
         digest.update((span.end as u64).to_le_bytes());
-        Ok(IdentityChoice::Separate(format!(
-            "{SEPARATE_PREFIX}{:x}",
-            digest.finalize()
-        )))
+        Ok(format!("{:x}", digest.finalize()))
     }
 }
 
 impl IdentityChoice {
     pub(super) fn owner_and_form(&self) -> (&str, Form) {
         match self {
-            Self::Separate(owner) => (owner, Form::Full),
+            Self::Separate(owner) | Self::Mask(owner) => (owner, Form::Full),
             Self::Link(identity) => (&identity.canonical, identity.form),
         }
     }

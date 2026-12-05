@@ -7,6 +7,7 @@ use super::{
         preceding_legal_form, remove_accents, same_person_spelling, spelled_medical_title,
         surname_particle,
     },
+    name_recovery,
     pseudonyms::Dictionary,
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen, restoration_boundary, word},
@@ -224,7 +225,7 @@ pub(super) fn detect_with_history(
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve_seeds(text, candidates);
-    let (mut entities, mut alias_reviews, identity_claims) =
+    let (mut entities, mut alias_reviews, mut identity_claims) =
         propagate(text, seeds, &protected, history)?;
     without_review_overlaps(&mut alias_reviews, &reserved);
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
@@ -232,6 +233,15 @@ pub(super) fn detect_with_history(
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
     identifier_reviews.dedup_by_key(|item| (item.span, item.category));
     without_review_overlaps(&mut entities, &identifier_reviews);
+    let additional =
+        name_recovery::recover(text, &entities, &identifier_reviews, &protected, model)?;
+    for item in additional {
+        if !item.owners.is_empty() {
+            identity_claims.insert(item.detection.span, item.owners);
+        }
+        identifier_reviews.push(item.detection);
+    }
+    identifier_reviews.sort_by_key(|item| (item.span, item.category));
     Ok(DetectionReport {
         entities,
         identifier_reviews,
@@ -239,6 +249,7 @@ pub(super) fn detect_with_history(
         identity_claims,
         review_choices: BTreeMap::new(),
         review_prepared: false,
+        export_guard: Vec::new(),
         source_digest: Sha256::digest(input).into(),
         dictionary_digest: None,
     })
@@ -555,6 +566,67 @@ struct Evidence {
     current: bool,
     historical: bool,
     reviewed: bool,
+    repeat: Option<RepeatPerson>,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum RepeatPerson {
+    Review,
+    Exact,
+}
+
+fn repeated_person_seed(surface: &str, score: f32) -> Option<RepeatPerson> {
+    if person_name(surface).is_some()
+        && surface.split_whitespace().all(|word| {
+            surname_particle(word) || word.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        })
+    {
+        return Some(
+            if score >= 0.85 && name_parts(&surface.split_whitespace().collect::<Vec<_>>()) {
+                RepeatPerson::Exact
+            } else {
+                RepeatPerson::Review
+            },
+        );
+    }
+    // A standalone detection does not identify a person elsewhere. Offer
+    // review only for a similarly name-shaped occurrence, never for lowercase prose.
+    (score >= 0.75
+        && surface.starts_with(char::is_uppercase)
+        && surface.chars().all(char::is_alphabetic)
+        && surface.chars().count() >= 4
+        && !surname_particle(surface))
+    .then_some(RepeatPerson::Review)
+}
+
+fn elided_repeat(text: &str, span: ByteSpan) -> bool {
+    let mut before = text[..span.start].chars().rev();
+    matches!(before.next(), Some('\'' | '’'))
+        && matches!(before.next(), Some('d' | 'D'))
+        && before.next().is_none_or(|c| !word(c) && !name_hyphen(c))
+        && restoration_boundary(text, span.start, span.end)
+        && !text[span.end..].starts_with(['\'', '’'])
+}
+
+fn repeated_person_context(text: &str, span: ByteSpan) -> bool {
+    let next = text[span.end..].trim_start_matches(|c: char| c.is_whitespace() && !c.is_control());
+    let prefix =
+        text[..span.start].trim_end_matches(|c: char| c.is_whitespace() && !c.is_control());
+    let joins_word = |edge: Option<char>| edge.is_some_and(|c| c.is_alphabetic() || name_hyphen(c));
+    // Do not recover a suffix or a prefix of a different (possibly longer)
+    // name, or jump across a table separator. Titles are handled separately.
+    !(text[..span.start].len() != prefix.len()
+        && prefix
+            .rsplit(|c: char| !c.is_alphabetic())
+            .next()
+            .is_some_and(|s| s.starts_with(char::is_uppercase))
+        && !surname_context(text, span.start)
+        && !spelled_medical_title(text, span.start)
+        || text[span.end..].len() != next.len()
+            && (next.starts_with(char::is_uppercase)
+                || next.split_whitespace().next().is_some_and(surname_particle))
+        || joins_word(text[..span.start].chars().next_back())
+        || joins_word(text[span.end..].chars().next()))
 }
 
 impl Claims {
@@ -571,6 +643,22 @@ impl Claims {
             ))
             .or_default()
             .current = true;
+    }
+
+    fn repeat_person(&mut self, value: &str, owner: &str, policy: RepeatPerson) {
+        let evidence = self
+            .aliases
+            .entry(match_key(value))
+            .or_default()
+            .entry((
+                Category::Person,
+                Identity {
+                    canonical: owner.to_owned(),
+                    form: Form::Full,
+                },
+            ))
+            .or_default();
+        evidence.repeat = Some(evidence.repeat.map_or(policy, |old| old.max(policy)));
     }
 
     fn include_history(&mut self, history: &Dictionary) {
@@ -1052,6 +1140,7 @@ fn propagate(
 
     let mut strong_owners = BTreeSet::new();
     let mut person_cues = BTreeMap::<String, PersonCues>::new();
+    let mut repeat_cues = BTreeMap::<String, PersonCues>::new();
     let mut school_owners = BTreeMap::<_, BTreeSet<String>>::new();
     let mut list_owners = BTreeMap::<_, BTreeSet<_>>::new();
     for seed in &seeds {
@@ -1069,10 +1158,21 @@ fn propagate(
             Category::Date | Category::Username => false,
             _ => seed.source == DetectionSource::Rule,
         };
+        let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
+        if seed.category == Category::Person
+            && !conflicts.contains_key(&seed.span)
+            && claims.full.get(&key).is_some_and(|set| set.len() == 1)
+            && let Some(policy) = repeated_person_seed(surface, seed.confidence.0)
+        {
+            repeat_cues
+                .entry(owner.clone())
+                .or_default()
+                .record(text, seed.span.start, surface);
+            claims.repeat_person(surface, owner, policy);
+        }
         if !eligible || conflicts.contains_key(&seed.span) {
             continue;
         }
-        let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
         if seed.category == Category::Person
             && seed.source == DetectionSource::Rule
             && let Some(role) = rules::school_person_role(&text[..seed.span.start])
@@ -1121,11 +1221,12 @@ fn propagate(
     for found in matcher.find_overlapping_iter(&folded) {
         let offset = |index| coordinates.get(index).copied().unwrap_or(index);
         let (start, end) = (offset(found.start()), offset(found.end()));
-        if start == usize::MAX || end == usize::MAX || !boundary(text, start, end, true) {
+        if start == usize::MAX || end == usize::MAX {
             continue;
         }
         let span = ByteSpan { start, end };
-        if protected.overlaps(span) {
+        let regular_boundary = boundary(text, start, end, true);
+        if (!regular_boundary && !elided_repeat(text, span)) || protected.overlaps(span) {
             continue;
         }
         let first = seeds.partition_point(|seed| seed.span.end <= start);
@@ -1183,7 +1284,8 @@ fn propagate(
                 && (identity.form != Form::Acronym
                     || list_entry
                     || organization_cue(&text[..start]));
-            (current || historical)
+            regular_boundary
+                && (current || historical)
                 && (identity.form != Form::Full
                     || (overlaps().all(|seed| seed.category == *category)
                         && (matches!(category, Category::Person | Category::Organization)
@@ -1246,7 +1348,55 @@ fn propagate(
         let has_strong_owner = applicable.clone().any(|((category, identity), evidence)| {
             evidence.historical || strong_owners.contains(&(*category, identity.canonical.clone()))
         });
+        // An exact repeat of an accepted name is stronger evidence than a
+        // shortened alias, but it does not qualify its owner for any new
+        // aliases. Keep low-confidence and one-word repeats in review.
+        let fallback = || {
+            entries.iter().filter(|((category, identity), evidence)| {
+                *category == Category::Person
+                    && identity.form == Form::Full
+                    && evidence.repeat.is_some()
+            })
+        };
         let Some(((category, identity), _)) = applicable.next() else {
+            let surface = &text[start..end];
+            let has_name_shape = person_name(surface).is_some()
+                || (surface.starts_with(char::is_uppercase) && bounded_end(text, end));
+            // Do not turn a different accepted detection into a different
+            // pending label merely because its spelling matches a name.
+            if !has_name_shape
+                || overlaps().next().is_some()
+                || !repeated_person_context(text, span)
+            {
+                continue;
+            }
+            let mut matching = fallback();
+            let Some(((category, identity), evidence)) = matching.next() else {
+                continue;
+            };
+            let contradicted = repeat_cues
+                .get(&identity.canonical)
+                .is_some_and(|cues| cues.contradicts(text, start, surface));
+            let exact = regular_boundary
+                && evidence.repeat == Some(RepeatPerson::Exact)
+                && name_parts(&surface.split_whitespace().collect::<Vec<_>>())
+                && !contradicted
+                && matching.next().is_none()
+                && entries.keys().all(|(other_category, other)| {
+                    *other_category == *category && other.canonical == identity.canonical
+                });
+            let detection = Detection {
+                span,
+                category: *category,
+                confidence: Confidence(0.90),
+                source: DetectionSource::Propagation,
+                identity: exact.then(|| identity.clone()),
+            };
+            if exact {
+                additions.push(detection);
+            } else {
+                reviews.push(detection);
+            }
             continue;
         };
         let ambiguous = applicable.any(|((other_category, other), _)| {

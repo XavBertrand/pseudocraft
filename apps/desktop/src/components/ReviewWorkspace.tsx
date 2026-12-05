@@ -280,7 +280,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const automaticList = useRef<HTMLDetailsElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
   const focusAfterUpdate = useRef<"decision" | "preview" | "automatic" | null>(null);
-  const previewDisabled = busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0;
+  const previewDisabled = busy || Boolean(showIssue) || (active.length === 0 && unresolved.length === 0);
   const position = current ? occurrences.indexOf(current) : -1;
   useLayoutEffect(() => {
     const target = focusAfterUpdate.current;
@@ -367,7 +367,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   function submit() {
     setLocalError(null);
     onApprove({ excluded, added, ...(separated.length > 0 && { separated }),
-      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i]) }) });
+      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i] ?? { action: "automatic" }) }) });
   }
 
   function editIssue() {
@@ -443,6 +443,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         <div className="review-summary">
           <div className="review-counts" role="status">
             <span>{approved ? copy.confirmed(approved.substitutions) : copy.proposed(active.length + unresolved.length)}</span>
+            {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             {!approved && <span className={unresolved.length > 0 ? "review-count-pending" : "review-decided"}>{copy.remaining(unresolved.length)}</span>}
           </div>
           {!approved && <nav aria-label={copy.review} className="review-tabs">
@@ -459,6 +460,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         <p role="status">{unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
           : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
             : copy.needSubstitution}</p>
+        {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
         <button ref={previewButton} className="button primary review-preview-action" type="button" disabled={previewDisabled} onClick={submit}>
           {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
         </button>

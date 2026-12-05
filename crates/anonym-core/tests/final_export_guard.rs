@@ -1,0 +1,256 @@
+use anonym_core::{
+    inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+    txt::{Category, DictionarySnapshot, ReviewDecision, TxtError, TxtSession, process},
+};
+
+struct Model<'a>(&'a [(&'a str, &'a str, f32)]);
+impl InferenceEngine for Model<'_> {
+    fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Ok(self
+            .0
+            .iter()
+            .map(|&(surface, label, score)| {
+                let start = input.text.find(surface).unwrap();
+                EntitySpan {
+                    start,
+                    end: start + surface.len(),
+                    label: label.into(),
+                    score,
+                }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn raw_name_and_generated_alias_component_are_not_confused() {
+    let mut session = TxtSession::with_seed([74; 32]);
+    let b = "Alba Verdejon";
+    let first = process(
+        b.as_bytes(),
+        &mut Model(&[(b, "person", 0.97)]),
+        &mut session,
+    )
+    .unwrap();
+    let alias_b = String::from_utf8(first.bytes).unwrap();
+    let alias_first = alias_b.split_whitespace().next().unwrap();
+    let a = format!("{alias_first} Rochedor");
+    let source = format!("{a} écrit. {b} signe. Copie : {alias_first}.");
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[(&a, "person", 0.97), (b, "person", 0.97)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    assert_eq!(
+        report
+            .resolve_export_review(
+                source.as_bytes(),
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+                &known
+            )
+            .unwrap(),
+        1
+    );
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains(&format!("{alias_b} signe.")));
+    assert!(output.contains("Copie : [IDENTITE_A_VERIFIER_"));
+    assert!(!output.contains(&format!("Copie : {alias_first}.")));
+    let snapshot: DictionarySnapshot =
+        serde_json::from_slice(&serde_json::to_vec(&session.snapshot()).unwrap()).unwrap();
+    assert_eq!(
+        TxtSession::from_snapshot(snapshot)
+            .unwrap()
+            .restore(output)
+            .plain_text,
+        source
+    );
+}
+
+#[test]
+fn leaves_a_common_lowercase_word_and_never_joins_uncertain_names() {
+    let source = "Rose Rochedor répond. Pierre Rochedor confirme. rose décorative. Copie : Rochedor. Annexe : Rochedor.";
+    let mut session = TxtSession::with_seed([75; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[
+                ("Rose Rochedor", "person", 0.97),
+                ("Pierre Rochedor", "person", 0.97),
+            ]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    assert_eq!(
+        report
+            .resolve_export_review(
+                source.as_bytes(),
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+                &known
+            )
+            .unwrap(),
+        2
+    );
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("rose décorative."));
+    let marker: Vec<_> = output
+        .match_indices("[IDENTITE_A_VERIFIER_")
+        .map(|(i, _)| &output[i..i + output[i..].find(']').unwrap() + 1])
+        .collect();
+    assert_eq!(marker.len(), 2);
+    assert_ne!(marker[0], marker[1]);
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn critical_value_cannot_be_excluded_and_the_guard_is_replayed_after_edits() {
+    let source = "IBAN : FR76 3000 6000 0112 3456 7890 189";
+    let mut session = TxtSession::with_seed([76; 32]);
+    let mut report = session.detect(source.as_bytes(), &mut Model(&[])).unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    assert!(
+        known
+            .entities
+            .iter()
+            .any(|d| d.category() == Category::Iban)
+    );
+    report.entities.clear();
+    let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+    assert_eq!(
+        report.resolve_export_review(source.as_bytes(), &plan, &decisions, &known),
+        Err(TxtError::UnmaskedCritical)
+    );
+    report = known.clone();
+    report
+        .resolve_export_review(source.as_bytes(), &plan, &decisions, &known)
+        .unwrap();
+    report.entities.clear();
+    assert!(matches!(
+        session.rewrite(source.as_bytes(), report),
+        Err(TxtError::UnmaskedSensitive)
+    ));
+}
+
+#[test]
+fn retains_source_whitespace_and_rejects_a_stale_source() {
+    let source = "Mme Alba Rochedor répond. Copie : ALBA\u{a0}ROCHEDOR.";
+    let mut session = TxtSession::with_seed([77; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[("Alba Rochedor", "person", 0.69)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    let choices = vec![ReviewDecision::Automatic; plan.pending.len()];
+    assert_eq!(
+        report.resolve_export_review(b"other", &plan, &choices, &known),
+        Err(TxtError::StaleReport)
+    );
+    report
+        .resolve_export_review(source.as_bytes(), &plan, &choices, &known)
+        .unwrap();
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert_eq!(
+        source.matches('\u{a0}').count(),
+        output.matches('\u{a0}').count()
+    );
+    assert_eq!(result.restore(output).plain_text, source);
+    assert!(output.contains("[IDENTITE_A_VERIFIER_"));
+    let fresh = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(fresh.restore(output).plain_text, source);
+}
+
+#[test]
+fn literal_components_remain_checked_when_a_full_match_crosses_a_replacement() {
+    let source = "Alba Rochedor confirme. Copie : ALBA ROCHEDOR.";
+    let mut session = TxtSession::with_seed([78; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[("Alba Rochedor", "person", 0.83), ("ALBA", "person", 0.93)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        report
+            .resolve_export_review(source.as_bytes(), &plan, &[], &known)
+            .unwrap(),
+        1
+    );
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains("ROCHEDOR"));
+    assert!(output.contains("[IDENTITE_A_VERIFIER_"));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn a_neutral_marker_is_not_an_identity_anchor_in_the_next_document() {
+    let source = "Alba Rochedor confirme. Copie : Rochedor.";
+    let mut session = TxtSession::with_seed([79; 32]);
+    let mut first = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[("Alba Rochedor", "person", 0.96)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut first)
+        .unwrap();
+    let known = first.clone();
+    first
+        .resolve_export_review(
+            source.as_bytes(),
+            &plan,
+            &vec![ReviewDecision::Automatic; plan.pending.len()],
+            &known,
+        )
+        .unwrap();
+    let initial = session.rewrite(source.as_bytes(), first).unwrap();
+    let mut session = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    let source = "Rochedor répond.";
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[("Rochedor", "person", 0.98)]),
+        )
+        .unwrap();
+    assert!(
+        session
+            .prepare_review(source.as_bytes(), &mut report)
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    assert!(!String::from_utf8_lossy(&result.bytes).contains("[IDENTITE_A_VERIFIER_"));
+    assert_eq!(
+        session
+            .restore(&String::from_utf8_lossy(&initial.bytes))
+            .plain_text,
+        "Alba Rochedor confirme. Copie : Rochedor."
+    );
+}

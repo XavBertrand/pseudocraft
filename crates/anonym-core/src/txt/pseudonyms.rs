@@ -3,7 +3,7 @@ use super::{
     decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
-    review::separate_owner,
+    review::{masked_owner_id, separate_owner},
     rules::{MONTHS, iso_date_fields, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -79,12 +79,9 @@ impl Dictionary {
                     .iter()
                     .flat_map(|((category, surface), owners)| {
                         owners.iter().filter_map(move |(owner, (form, _))| {
-                            (!separate_owner(owner)).then_some((
-                                *category,
-                                surface.as_str(),
-                                owner.as_str(),
-                                Some(*form),
-                            ))
+                            (!separate_owner(owner) && masked_owner_id(owner).is_none()).then_some(
+                                (*category, surface.as_str(), owner.as_str(), Some(*form)),
+                            )
                         })
                     }),
             )
@@ -113,7 +110,9 @@ impl Dictionary {
         identity: &Identity,
     ) -> bool {
         let key = (category, surface.to_owned());
-        if let Some(owners) = self.reviewed.get(&key) {
+        if let Some(owners) = self.reviewed.get(&key)
+            && owners.keys().any(|owner| masked_owner_id(owner).is_none())
+        {
             return !owners.contains_key(&identity.canonical)
                 && (!self.forward.contains_key(&key) || self.primary_conflict(&key, identity));
         }
@@ -145,7 +144,11 @@ impl Dictionary {
 
     pub(super) fn has_alias_owner(&self, category: Category, surface: &str) -> bool {
         let key = (category, surface.to_owned());
-        self.alias_owners.contains_key(&key) || self.reviewed.contains_key(&key)
+        self.alias_owners.contains_key(&key)
+            || self
+                .reviewed
+                .get(&key)
+                .is_some_and(|owners| owners.keys().any(|owner| masked_owner_id(owner).is_none()))
     }
 
     pub(super) fn has_separate_full_name(&self, item: &Detection, surface: &str) -> bool {
@@ -274,6 +277,8 @@ impl TxtSession {
             }
             end = detection.span.end;
         }
+
+        report.verify_export_coverage()?;
 
         let dictionary = &self.revision.dictionary;
         if !report.reviewed_aliases.is_empty() {
@@ -650,7 +655,9 @@ fn assign(
         let identity_key = (detection.category, owner);
         let linked = form.valid_for(detection.category)
             && (form != Form::Full || canonical(surface) != identity_key.1);
-        if let Some(owners) = dictionary.reviewed.get(&key) {
+        if let Some(owners) = dictionary.reviewed.get(&key)
+            && owners.keys().any(|owner| masked_owner_id(owner).is_none())
+        {
             if let Some((_, pseudonym)) = owners.get(&identity_key.1).filter(|_| identity.is_some())
             {
                 replacements.push(pseudonym.clone());
@@ -1118,6 +1125,14 @@ fn name_attempt(
     } else {
         (attempt, allocated)
     }
+}
+
+fn neutral_identity(owner: &str, surface: &str) -> Option<String> {
+    let digest = masked_owner_id(owner)?;
+    Some(layout(
+        surface,
+        &format!("[IDENTITE_A_VERIFIER_{}]", &digest[..16]),
+    ))
 }
 
 fn explains_key(category: Category, base: &str, form: Form, source: &str, emitted: &str) -> bool {

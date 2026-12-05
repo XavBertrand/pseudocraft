@@ -1,6 +1,8 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
 mod detection;
+mod export_guard;
 mod identity;
+mod name_recovery;
 mod protected;
 mod pseudonyms;
 mod review;
@@ -132,6 +134,8 @@ pub struct DetectionReport {
     #[serde(skip)]
     review_prepared: bool,
     #[serde(skip)]
+    export_guard: Vec<ByteSpan>,
+    #[serde(skip)]
     source_digest: [u8; 32],
     #[serde(skip)]
     dictionary_digest: Option<[u8; 32]>,
@@ -206,6 +210,8 @@ pub enum TxtError {
     Integrity,
     UnsupportedDictionaryVersion,
     ReviewRequired,
+    UnmaskedSensitive,
+    UnmaskedCritical,
 }
 
 impl std::fmt::Display for TxtError {
@@ -229,6 +235,12 @@ impl std::fmt::Display for TxtError {
             }
             Self::Integrity => f.write_str("TXT round-trip verification failed"),
             Self::UnsupportedDictionaryVersion => f.write_str("unsupported TXT dictionary version"),
+            Self::UnmaskedCritical => {
+                f.write_str("a known critical identifier would remain unmasked")
+            }
+            Self::UnmaskedSensitive => {
+                f.write_str("a known sensitive passage would remain unmasked")
+            }
             Self::ReviewRequired => {
                 f.write_str("ambiguous sensitive spans require an explicit review decision")
             }
