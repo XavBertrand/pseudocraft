@@ -1,0 +1,1273 @@
+{
+  "sandbox_linux": {
+    "ipv4_denied": true,
+    "ipv6_denied": true,
+    "unix_denied": true,
+    "host_sentinel_hidden": true,
+    "host_home_hidden": true,
+    "writes_denied": true,
+    "exec_denied": true,
+    "pid_namespace": true,
+    "memory_limit_enforced": true,
+    "io_descriptors_unlinked": true,
+    "crash_is_recoverable": true,
+    "timeout_is_enforced": true,
+    "output_cap_enforced": true
+  },
+  "rust_exec_seal": {
+    "execve": "EPERM",
+    "execveat": "EPERM"
+  },
+  "private_aggregates": {
+    "D01": {
+      "A": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 9279.8,
+        "sampled_tree_rss_mib": 237.9
+      },
+      "B": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 637.5,
+        "sampled_tree_rss_mib": 70.5,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.128
+        ]
+      },
+      "C": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 9336.1,
+        "sampled_tree_rss_mib": 236.4
+      },
+      "D": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 582.7,
+        "sampled_tree_rss_mib": 70.0,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.128
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 1,
+        "native_text_identical": 1
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 1,
+        "inspect_wall_ms": 63.7,
+        "inspect_rss_mib": 2.4,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 200.4,
+            "sampled_tree_rss_mib": 26.4,
+            "exit": 0
+          }
+        ],
+        "rendered": 1,
+        "page_p50_ms": 200.4
+      }
+    },
+    "D02": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "InvalidPdf",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 24.5,
+        "sampled_tree_rss_mib": 1.4
+      },
+      "B": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 836.7,
+        "sampled_tree_rss_mib": 87.7,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.16
+        ]
+      },
+      "C": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 19.6,
+        "sampled_tree_rss_mib": 1.0
+      },
+      "D": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 662.1,
+        "sampled_tree_rss_mib": 87.7,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.16
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 1,
+        "native_text_identical": 1
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 1,
+        "inspect_wall_ms": 38.5,
+        "inspect_rss_mib": 2.4,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 129.4,
+            "sampled_tree_rss_mib": 31.9,
+            "exit": 0
+          }
+        ],
+        "rendered": 1,
+        "page_p50_ms": 129.4
+      }
+    },
+    "D03": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "InvalidPdf",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 33.2,
+        "sampled_tree_rss_mib": 1.4
+      },
+      "B": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 1019.2,
+        "sampled_tree_rss_mib": 128.5,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.279
+        ]
+      },
+      "C": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 5899.4,
+        "sampled_tree_rss_mib": 248.3
+      },
+      "D": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 1085.8,
+        "sampled_tree_rss_mib": 128.5,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.279
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 1,
+        "native_text_identical": 1
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 1,
+        "inspect_wall_ms": 35.8,
+        "inspect_rss_mib": 2.4,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 150.0,
+            "sampled_tree_rss_mib": 59.8,
+            "exit": 0
+          }
+        ],
+        "rendered": 1,
+        "page_p50_ms": 150.0
+      }
+    },
+    "D04": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "InvalidPdf",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 17.4,
+        "sampled_tree_rss_mib": 0.0
+      },
+      "B": {
+        "opened": true,
+        "identified": 2,
+        "rendered": 2,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 2,
+        "wall_ms": 946.5,
+        "sampled_tree_rss_mib": 86.1,
+        "xref_valid": false,
+        "reference_pages": 2,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.327,
+          0.287
+        ]
+      },
+      "C": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 38.0,
+        "sampled_tree_rss_mib": 6.6
+      },
+      "D": {
+        "opened": true,
+        "identified": 2,
+        "rendered": 2,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 2,
+        "wall_ms": 810.3,
+        "sampled_tree_rss_mib": 86.0,
+        "xref_valid": true,
+        "reference_pages": 2,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.327,
+          0.287
+        ]
+      },
+      "qpdf_warning_count": 8,
+      "qpdf_xref_warning": true,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 2,
+        "native_text_identical": 2
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 2,
+        "inspect_wall_ms": 35.3,
+        "inspect_rss_mib": 4.8,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 77.6,
+            "sampled_tree_rss_mib": 25.4,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 52.1,
+            "sampled_tree_rss_mib": 25.2,
+            "exit": 0
+          }
+        ],
+        "rendered": 2,
+        "page_p50_ms": 64.8
+      }
+    },
+    "D05": {
+      "A": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 6363.1,
+        "sampled_tree_rss_mib": 234.6
+      },
+      "B": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 630.8,
+        "sampled_tree_rss_mib": 69.9,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.724
+        ]
+      },
+      "C": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 6038.5,
+        "sampled_tree_rss_mib": 235.9
+      },
+      "D": {
+        "opened": true,
+        "identified": 1,
+        "rendered": 1,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 1,
+        "wall_ms": 561.8,
+        "sampled_tree_rss_mib": 69.1,
+        "xref_valid": true,
+        "reference_pages": 1,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.724
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 1,
+        "native_text_identical": 1
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 1,
+        "inspect_wall_ms": 17.7,
+        "inspect_rss_mib": 0.0,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 78.3,
+            "sampled_tree_rss_mib": 23.4,
+            "exit": 0
+          }
+        ],
+        "rendered": 1,
+        "page_p50_ms": 78.3
+      }
+    },
+    "D06": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 34.5,
+        "sampled_tree_rss_mib": 6.1
+      },
+      "B": {
+        "opened": true,
+        "identified": 4,
+        "rendered": 4,
+        "reason": null,
+        "pages_with_native_text": 4,
+        "pages_with_image_indication": 1,
+        "wall_ms": 714.5,
+        "sampled_tree_rss_mib": 74.2,
+        "xref_valid": true,
+        "reference_pages": 4,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.663,
+          0.874,
+          1.135,
+          0.723
+        ]
+      },
+      "C": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 36.9,
+        "sampled_tree_rss_mib": 6.0
+      },
+      "D": {
+        "opened": true,
+        "identified": 4,
+        "rendered": 4,
+        "reason": null,
+        "pages_with_native_text": 4,
+        "pages_with_image_indication": 1,
+        "wall_ms": 727.7,
+        "sampled_tree_rss_mib": 74.2,
+        "xref_valid": true,
+        "reference_pages": 4,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.663,
+          0.874,
+          1.135,
+          0.723
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 4,
+        "native_text_identical": 4
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 4,
+        "inspect_wall_ms": 67.7,
+        "inspect_rss_mib": 6.9,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 52.5,
+            "sampled_tree_rss_mib": 12.8,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 34.7,
+            "sampled_tree_rss_mib": 6.6,
+            "exit": 0
+          },
+          {
+            "page": 3,
+            "rendered": true,
+            "wall_ms": 41.0,
+            "sampled_tree_rss_mib": 7.1,
+            "exit": 0
+          },
+          {
+            "page": 4,
+            "rendered": true,
+            "wall_ms": 52.9,
+            "sampled_tree_rss_mib": 6.7,
+            "exit": 0
+          }
+        ],
+        "rendered": 4,
+        "page_p50_ms": 46.8
+      }
+    },
+    "D07": {
+      "A": {
+        "opened": true,
+        "identified": 9,
+        "rendered": 8,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 9,
+        "wall_ms": 46818.8,
+        "sampled_tree_rss_mib": 292.9
+      },
+      "B": {
+        "opened": true,
+        "identified": 9,
+        "rendered": 9,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 9,
+        "wall_ms": 1644.5,
+        "sampled_tree_rss_mib": 109.7,
+        "xref_valid": true,
+        "reference_pages": 9,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.97,
+          1.188,
+          1.086,
+          0.038,
+          1.029,
+          0.971,
+          0.914,
+          1.35,
+          0.908
+        ]
+      },
+      "C": {
+        "opened": true,
+        "identified": 9,
+        "rendered": 8,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 9,
+        "wall_ms": 55638.9,
+        "sampled_tree_rss_mib": 293.7
+      },
+      "D": {
+        "opened": true,
+        "identified": 9,
+        "rendered": 9,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 9,
+        "wall_ms": 1609.2,
+        "sampled_tree_rss_mib": 109.7,
+        "xref_valid": true,
+        "reference_pages": 9,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.97,
+          1.188,
+          1.086,
+          0.038,
+          1.029,
+          0.971,
+          0.914,
+          1.35,
+          0.908
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 9,
+        "native_text_identical": 9
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 9,
+        "inspect_wall_ms": 18.1,
+        "inspect_rss_mib": 0.0,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 67.6,
+            "sampled_tree_rss_mib": 28.8,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 83.5,
+            "sampled_tree_rss_mib": 28.9,
+            "exit": 0
+          },
+          {
+            "page": 3,
+            "rendered": true,
+            "wall_ms": 86.1,
+            "sampled_tree_rss_mib": 28.9,
+            "exit": 0
+          },
+          {
+            "page": 4,
+            "rendered": true,
+            "wall_ms": 69.9,
+            "sampled_tree_rss_mib": 28.0,
+            "exit": 0
+          },
+          {
+            "page": 5,
+            "rendered": true,
+            "wall_ms": 100.5,
+            "sampled_tree_rss_mib": 28.6,
+            "exit": 0
+          },
+          {
+            "page": 6,
+            "rendered": true,
+            "wall_ms": 86.7,
+            "sampled_tree_rss_mib": 28.8,
+            "exit": 0
+          },
+          {
+            "page": 7,
+            "rendered": true,
+            "wall_ms": 67.8,
+            "sampled_tree_rss_mib": 28.3,
+            "exit": 0
+          },
+          {
+            "page": 8,
+            "rendered": true,
+            "wall_ms": 99.3,
+            "sampled_tree_rss_mib": 28.3,
+            "exit": 0
+          },
+          {
+            "page": 9,
+            "rendered": true,
+            "wall_ms": 67.1,
+            "sampled_tree_rss_mib": 28.9,
+            "exit": 0
+          }
+        ],
+        "rendered": 9,
+        "page_p50_ms": 83.5
+      }
+    },
+    "D08": {
+      "A": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 7,
+        "wall_ms": 29700.2,
+        "sampled_tree_rss_mib": 295.4
+      },
+      "B": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 7,
+        "wall_ms": 1499.7,
+        "sampled_tree_rss_mib": 98.4,
+        "xref_valid": true,
+        "reference_pages": 7,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.978,
+          1.224,
+          1.049,
+          1.019,
+          0.889,
+          0.676,
+          0.669
+        ]
+      },
+      "C": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 7,
+        "wall_ms": 21394.8,
+        "sampled_tree_rss_mib": 291.9
+      },
+      "D": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 7,
+        "wall_ms": 1227.9,
+        "sampled_tree_rss_mib": 98.4,
+        "xref_valid": true,
+        "reference_pages": 7,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          0.978,
+          1.224,
+          1.049,
+          1.019,
+          0.889,
+          0.676,
+          0.669
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 7,
+        "native_text_identical": 7
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 7,
+        "inspect_wall_ms": 58.3,
+        "inspect_rss_mib": 3.0,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 88.2,
+            "sampled_tree_rss_mib": 28.3,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 66.9,
+            "sampled_tree_rss_mib": 28.4,
+            "exit": 0
+          },
+          {
+            "page": 3,
+            "rendered": true,
+            "wall_ms": 67.4,
+            "sampled_tree_rss_mib": 28.4,
+            "exit": 0
+          },
+          {
+            "page": 4,
+            "rendered": true,
+            "wall_ms": 88.3,
+            "sampled_tree_rss_mib": 28.4,
+            "exit": 0
+          },
+          {
+            "page": 5,
+            "rendered": true,
+            "wall_ms": 69.7,
+            "sampled_tree_rss_mib": 27.7,
+            "exit": 0
+          },
+          {
+            "page": 6,
+            "rendered": true,
+            "wall_ms": 82.9,
+            "sampled_tree_rss_mib": 26.9,
+            "exit": 0
+          },
+          {
+            "page": 7,
+            "rendered": true,
+            "wall_ms": 67.6,
+            "sampled_tree_rss_mib": 28.4,
+            "exit": 0
+          }
+        ],
+        "rendered": 7,
+        "page_p50_ms": 69.7
+      }
+    },
+    "D09": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "InvalidPdf",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 43.4,
+        "sampled_tree_rss_mib": 1.4
+      },
+      "B": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 7,
+        "pages_with_image_indication": 7,
+        "wall_ms": 383.3,
+        "sampled_tree_rss_mib": 78.4,
+        "xref_valid": true,
+        "reference_pages": 7,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.829,
+          1.51,
+          1.477,
+          1.268,
+          1.445,
+          1.399,
+          0.507
+        ]
+      },
+      "C": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 104.0,
+        "sampled_tree_rss_mib": 1.4
+      },
+      "D": {
+        "opened": true,
+        "identified": 7,
+        "rendered": 7,
+        "reason": null,
+        "pages_with_native_text": 7,
+        "pages_with_image_indication": 7,
+        "wall_ms": 371.2,
+        "sampled_tree_rss_mib": 78.4,
+        "xref_valid": true,
+        "reference_pages": 7,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.829,
+          1.51,
+          1.477,
+          1.268,
+          1.445,
+          1.399,
+          0.507
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 7,
+        "native_text_identical": 7
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 7,
+        "inspect_wall_ms": 34.6,
+        "inspect_rss_mib": 6.6,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 53.2,
+            "sampled_tree_rss_mib": 11.8,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 51.1,
+            "sampled_tree_rss_mib": 5.9,
+            "exit": 0
+          },
+          {
+            "page": 3,
+            "rendered": true,
+            "wall_ms": 55.7,
+            "sampled_tree_rss_mib": 11.5,
+            "exit": 0
+          },
+          {
+            "page": 4,
+            "rendered": true,
+            "wall_ms": 51.6,
+            "sampled_tree_rss_mib": 10.8,
+            "exit": 0
+          },
+          {
+            "page": 5,
+            "rendered": true,
+            "wall_ms": 50.7,
+            "sampled_tree_rss_mib": 11.5,
+            "exit": 0
+          },
+          {
+            "page": 6,
+            "rendered": true,
+            "wall_ms": 34.5,
+            "sampled_tree_rss_mib": 6.0,
+            "exit": 0
+          },
+          {
+            "page": 7,
+            "rendered": true,
+            "wall_ms": 34.4,
+            "sampled_tree_rss_mib": 6.6,
+            "exit": 0
+          }
+        ],
+        "rendered": 7,
+        "page_p50_ms": 51.1
+      }
+    },
+    "D10": {
+      "A": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 18.0,
+        "sampled_tree_rss_mib": 0.0
+      },
+      "B": {
+        "opened": true,
+        "identified": 2,
+        "rendered": 2,
+        "reason": null,
+        "pages_with_native_text": 2,
+        "pages_with_image_indication": 2,
+        "wall_ms": 371.7,
+        "sampled_tree_rss_mib": 74.4,
+        "xref_valid": true,
+        "reference_pages": 2,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.191,
+          0.86
+        ]
+      },
+      "C": {
+        "opened": false,
+        "identified": 0,
+        "rendered": 0,
+        "reason": "UnsupportedProfile",
+        "pages_with_native_text": 0,
+        "pages_with_image_indication": 0,
+        "wall_ms": 18.2,
+        "sampled_tree_rss_mib": 0.0
+      },
+      "D": {
+        "opened": true,
+        "identified": 2,
+        "rendered": 2,
+        "reason": null,
+        "pages_with_native_text": 2,
+        "pages_with_image_indication": 2,
+        "wall_ms": 350.5,
+        "sampled_tree_rss_mib": 74.4,
+        "xref_valid": true,
+        "reference_pages": 2,
+        "near_blank_pages": 0,
+        "luma_proxy": [
+          1.191,
+          0.86
+        ]
+      },
+      "qpdf_warning_count": 0,
+      "qpdf_xref_warning": false,
+      "pdfium_B_D_equal": {
+        "bitmaps_identical": 2,
+        "native_text_identical": 2
+      },
+      "rust_pdfium_worker": {
+        "opened": true,
+        "page_count": 2,
+        "inspect_wall_ms": 67.4,
+        "inspect_rss_mib": 7.8,
+        "exit": 0,
+        "pages": [
+          {
+            "page": 1,
+            "rendered": true,
+            "wall_ms": 71.1,
+            "sampled_tree_rss_mib": 12.5,
+            "exit": 0
+          },
+          {
+            "page": 2,
+            "rendered": true,
+            "wall_ms": 84.6,
+            "sampled_tree_rss_mib": 13.2,
+            "exit": 0
+          }
+        ],
+        "rendered": 2,
+        "page_p50_ms": 77.8
+      }
+    }
+  },
+  "synthetic": {
+    "acroform-stale": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "acroform": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "ascii85-flate": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "asciihex": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "ccitt": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "flate": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "incremental": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "inert-actions": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "jpeg": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "jpx": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "lzw": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "object-stream": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "page-budget": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 32,
+      "B_reason": null,
+      "D_pages_rendered": 32,
+      "qpdf_warnings": 0
+    },
+    "password-rc4": {
+      "B_direct_opened": false,
+      "B_pages_rendered": 0,
+      "B_reason": "password_required",
+      "D_pages_rendered": 0,
+      "qpdf_warnings": null
+    },
+    "plain": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "runlength": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    },
+    "startxref-wrong": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 3
+    },
+    "unrecoverable": {
+      "B_direct_opened": false,
+      "B_pages_rendered": 0,
+      "B_reason": "open_failed",
+      "D_pages_rendered": 0,
+      "qpdf_warnings": null
+    },
+    "xref-stream": {
+      "B_direct_opened": true,
+      "B_pages_rendered": 1,
+      "B_reason": null,
+      "D_pages_rendered": 1,
+      "qpdf_warnings": 0
+    }
+  },
+  "synthetic_rotation_bridge": {
+    "left270": {
+      "render_ms": 34.7,
+      "render_rss_mib": 12.1,
+      "auto": {
+        "coverage": "unverified",
+        "fieldsExact": 4,
+        "fieldsTotal": 4,
+        "layout": "lines",
+        "lineCount": 12,
+        "orientation": {
+          "applied": 270,
+          "confidence": 0.9256561398506165,
+          "predicted": 270,
+          "status": "automatic"
+        },
+        "status": "needsReview",
+        "wall_ms": 1084.4,
+        "sampled_tree_rss_mib": 229.5
+      },
+      "manual_zero": {
+        "coverage": "needsReview",
+        "fieldsExact": 0,
+        "fieldsTotal": 4,
+        "layout": "ambiguous",
+        "lineCount": 14,
+        "orientation": {
+          "applied": 0,
+          "confidence": null,
+          "predicted": null,
+          "status": "manual"
+        },
+        "status": "needsReview",
+        "wall_ms": 763.1,
+        "sampled_tree_rss_mib": 235.0
+      }
+    },
+    "right90": {
+      "render_ms": 35.0,
+      "render_rss_mib": 11.4,
+      "auto": {
+        "coverage": "unverified",
+        "fieldsExact": 4,
+        "fieldsTotal": 4,
+        "layout": "lines",
+        "lineCount": 12,
+        "orientation": {
+          "applied": 90,
+          "confidence": 0.9241647124290466,
+          "predicted": 90,
+          "status": "automatic"
+        },
+        "status": "needsReview",
+        "wall_ms": 1064.1,
+        "sampled_tree_rss_mib": 228.2
+      },
+      "manual_zero": {
+        "coverage": "needsReview",
+        "fieldsExact": 0,
+        "fieldsTotal": 4,
+        "layout": "ambiguous",
+        "lineCount": 20,
+        "orientation": {
+          "applied": 0,
+          "confidence": null,
+          "predicted": null,
+          "status": "manual"
+        },
+        "status": "needsReview",
+        "wall_ms": 1087.7,
+        "sampled_tree_rss_mib": 236.2
+      }
+    },
+    "upside180": {
+      "render_ms": 34.6,
+      "render_rss_mib": 12.4,
+      "auto": {
+        "coverage": "unverified",
+        "fieldsExact": 4,
+        "fieldsTotal": 4,
+        "layout": "lines",
+        "lineCount": 12,
+        "orientation": {
+          "applied": 180,
+          "confidence": 0.9281438589096069,
+          "predicted": 180,
+          "status": "automatic"
+        },
+        "status": "needsReview",
+        "wall_ms": 998.3,
+        "sampled_tree_rss_mib": 236.4
+      },
+      "manual_zero": {
+        "coverage": "unverified",
+        "fieldsExact": 0,
+        "fieldsTotal": 4,
+        "layout": "lines",
+        "lineCount": 12,
+        "orientation": {
+          "applied": 0,
+          "confidence": null,
+          "predicted": null,
+          "status": "manual"
+        },
+        "status": "needsReview",
+        "wall_ms": 1135.7,
+        "sampled_tree_rss_mib": 232.5
+      }
+    }
+  }
+}
