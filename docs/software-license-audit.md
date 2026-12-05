@@ -254,3 +254,175 @@ modifie pas les anciennes livraisons, et ne constitue pas un jugement
 rétroactif sur les droits de PseudoCraft. Le rapport du contrôle du prochain
 build permettra de documenter les paquets effectivement générés, indépendamment
 de leur aptitude à la diffusion.
+
+## 6. Qualification ciblée : Visual C++, WebView2 Evergreen et NSIS
+
+**Décision : une distribution hors ligne, éventuellement commerciale, n'est
+pas exclue. La publication publique demeure bloquée par les points
+contractuels Microsoft ci-dessous.** Cette section précise la qualification
+du §5 ; elle ne vaut ni acceptation de contrat, ni autorisation de diffusion.
+Les observations binaires se rapportent au [Setup déjà inspecté](https://github.com/XavBertrand/pseudocraft/actions/runs/47383991187/artifacts/15868646618)
+et au [journal de son build](https://github.com/XavBertrand/pseudocraft/actions/runs/47383991187/job/145219321005).
+Le [candidat avec notices étendues](https://github.com/XavBertrand/pseudocraft/actions/runs/47390486701)
+doit être revérifié pour les identités susceptibles de changer, même à code
+applicatif identique.
+
+### Visual C++ : séparer le droit de compiler de celui de redistribuer
+
+**Compilation.** Le workflow utilise l'image GitHub hébergée
+[x64 Windows Server 2022, win22/20261129.381](https://github.com/actions/runner-images/blob/win22/20261129.381/images/windows/Windows2022-Readme.md),
+avec Visual Studio **Enterprise 2022** préinstallé. Cela prouve l'origine
+de l'outillage, pas la licence personnelle de l'éditeur de PseudoCraft.
+Les [conditions GitHub Actions](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)
+prévoient le build et la publication du logiciel du dépôt ; je n'y ai pas
+trouvé de concession qui transfère à son propriétaire un droit autonome
+de redistribuer les binaires propriétaires de l'image. Le fait que le runner
+soit gratuit pour un dépôt public n'est pas une preuve de ce droit.
+
+Le [contrat des Build Tools 2022, mise à jour mars 2024](https://visualstudio.microsoft.com/wp-content/uploads/2024/03/Visual-Studio-2022-Diagnostic-Build-Tools-Agent-License_Update-March-2024_EN.docx)
+distingue l'utilisation avec une licence Visual Studio applicable
+(Community, Professional ou Enterprise) et l'exception sans licence
+pour compiler des **dépendances C++ de tiers** sous licence approuvée par
+l'OSI et raisonnablement nécessaires. Cette exception n'autorise pas à
+supposer que le build de PseudoCraft lui-même est couvert, même si son dépôt
+est public. Elle ne donne aucun droit de publier les outils de build.
+Voir la [section Visual Studio Build Tools du guide Microsoft](https://www.microsoft.com/licensing/guidance/Visual-Studio#visual-studio-build-tools).
+Le contrat définit aussi les machines de build admissibles pour son
+propre usage ; cela ne tranche pas les droits attachés à la copie
+préinstallée sur un service GitHub. Même une licence personnelle ne
+doit pas être présentée comme une autorisation automatique de tout
+hébergement ou comme une régularisation rétroactive.
+
+**Distribution.** La [liste REDIST 2022](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution#visual-c-runtime-files)
+et le [§5 Enterprise/Professional](https://visualstudio.microsoft.com/wp-content/uploads/2021/11/Visual-Studio-2022-Enterprise-Professional-License-EN.docx)
+autorisent le titulaire éligible à distribuer le code objet désigné, avec
+l'application qui y ajoute une fonctionnalité principale significative.
+Les quatre DLL app-local du candidat sont prises dans
+`VC/Redist/MSVC/.../x64/Microsoft.VC143.CRT`, signées par Microsoft et non
+modifiées. L'audit inclut aussi le CRT statique du worker : valider la
+provenance des bibliothèques liées et les droits sur leur code objet lié ;
+la licence ne permet pas de publier des `.lib` séparés. Les conditions
+applicables comprennent des termes protecteurs à faire accepter aux
+distributeurs et utilisateurs externes et un engagement de
+défense/indemnisation dans la portée du contrat (exception pour une
+réclamation fondée exclusivement sur le code redistribuable). Ne pas
+redistribuer les outils ou runtime preview/debug, ne pas suggérer une
+approbation Microsoft, ne pas imposer de licence de type « Excluded
+License » au code Microsoft. Ce dernier point ne choisit pas la licence
+des fichiers propres à PseudoCraft.
+
+Le [contrat Visual C++ Runtime 2015–2022 destiné à l'installation et à l'usage](https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx)
+n'est **pas** la concession de redistribution du §5. Télécharger
+`VC_redist.x64.exe` ou inclure un fichier de notice ne remplace ni cette
+concession ni l'acceptation requise.
+
+**À faire par le distributeur avant une publication autonome :**
+
+1. Identifier qui expédie juridiquement le binaire (toi à titre individuel
+   ou une société) et quel contrat/quelle édition couvre effectivement son
+   utilisation de l'outillage. À titre individuel, pour tes propres
+   applications gratuites **ou payantes**, vérifier la clause individuelle
+   de [Visual Studio Community 2022](https://visualstudio.microsoft.com/wp-content/uploads/2021/11/Visual-Studio-2022-Community-License-EN.docx)
+   et son §5 : cette piste ne nécessite pas d’acheter Enterprise par
+   principe. Pour une organisation, vérifier les critères et limites
+   de Community ou la licence professionnelle/volume applicable.
+2. Si tu veux garder **le runner hébergé** pour les builds distribués,
+   faire confirmer par écrit, via le support licence Microsoft ou le
+   support GitHub, que ton entité et le montage exact sont couverts.
+   Demande précise : « Puis-je redistribuer avec mon application les DLL
+   de `VC/Redist` dans l'image GitHub Actions windows-2022 avec VS
+   Enterprise préinstallé, et le CRT statique de mon worker ? Quel contrat
+   me concède ce droit et quelle acceptation dois-je recueillir ? »
+   Joindre le lien du run, les quatre noms de DLL, le worker statique,
+   et préciser que l'application pourra être payante. Aucun identifiant
+   ni justificatif d'achat ne doit être publié dans le dépôt.
+3. Si cette base reste incertaine, la voie initiale la plus simple est
+   de **générer le binaire de diffusion sur une machine Windows que
+   tu contrôles**, avec Visual Studio 2022 correctement licencié pour
+   ton usage (ou des Build Tools dans le cadre effectivement autorisé
+   par cette licence), le toolset C++ desktop x64 et le SDK Windows.
+   Conserver l'édition, la version, les chemins REDIST et les hashes
+   dans le relevé de build. L'assemblage autonome hors ligne ne change
+   pas en passant de la CI hébergée à une machine de release admissible.
+4. Si tu choisis d'embarquer le CRT, approuver les obligations du
+   §5 applicables à ton entité et faire mettre en place une acceptation
+   explicite des termes protecteurs **pour les deux canaux** : par
+   exemple une étape d'acceptation offline dans le Setup et un portail
+   d'acceptation avant téléchargement pour le ZIP. Un lien simple vers
+   un fichier de notices ne constitue pas un assentiment constaté.
+   Faire valider leur portée, y compris si un tiers distribue le
+   paquet. Si tu ne veux pas mettre cette acceptation en place, le
+   prérequis Microsoft ou un installateur fourni séparément par l'IT
+   est une autre architecture, à qualifier séparément ; le sujet du
+   CRT lié statiquement ne disparaît pas automatiquement.
+
+### WebView2 Evergreen : mode hors ligne autorisé en principe, contrat exact à conserver
+
+Le Setup observé contient le **Standalone Installer Evergreen x64**,
+issu du [fwlink Microsoft 2124701](https://go.microsoft.com/fwlink/?linkid=2124701),
+pas le bootstrapper réseau ni la distribution Fixed Version. L'installeur
+intégré faisait 294 666 976 octets, SHA-256
+`e5b687c6ac28691e4d367f2f697e702f387cac7d41c3eacb28a81af1661ad81b`.
+La version `1.3.323.19` observée est celle de l'**updater**, pas
+celle du moteur. Le ZIP utilise le runtime déjà installé. Le lien
+Evergreen tourne : sa version actuelle peut différer de l'EXE audité.
+
+Microsoft [documente explicitement l'empaquetage du Standalone Installer
+pour les postes hors ligne](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment).
+L'équipe WebView2 [confirme avoir retiré l'ancienne interdiction d'usage
+commercial](https://github.com/MicrosoftEdge/WebView2Feedback/issues/907?timeline_page=1) ;
+ce message historique ne remplace pas le texte actuel. La
+[documentation Microsoft sur les données et SmartScreen](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy#smartscreen)
+demande un avis aux utilisateurs si SmartScreen reste activé ; distinguer
+les diagnostics Microsoft requis et facultatifs du traitement local des
+documents. L'installation hors ligne ne signifie pas que le runtime
+Evergreen, s'il retrouve Internet, n'a jamais de mises à jour ou de
+communications propres à Microsoft.
+
+**Blocage restant :** le texte exact de la boîte de téléchargement
+développeur, qui fait foi pour cette vérification, n'a pas pu être lu
+jusqu'au bout depuis l'environnement d'audit. Ne pas substituer l'EULA
+Fixed Version, la page consommateur, un extrait ancien ni le téléchargement
+automatique de la CI à cette preuve. Le loader lié est à consigner séparément
+avec les conditions de la version WebView2 SDK employée par le build.
+
+**Action concrète :** ouvrir la
+[page développeur WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download)
+dans Edge sur Windows, puis **Evergreen Standalone Installer → x64**.
+Le premier clic ouvre la boîte des conditions selon Microsoft. **Avant
+« Accept and download »**, exporter le texte ou faire des captures intégrales
+(avec date et langue), notamment les clauses de distribution et de
+confidentialité. Vérifier si elles imposent un assentiment distinct ou des
+obligations de responsabilité, et décider si ton entité peut les accepter.
+Si tu décides d'accepter, archive le texte avec le fichier Microsoft intact,
+sa version, sa signature et son SHA-256 ; pour un téléchargement ultérieur
+différent, vérifier de nouveau au lieu d'associer rétroactivement des
+termes non datés au binaire audité. Aucun clic d'acceptation n'a été
+effectué en ton nom.
+
+### NSIS : conditions documentaires, pas de licence Microsoft à accepter
+
+La trace du build et l'image précédemment identifiées concordent sur
+**NSIS 3.10**, installé sur le runner, et non le NSIS 3.13 que Tauri
+télécharge en repli s'il ne trouve pas l'outil. [Tauri CLI 2.13.0 et
+son bundler](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs)
+et [le script NSIS du tag](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi)
+expliquent le choix du binaire, du stub Unicode et la compression.
+L'extraction statique du Setup confirme **stub x86 Unicode, LZMA solide**
+et charge applicative x64. Le mode Evergreen offline n'utilise pas le
+plugin réseau NSISdl du chemin bootstrapper.
+
+| Élément effectivement extrait | Origine et conditions |
+| --- | --- |
+| Stub NSIS et interface, `System.dll`, `nsDialogs.dll`, `StartMenu.dll` | NSIS 3.10, [commit dcc3cbc et COPYING complet](https://github.com/nsis-dev/nsis/blob/dcc3cbce29f380c1883cbae7b2fb78b78132ee3c/COPYING), texte zlib/libpng pour le cœur et les plugins standards. SHA-256 dans le Setup observé : System `23d618a0…6933d6`, nsDialogs `89a82c48…ca72a912`, StartMenu `e74f4427…a81`. Le modèle Tauri appelle ces plugins de dialogue/installation. |
+| Module LZMA du stub | [NSIS](https://nsis.sourceforge.io/License) donne la **CPL 1.0** avec exception de liaison : elle n'étend pas la CPL au code PseudoCraft simplement lié/emballé. Pour la partie CPL en binaire, conserver la licence/les notices et indiquer comment obtenir les sources exactes, suivant le [§3 CPL](https://opensource.org/license/cpl1-0). La [release source officielle NSIS 3.10](https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/nsis-3.10-src.tar.bz2/download) et le commit ci-dessus sont les pointeurs à livrer ; revalider leur accessibilité et la correspondance au prochain build. Ne pas réutiliser cette source si la CI choisit 3.13. |
+| `nsis_tauri_utils.dll` | Plugin x86 Unicode [Tauri 0.6.1, commit 0e7fc3e](https://github.com/tauri-apps/nsis-tauri-utils/tree/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab), MIT ou Apache-2.0. SHA-256 du DLL extrait `fc918620b9b0cf5166bf2d341e961c60a10b27161f668225e6bff41e5371a8b9`, paquet de plugin validé par le bundler avant assemblage. Conserver les notices, copyrights et exclusions de garantie de l'amont. |
+
+Cela établit la provenance et les termes du candidat observé, sous
+réserve de revalider les versions et avis pour le binaire finalement
+diffusé. La licence de l'installateur NSIS n'interdit pas la vente de
+l'application. **Aucune acceptation personnelle séparée n'est attendue
+pour NSIS** : c'est une obligation de conserver les notices, les sources
+accessibles et la preuve de correspondance. Elle ne vaut pas levée
+automatique du verrou de publication. Aucun code, packaging, moteur ni
+choix de licence de PseudoCraft n'est changé par cette qualification.
