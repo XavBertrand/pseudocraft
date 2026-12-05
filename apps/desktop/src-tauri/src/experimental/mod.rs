@@ -351,7 +351,10 @@ impl State {
                 | Error::PdfUnsupported
                 | Error::PdfImageContent
                 | Error::PdfUnreliableText,
-            ) if ocr_preview::Document::open(path).is_ok() => {
+            ) if binary_assets().ok().is_some_and(|assets| {
+                ocr_preview::Document::open_desktop(path, &assets).is_ok()
+            }) =>
+            {
                 return Err(Error::PdfOcrPreviewAvailable);
             }
             other => other?,
@@ -567,8 +570,8 @@ async fn pick_ocr_preview(
             return Ok(None);
         };
         let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
-        let mut source = ocr_preview::Document::open(&path)?;
         let assets = binary_assets()?;
+        let mut source = ocr_preview::Document::open_desktop(&path, &assets)?;
         let runtime = runtime_path(&assets);
         files::validate_local(&runtime, false).map_err(|_| Error::OcrAssetsMissing)?;
         if cfg!(windows) {

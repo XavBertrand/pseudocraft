@@ -7,7 +7,7 @@ rust-version.workspace = true
 [features]
 pdf-compat-research = ["ocr-preview"]
 native-test-support = []
-ocr-preview = ["anonym-core/native", "dep:ort", "dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:image", "dep:base64", "dep:ureq", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots"]
+ocr-preview = ["dep:pseudocraft-windows-sandbox-probe", "anonym-core/native", "dep:ort", "dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:image", "dep:base64", "dep:ureq", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots"]
 
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"], optional = true }
@@ -40,6 +40,7 @@ zeroize = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
+pseudocraft-windows-sandbox-probe = { path = "../../research/pdf-compat/windows-sandbox", optional = true }
 dirs = "6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Globalization"] }
 
