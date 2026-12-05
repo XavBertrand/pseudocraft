@@ -23,11 +23,27 @@ foreach ($name in 'PseudoCraft-TXT-EXPERIMENTAL.exe', 'PseudoCraft-Prerequisites
     $dlls = @($imports | ForEach-Object {
         if ($_ -match '^\s+([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1].ToLowerInvariant() }
     } | Sort-Object -Unique)
-    if ($dlls.Count -eq 0) { throw "No PE imports found for $name" }
     if ($name -eq 'PseudoCraft-Prerequisites.exe') {
-        if ($dlls -notcontains 'mscoree.dll' -or ($dlls -match '^(msvcp|vcruntime|webview2loader)')) {
-            throw 'The packaged diagnostic must not itself require the missing runtimes.'
-        }
+        # An inbox csc x64 IL-only image can have a CLR header and no native
+        # import table. Treat that as managed only after checking the PE.
+        $stream = [IO.File]::OpenRead($pe)
+        try {
+            $reader = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+            try {
+                $headers = $reader.PEHeaders
+                $clr = $headers.CorHeader
+                $ilOnly = [System.Reflection.PortableExecutable.CorFlags]::ILOnly
+                $nativeEntryPoint = [System.Reflection.PortableExecutable.CorFlags]::NativeEntryPoint
+                if (!$reader.HasMetadata -or !$clr -or $headers.CoffHeader.Machine -ne 'Amd64' -or
+                    !($clr.Flags -band $ilOnly) -or ($clr.Flags -band $nativeEntryPoint) -or
+                    ($dlls | Where-Object { $_ -cne 'mscoree.dll' })) {
+                    throw 'The packaged diagnostic must be x64 managed IL with only optional mscoree.dll native import.'
+                }
+                $result['diagnostic_pe_kind'] = 'AMD64 IL-only CLR image'
+            } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+    } elseif ($dlls.Count -eq 0) {
+        throw "No PE imports found for $name"
     }
     $result[$name] = $dlls
 }
@@ -43,4 +59,4 @@ foreach ($worker in 'assets/pseudocraft-pdfium-worker.exe', 'assets/pdfium.dll')
     }
 }
 $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Evidence -Encoding utf8
-Write-Output 'PE imports checked: the independent diagnostic imports the OS .NET loader; ONNX Runtime needs all four system VC++ DLLs; PDFium and the worker do not import those DLLs.'
+Write-Output 'PE imports checked: the independent diagnostic is an x64 IL-only .NET Framework assembly; ONNX Runtime needs all four system VC++ DLLs; PDFium and the worker do not import those DLLs.'

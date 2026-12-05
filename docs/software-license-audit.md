@@ -512,3 +512,147 @@ n’équivalent pas aux deux VM Windows 11 vierges, avec et sans prérequis, ni
 à l’essai interactif déconnecté de l’application. La CI publie un relevé
 des tailles et des notices réellement extraites, sans assimiler ce résultat
 à l’autorisation de distribuer les exécutables.
+
+## 8. Audit résiduel du candidat léger
+
+Périmètre : Windows 11 x64 ; le nouvel assemblage ne fournit ni VC++
+Redistributable, ni installateur ou runtime WebView2 Evergreen. Il faut
+distinguer le **droit d'utiliser l’outillage de build** du **droit de
+diffuser le code Microsoft effectivement présent dans un binaire**.
+La documentation ci-dessous n’est pas une acceptation contractuelle.
+
+### Visual Studio 2022 et runner hébergé
+
+Le [journal du premier candidat léger](https://github.com/XavBertrand/pseudocraft/actions/runs/47394946459/job/145257875349)
+identifie l’image [win22/20261129.381](https://github.com/actions/runner-images/blob/win22/20261129.381/images/windows/Windows2022-Readme.md),
+VS Enterprise 2022 préinstallé et le plancher VC143 observé
+`14.44.35211.0` (version des DLL de référence, pas une identification
+de chaque membre statique). Les [termes GitHub Actions](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions)
+prévoient l’usage du service pour créer, tester et publier le logiciel
+du dépôt. Ils ne documentent pas, à eux seuls, une concession REDIST
+au propriétaire du dépôt. Le [contrat des Build Tools 2022](https://visualstudio.microsoft.com/wp-content/uploads/2024/03/Visual-Studio-2022-Diagnostic-Build-Tools-Agent-License_Update-March-2024_EN.docx),
+le [guide Microsoft](https://www.microsoft.com/licensing/guidance/Visual-Studio#visual-studio-build-tools)
+et la [licence Community 2022](https://visualstudio.microsoft.com/wp-content/uploads/2021/11/Visual-Studio-2022-Community-License-EN.docx)
+décrivent des voies pour un utilisateur éligible. Community permet
+notamment à un développeur individuel de travailler sur ses propres
+applications gratuites ou payantes, sous ses conditions. L’exception
+Build Tools pour certaines dépendances C++ de tiers ne couvre pas
+automatiquement le build de l’application elle-même ; elle ne confère
+pas un droit général de redistribution.
+
+**À faire confirmer, pas interdit par défaut :** quel contrat couvre
+l’éditeur de PseudoCraft qui utilise les binaires produits par VS
+Enterprise déjà installé sur un runner GitHub Actions hébergé standard,
+y compris la production d’un exécutable destiné à la vente ? Quelle
+concession couvre les membres statiques MSVC et Windows SDK effectivement
+retenus, et quels termes faut-il faire accepter par les destinataires ?
+La mention des objets C++ dans le guide Microsoft ne remplace pas
+l’identification de la concession applicable à ce binaire. Fournir
+l’image exacte, le dossier de preuve du link, le mode de distribution
+léger et l’entité de publication. Les réponses et l’acceptation doivent
+être conservées par le distributeur. Ne pas traiter une licence Community
+personnelle comme la preuve qu’elle s’étend à la copie Enterprise
+préinstallée sur GitHub. À défaut, préparer un build de publication à
+partir du même code sur une machine Windows de l’éditeur, avec l’édition,
+le toolset et le SDK admissibles et leurs termes enregistrés. Cette voie
+clarifie la provenance et le droit d’utiliser les outils ; elle ne
+dispense pas de qualifier le code lié ni les conditions de diffusion.
+Aucun support ni tiers n’a été contacté dans le cadre de cet audit.
+
+### Worker : empreinte, archives et liaison dynamique
+
+| Élément | Vérifié / limite |
+| --- | --- |
+| `pseudocraft-pdfium-worker.exe` | Le workflow compile Rust 1.95.0 pour `x86_64-pc-windows-msvc` avec `+crt-static`, et le [code Rust de cette version](https://raw.githubusercontent.com/rust-lang/rust/1.95.0/library/core/src/ffi/mod.rs) désigne `/defaultlib:libcmt`. L’exécutable épinglé du premier candidat léger a pour SHA-256 `9d9d0075e021e9975afd0980377fbb90580099753cb72d96ba0118210e538154`. Le graphe du worker Windows n’annonce pas de dépendance C++ compilée localement. |
+| Familles statiques | Microsoft [documente](https://learn.microsoft.com/fr-fr/cpp/c-runtime-library/crt-library-features?view=msvc-170) `libcmt.lib` (initialisation CRT), `libvcruntime.lib` (support du compilateur) et `libucrt.lib` (bibliothèque C universelle) pour cette voie. `libcpmt.lib` correspond à la STL C++ statique : ne pas l’attribuer au worker par analogie. Les archives disponibles et l’absence d’import DLL ne prouvent pas quels objets ont été retenus. |
+| Preuve par binaire | Le workflow extrait maintenant les noms des bibliothèques/membres CRT visibles dans la carte de liens du worker effectivement livré, associée à son SHA-256. Une carte ne recense pas nécessairement les éléments inlinés/optimisés ni l’origine juridique de chaque ligne. Compléter si nécessaire par [`/VERBOSE:LIB`](https://learn.microsoft.com/en-us/cpp/build/reference/verbose-print-progress-messages?view=msvc-170) (bibliothèque, objet et symbole résolu) et l’identité des archives MSVC/SDK. Un membre non visible n’est pas prouvé absent. |
+| `pdfium.dll` et ONNX Runtime | Binaires amont séparés. Leurs notices et leurs conditions propres restent applicables. La carte ne porte ni sur leur link, ni sur celui de l’EXE principal, du SDK WebView2 statique ou des stubs ; aucune affirmation de « zéro objet Microsoft embarqué » à l’échelle de l’ensemble. |
+
+**Remplacement techniquement possible, non appliqué.** Sur cette cible,
+le [mode dynamique Rust](https://doc.rust-lang.org/reference/linkage.html)
+sélectionne `msvcrt.lib`, qui peut encore fournir une initialisation
+statique, et le binaire peut demander les DLL UCRT / VCRUNTIME fournies
+par l’OS et le runtime Microsoft installé. Cela réduirait normalement
+le volume de code CRT incorporé dans le worker, sans garantir qu’il n’en
+reste absolument aucun et sans résoudre la question de l’outillage.
+L’application légère exige déjà VC++ x64 ; le prérequis serait nouveau
+pour le **worker pris isolément** (notamment le kit de qualification).
+Une copie présente sur l’hôte ne prouve pas qu’elle est accessible au
+processus LPAC. Les imports de démarrage arrivent avant le code du
+worker : un réglage tardif de recherche de bibliothèques ne suffit pas
+à prouver leur provenance. Voir [ordre de recherche Windows](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order).
+
+Gains attendus, pas mesurés : EXE potentiellement plus petit, pages DLL
+éventuellement partagées, maintenance de la DLL système indépendante ;
+coût possible au démarrage (résolution/initialisation d’imports) et
+sensibilité aux versions, aux politiques et aux ACL. Aucun bénéfice de
+rendu PDF n’est établi. Il faudrait mesurer démarrage à froid/chaud,
+taille et mémoire avec les mêmes PDF synthétiques, et requalifier le
+chargement d’images depuis l’emplacement système attendu, le jeton
+LPAC, l’IPC réel et tous les refus (prérequis absent/incompatible,
+chargement refusé, crash, délai, annulation). Ne pas élargir les
+droits ni livrer une DLL de secours pour que le test passe. Aussi
+vérifier que le ZIP et le Setup acceptent la version réellement
+qualifiée et que le pack préprovisionné reste utilisable hors ligne.
+**Recommandation au stade actuel : garder la liaison qualifiée** ;
+ne prototyper le mode dynamique qu’après validation, si Microsoft ne
+confirme pas les droits ou si ce changement réduit un risque réel.
+
+### Diagnostic : aucune redistribution du Framework
+
+Le lanceur compile uniquement nos sources C#, plus deux constantes de
+versions générées localement. `csc.exe` et les assemblies
+`System.Windows.Forms`, `System.Drawing` sont des composants fournis
+par Windows/.NET Framework ; ni le compilateur, ni les assemblies, ni
+l’installateur .NET ne sont copiés dans les paquets. Le lanceur utilise
+le [.NET Framework fourni avec Windows 11](https://learn.microsoft.com/fr-fr/dotnet/framework/install/on-windows-and-server)
+et les API de Windows. Le code de vérification importe des API système
+à l’exécution ; comparer un fichier de version ou vérifier une DLL
+de System32 ne redistribue pas la DLL. Pas d’assentiment REDIST distinct
+identifié pour **ce lanceur**. Cette conclusion ne règle pas l’usage
+de la chaîne MSVC sur le même runner. Le premier candidat a réussi les
+tests du diagnostic, mais l’inspection PE supposait à tort un import
+natif obligatoire de `mscoree.dll`. Le contrôle actualisé exige une
+image CLR x64 IL-only et n’accepte que l’import natif facultatif
+`mscoree.dll` ; l’absence d’une table d’import native n’est pas ignorée
+pour les autres binaires.
+
+### NSIS 3.10 / LZMA : distinguer avis, source et conditions de vente
+
+Le `COPYING` de la version 3.10 inclut la CPL 1.0, les exclusions,
+les avis et l’exception LZMA. S’ajoutent la notice MIT de `System.dll`
+x86 et celles de `nsis_tauri_utils` 0.6.1. Le nouveau contrôle lit la
+méthode de compression du Setup réellement généré et relève les
+empreintes des plugins ; les trois plugins NSIS doivent être
+identiques aux fichiers x86 Unicode du NSIS 3.10 installé, et le plugin
+Tauri doit correspondre à l’empreinte déjà auditée. Une notice
+recopiée du paquet de staging seule ne prouve pas la bonne version
+du binaire.
+
+- Le module LZMA lui-même demeure sous CPL ; l’exception n’étend pas
+  la CPL à PseudoCraft relié/emballé et ne supprime pas les obligations
+  sur le module. Conserver les avis et les droits des destinataires.
+  Les paquets incluent les pointeurs vers la [release source officielle
+  NSIS 3.10](https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/)
+  et [le commit source exact](https://github.com/nsis-dev/nsis/tree/dcc3cbce29f380c1883cbae7b2fb78b78132ee3c).
+  En cas de rediffusion du module sous des termes binaires propres, le
+  [§3 de la CPL](https://github.com/nsis-dev/nsis/blob/dcc3cbce29f380c1883cbae7b2fb78b78132ee3c/COPYING#L536)
+  impose notamment de protéger les autres contributeurs par des
+  exclusions, d’attribuer les conditions différentes à l’éditeur et
+  d’indiquer comment obtenir la source auprès de celui-ci. La voie
+  recommandée : distribuer le module sous sa CPL et l’exception,
+  séparément des conditions de PseudoCraft ; conserver aussi une copie
+  exacte de la source, disponible aux destinataires, sans dépendre
+  d’un lien externe pour la maintenir.
+- Le [§4 de la CPL](https://github.com/nsis-dev/nsis/blob/dcc3cbce29f380c1883cbae7b2fb78b78132ee3c/COPYING#L559)
+  prévoit, pour une offre commerciale incluant le module, une obligation
+  ciblée de défense/indemnisation au profit des autres contributeurs
+  pour les actes ou omissions du distributeur ; les réclamations de
+  propriété intellectuelle en sont exclues. Ce n’est ni une redevance
+  ni une interdiction de vente, ni un point à faire confirmer par
+  Microsoft. L’éditeur devra l’évaluer avant vente, et ne pas imposer
+  à la partie CPL des conditions propres incompatibles.
+- Le dossier documentaire et la source sont identifiés, mais la
+  conformité du **dernier Setup** n’est déclarée qu’après lecture
+  du relevé de son build ; une commercialisation ajoute la décision
+  de l’éditeur au titre du §4. Le verrou de diffusion reste fermé.

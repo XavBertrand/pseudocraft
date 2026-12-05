@@ -25,11 +25,17 @@ The non-vcpkg s390x Eigen patches are not part of this Windows build path.
 
 - [NSIS license and LZMA linking exception](https://nsis.sourceforge.io/License).
   [NSIS 3.10 corresponding source and release](https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/) and
-  [the pinned source tree](https://github.com/kichik/nsis/tree/v310);
+  [the pinned source tree](https://github.com/nsis-dev/nsis/tree/dcc3cbce29f380c1883cbae7b2fb78b78132ee3c);
   [Common Public License 1.0](https://opensource.org/license/cpl1-0).
   Match the NSIS release actually used, and for its LZMA module preserve the
   exact source-access instructions required by CPL §3. Linking the stub
-  does not subject the installed application to CPL.
+  does not subject the installed application to CPL. The LZMA module itself
+  remains available under CPL 1.0 and its linking exception. The copyright,
+  disclaimer and full terms are in the packaged NSIS COPYING. No separate
+  PseudoCraft terms supersede these rights. The versioned source above can be
+  downloaded without purchase. For a commercial product offering containing
+  the module, review CPL section 4 separately; the exception does not remove
+  the distributor obligations for that module.
 - [Tauri CLI 2.13.0 bundler source](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs)
   identifies its NSIS utility plugin and how the installer is selected.
   [Utility plugin 0.6.1 source and licenses](https://github.com/tauri-apps/nsis-tauri-utils/tree/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab).

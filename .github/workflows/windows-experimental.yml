@@ -61,11 +61,23 @@ jobs:
           py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel $files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
-          cargo build --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path crates/pdfium-worker/Cargo.toml --features windows-confined
+          $linkMap = Join-Path $env:RUNNER_TEMP 'pseudocraft-worker.map'
+          cargo rustc --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path crates/pdfium-worker/Cargo.toml --features windows-confined -- -C "link-arg=/MAP:$linkMap"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Extract names only, never archive bytes, addresses or local paths.
+          $crtObjects = @(Select-String -LiteralPath $linkMap -AllMatches -Pattern '(?i)\b(libcmt|libvcruntime|libucrt|libcpmt|msvcrt|msvcprt|vcruntime|ucrt|oldnames|legacy_stdio_definitions)(?:\.lib)?:\S+' |
+            ForEach-Object { $_.Matches.Value } | Sort-Object -Unique)
+          $crtNames = @($crtObjects | ForEach-Object { ($_ -split ':', 2)[0] } | Sort-Object -Unique)
+          Write-Host "Worker linker map: visible CRT libraries: $($crtNames -join ', '); visible archive members: $($crtObjects.Count)."
           $worker = Join-Path $files 'pseudocraft-pdfium-worker.exe'
           Copy-Item 'target/production-pdfium/x86_64-pc-windows-msvc/release/pseudocraft-pdfium-worker.exe' $worker
           $hash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            worker_sha256 = $hash
+            crt_mode = 'static'
+            visible_crt_libraries = $crtNames
+            visible_crt_archive_members = $crtObjects
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/windows-worker-crt-evidence.json -Encoding utf8
           "PSEUDOCRAFT_PDFIUM_WORKER_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "PSEUDOCRAFT_PDFIUM_TEST_ASSETS=$files" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test real application IPC against the pinned Windows worker
@@ -153,6 +165,7 @@ jobs:
           path: |
             target/windows-notice-verification.json
             target/windows-pe-imports.json
+            target/windows-worker-crt-evidence.json
           if-no-files-found: error
       - name: Upload the portable ZIP
         if: steps.notice-audit.outputs.publish == 'true'
