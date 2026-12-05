@@ -73,7 +73,7 @@ impl OcrSession {
         } else {
             rotation.or(previous.and_then(|stamp| stamp.manual))
         };
-        let page = render(&self.source, &mut self.reader, index, manual)?;
+        let page = render(&mut self.source, &mut self.reader, index, manual)?;
         let version =
             self.ledger
                 .visit(index, fingerprint(&page)?, manual, !page.image.is_empty())?;
@@ -86,7 +86,7 @@ impl OcrSession {
 }
 
 fn render(
-    source: &ocr_preview::Document,
+    source: &mut ocr_preview::Document,
     reader: &mut ocr_preview::Reader,
     index: usize,
     manual: Option<u16>,
@@ -325,13 +325,10 @@ pub(super) async fn approve_ocr_review(
         if session.revision != revision {
             return Err(Error::StaleRevision);
         }
+        let source = &mut session.source;
+        let reader = &mut session.reader;
         let pages = session.ledger.approve(pages, |index, visited| {
-            let page = render(
-                &session.source,
-                &mut session.reader,
-                index,
-                visited.and_then(|stamp| stamp.manual),
-            )?;
+            let page = render(source, reader, index, visited.and_then(|stamp| stamp.manual))?;
             if let Some(stamp) = visited
                 && stamp.fingerprint != fingerprint(&page)?
             {
