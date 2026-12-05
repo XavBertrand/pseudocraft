@@ -404,7 +404,7 @@ pub(super) fn diagnose(
     path: &Path,
     assets: &Path,
 ) -> Result<diagnostic::Document, diagnostic::Error> {
-    use diagnostic::{Error as D, assemble, geometry_frame, native_frame};
+    use self::diagnostic::{Error as D, assemble, geometry_frame, native_frame};
 
     let (_, input) = files::read_ocr_pdf_source(path).map_err(|_| D::Source)?;
     // No PDF bytes are transferred to PDFCraft or any second engine here.
