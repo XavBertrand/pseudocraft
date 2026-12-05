@@ -1,0 +1,185 @@
+[
+  {
+    "packages": [
+      "alloc-stdlib-0.2.4"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE",
+        "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+        "url": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "clipboard-win-5.4.3"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE",
+        "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+        "url": "https://raw.githubusercontent.com/DoumanAsh/clipboard-win/ed27008ae5d1f10cfbb266de039f0fb35fd05a56/LICENSE"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "flatbuffers-24.12.23"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "url": "https://raw.githubusercontent.com/google/flatbuffers/a2cd1ea3b6d3fee220106b5fed3f7ce8da9eb757/LICENSE"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "ocrs-0.13.1"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE-APACHE.txt",
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+        "url": "https://raw.githubusercontent.com/robertknight/ocrs/e5f1c5205326804637368422fe420aa1b9769676/LICENSE-APACHE.txt"
+      },
+      {
+        "file": "LICENSE-MIT.txt",
+        "sha256": "96b5371602fbd3cb11a680dade714465520c72b02397be5095a3c29b1a3fb30a",
+        "url": "https://raw.githubusercontent.com/robertknight/ocrs/e5f1c5205326804637368422fe420aa1b9769676/LICENSE-MIT.txt"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "rten-0.26.0",
+      "rten-base-0.26.0",
+      "rten-gemm-0.26.0",
+      "rten-imageproc-0.26.0",
+      "rten-model-file-0.26.0",
+      "rten-onnx-0.26.0",
+      "rten-parallel-0.26.0",
+      "rten-shape-inference-0.26.0",
+      "rten-simd-0.26.0",
+      "rten-tensor-0.26.0",
+      "rten-vecmath-0.26.0"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE-APACHE.txt",
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+        "url": "https://raw.githubusercontent.com/robertknight/rten/14cbf4620476f402237bb29f731a244d3b6bed4d/LICENSE-APACHE.txt"
+      },
+      {
+        "file": "LICENSE-MIT.txt",
+        "sha256": "5096967f408fab8da02f4b6dfac6b00ccc19ca17c635f9009ee74594ac275e18",
+        "url": "https://raw.githubusercontent.com/robertknight/rten/14cbf4620476f402237bb29f731a244d3b6bed4d/LICENSE-MIT.txt"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "unic-char-property-0.9.0",
+      "unic-char-range-0.9.0",
+      "unic-common-0.9.0",
+      "unic-ucd-version-0.9.0"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE-APACHE",
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-APACHE"
+      },
+      {
+        "file": "LICENSE-MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+        "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "unic-ucd-ident-0.9.0"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE-APACHE",
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-APACHE"
+      },
+      {
+        "file": "LICENSE-MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+        "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-MIT"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "webview2-com-0.38.2",
+      "webview2-com-sys-0.38.2"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE",
+        "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+        "url": "https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "nsis-3.10"
+    ],
+    "notices": [
+      {
+        "file": "COPYING",
+        "sha256": "aaea37916164501f5f5ebb93b1bf8b0927255a9f5fa6fb1af3a282e814343069",
+        "url": "https://raw.githubusercontent.com/kichik/nsis/v310/COPYING"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "nsis-tauri-utils-0.6.1"
+    ],
+    "notices": [
+      {
+        "file": "LICENSE_MIT",
+        "sha256": "1c1020fa10a6bf318717e82c911bcc54ebdfb9bb280460ae332bcb2f82f57fbe",
+        "url": "https://raw.githubusercontent.com/tauri-apps/nsis-tauri-utils/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab/LICENSE_MIT"
+      },
+      {
+        "file": "LICENSE_APACHE-2.0",
+        "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+        "url": "https://raw.githubusercontent.com/tauri-apps/nsis-tauri-utils/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab/LICENSE_APACHE-2.0"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "hayro-cmap-0.1.0"
+    ],
+    "notices": [
+      {
+        "file": "Adobe-mapping-resources-pdf-LICENSE.txt",
+        "sha256": "feb8b068a417681821823ef2e8995072aa111121fa11f8664038f78717f4497c",
+        "url": "https://raw.githubusercontent.com/adobe-type-tools/mapping-resources-pdf/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5/LICENSE.txt"
+      }
+    ]
+  },
+  {
+    "packages": [
+      "hayro-interpret-0.7.0"
+    ],
+    "notices": [
+      {
+        "file": "NOTICE.md",
+        "sha256": "9798c800e99c64f62700cb3c6104e10d4356c3c23a2880a41376d7f40c101d8c",
+        "url": "https://raw.githubusercontent.com/LaurenzV/hayro/0c98904d2ced8e37b63ed2bd1e60f95bc0c7c774/NOTICE.md"
+      }
+    ]
+  }
+]

@@ -10,6 +10,9 @@ on:
       - '!apps/desktop/docs/**'
       - 'crates/anonym-core/**'
       - 'crates/anonym-service/**'
+      - 'research/pdf-compat/pdfium-worker/**'
+      - 'crates/pdfium-worker/**'
+      - 'crates/windows-sandbox/**'
       - 'crates/gliner-bench/Cargo.toml'
       - 'tests/fixtures/**'
       - 'tools/m2/*.json'
@@ -34,6 +37,14 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: Parse packaging verification scripts
+        run: |
+          foreach ($script in 'tools/m3b/inspect-windows-imports.ps1', 'tools/m3b/verify-distribution-notices.ps1') {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -ne 0) { throw "Invalid packaging script ${script}: $errors" }
+          }
       - name: Select native Rust MSVC toolchain
         run: |
           rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
@@ -48,11 +59,51 @@ jobs:
           npm run check:tauri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test
+      - name: Build the confined PDFium worker and pin the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wheel = Join-Path $env:RUNNER_TEMP 'pypdfium2-5.15.2-py3-none-win_amd64.whl'
+          Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl' -OutFile $wheel -TimeoutSec 60
+          $files = Join-Path $env:RUNNER_TEMP 'pseudocraft-pdfium'
+          py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel $files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          $linkMap = Join-Path $env:RUNNER_TEMP 'pseudocraft-worker.map'
+          cargo rustc --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path crates/pdfium-worker/Cargo.toml --features windows-confined -- -C "link-arg=/MAP:$linkMap"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Extract names only, never archive bytes, addresses or local paths.
+          $crtObjects = @(Select-String -LiteralPath $linkMap -AllMatches -Pattern '(?i)\b(libcmt|libvcruntime|libucrt|libcpmt|msvcrt|msvcprt|vcruntime|ucrt|oldnames|legacy_stdio_definitions)(?:\.lib)?:\S+' |
+            ForEach-Object { $_.Matches.Value } | Sort-Object -Unique)
+          $crtNames = @($crtObjects | ForEach-Object { ($_ -split ':', 2)[0] } | Sort-Object -Unique)
+          Write-Host "Worker linker map: visible CRT libraries: $($crtNames -join ', '); visible archive members: $($crtObjects.Count)."
+          $worker = Join-Path $files 'pseudocraft-pdfium-worker.exe'
+          Copy-Item 'target/production-pdfium/x86_64-pc-windows-msvc/release/pseudocraft-pdfium-worker.exe' $worker
+          $hash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            worker_sha256 = $hash
+            crt_mode = 'static'
+            visible_crt_libraries = $crtNames
+            visible_crt_archive_members = $crtObjects
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/windows-worker-crt-evidence.json -Encoding utf8
+          "PSEUDOCRAFT_PDFIUM_WORKER_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PSEUDOCRAFT_PDFIUM_TEST_ASSETS=$files" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Test real application IPC against the pinned Windows worker
+        shell: pwsh
+        run: |
+          cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::pdfium::tests::packaged_worker -- --ignored --nocapture
       - name: Check and test experimental Rust commands on Windows
         run: |
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p anonymapp -p anonym-core -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc
+      - name: Check opt-in PDF raster bridge on Windows
+        run: |
+          cargo clippy --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --lib ocr_preview::frame::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr
       - name: Build and link experimental Windows x64 release
         working-directory: apps/desktop
         run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
@@ -63,6 +114,9 @@ jobs:
           $url = "https://github.com/$($pin.repository)/releases/download/$($pin.tag)/$($pin.file)"
           curl.exe -q --head --location --fail --silent --show-error --output NUL --retry 2 --max-time 60 --proto '=https' $url
           if ($LASTEXITCODE -ne 0) { throw 'The pinned GLiNER release asset must be published and downloadable without authentication.' }
+      - name: Install and verify the three pinned OCR models from GitHub
+        if: ${{ github.event.repository.private == false }}
+        run: cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::cache::tests::fetches_the_pinned_models_by_https -- --ignored
       - name: Fetch and validate the pinned ONNX Runtime
         run: |
           $ErrorActionPreference = 'Stop'
@@ -78,24 +132,59 @@ jobs:
           foreach ($file in $runtime.files.Keys) {
             Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
           }
+      - name: Collect notices for the exact Windows dependency graph
+        run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
+      - name: Build and test the independent Windows prerequisite diagnostic
+        run: ./tools/m3b/build-windows-prerequisites.ps1 -Destination target/prerequisites
       - name: Assemble and validate the Windows runtime package
         run: |
           ./tools/m3b/assemble-experimental.ps1 `
             -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
-            -Destination target/experimental-package
+            -Destination target/experimental-package `
+            -NoticeDirectory target/distribution-notices `
+            -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
+            -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Verify the actual Windows PE dependency inventory
+        run: ./tools/m3b/inspect-windows-imports.ps1 -Stage target/experimental-package -Evidence target/windows-pe-imports.json
       - name: Create the portable ZIP
-        run: Compress-Archive -Path 'target/experimental-package/*' -DestinationPath 'target/PseudoCraft-Windows-x64-Portable.zip'
+        run: ./tools/m3b/pack-windows-portable.ps1 -Stage target/experimental-package -Portable target/PseudoCraft-Windows-x64-Portable.zip
       - name: Build the NSIS installer from the same verified runtime files
         working-directory: apps/desktop
-        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --config src-tauri/tauri.m1-demo.conf.json --config src-tauri/tauri.m4-runtime.conf.json --no-binary-patching --ci
+        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --config src-tauri/tauri.light-windows.conf.json --config src-tauri/tauri.m4-runtime.conf.json --no-binary-patching --ci
       - name: Stage the single Windows setup executable
         run: |
           $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows NSIS setup executable.' }
           Copy-Item -LiteralPath $installers[0].FullName -Destination 'target/PseudoCraft-Windows-x64-Setup.exe'
-      - name: Report Windows package sizes and hashes (public binary freeze)
+      - name: Record generated package sizes and hashes
         run: |
-          Get-ChildItem -LiteralPath 'target' -File | Where-Object Name -Match '^PseudoCraft-Windows-x64-(Portable|Setup)' | ForEach-Object {
-            Write-Host "$($_.Name): $($_.Length) bytes; SHA256 $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+          $files = foreach ($name in 'PseudoCraft-Windows-x64-Portable.zip', 'PseudoCraft-Windows-x64-Setup.exe') {
+            $file = Get-Item -LiteralPath (Join-Path 'target' $name)
+            $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            [ordered]@{ name = $name; bytes = $file.Length; sha256 = $sha }
+            Write-Host "Generated ${name}: $($file.Length) bytes (SHA-256 $sha)"
           }
+          [ordered]@{ source_commit = $env:GITHUB_SHA; status = 'assembled_only'; packages = @($files) } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/windows-package-measurements.json -Encoding utf8
+      - name: Verify the notices inside the generated ZIP and Setup
+        id: notice-audit
+        run: |
+          ./tools/m3b/verify-distribution-notices.ps1 `
+            -Stage target/experimental-package `
+            -Portable target/PseudoCraft-Windows-x64-Portable.zip `
+            -Setup target/PseudoCraft-Windows-x64-Setup.exe `
+            -PrerequisiteEvidence target/prerequisites/prerequisite-verification.json `
+            -Evidence target/windows-notice-verification.json
+      - name: Upload the notice verification evidence (no executables)
+        if: ${{ !cancelled() && hashFiles('target/windows-worker-crt-evidence.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-notice-verification
+          path: |
+            target/windows-notice-verification.json
+            target/windows-pe-imports.json
+            target/windows-worker-crt-evidence.json
+            target/windows-package-measurements.json
+            target/prerequisites/prerequisite-verification.json
+          if-no-files-found: error

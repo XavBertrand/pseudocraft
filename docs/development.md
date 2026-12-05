@@ -67,6 +67,66 @@ Measure time to an interactive window separately from model-ready time. Measure 
 
 Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office or model caches for the core run. Test each shipped distribution both with networking blocked and under observation with networking available. Audit application process-tree traffic and listening sockets, including child runtimes. Exercise fixed runtime startup without relying on a machine-wide WebView2 install where feasible. Test restart, package upgrade, uninstall behavior, Unicode paths, clipboard, model/DLL removal, reopening protected sessions and original-file integrity. Use a separate licensed Office VM for open/repair and visual-format checks. Capture only synthetic evidence and record package size, model hash, cold/warm latency and peak memory. Gate every advertised format and distribution independently.
 
+## Construire le ZIP portable Windows x64 depuis WSL
+
+Depuis la racine du dépôt, dans le terminal WSL de RustRover, sur un arbre
+qui contient le packaging Windows léger et le worker PDFium de la PR #18 :
+
+```bash
+./scripts/build-portable-windows-from-wsl.sh
+```
+
+Le lanceur transmet par défaut `C:\Users\bertr\miniforge3\envs\py311_llm\python.exe`
+à PowerShell. Sans argument, le build se replie sur `py.exe -3` si ce fichier
+est absent. Avec `--python-exe`, passez un chemin Windows absolu entre
+apostrophes dans WSL. Si le fichier indiqué est introuvable, le build s’arrête.
+
+```bash
+./scripts/build-portable-windows-from-wsl.sh --python-exe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe'
+```
+
+Le build vérifie que l’interpréteur sélectionné est en version 3.11 ou
+supérieure, puis l’utilise pour extraire PDFium et collecter les notices.
+
+Lancez `bash tests/build-portable-windows-from-wsl.sh` pour vérifier, avec un
+PowerShell simulé, les arguments transmis avec et sans `--python-exe`, dont
+la transmission des chemins contenant des espaces.
+
+Le résultat est `target/portable-windows/build-*/PseudoCraft-Windows-x64-Portable-DEV.zip`.
+Git ignore ce dossier. Le script affiche le chemin absolu WSL, la taille en
+octets et le SHA-256 du ZIP. Il ne fait aucun envoi à GitHub et ne produit
+aucun installateur.
+
+- **WSL** avec interopérabilité Windows active, `pwsh.exe` dans le PATH du terminal, Git, rsync et les utilitaires GNU usuels. Rouvrez le terminal WSL si une installation Windows a modifié le PATH.
+- **Hôte de compilation Windows 11 x64** avec PowerShell 7.4+ x64, Node.js 24 x64 avec npm, Rustup avec le toolchain `1.95.0-x86_64-pc-windows-msvc` déjà installé et Python 3.11+.
+- **Outils de compilation Windows** avec MSVC v143 x64/x86, un SDK Windows x64 complet, les DLL VC143 x64 et le compilateur Windows .NET Framework x64 `csc.exe`. Visual Studio Community 2026 peut fournir ces outils via le composant MSVC v143 x64/x86 de Visual Studio Installer. Le script affiche l’installation, le toolset et le SDK sélectionnés, puis initialise cet environnement pour le build. Le lanceur lit les versions des DLL VC143 de l’installation.
+- **Espace disque et réseau de build** pour la compilation Rust, les dépendances verrouillées et les actifs HTTPS épinglés. Le dossier temporaire Windows doit être accessible en écriture depuis WSL sur un lecteur Windows local.
+
+Le script copie les fichiers suivis présents et les fichiers non suivis
+non ignorés dans un nouveau dossier temporaire Windows. Enregistrez vos
+modifications avant le lancement et attendez la fin de la copie avant de
+modifier des fichiers ou de changer de branche. Cette copie donne à
+`npm.cmd` un répertoire de travail sur un lecteur local et isole les
+fichiers générés de l’arbre WSL.
+
+Le build réutilise la chaîne Windows MSVC du workflow expérimental.
+Il compile le worker avec `windows-confined` et le CRT statique, intègre son
+empreinte dans le build Tauri, vérifie les actifs PDFium et ONNX Runtime,
+collecte les notices, construit le lanceur et contrôle les imports PE.
+Il utilise les scripts existants pour assembler le ZIP et compare les
+fichiers archivés à l’assemblage par SHA-256. Le ZIP de développement ne
+remplace pas les tests IPC sous LPAC, la vérification conjointe ZIP/Setup
+du CI ni la qualification Windows 11 sur machine propre.
+Le workflow de référence utilise l’image `windows-2022`. Pour reproduire
+ce périmètre de validation, relancez le workflow sur cette image.
+[Workflow Windows expérimental](../.github/workflows/windows-experimental.yml)
+
+Sur le **poste cible Windows 11 x64**, extrayez le ZIP complet sur un
+lecteur local et ouvrez `PseudoCraft.exe` à sa racine. Le lanceur vérifie
+les runtimes Visual C++ x64 et WebView2 Evergreen déjà installés. Le ZIP
+ne contient ni DLL redistribuable Visual C++ ni installateur WebView2.
+[Guide de validation Windows](windows-light-validation.md)
+
 ## Experimental Windows TXT build
 
 A separate Windows workflow builds the TXT experimental variant on relevant pushes and manual dispatch. It uses the same verified ONNX Runtime and Visual C++ files in `PseudoCraft-Windows-x64-Portable.zip` and `PseudoCraft-Windows-x64-Setup.exe`. Both packages automatically provision the per-user GLiNER and OCR caches at startup. Public builds check anonymous access to the pinned GLiNER release. Verified caches are reused offline across compatible upgrades. [M3B build and provisioning](milestones/M3B-tasks.md) · [OCR models and pins](milestones/M5D-ocr-preview.md)

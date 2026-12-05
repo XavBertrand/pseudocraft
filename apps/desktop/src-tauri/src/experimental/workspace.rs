@@ -100,6 +100,7 @@ pub struct Review {
     revision_id: String,
     filename: String,
     format: &'static str,
+    ocr_reviewed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     page_starts: Option<Vec<usize>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -533,6 +534,18 @@ impl Workspace {
             .ok_or(Error::InvalidSelection)
     }
 
+    pub fn export_dialog_options(
+        &self,
+        selection: &Selection,
+        token: &str,
+        suggestion: &str,
+    ) -> Result<(PathBuf, &'static str), Error> {
+        let directory = self.export_directory(selection, token)?;
+        let operation = self.operation(selection, token)?;
+        let draft = operation.approved.as_ref().ok_or(Error::ReviewPending)?;
+        Ok((directory, export_extension(draft, suggestion)?))
+    }
+
     pub fn export(
         &mut self,
         selection: &Selection,
@@ -540,24 +553,19 @@ impl Workspace {
         directory: &Path,
         filename: &str,
     ) -> Result<DocumentView, Error> {
-        let mut components = Path::new(filename).components();
-        if filename.len() > 1024
-            || !matches!(components.next(), Some(Component::Normal(name)) if name == filename)
-            || components.next().is_some()
-        {
-            return Err(Error::InvalidSelection);
-        }
-        self.export_directory(selection, token)?;
+        let (_, format) = self.export_dialog_options(selection, token, filename)?;
         let operation = self.operation(selection, token)?;
         let draft = operation.approved.clone().ok_or(Error::ReviewPending)?;
         let revision = operation.revision_id.clone();
         let store = self.write_store()?;
-        match store.export_txt(
-            &selection.case_id,
-            &revision,
-            draft,
-            &directory.join(filename),
-        ) {
+        let destination = directory.join(filename);
+        let write_pdf = format == "pdf";
+        let export = if write_pdf {
+            store.export_ocr_pdf(&selection.case_id, &revision, draft, &destination)
+        } else {
+            store.export_txt(&selection.case_id, &revision, draft, &destination)
+        };
+        match export {
             Ok(record) if record.state == ExportState::Published => {
                 self.operation = None;
                 Ok(record.into())
@@ -714,6 +722,7 @@ fn review_view(
         revision_id: revision_id.to_owned(),
         filename,
         format: if page_starts.is_some() { "pdf" } else { "txt" },
+        ocr_reviewed: draft.is_ocr(),
         page_starts,
         wrapped_table_pages,
         text: draft.text().to_owned(),
@@ -739,13 +748,31 @@ fn review_view(
     })
 }
 
+fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Error> {
+    let path = Path::new(filename);
+    let mut components = path.components();
+    if filename.len() > 1024
+        || filename.contains(['/', '\\', ':', '\0'])
+        || !matches!(components.next(), Some(Component::Normal(name)) if name == filename)
+        || components.next().is_some()
+    {
+        return Err(Error::InvalidSelection);
+    }
+    match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("pdf") && draft.is_ocr() => Ok("pdf"),
+        Some(ext) if ext.eq_ignore_ascii_case("txt") => Ok("txt"),
+        _ => Err(Error::ExportFormatMismatch),
+    }
+}
+
 fn export_name(draft: &TxtDraft) -> Result<String, Error> {
     let stem = draft
         .path()
         .file_stem()
         .and_then(|name| name.to_str())
         .ok_or(Error::InvalidSelection)?;
-    Ok(format!("{stem}.anon.txt"))
+    let extension = if draft.is_ocr() { "pdf" } else { "txt" };
+    Ok(format!("{stem}.anon.{extension}"))
 }
 
 fn apply_edits(

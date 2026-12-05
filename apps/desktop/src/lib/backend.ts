@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { BackendConnection, BackendInfo, CaseDropEvent, NativeDropEvent, ServiceError } from "../types/workspace";
+import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
@@ -9,12 +9,14 @@ const messages: Record<ServiceError, string> = {
   pdf_unreliable_text: "Le texte de ce PDF ne peut pas être vérifié. Exportez le document source en TXT UTF-8, puis ouvrez ce fichier.",
   pdf_unsupported: "Ce PDF utilise une structure ou des éléments de page non pris en charge. Pour continuer, exportez le document source en TXT UTF-8.",
   pdf_invalid: "Ce fichier PDF ne peut pas être lu. Vérifiez son format ou exportez une nouvelle copie depuis le document source.",
-  pdf_ocr_preview_available: "Ce document peut être lu avec « Aperçu OCR d’un PDF scanné ou mixte ». Ce mode affiche les pages et la transcription en lecture seule.",
+  import_cancelled: "Import annulé. Le fichier et le dossier restent inchangés.",
   pdf_limit: "Ce PDF dépasse les limites de traitement. Divisez-le en fichiers plus petits ou exportez-le en TXT UTF-8.",
   ocr_assets_missing: "Le moteur d’exécution OCR manque au paquet. Réextrayez le ZIP complet.",
+  ocr_model_missing: "Ce PDF nécessite la lecture OCR. Installez ou importez les modèles OCR dans Options → Modèles locaux, puis rouvrez le document.",
   ocr_model_download: "Le téléchargement des modèles OCR a échoué. Vérifiez la connexion, puis réessayez.",
   ocr_model_invalid: "Un modèle OCR n’a pas pu être vérifié. Réessayez le chargement.",
   ocr_model_cache: "Impossible de lire ou d’écrire le cache OCR dans votre dossier personnel. Vérifiez les droits d’accès et l’espace disque.",
+  ocr_unresolved: "Une page ne peut pas être transcrite. Complétez son texte ou laissez-la de côté dans Détails et options.",
   ocr_preview_failed: "L’aperçu OCR a échoué. Vérifiez les ressources du moteur ou essayez un autre PDF.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
   session_not_found: "Ce dossier n’est plus disponible. Sélectionnez un autre dossier.",
@@ -23,7 +25,7 @@ const messages: Record<ServiceError, string> = {
   folder_unavailable: "Impossible d’ouvrir le dossier de démonstration.",
   operation_unavailable: "Cette opération est indisponible dans ce mode.",
   model_loading: "Le moteur local est en cours de chargement.",
-  model_missing: "Ressources du moteur manquantes. Extrayez le paquet Windows complet, puis réessayez.",
+  model_missing: "Modèle GLiNER ou moteur local manquant. Ouvrez Options → Modèles locaux pour installer GLiNER ou réextrayez le paquet complet.",
   model_invalid: "Ressources du moteur non conformes. Réessayez le téléchargement ou réextrayez le paquet Windows.",
   model_initialization: "Le moteur CPU n’a pas pu démarrer. Vérifiez le dossier assets et les prérequis Windows x64, puis relancez l’application.",
   model_download: "Impossible de télécharger le modèle GLiNER. Vérifiez votre connexion et la disponibilité du paquet, puis réessayez.",
@@ -45,7 +47,8 @@ const messages: Record<ServiceError, string> = {
   text_too_large: "La réponse dépasse la limite de 1 Mio.",
   local_path_required: "Choisissez un fichier sur un disque local, hors du réseau et des dossiers redirigés.",
   stale_selection: "Le dossier actif a changé. Reprenez l’action depuis le dossier sélectionné.",
-  export_failed: "Impossible d’enregistrer le TXT. Vérifiez l’emplacement et les droits d’écriture.",
+  export_failed: "Impossible d’enregistrer le fichier. Vérifiez l’emplacement et les droits d’écriture.",
+  export_format_mismatch: "L’extension ne correspond pas au format choisi. Ouvrez à nouveau « Enregistrer sous » et utilisez la bonne extension.",
   destination_changed: "Le fichier de destination a changé. Relancez l’export pour vérifier la destination.",
   original_destination: "Le fichier original est protégé. Choisissez une autre destination.",
   not_exported: "Exportez d’abord le fichier TXT validé.",
@@ -67,6 +70,7 @@ const messages: Record<ServiceError, string> = {
 };
 
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
+  ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
   ocr_model_download: "The OCR model download failed. Check your connection and try again.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
@@ -77,7 +81,7 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   pdf_unreliable_text: "The text in this PDF could not be verified. Export the source document as UTF-8 TXT, then open that file.",
   pdf_unsupported: "This PDF uses unsupported document structure or page elements. To continue, export the source document as UTF-8 TXT.",
   pdf_invalid: "This PDF could not be read. Check the file format or export a new copy from the source document.",
-  pdf_ocr_preview_available: "Open this document with “OCR preview for scanned or mixed PDFs” to view its pages and transcription in read-only mode.",
+  import_cancelled: "Import cancelled. The original file and case were not changed.",
   pdf_limit: "This PDF exceeds the processing limits. Split it into smaller files or export it as UTF-8 TXT.",
 };
 
@@ -87,8 +91,8 @@ export function messageFor(error: unknown, fallback: string, experimental = fals
       return pdfErrorsEn[error as ServiceError]!;
     }
     if (error === "unsupported_file") return language === "en"
-      ? "Choose a UTF-8 TXT file or a text PDF."
-      : "Choisissez un fichier TXT UTF-8 ou un PDF textuel.";
+      ? "Choose a UTF-8 TXT file or a PDF."
+      : "Choisissez un fichier TXT UTF-8 ou un PDF.";
     if (error === "processing_failed") return "Impossible de traiter cette demande locale. Vérifiez la revue et réessayez.";
     if (error === "export_failed") return "La vérification du fichier a échoué. Vérifiez les droits d’accès et choisissez un dossier sur un disque NTFS local pour exporter.";
     if (error === "folder_unavailable") return "Impossible d’ouvrir le dossier d’export.";
@@ -112,16 +116,20 @@ export async function connectBackend(): Promise<BackendConnection> {
           delete: (caseId) => invoke("delete_case", { caseId }),
           history: (selection) => invoke("case_history", { selection }),
           modelStatus: () => invoke("get_model_status"),
-          retryModel: () => invoke("retry_model"),
-          pickOcrPreview: (selection) => invoke("pick_ocr_preview", { selection }),
-          ocrPreviewPage: (selection, page) => invoke("get_ocr_preview_page", { selection, page }),
-          closeOcrPreview: (selection) => invoke("close_ocr_preview", { selection }),
-          pickReview: (selection) => invoke("pick_txt_review", { selection }),
+          downloadModels: (kind) => invoke("download_models", { kind }),
+          importModelPack: (kind) => invoke("import_model_pack", { kind }),
+          ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
+            { selection, page, rotation, sessionId, resetRotation }),
+          closeOcrPreview: (selection, sessionId) => invoke("close_ocr_preview", { selection, sessionId }),
+          approveOcrReview: (selection, sessionId, pages) => invoke("approve_ocr_review", { selection, sessionId, pages }),
+          pickDocument: (selection) => invoke("pick_document", { selection }),
+          cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
+          onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),
           review: (selection, token) => invoke("get_txt_review", { selection, token }),
           approve: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits }),
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),
           cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
-          onDrop: (handler) => listen<CaseDropEvent>("txt-file-dropped", ({ payload }) => handler(payload)),
+          onDrop: (handler) => listen<CaseDropEvent>("document-file-dropped", ({ payload }) => handler(payload)),
           exportFile: (selection, token, filename) => invoke("export_txt", { selection, token, filename }),
           verify: (selection, operationId) => invoke("verify_case_export", { selection, operationId }),
           reveal: (selection, operationId) => invoke("reveal_in_folder", { selection, operationId }),

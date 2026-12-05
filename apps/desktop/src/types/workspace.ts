@@ -34,8 +34,9 @@ export interface DeanonymizeResult {
 export type ServiceError =
   | "unsupported_file"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
-  | "pdf_ocr_preview_available"
-  | "ocr_assets_missing" | "ocr_preview_failed"
+  | "import_cancelled"
+  | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"
+  | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
   | "invalid_selection"
   | "session_not_found"
@@ -52,7 +53,7 @@ export type ServiceError =
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
   | "stale_restore_revision" | "source_changed" | "destination_occupied" | "intervention_required" | "recovery_required"
-  | "export_failed" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
+  | "export_failed" | "export_format_mismatch" | "destination_changed" | "original_destination" | "not_exported" | "artifact_changed" | "artifact_missing";
 
 export type NativeDropEvent<T = SessionSummary> =
   | { status: "started" }
@@ -63,14 +64,15 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelStatus = ModelState & { ocr: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation";
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
   email: "Courriel", phone_number: "Téléphone", date: "Date", iban: "IBAN", nir: "Numéro de sécurité sociale",
   siren: "SIREN", siret: "SIRET", username: "Identifiant de connexion", case_id: "Référence de dossier",
   credit_card: "Carte bancaire", bank_account: "Compte bancaire", license_plate: "Immatriculation",
-  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", driving_licence: "Permis de conduire",
+  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", student_id: "Identifiant élève", driving_licence: "Permis de conduire",
 } as const;
 
 export interface ManualSpan {
@@ -100,6 +102,7 @@ export interface ReviewDraft {
   token: string;
   filename: string;
   format?: "txt" | "pdf";
+  ocrReviewed?: boolean;
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
@@ -184,20 +187,58 @@ export interface ReviewConflict {
 
 export type ReviewApproval = ApprovedReview | ReviewConflict;
 
+export type ImportedDocument =
+  | { kind: "review"; review: CaseReview }
+  | { kind: "ocr"; page: OcrPreviewPage };
+
+export type ImportProgress = {
+  selection: CaseSelection;
+  importId: number;
+  stage: "identify" | "review" | "ocr";
+};
+
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
-  | { status: "finished"; selection: CaseSelection; result: { Ok: string } | { Err: ServiceError } };
+  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError } };
 
 export interface RestoreTarget {
   revisionId: string;
   operationId: string | null;
 }
 
+export type OcrRotation = 0 | 90 | 180 | 270;
+
 export interface OcrPreviewPage {
+  sessionId: number;
+  pageVersion: number;
   page: number;
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
+  pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
+  coverage?: "needs_review" | "not_processed";
+  notices?: string[];
+  structure?: {
+    // The Rust response projects this array to lines in the same order.
+    lines: { source: "native" | "ocr" }[];
+    text?: string;
+    coverage?: "verifiedNative" | "unverified" | "needsReview";
+    layout?: "lines" | "columns" | "tableCandidate" | "ambiguous";
+    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit")[];
+  } | null;
+  orientation?: {
+    applied: OcrRotation;
+    predicted?: OcrRotation | null;
+    confidence?: number | null;
+    status: "automatic" | "uncertain" | "manual" | "unavailable";
+  } | null;
+}
+
+export interface OcrApprovalPage {
+  page: number;
+  pageVersion: number;
+  text: string;
+  resolution: "transcribed" | "omitted";
 }
 
 export interface CaseBackend {
@@ -208,11 +249,14 @@ export interface CaseBackend {
   delete(caseId: string): Promise<void>;
   history(selection: CaseSelection): Promise<CaseView>;
   modelStatus(): Promise<ModelStatus>;
-  retryModel(): Promise<void>;
-  pickOcrPreview?(selection: CaseSelection): Promise<OcrPreviewPage | null>;
-  ocrPreviewPage?(selection: CaseSelection, page: number): Promise<OcrPreviewPage>;
-  closeOcrPreview?(selection: CaseSelection): Promise<void>;
-  pickReview(selection: CaseSelection): Promise<CaseReview | null>;
+  downloadModels(kind: ModelKind): Promise<void>;
+  importModelPack(kind: ModelKind): Promise<boolean>;
+  ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
+  closeOcrPreview?(selection: CaseSelection, sessionId: number): Promise<void>;
+  approveOcrReview?(selection: CaseSelection, sessionId: number, pages: OcrApprovalPage[]): Promise<CaseReview>;
+  pickDocument(selection: CaseSelection): Promise<ImportedDocument | null>;
+  cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
+  onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;

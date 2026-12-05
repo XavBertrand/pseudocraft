@@ -1,0 +1,7 @@
+{
+  "status": "blocked",
+  "blockers": [
+    "Build Tools / hosted Windows CI: confirm this distributor's entitlement to build and to ship the statically linked MSVC CRT in the worker; confirm applicable §5 conditions and assent. No MSVC runtime DLL or standalone Microsoft installer is shipped.",
+    "NSIS: verify provenance of the generated stub/plugins and retain exact LZMA CPL source/notice obligations. The x86 System.dll MIT notice is now included."
+  ]
+}

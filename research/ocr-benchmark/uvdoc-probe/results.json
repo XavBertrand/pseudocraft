@@ -1,0 +1,251 @@
+{
+  "cpu_threads_ort": 1,
+  "ort": "1.24.3",
+  "opencv": "4.10.0",
+  "python": "3.12.16",
+  "uvdoc_session_init_ms": 331.19,
+  "uvdoc_onnx_bytes": 31684150,
+  "peak_rss_uvdoc_process_mib": 554.0,
+  "data": {
+    "clean": {
+      "raw": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 0.0,
+        "rectification_hot_ms": 0.0,
+        "subprocess_ocr_ms": 745.86,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "affine": {
+        "angle": 0.0,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 26.84,
+        "rectification_hot_ms": 25.93,
+        "subprocess_ocr_ms": 752.88,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "uvdoc": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 986.58,
+        "rectification_hot_ms": 667.71,
+        "subprocess_ocr_ms": 658.93,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      }
+    },
+    "skew4": {
+      "raw": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 0.23,
+        "rectification_hot_ms": 0.0,
+        "subprocess_ocr_ms": 712.59,
+        "metrics": {
+          "char_errors": 4,
+          "chars": 392,
+          "word_errors": 3,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 15,
+          "accented_present": 15,
+          "fields_total": 4,
+          "fields_exact": 2,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "affine": {
+        "angle": -4.0,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 53.58,
+        "rectification_hot_ms": 63.34,
+        "subprocess_ocr_ms": 673.86,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 392,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 15,
+          "accented_present": 15,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "uvdoc": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 608.04,
+        "rectification_hot_ms": 674.92,
+        "subprocess_ocr_ms": 542.13,
+        "metrics": {
+          "char_errors": 2,
+          "chars": 392,
+          "word_errors": 3,
+          "words": 57,
+          "words_present": 54,
+          "accented_words": 15,
+          "accented_present": 15,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 0,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      }
+    },
+    "wave-and-perspective": {
+      "raw": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 0.0,
+        "rectification_hot_ms": 0.0,
+        "subprocess_ocr_ms": 571.33,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "affine": {
+        "angle": 0.0,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 26.03,
+        "rectification_hot_ms": 24.18,
+        "subprocess_ocr_ms": 540.09,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      },
+      "uvdoc": {
+        "angle": null,
+        "shape_hw": [
+          2200,
+          1650
+        ],
+        "rectification_first_ms": 736.73,
+        "rectification_hot_ms": 691.4,
+        "subprocess_ocr_ms": 800.53,
+        "metrics": {
+          "char_errors": 1,
+          "chars": 391,
+          "word_errors": 1,
+          "words": 57,
+          "words_present": 56,
+          "accented_words": 16,
+          "accented_present": 16,
+          "fields_total": 4,
+          "fields_exact": 3,
+          "fields_casefold": 3,
+          "order_pairs": 2,
+          "order_pairs_ok": 2,
+          "rows_total": 0,
+          "rows_colocated": 0
+        }
+      }
+    }
+  }
+}

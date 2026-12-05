@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/anonym-core", "crates/anonym-service", "apps/desktop/src-tauri", "crates/gliner-bench"]
+exclude = ["crates/windows-sandbox", "crates/pdfium-worker"]
 default-members = ["crates/anonym-core"]
 resolver = "3"
 

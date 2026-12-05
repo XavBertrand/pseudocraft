@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord,
+  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -27,6 +27,9 @@ const published: DocumentRecord = {
   format: "txt", substitutions: 1,
 };
 let drop: (payload: CaseDropEvent) => void;
+let progress: (payload: ImportProgress) => void;
+const reviewResult = (review: CaseReview): ImportedDocument => ({ kind: "review", review });
+const ocrResult = (page: OcrPreviewPage): ImportedDocument => ({ kind: "ocr", page });
 
 function result(value: string): DeanonymizeResult {
   return { plain_text: value, segments: [{ text: value, is_restored: true, original_pseudonym: "Léo" }], restored_count: 1 };
@@ -41,8 +44,11 @@ function backend(): CaseBackend {
     delete: vi.fn().mockResolvedValue(undefined),
     history: vi.fn().mockResolvedValue(firstView),
     modelStatus: vi.fn().mockResolvedValue({ state: "idle", ocr: { state: "ready" } }),
-    retryModel: vi.fn().mockResolvedValue(undefined),
-    pickReview: vi.fn().mockResolvedValue(draft),
+    downloadModels: vi.fn().mockResolvedValue(undefined),
+    importModelPack: vi.fn().mockResolvedValue(true),
+    pickDocument: vi.fn().mockResolvedValue(reviewResult(draft)),
+    cancelImport: vi.fn().mockResolvedValue(true),
+    async onImportProgress(handler) { progress = handler; return () => {}; },
     review: vi.fn().mockResolvedValue(draft),
     approve: vi.fn().mockResolvedValue({ token: draft.token, filename: "synthétique.anon.txt", substitutions: 1, text: "📎 Léo" }),
     resumeReview: vi.fn().mockResolvedValue(undefined),
@@ -99,8 +105,8 @@ describe("persistent TXT desktop workspace", () => {
     // The cases can render before the startup effect reads the model status.
     await waitFor(() => expect(service.modelStatus).toHaveBeenCalled());
     expect(service.open).not.toHaveBeenCalled();
-    expect(service.retryModel).not.toHaveBeenCalled();
-    expect(service.pickReview).not.toHaveBeenCalled();
+    expect(service.downloadModels).not.toHaveBeenCalled();
+    expect(service.pickDocument).not.toHaveBeenCalled();
     fireEvent.click(button("Nouveau dossier"));
     fireEvent.change(screen.getByLabelText("Nom du dossier"), { target: { value: "Dossier B" } });
     fireEvent.click(button("Créer le dossier"));
@@ -119,47 +125,394 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.open).toHaveBeenLastCalledWith(null);
   });
 
-  it("shows a local OCR preview separately from the exportable review", async () => {
+  it("closes and clears the new-case form only after creation succeeds and selects its result", async () => {
     const service = backend();
-    const page = { page: 0, pageCount: 2, image: "AA==", lines: [{ text: "IBAN lu", bounds: [0.1, 0.2, 0.8, 0.3] as [number, number, number, number] }] };
-    service.pickOcrPreview = vi.fn().mockResolvedValue(page);
-    service.ocrPreviewPage = vi.fn().mockResolvedValue({ ...page, page: 1, lines: [] });
-    service.closeOcrPreview = vi.fn().mockResolvedValue(undefined);
+    let finish!: (view: CaseView) => void;
+    vi.mocked(service.create).mockRejectedValueOnce("case_name")
+      .mockImplementationOnce(() => new Promise<CaseView>((resolve) => { finish = resolve; }));
     await openFirst(service);
-    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
-    expect(await screen.findByRole("region", { name: "Aperçu OCR local" })).toBeTruthy();
-    expect(service.pickOcrPreview).toHaveBeenCalledWith(selection);
-    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
-    fireEvent.click(button("IBAN lu"));
-    expect(button("IBAN lu").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(button("Page suivante"));
-    await screen.findByText(/Aucune ligne repérée/);
-    expect(service.ocrPreviewPage).toHaveBeenCalledWith(selection, 1);
-    expect(service.pickReview).not.toHaveBeenCalled();
-    expect(service.exportFile).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
-    fireEvent.click(button("Fermer l’aperçu OCR"));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Aperçu OCR local" })).toBeNull());
-    expect(service.closeOcrPreview).toHaveBeenCalledWith(selection);
+    const newCase = { ...secondView, case: { ...second, id: "c", name: "Dossier C" }, selection: { caseId: "c", generation: 3 } };
+    fireEvent.click(button("Nouveau dossier"));
+    fireEvent.change(screen.getByLabelText("Nom du dossier"), { target: { value: "  Dossier C  " } });
+    fireEvent.click(button("Créer le dossier"));
+    await screen.findByRole("alert");
+    expect((screen.getByLabelText("Nom du dossier") as HTMLInputElement).value).toBe("  Dossier C  ");
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    fireEvent.click(button("Créer le dossier"));
+    expect(button("Créer le dossier").disabled).toBe(true);
+    expect(screen.getByLabelText("Nom du dossier")).toBeTruthy();
+    await act(async () => finish(newCase));
+    await screen.findByRole("heading", { name: "Dossier C" });
+    expect(service.create).toHaveBeenLastCalledWith("Dossier C");
+    expect(button("Dossier C").getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByLabelText("Nom du dossier")).toBeNull();
+    expect(service.open).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Nouveau dossier"));
+    expect((screen.getByLabelText("Nom du dossier") as HTMLInputElement).value).toBe("");
   });
 
-  it("offers a startup retry after an OCR-only download failure and keeps normal import available", async () => {
+  it("accepts a multipage OCR document in one click without visiting any other page", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    service.ocrPreviewPage = vi.fn();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 95, pageVersion: 1, page: 0, pageCount: 12, image: "AA==", coverage: "needs_review",
+      notices: ["rotation_uncertain"], lines: [{ text: "Texte synthétique", bounds: [0, 0, 1, 1] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole("tab", { name: "Comparaison", selected: true })).toBeTruthy();
+    expect(review.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Glisser un fichier TXT/ })).toBeNull();
+    fireEvent.click(review.getByRole("button", { name: "Pseudonymiser le document" }));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(service.approveOcrReview).toHaveBeenCalledExactlyOnceWith(selection, 95, []);
+    expect(service.ocrPreviewPage).not.toHaveBeenCalled();
+  });
+
+  it("locates a technical OCR blocker on a later page without losing edits", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      sessionId: 96, pageVersion: 1, page: 0, pageCount: 2, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Texte synthétique", bounds: [0, 0, 1, 1] }],
+    };
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
+    service.approveOcrReview = vi.fn().mockRejectedValue({ ocr_page_blocked: { page: 1 } });
+    service.ocrPreviewPage = vi.fn(async (_, index) => index === 1 ? ({
+      ...page, page: 1, pageVersion: 2, coverage: "not_processed" as const, image: "", lines: [],
+    }) : page);
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = () => review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor(), { target: { value: "Texte corrigé" } });
+    fireEvent.click(button("Pseudonymiser le document"));
+    await screen.findByText(/Page 2 non transcrite/);
+    await screen.findByText(/Page 2 sur 2/);
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.click(button("Page précédente"));
+    await screen.findByText(/Page 1 sur 2/);
+    expect(editor().value).toBe("Texte corrigé");
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("sends only corrections to the existing entity review and preserves PDF export", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      sessionId: 7, pageVersion: 10, page: 0, pageCount: 2, image: "AA==", coverage: "needs_review",
+      lines: [
+        { text: "A1ice Exemple", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "", bounds: [0.1, 0.3, 0.8, 0.4] },
+      ],
+      notices: ["unreadable_lines"],
+    };
+    const next = {
+      ...page, page: 1, pageVersion: 11, pageKind: "mixed", notices: ["unreadable_lines", "mixed_raster_only"],
+      lines: [{ text: "Suite imprimée", bounds: [0, 0, 1, 1] }],
+    } satisfies OcrPreviewPage;
+    const correctedText = "Alice Exemple\nReste du texte";
+    const ocrReview = {
+      ...draft, filename: "scan-synthetique.pdf", format: "pdf", ocrReviewed: true,
+      text: correctedText + "\nSuite imprimée", entities: [{ index: 0, start: 0, end: 13, category: "person", source: "model" }],
+    } satisfies CaseReview;
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
+    service.ocrPreviewPage = vi.fn(async (_, index) => index === 1 ? next : page);
+    service.approveOcrReview = vi.fn().mockRejectedValueOnce("model_missing").mockResolvedValue(ocrReview);
+    vi.mocked(service.approve).mockResolvedValue({ token: draft.token, filename: "scan-synthetique.anon.pdf", substitutions: 1, text: "Hélène Martin\nReste du texte" });
+    vi.mocked(service.exportFile).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\scan-synthetique.anon.pdf", format: "pdf" });
+    await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(button(second.name).disabled).toBe(false);
+    expect(button("Nouveau dossier").disabled).toBe(true);
+    const editor = () => within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Pseudonymiser le document" });
+    expect(within(review).getByRole("img").getAttribute("alt")).toBe("Vue d’origine de la page 1");
+    expect(editor().value).toBe("A1ice Exemple\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    expect((within(review).getByText("Diagnostic de lecture").parentElement as HTMLDetailsElement).open).toBe(false);
+    expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
+    fireEvent.click(within(review).getByRole("button", { name: "Afficher les zones à vérifier (1)" }));
+    expect(review.querySelectorAll(".ocr-image rect")).toHaveLength(1);
+    expect(proceed().disabled).toBe(false);
+    fireEvent.change(editor(), { target: { value: correctedText } });
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
+    expect(within(review).queryByRole("textbox", { name: "Texte reconnu" })).toBeNull();
+    fireEvent.click(within(review).getByRole("tab", { name: "Comparaison" }));
+    expect(editor().value).toBe(correctedText);
+
+    fireEvent.click(button("Page suivante"));
+    await screen.findByText(/Page 2 sur 2/);
+    expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 1, undefined, page.sessionId);
+    expect(editor().value).toBe("Suite imprimée\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
+    expect(within(review).getByText(/y compris le texte présent dans les images/)).toBeTruthy();
+    fireEvent.click(button("Page précédente"));
+    await screen.findByText(/Page 1 sur 2/);
+    expect(editor().value).toBe(correctedText);
+    fireEvent.change(editor(), { target: { value: correctedText + "." } });
+    expect(proceed().disabled).toBe(false);
+    fireEvent.change(editor(), { target: { value: correctedText } });
+    fireEvent.click(proceed());
+    await screen.findByText(/Modèle GLiNER ou moteur local manquant/);
+    expect(editor().value).toBe(correctedText);
+    await waitFor(() => expect(proceed().disabled).toBe(false));
+    fireEvent.click(proceed());
+
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(service.approveOcrReview).toHaveBeenLastCalledWith(selection, page.sessionId, [
+      { page: 0, pageVersion: 10, text: correctedText, resolution: "transcribed" },
+    ]);
+    expect(service.pickDocument).toHaveBeenCalledOnce();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    fireEvent.click(button("Aperçu avant export"));
+    await screen.findByRole("button", { name: "Exporter le PDF" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    const format = screen.getByRole("combobox", { name: "Format d’export" });
+    fireEvent.change(format, { target: { value: "txt" } });
+    expect(screen.getByText("scan-synthetique.anon.txt")).toBeTruthy();
+    fireEvent.change(format, { target: { value: "pdf" } });
+    fireEvent.click(button("Exporter le PDF"));
+    await screen.findByText("Fichier PDF exporté.");
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "scan-synthetique.anon.pdf");
+  });
+
+  it("keeps M6 history and restoration separate from the OCR review", async () => {
+    const service = backend();
+    vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({ sessionId: 2, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", lines: [] }));
+    service.closeOcrPreview = vi.fn().mockResolvedValue(undefined);
+    await openFirst(service);
+
+    goTo("Restaurer une réponse");
+    const restore = screen.getByRole("region", { name: "Restaurer une réponse IA" });
+    fireEvent.change(within(restore).getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Brouillon M6" } });
+    goTo("Pseudonymiser");
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    const nav = within(screen.getByRole("navigation", { name: "Parcours du dossier" }));
+    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(true);
+    expect(nav.getByRole<HTMLButtonElement>("button", { name: "Restaurer une réponse" }).disabled).toBe(true);
+    expect(service.exportFile).not.toHaveBeenCalled();
+
+    fireEvent.click(button("Fermer la vérification"));
+    await waitFor(() => expect(nav.getByRole<HTMLButtonElement>("button", { name: "Documents" }).disabled).toBe(false));
+    goTo("Documents");
+    expect(screen.getByText(published.sourceName)).toBeTruthy();
+    goTo("Restaurer une réponse");
+    expect(within(restore).getByRole<HTMLTextAreaElement>("textbox", { name: "Réponse IA" }).value).toBe("Brouillon M6");
+    expect(service.closeOcrPreview).toHaveBeenCalledWith(selection, 2);
+  });
+
+  it("requires a confirmed case switch during OCR and retains corrections if the native close fails", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    service.closeOcrPreview = vi.fn().mockRejectedValueOnce("busy").mockResolvedValue(undefined);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      page: 0, pageCount: 1, sessionId: 23, pageVersion: 1, image: "AA==", lines: [],
+    }));
+    await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    const editor = within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor, { target: { value: "Texte corrigé, à ne pas perdre" } });
+
+    fireEvent.click(button(second.name));
+    let dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    expect(dialog.textContent).toContain(second.name);
+    expect(service.open).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer ici" }));
+    expect(editor.value).toBe("Texte corrigé, à ne pas perdre");
+    expect(service.closeOcrPreview).not.toHaveBeenCalled();
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+
+    fireEvent.click(button(second.name));
+    dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    expect(await within(dialog).findByRole("alert")).toBeTruthy();
+    expect(editor.value).toBe("Texte corrigé, à ne pas perdre");
+    expect(service.open).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    await screen.findByRole("heading", { name: second.name });
+    expect(screen.queryByRole("region", { name: "Vérifier le texte du document" })).toBeNull();
+    expect(service.closeOcrPreview).toHaveBeenLastCalledWith(selection, 23);
+    expect(service.open).toHaveBeenLastCalledWith(second.id);
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(second.name).getAttribute("aria-current")).toBe("true");
+  });
+
+  it("keeps the active case visible through entity review and cancels that review before switching", async () => {
+    const service = backend();
+    await openFirst(service);
+    const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    expect(button("Supprimer Dossier B").disabled).toBe(true);
+
+    fireEvent.click(button(second.name));
+    const dialog = await screen.findByRole("dialog", { name: "Changer de dossier ?" });
+    expect(service.cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Abandonner et changer" }));
+    await screen.findByRole("heading", { name: second.name });
+    expect(service.cancel).toHaveBeenCalledWith(selection, draft.token);
+    expect(vi.mocked(service.cancel).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(service.open).mock.invocationCallOrder[1]);
+    expect(button(second.name).getAttribute("aria-current")).toBe("true");
+  });
+
+  it("supports manual turn and explicit automatic re-read, resetting only that page's review", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      sessionId: 3, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", pageKind: "mixed", coverage: "needs_review",
+      orientation: { applied: 0, status: "uncertain" },
+      notices: ["rotation_uncertain", "unreadable_lines"],
+      lines: [
+        { text: "Titre d’origine", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "Texte simulé", bounds: [0.1, 0.2, 0.8, 0.3] },
+      ],
+      structure: { lines: [{ source: "native" }, { source: "ocr" }], layout: "tableCandidate" },
+    };
+    let version = page.pageVersion;
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    service.ocrPreviewPage = vi.fn<NonNullable<CaseBackend["ocrPreviewPage"]>>(async (_, __, rotation) => ({
+      ...page, pageVersion: ++version, orientation: rotation === undefined
+        ? { applied: 90, status: "automatic" } : { applied: rotation, status: "manual" },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    expect(within(review).getByText(/Vérifiez le sens de lecture/)).toBeTruthy();
+    expect(within(review).getByText(/ordre des colonnes/)).toBeTruthy();
+    const editor = within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    expect(editor.value).toBe("Titre d’origine\nTexte simulé\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    fireEvent.change(editor, { target: { value: "Correction" } });
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
+    const turn = within(review).getByText("Tourner la page");
+    fireEvent.click(turn);
+    const rotation = within(review).getByRole<HTMLSelectElement>("combobox", { name: "Rotation de lecture" });
+    expect(Array.from(rotation.options, (option) => option.value)).toEqual(["auto", "0", "90", "180", "270"]);
+    fireEvent.change(rotation, { target: { value: "270" } });
+    fireEvent.click(button("Relancer la lecture"));
+    expect(service.ocrPreviewPage).not.toHaveBeenCalled();
+    fireEvent.click(button("Relire et perdre les corrections de cette page"));
+    await waitFor(() => expect(editor.value).toBe("Titre d’origine\nTexte simulé\n[PASSAGE ILLISIBLE NON TRANSCRIT]"));
+    expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, 270, 3, false);
+    expect(review.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA==");
+
+    fireEvent.change(rotation, { target: { value: "auto" } });
+    fireEvent.click(button("Relancer la lecture"));
+    await waitFor(() => expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, undefined, 3, true));
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("inserts a handwritten marker where explicitly selected without removing neighbouring print", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 4, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", pageKind: "mixed", coverage: "needs_review",
+      lines: [
+        { text: "Imprimé intact", bounds: [0.1, 0.1, 0.8, 0.2] },
+        { text: "Lecture douteuse", bounds: [0.1, 0.5, 0.8, 0.6] },
+        { text: "", bounds: [0.1, 0.7, 0.8, 0.8] },
+      ],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    editor.setSelectionRange("Imprimé intact\n".length, "Imprimé intact\nLecture douteuse".length);
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    fireEvent.click(review.getByRole("button", { name: "Signaler un passage manuscrit non transcrit" }));
+    expect(editor.value).toBe("Imprimé intact\n[ZONE MANUSCRITE NON TRANSCRITE]\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    expect(service.approveOcrReview).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("requires a deliberate omission when the original cannot be displayed", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      sessionId: 6, pageVersion: 1, page: 0, pageCount: 2, image: "", lines: [], pageKind: "indeterminate", coverage: "not_processed",
+      notices: ["render_unavailable", "unknown_future_notice"],
+    };
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
+    service.ocrPreviewPage = vi.fn().mockResolvedValue({
+      ...page, page: 1, pageVersion: 2, pageKind: "native", coverage: "needs_review", notices: [],
+      image: "AA==", lines: [{ text: "Texte natif exemple", bounds: [0, 0, 1, 1] }],
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = await screen.findByRole("region", { name: "Vérifier le texte du document" });
+    expect(within(review).getByText(/L’original ne peut pas être affiché/)).toBeTruthy();
+    expect(within(review).queryByRole("img")).toBeNull();
+    expect(within(review).queryByRole("checkbox")).toBeNull();
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
+    fireEvent.click(within(review).getByText("Laisser cette page de côté"));
+    fireEvent.click(button("Omettre cette page du résultat"));
+    expect(within(review).queryByText(/Page laissée de côté/)).toBeNull();
+    fireEvent.click(button("Confirmer l’omission de cette page"));
+    expect(within(review).getByText(/Page laissée de côté/)).toBeTruthy();
+    expect(button("Pseudonymiser le document").disabled).toBe(false);
+    fireEvent.click(button("Page suivante"));
+    await screen.findByText(/Page 2 sur 2/);
+    fireEvent.click(button("Pseudonymiser le document"));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(service.approveOcrReview).toHaveBeenCalledWith(selection, 6, [
+      { page: 0, pageVersion: 1, text: "", resolution: "omitted" },
+    ]);
+  });
+
+  it("keeps the single document entry available when OCR files are missing", async () => {
     const service = backend();
     vi.mocked(service.modelStatus).mockResolvedValue({
       state: "idle", ocr: { state: "failed", error: "ocr_model_download" },
     });
-    service.pickOcrPreview = vi.fn().mockResolvedValue({ page: 0, pageCount: 1, image: "AA==", lines: [] });
     await openFirst(service);
-    expect((await screen.findByRole("alert")).textContent).toContain("téléchargement des modèles OCR");
     expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
-    expect(button(/Aperçu OCR d’un PDF scanné/).disabled).toBe(true);
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" } });
-    fireEvent.click(button("Réessayer le chargement"));
-    await waitFor(() => expect(button(/Aperçu OCR d’un PDF scanné/).disabled).toBe(false));
-    fireEvent.click(button(/Aperçu OCR d’un PDF scanné/));
-    await screen.findByRole("region", { name: "Aperçu OCR local" });
-    expect(service.pickOcrPreview).toHaveBeenCalledOnce();
-    expect(service.retryModel).toHaveBeenCalledOnce();
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    expect(await screen.findByRole("main", { name: "Vérifier le document" })).toBeTruthy();
+    expect(service.downloadModels).not.toHaveBeenCalled();
+  });
+
+  it("routes a scanned PDF drop to the same verified-text review without exporting it", async () => {
+    const service = backend();
+    await openFirst(service);
+    act(() => drop({ status: "started", selection }));
+    act(() => drop({ status: "finished", selection, result: { Ok: ocrResult({
+      sessionId: 9, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", lines: [],
+    }) } }));
+    expect(await screen.findByRole("region", { name: "Vérifier le texte du document" })).toBeTruthy();
+    expect(service.pickDocument).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("shows import progress and safely cancels without opening a stale review", async () => {
+    const service = backend();
+    let fail!: (error: unknown) => void;
+    vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    act(() => progress({ selection, importId: 7, stage: "ocr" }));
+    const cancel = await screen.findByRole("button", { name: "Annuler l’import" });
+    fireEvent.click(cancel);
+    await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 7));
+    act(() => fail("import_cancelled"));
+    expect(await screen.findByText("Import annulé.")).toBeTruthy();
+    expect(service.review).not.toHaveBeenCalled();
+    expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
   });
 
   it("reports DPAPI failure, prevents work and retries opening storage", async () => {
@@ -174,27 +527,24 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.initialize).toHaveBeenLastCalledWith(true);
   });
 
-  it("reports model downloads before opening a case and keeps cases available if GLiNER fails", async () => {
+  it("keeps cases usable with missing models and downloads only upon explicit model selection", async () => {
     const service = backend();
     vi.mocked(service.modelStatus).mockResolvedValue({
-      state: "downloading", received: 25, total: 100, ocr: { state: "loading" },
+      state: "failed", error: "model_missing", ocr: { state: "loading" },
     });
     renderBackend(service);
-    expect(await screen.findByRole("progressbar")).toHaveProperty("value", 25);
-    expect(screen.getByText("Préparation des modèles OCR…")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Gérer les modèles locaux" })).toBeTruthy();
+    expect(service.downloadModels).not.toHaveBeenCalled();
     expect(button(second.name).disabled).toBe(false);
-    vi.mocked(service.modelStatus).mockResolvedValue({
-      state: "failed", error: "model_download", ocr: { state: "ready" },
-    });
-    expect(await screen.findByRole("button", { name: "Réessayer le chargement" })).toBeTruthy();
     fireEvent.click(button(first.name));
     await screen.findByRole("heading", { name: first.name });
-    expect(button(/Glisser un fichier TXT/).disabled).toBe(true);
-    vi.mocked(service.modelStatus).mockResolvedValue({ state: "idle", ocr: { state: "ready" } });
-    fireEvent.click(button("Réessayer le chargement"));
-    await waitFor(() => expect(button(/Glisser un fichier TXT/).disabled).toBe(false));
-    expect(service.retryModel).toHaveBeenCalledOnce();
-    expect(service.pickReview).not.toHaveBeenCalled();
+    expect(button(/Glisser un fichier TXT/).disabled).toBe(false);
+    fireEvent.click(button("Gérer les modèles locaux"));
+    fireEvent.click(button("Télécharger GLiNER"));
+    await waitFor(() => expect(service.downloadModels).toHaveBeenCalledWith("gliner"));
+    expect(service.pickDocument).not.toHaveBeenCalled();
+    fireEvent.click(button("Importer GLiNER"));
+    await waitFor(() => expect(service.importModelPack).toHaveBeenCalledWith("gliner"));
   });
 
   it("reviews a native TXT drop, including manual UTF-8 edits, before export or clipboard actions", async () => {
@@ -203,9 +553,9 @@ describe("persistent TXT desktop workspace", () => {
     await openFirst(service);
     act(() => drop({ status: "started", selection }));
     expect(button(second.name).disabled).toBe(true);
-    act(() => drop({ status: "finished", selection, result: { Ok: draft.token } }));
+    act(() => drop({ status: "finished", selection, result: { Ok: reviewResult(draft) } }));
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
-    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
+    expect(button(second.name).disabled).toBe(false);
     fireEvent.click(button("Texte original"));
     let preview = within(review).getByLabelText("Texte original du document");
     expect(preview.textContent).toBe(text);
@@ -246,22 +596,22 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.copyText).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: null }, "Léo");
   });
 
-  it("requires an explicit decision for every flagged identifier", async () => {
+  it("automatically advances through every identifier explicitly flagged for review", async () => {
     const service = backend();
     const prefix = "Contact : Éloïse\r\nIBAN : ";
     const value = "FR00 2004 1010 0505";
     const tail = "\r\nCarte : 5555 5555 5555 4445";
     const start = "Contact : ".length;
-    const ibanStart = prefix.length + 1; // Éloïse contains one extra UTF-8 byte.
+    const ibanStart = new TextEncoder().encode(prefix).length;
     const cardStart = ibanStart + value.length + "\r\nCarte : ".length;
-    vi.mocked(service.pickReview).mockResolvedValueOnce({
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, text: prefix + value + tail,
       entities: [{ index: 0, start, end: start + 7, category: "person", source: "model" }],
       identifierReviews: [
         { start: ibanStart, end: ibanStart + value.length, category: "iban", reason: "identifier", candidates: [] },
         { start: cardStart, end: cardStart + "5555 5555 5555 4445".length, category: "credit_card", reason: "identifier", candidates: [] },
       ],
-    });
+    }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
@@ -271,8 +621,11 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Confirmer la conservation"));
     expect(approve.disabled).toBe(true);
     expect(service.approve).not.toHaveBeenCalled();
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("1 décision restante")).toBeTruthy();
+    expect(screen.getByText("5555 5555 5555 4445", { selector: "mark" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Faut-il masquer ce passage ?" }));
     fireEvent.click(button("Remplacer cette valeur"));
+    expect(document.activeElement).toBe(approve);
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
@@ -280,17 +633,19 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
-  it("applies one decision to complete repeated IBANs across display formats", async () => {
+  it("applies one explicit decision to grouped review entries across display formats", async () => {
     const service = backend();
+    // Force a manual payload to exercise grouping in the UI, not the native
+    // policy that can automatically classify a complete structured value.
     const values = ["FR00 0000 0000 0000 0000 0000 000", "FR00 00000 00000 00000000000 00"];
     const text = values.join("\n");
-    vi.mocked(service.pickReview).mockResolvedValueOnce({
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, text, entities: [],
       identifierReviews: values.map((value) => ({
         start: text.indexOf(value), end: text.indexOf(value) + value.length,
         category: "iban", reason: "identifier", candidates: [],
       })),
-    });
+    }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByText("Ce choix s’applique aux 2 occurrences de cet identifiant.");
@@ -304,6 +659,27 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
+  it("leaves an automatic structured substitution editable without requiring a decision", async () => {
+    const service = backend();
+    const text = "IBAN : FR00 0000 0000 0000 0000 0000 000";
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text,
+      entities: [{ index: 0, start: 7, end: text.length, category: "iban", source: "model" }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Aperçu avant export" });
+    expect(approve.disabled).toBe(false);
+    expect(screen.getByText("Aucune décision à prendre.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remplacer cette valeur" })).toBeNull();
+    fireEvent.click(button("Substitutions automatiques"));
+    fireEvent.click((await screen.findByText("FR00 0000 0000 0000 0000 0000 000", { selector: "strong" })).closest("summary")!);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(approve.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(approve.disabled).toBe(false);
+  });
+
   it("shows the affected occurrence and sends the specific identity, separate and keep decisions", async () => {
     const service = backend();
     const text = "Mme Petit écrit. Mme Petit répond. Mme Petit signe.";
@@ -311,12 +687,12 @@ describe("persistent TXT desktop workspace", () => {
       { id: 8, original: "Anne Petit", pseudonym: "Léna Valin", saved: true, compatible: true },
       { id: 9, original: "Sara Petit", pseudonym: "Lise Lenoir", saved: false, compatible: true },
     ];
-    vi.mocked(service.pickReview).mockResolvedValueOnce({
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, text, entities: [],
       identifierReviews: [...text.matchAll(/Petit/g)].map((match) => ({
         start: match.index, end: match.index + 5, category: "person", reason: "identity_conflict", candidates,
       })),
-    });
+    }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     const review = within(await screen.findByRole("region", { name: "À qui appartient ce passage ?" }));
@@ -324,10 +700,14 @@ describe("persistent TXT desktop workspace", () => {
     expect(review.getByRole("button", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
     expect(review.getByRole("button", { name: /Sara Petit.*Lise Lenoir/ })).toBeTruthy();
     fireEvent.click(review.getByRole("button", { name: /Associer à Anne Petit/ }));
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("1 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(button("Créer une identité distincte"));
     expect(button("Aperçu avant export").disabled).toBe(true);
-    fireEvent.click(button("Décision suivante"));
+    expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
+    fireEvent.click(button("Décision précédente"));
+    expect(button("Créer une identité distincte").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(button(/Associer à Sara Petit/));
+    expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
     expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
     expect(button("Aperçu avant export").disabled).toBe(true);
@@ -336,7 +716,7 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByRole("button", { name: "Exporter le TXT" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [],
-      decisions: [{ action: "link", candidate: 0 }, { action: "separate" }, { action: "keep" }],
+      decisions: [{ action: "link", candidate: 0 }, { action: "link", candidate: 1 }, { action: "keep" }],
     });
   });
 
@@ -346,7 +726,7 @@ describe("persistent TXT desktop workspace", () => {
     const a = { id: 8, original: "Anne Petit", pseudonym: "Léna Valin", saved: true, compatible: true };
     const b = { id: 9, original: "Sara Petit", pseudonym: "Lise Lenoir", saved: false, compatible: true };
     const identifierStart = text.indexOf("12345678");
-    vi.mocked(service.pickReview).mockResolvedValueOnce({
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, text, entities: [],
       identifierReviews: [
         { start: identifierStart, end: identifierStart + 8, category: "bank_account", reason: "identifier", candidates: [] },
@@ -358,7 +738,7 @@ describe("persistent TXT desktop workspace", () => {
           };
         }),
       ],
-    });
+    }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByRole("heading", { name: "À qui appartient ce passage ?" });
@@ -369,10 +749,8 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getAllByText("Petit", { selector: "mark" })).toHaveLength(3);
     fireEvent.click(button("Link all 2 occurrences to Anne Petit"));
     expect(screen.getByText("2 decisions remaining")).toBeTruthy();
-    fireEvent.click(button("Next decision"));
     expect(button(/Link to Sara Petit/)).toBeTruthy();
     fireEvent.click(button("Create a separate identity"));
-    fireEvent.click(button("Next decision"));
     expect(screen.getByRole("heading", { name: "Should this passage be masked?" })).toBeTruthy();
     fireEvent.click(button("Replace this value"));
     fireEvent.click(button("Preview before export"));
@@ -421,7 +799,7 @@ describe("persistent TXT desktop workspace", () => {
 
   it("recovers a review after an IPC error and permits cancellation after invalid edits", async () => {
     const service = backend();
-    vi.mocked(service.pickReview).mockRejectedValueOnce("processing_failed");
+    vi.mocked(service.pickDocument).mockRejectedValueOnce("processing_failed");
     vi.mocked(service.approve).mockRejectedValueOnce("invalid_review");
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
@@ -438,10 +816,10 @@ describe("persistent TXT desktop workspace", () => {
     const service = backend();
     await openFirst(service);
     act(() => drop({ status: "finished", selection, result: { Err: "unsupported_file" } }));
-    expect((await screen.findByRole("alert")).textContent).toContain("TXT UTF-8 ou un PDF textuel");
+    expect((await screen.findByRole("alert")).textContent).toContain("TXT UTF-8 ou un PDF");
     fireEvent.click(button(second.name));
     await screen.findByRole("heading", { name: second.name });
-    act(() => drop({ status: "finished", selection, result: { Ok: draft.token } }));
+    act(() => drop({ status: "finished", selection, result: { Ok: reviewResult(draft) } }));
     expect(service.review).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -456,13 +834,12 @@ describe("persistent TXT desktop workspace", () => {
         candidates: [{ id: 1, original: "Élodie Brumelle", pseudonym: "Lucie Colin", saved: true, compatible: true }],
       }],
     };
-    vi.mocked(service.review).mockResolvedValueOnce(pdf);
     vi.mocked(service.approve).mockResolvedValueOnce({
       token: pdf.token, filename: "Contrat.anon.txt", substitutions: 1, text: "Élodie\n\nColin",
     });
     await openFirst(service);
     act(() => drop({ status: "started", selection }));
-    act(() => drop({ status: "finished", selection, result: { Ok: pdf.token } }));
+    act(() => drop({ status: "finished", selection, result: { Ok: reviewResult(pdf) } }));
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
     expect(within(review).getByText(/Plusieurs identités possibles.*Page 2/)).toBeTruthy();
     expect(within(review).getByText("La mise en page du PDF est perdue lors de l’export en TXT.")).toBeTruthy();
@@ -471,14 +848,14 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button(/Associer à Élodie Brumelle/));
     fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("heading", { name: "Aperçu avant export" });
-    expect(screen.getByLabelText("Nom du fichier exporté")).toHaveProperty("value", "Contrat.anon.txt");
+    expect(screen.getByText("Contrat.anon.txt")).toBeTruthy();
     fireEvent.click(button("Exporter le TXT"));
     await waitFor(() => expect(service.exportFile).toHaveBeenCalledWith(selection, pdf.token, "Contrat.anon.txt"));
   });
 
   it("explains unsupported PDF imports in French and English without parser details", async () => {
     const service = backend();
-    vi.mocked(service.pickReview).mockRejectedValueOnce("pdf_unreliable_text");
+    vi.mocked(service.pickDocument).mockRejectedValueOnce("pdf_unreliable_text");
     vi.mocked(service.review).mockResolvedValueOnce(null);
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT ou PDF/));
@@ -494,23 +871,24 @@ describe("persistent TXT desktop workspace", () => {
     let finish!: () => void;
     vi.mocked(service.exportFile)
       .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(null); }))
-      .mockRejectedValueOnce("destination_occupied");
+      .mockRejectedValueOnce("destination_occupied")
+      .mockResolvedValueOnce({ ...published, destinationPath: "C:\\Autre dossier\\Transcription revue.txt" });
     await openFirst(service);
     await approveByPicker();
     fireEvent.click(button("Exporter le TXT"));
     expect(button("Export en cours…").disabled).toBe(true);
     fireEvent.click(button("Export en cours…"));
     expect(service.exportFile).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: second.name })).toBeNull();
+    expect(button(second.name).disabled).toBe(true);
     expect(screen.queryByText("Fichier TXT exporté.")).toBeNull();
     await act(async () => finish());
     await screen.findByText("Export annulé.");
     fireEvent.click(button("Exporter le TXT"));
     expect((await screen.findByRole("alert")).textContent).toContain("existe déjà");
-    fireEvent.change(screen.getByLabelText("Nom du fichier exporté"), { target: { value: "autre.txt" } });
     fireEvent.click(button("Exporter le TXT"));
     await screen.findByText("Fichier TXT exporté.");
-    expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "autre.txt");
+    // Renaming and selecting a folder now happen in the native dialog, not the WebView.
+    expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "synthétique.anon.txt");
   });
 
   it("refuses an obsolete revision and discards the approved plan", async () => {

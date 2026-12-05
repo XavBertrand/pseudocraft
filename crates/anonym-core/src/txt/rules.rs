@@ -31,7 +31,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
             (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
             (Siren, r"(?i)\bSIREN[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2})"),
-            (Date, r"(?i)\b(?:date de naissance[ \t]*:?|né(?:e)?[ \t]+le)[ \t]+(?<v>[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[ \t\x{a0}\x{202f}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[ \t\x{a0}\x{202f}]+)[0-9]{4})"),
+            (Date, r"(?i)\b(?:date[\p{Zs}]+de[\p{Zs}]+naissance[\p{Zs}]*:?|né(?:e)?[\p{Zs}]+le)[\p{Zs}\t]+(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})"),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
             (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
@@ -75,6 +75,21 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
+    let fields = school_fields(text);
+    let address_fields: Vec<_> = fields
+        .iter()
+        .filter(|field| field.category == Category::Address)
+        .map(|field| field.span)
+        .collect();
+    result.retain(|candidate| {
+        candidate.category != Category::Address
+            || address_fields
+                .get(address_fields.partition_point(|field| field.end <= candidate.span.start))
+                .is_none_or(|field| {
+                    field.start > candidate.span.start || field.end < candidate.span.end
+                })
+    });
+    result.extend(fields);
     result.extend(wrapped_phone_values(text));
     result.extend(typed_table_values(text));
     result
@@ -112,8 +127,123 @@ fn wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
     })
 }
 
-/// Deterministic identity candidates. A check digit decides whether to ask
-/// for review, not whether a recognisable value is sensitive.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum SchoolPersonRole {
+    Student,
+    Teacher,
+}
+
+pub(super) fn school_person_role(before: &str) -> Option<SchoolPersonRole> {
+    let last = before.rsplit(['\t', '\r', '\n']).next()?.trim();
+    let label = last.strip_suffix(':')?;
+    match canonical(label.trim()).as_str() {
+        "élève" | "nom de l'élève" => Some(SchoolPersonRole::Student),
+        "professeur principal" | "professeure principale" => Some(SchoolPersonRole::Teacher),
+        _ => None,
+    }
+}
+
+fn school_fields(text: &str) -> Vec<Detection> {
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+        r"(?imx)^[\p{Zs}]*(?:adresse(?:[\p{Zs}]+(?:postale|du[\p{Zs}]+domicile))?)",
+        r"[\p{Zs}]*:[\p{Zs}]*(?<v>[0-9]{1,5}(?:[\p{Zs}]*(?:bis|ter|quater))?[\p{Zs}]+",
+        r"(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
+        r"[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,8}?",
+        r"(?:[\p{Zs}]*,[\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*|[\p{Zs}]+)",
+        r"[0-9]{5}[\p{Zs}]+[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,4})",
+        r"[\p{Zs}]*(?:\t|\r?$)",
+    )).unwrap()
+    });
+    static STUDENT_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?im)(?:^|\t)[\p{Zs}]*(?:ine|(?:identifiant|matricule)(?:[\p{Zs}]+national)?",
+            r"(?:[\p{Zs}]+de[\p{Zs}]+l['’]|[\p{Zs}]+)élève(?:[\p{Zs}]+\(ine\))?)",
+            r"[\p{Zs}]*:[\p{Zs}]*(?<v>[a-z0-9](?:[a-z0-9._/-]{1,22})[a-z0-9])",
+            r"[\p{Zs}]*(?:\t|\r?$)",
+        ))
+        .unwrap()
+    });
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?m)(?:^|\t)[\p{Zs}]*(?i:élève|nom de l['’]élève|professeur principal|professeure principale)[\p{Zs}]*:[\p{Zs}]*(?<v>[^\r\n\t:]{1,110}?)[\p{Zs}]*(?:\t|\r?$)"
+    ).unwrap()
+    });
+    static INSTITUTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?m)(?:^|\t)[\p{Zs}]*(?i:établissement(?: scolaire)?)[\p{Zs}]*:[\p{Zs}]*(?<v>(?i:école|collège|lycée|université)[\p{Zs}]+[^\r\n\t:]{2,100}?)[\p{Zs}]*(?:\t|\r?$)"
+    ).unwrap()
+    });
+    let mut result = Vec::new();
+    for (rule, category) in [
+        (&*ADDRESS, Category::Address),
+        (&*STUDENT_ID, Category::StudentId),
+        (&*NAME, Category::Person),
+        (&*INSTITUTION, Category::Organization),
+    ] {
+        for captures in rule.captures_iter(text) {
+            let value = captures.name("v").expect("value");
+            let term = value.as_str();
+            let accepted = match category {
+                Category::StudentId => student_id_value(term),
+                Category::Person => person_name(term).is_some_and(|parts| {
+                    [parts.given, parts.surname].into_iter().all(|part| {
+                        part.split_whitespace().next_back().is_some_and(|word| {
+                            word.starts_with(char::is_uppercase) && word.chars().count() >= 2
+                        })
+                    }) && !term.split_whitespace().any(|word| {
+                        matches!(
+                            canonical(word).as_str(),
+                            "et" | "ou" | "absent" | "non" | "renseigné" | "scolarisé"
+                        )
+                    })
+                }),
+                Category::Organization => {
+                    term.chars().all(|ch| {
+                        ch.is_alphabetic() || ch.is_whitespace() || matches!(ch, '-' | '’' | '\'')
+                    }) && term
+                        .split_whitespace()
+                        .skip(1)
+                        .any(|word| word.starts_with(char::is_uppercase))
+                }
+                _ => true,
+            };
+            if accepted {
+                result.push(Detection {
+                    span: ByteSpan {
+                        start: value.start(),
+                        end: value.end(),
+                    },
+                    category,
+                    confidence: Confidence(1.0),
+                    source: DetectionSource::Rule,
+                    identity: None,
+                });
+            }
+        }
+    }
+    result
+}
+
+fn student_id_value(value: &str) -> bool {
+    (3..=24).contains(&value.len())
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value.bytes().any(|byte| byte.is_ascii_digit())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'/'))
+}
+
+/// Deterministic account and personal identifier candidates. A checksum can
+/// confirm a format, but its failure does not make an otherwise unmistakable
+/// identifier public. Only high-specificity shapes bypass the manual queue.
 pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>) {
     // Tabs separate projected PDF cells. Never consume a tab, blank line or
     // unbounded indentation as part of a candidate.
@@ -125,14 +255,21 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         )
     }
     fn iban(gap: &str) -> String {
-        // Country prefix stays attached; the rest permits both four-character
-        // display groups and the traditional French RIB field boundaries.
-        std::iter::once("FR[0-9]{2}")
-            .chain(std::iter::repeat_n("[0-9]", 10))
-            .chain(std::iter::repeat_n("[A-Z0-9]", 11))
-            .chain(std::iter::repeat_n("[0-9]", 2))
+        // Keep the country and check pair attached. Permit local grouping
+        // inside BBAN, using only the verified national profiles below.
+        let alternatives = IBAN_PROFILES
+            .iter()
+            .map(|(country, format)| {
+                std::iter::once(format!("{country}[0-9]{{2}}"))
+                    .chain(format.iter().flat_map(|&(count, part)| {
+                        std::iter::repeat_n(part.regex().to_owned(), count)
+                    }))
+                    .collect::<Vec<_>>()
+                    .join(gap)
+            })
             .collect::<Vec<_>>()
-            .join(gap)
+            .join("|");
+        format!("(?:{alternatives})")
     }
     static NIR_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -152,6 +289,14 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         .unwrap()
     });
 
+    static CREDIT_CARD_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?carte[\p{Zs}]+(?:bancaire|de[\p{Zs}]+crédit|de[\p{Zs}]+débit)[\p{Zs}]*[:=][\p{Zs}]*(?<v>[3-6][0-9]{3}(?:[\p{Zs}-]?[0-9]{4}){3})").unwrap()
+    });
+
+    static PASSPORT_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:numéro|n[°º])[\p{Zs}]+(?:de[\p{Zs}]+)?passeport(?<q>(?:[\p{Zs}]+\p{L}+){0,4})[\p{Zs}]*[:=][\p{Zs}]*(?<v>[0-9]{2}[A-Z]{2}[0-9]{5}|[A-Z]{2}[0-9]{7})").unwrap()
+    });
+
     let mut automatic = Vec::new();
     let mut pending = Vec::new();
     let mut seen_nirs = std::collections::BTreeSet::new();
@@ -160,17 +305,26 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         (Category::Nir, &*NIR_INLINE, false),
         (Category::Iban, &*IBAN_WRAPPED, true),
         (Category::Iban, &*IBAN_INLINE, false),
+        (Category::CreditCard, &*CREDIT_CARD_FIELD, true),
+        (Category::Passport, &*PASSPORT_FIELD, true),
     ] {
         for captures in pattern.captures_iter(text) {
             let item = captures.name("v").unwrap();
             let raw = item.as_str();
             let field_start = captures.get(0).unwrap().start();
-            if !boundary(text, item.start(), item.end(), false)
-                || text[field_start..item.end()]
-                    .bytes()
-                    .filter(|&b| b == b'\n')
-                    .count()
-                    > 1
+            if !boundary(
+                text,
+                item.start(),
+                item.end(),
+                matches!(
+                    category,
+                    Category::Iban | Category::CreditCard | Category::Passport
+                ),
+            ) || text[field_start..item.end()]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                > 1
             {
                 continue;
             }
@@ -178,22 +332,58 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
             let follows_digits = text[item.end()..]
                 .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'))
                 .starts_with(|c: char| c.is_ascii_digit());
-            if follows_digits {
+            let card_has_more_digits = category == Category::CreditCard
+                && text[item.end()..]
+                    .trim_start_matches(|c: char| {
+                        (c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')) || c == '-'
+                    })
+                    .starts_with(|c: char| c.is_ascii_digit());
+            if follows_digits || card_has_more_digits {
                 continue;
             }
-            let valid = match category {
+            let confident = match category {
                 Category::Nir => {
                     if explicit {
                         seen_nirs.insert(value.clone());
                     } else if !seen_nirs.contains(&value) {
                         continue;
                     }
-                    valid_nir(&value)
+                    // An explicit NIR field (or the exact value repeated from
+                    // one) and a plausible ordinary month can carry more
+                    // evidence than an erroneous check key. Unusual month
+                    // codes still need a valid checksum or manual review.
+                    valid_nir(&value) || usual_nir_shape(&value)
                 }
-                Category::Iban if french_iban_shape(&value) => valid_iban(&value),
+                Category::Iban if french_iban_shape(&value) || valid_iban(&value) => true,
+                Category::Iban if registry_iban_shape(&value) && explicit => false,
+                Category::CreditCard => true,
+                Category::Passport => {
+                    // This is a typed field, not a declaration that these
+                    // shapes are a universal passport format. A compound label
+                    // (« passeport ou référence ») does not identify a type.
+                    let qualifiers = captures.name("q").unwrap().as_str();
+                    if qualifiers
+                        .split_whitespace()
+                        .map(str::to_lowercase)
+                        .any(|word| {
+                            matches!(
+                                word.as_str(),
+                                "ou" | "et" | "référence" | "références" | "facture" | "dossier"
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                    true
+                }
+
                 _ => continue,
             };
-            let target = if valid { &mut automatic } else { &mut pending };
+            let target = if confident {
+                &mut automatic
+            } else {
+                &mut pending
+            };
             target.push(Detection {
                 span: ByteSpan {
                     start: item.start(),
@@ -223,13 +413,86 @@ fn valid_nir(compact: &str) -> bool {
         .is_ok_and(|n| key.parse::<u64>() == Ok(97 - n % 97))
 }
 
+fn usual_nir_shape(value: &str) -> bool {
+    matches!(value.as_bytes().first(), Some(b'1' | b'2'))
+        && value
+            .get(3..5)
+            .and_then(|month| month.parse::<u8>().ok())
+            .is_some_and(|month| (1..=12).contains(&month))
+}
+
+#[derive(Clone, Copy)]
+enum BbanPart {
+    Digits,
+    Letters,
+    Alphanumeric,
+}
+
+impl BbanPart {
+    fn regex(self) -> &'static str {
+        match self {
+            Self::Digits => "[0-9]",
+            Self::Letters => "[A-Z]",
+            Self::Alphanumeric => "[A-Z0-9]",
+        }
+    }
+
+    fn accepts(self, byte: &u8) -> bool {
+        match self {
+            Self::Digits => byte.is_ascii_digit(),
+            Self::Letters => byte.is_ascii_alphabetic(),
+            Self::Alphanumeric => byte.is_ascii_alphanumeric(),
+        }
+    }
+}
+
+use BbanPart::{Alphanumeric, Digits, Letters};
+
+type IbanProfile = (&'static str, &'static [(usize, BbanPart)]);
+// Supported national profiles, not an exhaustive registry. See SWIFT ISO
+// 13616 IBAN registry: https://www.swift.com/swift-resource/9606/download?language=en
+const IBAN_PROFILES: &[IbanProfile] = &[
+    ("FR", &[(10, Digits), (11, Alphanumeric), (2, Digits)]),
+    ("BE", &[(12, Digits)]),
+    ("DE", &[(18, Digits)]),
+    ("ES", &[(20, Digits)]),
+    ("GB", &[(4, Letters), (14, Digits)]),
+    ("IE", &[(4, Letters), (14, Digits)]),
+    ("IT", &[(1, Letters), (10, Digits), (12, Alphanumeric)]),
+    ("NL", &[(4, Letters), (10, Digits)]),
+];
+
+fn registry_iban_shape(value: &str) -> bool {
+    let Some((head, mut bban)) = value.as_bytes().split_at_checked(4) else {
+        return false;
+    };
+    if !head[2..].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let Some((_, profile)) = IBAN_PROFILES
+        .iter()
+        .find(|(code, _)| head[..2].eq_ignore_ascii_case(code.as_bytes()))
+    else {
+        return false;
+    };
+    for &(length, part) in *profile {
+        let Some((chunk, rest)) = bban.split_at_checked(length) else {
+            return false;
+        };
+        if !chunk.iter().all(|byte| part.accepts(byte)) {
+            return false;
+        }
+        bban = rest;
+    }
+    bban.is_empty()
+}
+
 fn french_iban_shape(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 27
-        && bytes[..2].eq_ignore_ascii_case(b"FR")
-        && bytes[2..14].iter().all(u8::is_ascii_digit)
-        && bytes[14..25].iter().all(u8::is_ascii_alphanumeric)
-        && bytes[25..].iter().all(u8::is_ascii_digit)
+    value
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|code| code.eq_ignore_ascii_case(b"FR"))
+        && registry_iban_shape(value)
 }
 
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
@@ -298,6 +561,14 @@ pub(super) fn luhn(digits: impl DoubleEndedIterator<Item = u8>) -> bool {
 }
 
 pub(super) fn parse_date(value: &str) -> Option<Date> {
+    if let Some((year, month, day)) = iso_date_fields(value) {
+        return Date::from_calendar_date(
+            year.parse().ok().filter(|year| (1..=9999).contains(year))?,
+            Month::try_from(month.parse::<u8>().ok()?).ok()?,
+            day.parse().ok()?,
+        )
+        .ok();
+    }
     let mut fields = value
         .split(|c: char| c.is_whitespace() || matches!(c, '/' | '-'))
         .filter(|field| !field.is_empty());
@@ -314,6 +585,18 @@ pub(super) fn parse_date(value: &str) -> Option<Date> {
         return None;
     }
     Date::from_calendar_date(year, Month::try_from(number).ok()?, day).ok()
+}
+
+pub(super) fn iso_date_fields(value: &str) -> Option<(&str, &str, &str)> {
+    let (year, tail) = value.split_once('-')?;
+    let (month, day) = tail.split_once('-')?;
+    (year.len() == 4
+        && month.len() == 2
+        && day.len() == 2
+        && [year, month, day]
+            .into_iter()
+            .all(|field| field.bytes().all(|b| b.is_ascii_digit())))
+    .then_some((year, month, day))
 }
 
 fn typed_table_values(text: &str) -> Vec<Detection> {
@@ -363,6 +646,10 @@ fn typed_table_values(text: &str) -> Vec<Detection> {
                         Some(Category::Organization)
                     }
                     "nom complet" | "conducteur" => Some(Category::Person),
+                    "ine"
+                    | "identifiant élève"
+                    | "identifiant national élève"
+                    | "identifiant national de l'élève" => Some(Category::StudentId),
                     _ => None,
                 })
                 .collect();
@@ -389,6 +676,7 @@ fn typed_table_values(text: &str) -> Vec<Detection> {
                 let value = part.trim();
                 let accepted = match category {
                     Category::LicensePlate => PLATE.is_match(value),
+                    Category::StudentId => student_id_value(value),
                     Category::Location => title_words(value),
                     Category::Person => title_words(value) && person_name(value).is_some(),
                     Category::Organization => {
@@ -444,20 +732,11 @@ fn compact(value: &str) -> String {
 }
 
 fn valid_iban(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if !(15..=34).contains(&bytes.len())
-        || !bytes.iter().all(u8::is_ascii_alphanumeric)
-        || !bytes[..2].iter().all(u8::is_ascii_alphabetic)
-        || !bytes[2..4].iter().all(u8::is_ascii_digit)
-        || !(2..=98).contains(&(10 * (bytes[2] - b'0') + bytes[3] - b'0'))
-    {
+    if !registry_iban_shape(value) {
         return false;
     }
-    if bytes[..2].eq_ignore_ascii_case(b"FR")
-        && (bytes.len() != 27
-            || !bytes[4..14].iter().all(u8::is_ascii_digit)
-            || !bytes[25..].iter().all(u8::is_ascii_digit))
-    {
+    let bytes = value.as_bytes();
+    if !(2..=98).contains(&(10 * (bytes[2] - b'0') + bytes[3] - b'0')) {
         return false;
     }
     let mut remainder = 0;
@@ -531,14 +810,27 @@ pub(super) fn validate_model(
         }
     };
     match category {
-        Category::Iban => classify(
-            valid_iban(&normalized),
-            bytes.len() <= 40
-                && bytes
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-                && ((iban_prefix && digits >= 6) || (digits >= 3 && IBAN_CUE.is_match(line))),
-        ),
+        Category::Iban => {
+            // The deterministic French rule already catches the complete
+            // shape. For model candidates, reject spans glued to a word
+            // or hyphenated reference even if their checksum happens to pass.
+            let edge = |c: char| super::surface::word(c) || super::surface::name_hyphen(c);
+            if value.contains('\t')
+                || value.bytes().filter(|&b| b == b'\n').count() > 1
+                || before.chars().next_back().is_some_and(edge)
+                || after.chars().next().is_some_and(edge)
+            {
+                return Reject;
+            }
+            classify(
+                valid_iban(&normalized),
+                bytes.len() <= 40
+                    && bytes
+                        .iter()
+                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                    && ((iban_prefix && digits >= 6) || (digits >= 3 && IBAN_CUE.is_match(line))),
+            )
+        }
         Category::CreditCard => {
             let separators = normalized
                 .bytes()

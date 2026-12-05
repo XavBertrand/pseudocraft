@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
 import { messageFor } from "../lib/backend";
@@ -91,7 +91,7 @@ function ReviewError({ text }: { text: string | null }) {
   return text && <p className="feedback error" role="alert">{text}</p>;
 }
 
-function DecisionCard({ item, choices, decision, text, units, copy, busy, identifierCopies, onChoose, onLinkAll }: {
+function DecisionCard({ item, choices, decision, text, units, copy, busy, identifierCopies, heading, onChoose, onLinkAll }: {
   item: Occurrence;
   choices: Occurrence[];
   decision?: ReviewDecision;
@@ -100,6 +100,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
   copy: Copy;
   busy: boolean;
   identifierCopies: number;
+  heading: RefObject<HTMLHeadingElement | null>;
   onChoose(decision: ReviewDecision): void;
   onLinkAll(id: number): void;
 }) {
@@ -110,7 +111,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
       <span>{reason} · {copy.categories[item.category]} · {location(copy, item.line, item.page)}</span>
       {decision && <span className="review-decided"><Check size={15} aria-hidden="true" />{copy.resolved}</span>}
     </div>
-    <h2 id="review-decision-heading">{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
+    <h2 ref={heading} id="review-decision-heading" tabIndex={-1}>{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
     <Excerpt text={text} start={units[item.start]} end={units[item.end]} />
     {identifierCopies > 1 && <p>{copy.identifierCopies(identifierCopies)}</p>}
     <div className="review-candidates">
@@ -152,7 +153,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
   </section>;
 }
 
-function AutomaticList({ groups, draft, excluded, separated, offsets, lines, copy, busy, onToggle }: {
+function AutomaticList({ groups, draft, excluded, separated, offsets, lines, copy, busy, onToggle, disclosure }: {
   groups: Automatic[][];
   draft: ReviewDraft;
   excluded: ReadonlySet<number>;
@@ -162,9 +163,10 @@ function AutomaticList({ groups, draft, excluded, separated, offsets, lines, cop
   copy: Copy;
   busy: boolean;
   onToggle(index: number, include: boolean): void;
+  disclosure: RefObject<HTMLDetailsElement | null>;
 }) {
   const [open, setOpen] = useState(false);
-  return <details className="review-card review-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details ref={disclosure} className="review-card review-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>{copy.automatic} <span className="review-meta">{copy.occurrences(draft.entities.length)}</span></summary>
     {open && <ul className="review-automatic">
       {groups.map((group) => {
@@ -219,6 +221,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   onResolveIssue(): void;
 }) {
   const copy = reviewStrings[language];
+  const pdfOutput = draft.ocrReviewed && /\.pdf$/i.test(filename.trim());
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const source = useRef<HTMLPreElement>(null);
@@ -273,21 +276,56 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
     if (body.current) body.current.scrollTop = 0;
   }, [stage]);
   const cardAnchor = useRef<HTMLDivElement>(null);
+  const decisionHeading = useRef<HTMLHeadingElement>(null);
+  const automaticList = useRef<HTMLDetailsElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const focusAfterUpdate = useRef<"decision" | "preview" | "automatic" | null>(null);
+  const previewDisabled = busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0;
+  const position = current ? occurrences.indexOf(current) : -1;
+  useLayoutEffect(() => {
+    const target = focusAfterUpdate.current;
+    focusAfterUpdate.current = null;
+    if (target === "preview" && !previewDisabled) {
+      previewButton.current?.focus();
+    } else if (target === "decision" || target === "preview") {
+      cardAnchor.current?.scrollIntoView?.({ block: "start" });
+      decisionHeading.current?.focus({ preventScroll: true });
+    } else if (target === "automatic" && automaticList.current) {
+      automaticList.current.open = true;
+      automaticList.current.querySelector("summary")?.focus();
+    }
+  });
 
   function jumpTo(index: number) {
+    focusAfterUpdate.current = "decision";
     setIndex(index);
     setLocalError(null);
     setView("decisions");
-    cardAnchor.current?.scrollIntoView?.({ block: "start" });
   }
 
   function go(direction: -1 | 1) {
-    const position = occurrences.indexOf(current);
-    const ordered = direction === 1
-      ? [...occurrences.slice(position + 1), ...occurrences.slice(0, position)]
-      : [...occurrences.slice(0, position).reverse(), ...occurrences.slice(position + 1).reverse()];
-    const target = ordered.find((item) => !decisions[item.index]);
+    const target = occurrences[position + direction];
     if (target) jumpTo(target.index);
+  }
+
+  function resolve(next: Record<number, ReviewDecision>) {
+    setLocalError(null);
+    setDecisions(next);
+    const target = [...occurrences.slice(position + 1), ...occurrences.slice(0, position)]
+      .find((item) => !next[item.index]);
+    if (target) jumpTo(target.index);
+    else focusAfterUpdate.current = "preview";
+  }
+
+  function showAutomatic() {
+    clearSelection();
+    if (automaticList.current) {
+      automaticList.current.open = true;
+      automaticList.current.querySelector("summary")?.focus();
+    } else {
+      focusAfterUpdate.current = "automatic";
+      setView("decisions");
+    }
   }
 
   function clearSelection() {
@@ -371,7 +409,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const errorText = error == null ? null : language === "fr" ? messageFor(error, fallback, true)
     : englishReviewErrors[error as ServiceError] ?? fallback;
 
-  return <main className="review-workspace" aria-labelledby="review-title" lang={language}
+  const ocrGaps = draft.ocrReviewed
+    ? [...draft.text.matchAll(/\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE(?: \/ PAGE NOT TRANSCRIBED)?)\]/g)].length : 0;
+
+  return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby="review-title" lang={language}
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
     <header className="review-header">
       <div className="review-frame">
@@ -385,7 +426,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <FileText size={23} aria-hidden="true" />
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
-              {draft.format === "pdf" && <p>{copy.pdfLayout}</p>}
+              {draft.format === "pdf" && <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>}
+              {ocrGaps > 0 && <p role="status">{language === "fr"
+                ? `Zones ou pages non transcrites signalées dans le texte : ${ocrGaps}.`
+                : `Untranscribed regions or pages marked in the text: ${ocrGaps}.`}</p>}
               {draft.format === "pdf" && !!draft.wrappedTablePages?.length &&
                 <p>{copy.pdfWrap} {draft.wrappedTablePages.join(", ")}.</p>}
             </div>
@@ -404,10 +448,22 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           {!approved && <nav aria-label={copy.review} className="review-tabs">
             <button type="button" aria-pressed={view === "decisions"} onClick={() => { setView("decisions"); clearSelection(); }}>{copy.decisions}</button>
             <button type="button" aria-pressed={view === "text"} onClick={() => { setView("text"); clearSelection(); }}>{copy.original}</button>
+            {groups.length > 0 && <button type="button" onClick={showAutomatic}>{copy.autoShortcut}</button>}
           </nav>}
         </div>
       </div>
     </header>
+
+    {!approved && <div className="review-action-bar">
+      <div className="review-frame">
+        <p role="status">{unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
+          : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
+            : copy.needSubstitution}</p>
+        <button ref={previewButton} className="button primary review-preview-action" type="button" disabled={previewDisabled} onClick={submit}>
+          {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
+        </button>
+      </div>
+    </div>}
 
     <div className="review-scroll" ref={body}>
       <div className="review-frame review-content">
@@ -419,8 +475,14 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         {approved ? <>
           <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
-            <label>{copy.filename}<input required autoComplete="off" spellCheck={false} value={filename} disabled={busy}
-              onChange={(event) => onFilename(event.target.value)} /></label>
+            {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={pdfOutput ? "pdf" : "txt"}
+              onChange={(event) => {
+                const stem = filename.trim().replace(/\.(?:pdf|txt)$/i, "");
+                onFilename(`${stem}.${event.currentTarget.value}`);
+              }}>
+              <option value="pdf">{copy.textPdf}</option><option value="txt">TXT</option>
+            </select></label>}
+            <p><strong>{copy.filename}</strong> <bdi>{filename}</bdi></p>
             <p>{copy.destination}</p>
           </form>
           <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
@@ -446,31 +508,30 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
                 </select>
               </label>
               <div className="review-controls">
-                <button type="button" className="button" disabled={busy || unresolved.length === 0 || (unresolved.length === 1 && unresolved[0] === current)}
+                <button type="button" className="button" disabled={busy || position <= 0}
                   onClick={() => go(-1)}><ArrowUp size={16} aria-hidden="true" />{copy.previous}</button>
-                <button type="button" className="button" disabled={busy || unresolved.length === 0 || (unresolved.length === 1 && unresolved[0] === current)}
+                <button type="button" className="button" disabled={busy || position >= occurrences.length - 1}
                   onClick={() => go(1)}>{copy.next}<ArrowDown size={16} aria-hidden="true" /></button>
               </div>
             </div>
             <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
               text={draft.text} units={offsets.units} copy={copy} busy={busy}
-              identifierCopies={sameIdentifier.length + 1}
+              identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
               onChoose={(decision) => {
                 const next = { ...decisions, [current.index]: decision };
                 for (const item of sameIdentifier) next[item.index] = decision;
-                setDecisions(next);
+                resolve(next);
               }}
               onLinkAll={(id) => {
                 const next = { ...decisions };
                 for (const item of [current, ...compatible]) {
                   next[item.index] = { action: "link", candidate: item.candidates.findIndex((candidate) => candidate.id === id) };
                 }
-                setDecisions(next);
+                resolve(next);
               }} />
-            {unresolved.length === 0 && <p className="review-decided">{copy.allResolved}</p>}
-          </> : <p>{copy.noDecisions}</p>}
+          </> : null}
           {groups.length > 0 && <AutomaticList groups={groups} draft={draft} excluded={omitted} separated={separated}
-            offsets={offsets.units} lines={lines} copy={copy} busy={busy} onToggle={toggleAutomatic} />}
+            offsets={offsets.units} lines={lines} copy={copy} busy={busy} onToggle={toggleAutomatic} disclosure={automaticList} />}
           {added.length > 0 && <section className="review-card" aria-label={copy.manual}><h2>{copy.manual}</h2>
             <ul className="review-occurrences">
               {added.map((item, i) => <li key={item.start}>
@@ -511,13 +572,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             </button>}
           </div>
           <div className="review-controls">
-            <p className="review-meta">{!approved && unresolved.length === 0 && active.length === 0
-              ? copy.needSubstitution : copy.experimental}</p>
+            <p className="review-meta">{copy.experimental}</p>
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
-              {exporting ? copy.exporting : copy.export}
-            </button> : <button key="preview" className="button primary" type="button" disabled={busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0} onClick={(event) => { event.preventDefault(); submit(); }}>
-              {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
-            </button>}
+              {exporting ? copy.exporting : pdfOutput ? copy.exportPdf : copy.export}
+            </button> : null}
           </div>
         </div>
       </div>

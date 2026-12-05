@@ -1,0 +1,13 @@
+Établissement : Collège fictif des Ormes Azurés
+Élève : Maëlle Valdombre
+Adresse : 38 rue des Fougères Bleues 99000 val-des-nuages
+Identifiant élève : SCOL-0000472-X
+Date de naissance : 2014-09-10
+Professeure principale : Céliane Auberoche
+Classe : 6C
+
+Élève : maëlle
+Professeure principale : Auberoche
+Référence de facture : SCOL-0000473-X
+La forêt de Val-des-Nuages et le collège sont en travaux.
+Nom et prénom : VALDOMBRE Maëlle

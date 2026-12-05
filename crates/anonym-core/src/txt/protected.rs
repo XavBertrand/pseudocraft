@@ -18,9 +18,12 @@ impl ProtectedRanges {
             Regex::new(concat!(
                 r"(?im)^[\p{Zs}\t]*(?:(?:#{1,6}|[-*+])[\p{Zs}\t]+)?",
                 r"(?<v>(?:SPEAKER_\d+|cabinet|dossier|objet|date|de|à|cc|cci|contact|",
-                r"dest\.|destinataire|en copie|copie|nom|courriel|e-mail|adresse(?: du cabinet| électronique)?|",
+                r"dest\.|destinataire|en copie|copie|nom|courriel|e-mail|adresse(?: du cabinet| électronique| postale| du domicile)?|",
                 r"identifiant(?: interne)? rh|matricule(?: rh)?|permis de conduire|tél\.?|téléphone(?: professionnel)?|portable|iban|siret|siren|nir|",
-                r"titulaire du dossier|ancien nom|employeur précédent|honoraires)",
+                r"titulaire du dossier|ancien nom|employeur précédent|honoraires|",
+                r"(?:nom de l[’'])?élève|prénom|nom et prénom(?:s)?|professeur(?:e)? principal(?:e)?|",
+                r"établissement(?: scolaire)?|date de naissance|ine|",
+                r"(?:identifiant|matricule)(?:[\p{Zs}]+national)?(?:[\p{Zs}]+de[\p{Zs}]+l[’']|[\p{Zs}]+)élève(?:[\p{Zs}]+\(ine\))?)",
                 r"[\p{Zs}\t]*:|cabinet)[\p{Zs}\t]*",
             ))
             .unwrap()
@@ -177,6 +180,11 @@ pub(super) fn tabular_header_labels(row: &str) -> Vec<ByteSpan> {
                 | "commune"
                 | "localité"
                 | "adresse"
+                | "adresse postale"
+                | "identifiant élève"
+                | "identifiant national élève"
+                | "identifiant national de l'élève"
+                | "ine"
                 | "immatriculation"
                 | "plaque"
                 | "plaque d\x27immatriculation"

@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "files": {
+    "native-text-control.pdf": {
+      "pages": 3,
+      "sha256": "8c560909a11630f72f4f209a999425aae9f84d46a41a618e01c6e639e91c8c40"
+    },
+    "native-decorated-table.pdf": {
+      "pages": 3,
+      "sha256": "94b19b78465047af356c3e64a7cb0c64a4e5aeef84bf2b0d856f8939c0f4a0d7"
+    },
+    "mixed-annex.pdf": {
+      "pages": 1,
+      "sha256": "6c2e6226b309965b72434984cdbcc119b184025d7cc91655db51b9f3eb9b10e4"
+    }
+  },
+  "expected_native_equivalence": [
+    "native-text-control.pdf",
+    "native-decorated-table.pdf"
+  ],
+  "table_header": [
+    "Matière",
+    "Moyenne",
+    "Enseignant"
+  ],
+  "table_rows_by_page": [
+    [
+      [
+        "Français",
+        "16,25",
+        "N. Cendrelune"
+      ],
+      [
+        "Mathématiques",
+        "15,50",
+        "Noémie Cendrelune"
+      ]
+    ],
+    [
+      [
+        "Histoire",
+        "13,75",
+        "CENDRELUNE Noémie"
+      ],
+      [
+        "Sciences",
+        "17,00",
+        "Mme Cendrelune"
+      ]
+    ],
+    [
+      [
+        "Arts",
+        "14,25",
+        "Noémie Cendrelune"
+      ],
+      [
+        "Sport",
+        "18,50",
+        "NOÉMIE CENDRELUNE"
+      ]
+    ]
+  ],
+  "mixed_native_anchors": [
+    "Établissement : Collège fictif des Ormes Azurés",
+    "Annexe au bulletin — texte natif"
+  ],
+  "mixed_raster_anchors": [
+    "ANNEXE NUMÉRISÉE",
+    "Élève : Aliénor Virelande",
+    "Identifiant élève : SCOL-0000472-X",
+    "Observation : progression régulière."
+  ],
+  "sensitive": {
+    "student_cluster": [
+      "Aliénor Virelande",
+      "VIRELANDE Aliénor",
+      "ALIÉNOR VIRELANDE",
+      "Aliénor"
+    ],
+    "teacher_cluster": [
+      "Noémie Cendrelune",
+      "N. Cendrelune",
+      "CENDRELUNE Noémie",
+      "Mme Cendrelune",
+      "NOÉMIE CENDRELUNE"
+    ],
+    "organization": "Collège fictif des Ormes Azurés",
+    "address": "38 rue des Fougères Bleues, 99000 Val-des-Nuages",
+    "student_identifier": "SCOL-0000472-X",
+    "birth_date_dmy": "10/09/2014",
+    "reference_date_dmy": "05/03/2026",
+    "age_at_reference": 11
+  },
+  "non_sensitive_controls": [
+    "Français",
+    "Matière",
+    "16,25",
+    "15,50",
+    "13,75",
+    "17,00",
+    "14,25",
+    "18,50",
+    "Résultats",
+    "progression régulière"
+  ]
+}

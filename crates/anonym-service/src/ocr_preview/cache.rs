@@ -1,4 +1,4 @@
-//! Provision only the two pinned models. No input document reaches this module.
+//! Provision pinned local OCR models. No input document reaches this module.
 use crate::files;
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,14 +23,21 @@ pub(super) const DETECTOR: Asset = Asset {
     name: "text-detection.onnx",
     bytes: 2_499_479,
     sha256: "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
-    url: "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/text-detection.onnx",
 };
 
 pub(super) const LATIN: Asset = Asset {
     name: "latin_PP-OCRv5_rec_mobile.onnx",
     bytes: 7_904_513,
     sha256: "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",
-    url: "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/latin_PP-OCRv5_rec_mobile.onnx",
+};
+
+pub(super) const ORIENTATION: Asset = Asset {
+    name: "PP-LCNet_x1_0_doc_ori.onnx",
+    bytes: 6_788_069,
+    sha256: "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/PP-LCNet_x1_0_doc_ori.onnx",
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +63,68 @@ pub fn prepare(dir: &Path, previous: Option<&Path>) -> Result<(), Error> {
                 .map(ureq::Response::into_reader)
                 .map_err(|_| Error::Download)
         })?;
+    }
+    Ok(())
+}
+
+/// Optional: an offline installation with the two verified recognition models
+/// remains usable even if orientation cannot be provisioned.
+pub fn prepare_orientation(dir: &Path) -> Result<(), Error> {
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    install(dir, None, ORIENTATION, || {
+        https_agent()
+            .get(ORIENTATION.url)
+            .set("Accept-Encoding", "identity")
+            .call()
+            .map(ureq::Response::into_reader)
+            .map_err(|_| Error::Download)
+    })
+}
+
+/// Read-only cache checks. These never download, mutate, or need a model runtime.
+pub fn base_ready(dir: &Path) -> Result<bool, Error> {
+    Ok(valid(&dir.join(DETECTOR.name), DETECTOR)? && valid(&dir.join(LATIN.name), LATIN)?)
+}
+
+pub fn orientation_ready(dir: &Path) -> Result<bool, Error> {
+    valid(&dir.join(ORIENTATION.name), ORIENTATION)
+}
+
+/// Install only the two exact pinned OCR files. Verify and stage both before
+/// publishing either; each file is published atomically under the caller's lock.
+pub fn import_base(dir: &Path, source: &Path) -> Result<(), Error> {
+    if !source.is_dir() {
+        return Err(Error::Local);
+    }
+    import_files(
+        dir,
+        &[
+            (DETECTOR, source.join(DETECTOR.name)),
+            (LATIN, source.join(LATIN.name)),
+        ],
+    )
+}
+
+/// Name is not trusted: the selected file must match the pinned ONNX bytes.
+pub fn import_orientation(dir: &Path, source: &Path) -> Result<(), Error> {
+    import_files(dir, &[(ORIENTATION, source.to_path_buf())])
+}
+
+fn import_files(dir: &Path, files: &[(Asset, std::path::PathBuf)]) -> Result<(), Error> {
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    let mut staged = Vec::new();
+    for (spec, source) in files {
+        if !valid(source, *spec)? {
+            return Err(Error::Integrity);
+        }
+        let reader = files::open_read(source).map_err(|_| Error::Local)?;
+        let path = dir.join(spec.name);
+        // Reject links/reparse points before publishing anything.
+        files::validate_local(&path, true).map_err(|_| Error::Local)?;
+        staged.push((path, *spec, stage_bytes(dir, *spec, reader)?));
+    }
+    for (path, spec, temporary) in staged {
+        publish(&path, spec, temporary)?;
     }
     Ok(())
 }
@@ -120,6 +189,11 @@ fn install<R: Read>(
 }
 
 fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), Error> {
+    let temporary = stage_bytes(dir, spec, reader)?;
+    publish(path, spec, temporary)
+}
+
+fn stage_bytes(dir: &Path, spec: Asset, reader: impl Read) -> Result<NamedTempFile, Error> {
     let mut temporary = NamedTempFile::new_in(dir).map_err(|_| Error::Local)?;
     let mut input = reader.take(spec.bytes + 1);
     let mut hash = Sha256::new();
@@ -143,6 +217,10 @@ fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), 
         return Err(Error::Integrity);
     }
     temporary.as_file().sync_all().map_err(|_| Error::Local)?;
+    Ok(temporary)
+}
+
+fn publish(path: &Path, spec: Asset, temporary: NamedTempFile) -> Result<(), Error> {
     files::validate_local(path, true).map_err(|_| Error::Local)?;
     if temporary.persist(path).is_err() && !valid(path, spec)? {
         return Err(Error::Local);
@@ -229,11 +307,50 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fetches the two real models over HTTPS"]
+    fn local_pack_verifies_all_assets_before_publication() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let second = Asset {
+            name: "second.onnx",
+            ..FIXTURE
+        };
+        let first_source = src.path().join("first");
+        let second_source = src.path().join("second");
+        fs::write(&first_source, b"abc").unwrap();
+        fs::write(&second_source, b"bad").unwrap();
+        let incoming = [(FIXTURE, first_source), (second, second_source.clone())];
+        assert_eq!(import_files(dst.path(), &incoming), Err(Error::Integrity));
+        assert_eq!(fs::read_dir(dst.path()).unwrap().count(), 0);
+        fs::write(second_source, b"abc").unwrap();
+        import_files(dst.path(), &incoming).unwrap();
+        assert!(valid(&dst.path().join(FIXTURE.name), FIXTURE).unwrap());
+        assert!(valid(&dst.path().join(second.name), second).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires a directory containing the three exact pinned public OCR weights"]
+    fn imports_the_pinned_models_without_network() {
+        let source =
+            std::path::PathBuf::from(std::env::var_os("PSEUDOCRAFT_OFFLINE_OCR_TEST_DIR").unwrap());
+        let cache = tempfile::tempdir().unwrap();
+        assert!(!base_ready(cache.path()).unwrap());
+        import_base(cache.path(), &source).unwrap();
+        assert!(base_ready(cache.path()).unwrap());
+        assert!(!orientation_ready(cache.path()).unwrap());
+        import_orientation(cache.path(), &source.join(ORIENTATION.name)).unwrap();
+        assert!(orientation_ready(cache.path()).unwrap());
+    }
+
+    #[test]
+    #[ignore = "fetches the three pinned GitHub assets over HTTPS"]
     fn fetches_the_pinned_models_by_https() {
         let cache = tempfile::tempdir().unwrap();
         prepare(cache.path(), None).unwrap();
-        for spec in [DETECTOR, LATIN] {
+        assert!(base_ready(cache.path()).unwrap());
+        assert!(!orientation_ready(cache.path()).unwrap());
+        prepare_orientation(cache.path()).unwrap();
+        assert!(orientation_ready(cache.path()).unwrap());
+        for spec in [DETECTOR, LATIN, ORIENTATION] {
             assert!(valid(&cache.path().join(spec.name), spec).unwrap());
             install::<Cursor<&[u8]>>(cache.path(), None, spec, || {
                 panic!("verified models must be reusable offline")

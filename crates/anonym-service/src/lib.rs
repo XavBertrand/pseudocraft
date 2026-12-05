@@ -1,4 +1,5 @@
 //! Headless persistence and durable export for pseudonymization cases.
+pub mod document;
 pub mod files;
 #[cfg(feature = "ocr-preview")]
 pub mod ocr_preview;
@@ -11,6 +12,8 @@ pub use storage::exports::{
     DocumentDetails, ExportError, ExportRecord, ExportState, PdfDraft, PdfEvidence,
     PdfInspectionError, PdfOutputError, RecoveryResult, TxtDraft, TxtInspection, TxtPreview,
 };
+#[cfg(feature = "ocr-preview")]
+pub use storage::exports::{MAX_OCR_REVIEW_TEXT, OcrReviewedPage};
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,
 };

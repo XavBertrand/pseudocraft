@@ -766,7 +766,9 @@ fn single_component_multiline_replacement_keeps_structural_whitespace() {
 }
 
 #[test]
-fn frozen_m4e_invalid_iban_requires_explicit_review() {
+fn unchanged_m4e_fixture_automatically_masks_a_complete_invalid_iban() {
+    // Preserve the frozen source/baseline outputs. This test instead asserts
+    // the intended policy for the same source with an invalid check pair.
     let source = include_str!("../../../tests/fixtures/m4e/document_B.txt");
     let invalid = "FR00 00000 00000 00000000000 00";
     let covered = "IBAN volontairement invalide : FR00 00000 00000 00000000000 00";
@@ -776,39 +778,19 @@ fn frozen_m4e_invalid_iban_requires_explicit_review() {
         (invalid, "organization", 0.99),
     ]);
     let mut active = session(35);
-    assert!(matches!(
-        process(source.as_bytes(), &mut model, &mut active),
-        Err(TxtError::ReviewRequired)
-    ));
-    assert_eq!(active.mappings().count(), 0);
-
     let report = detect(source.as_bytes(), &mut model).unwrap();
-    let [issue] = report.identifier_reviews() else {
-        panic!("expected one IBAN review");
-    };
-    let span = issue.span();
-    assert_eq!(&source[span.start..span.end], invalid);
-    assert_eq!(issue.category(), Category::Iban);
-    assert!(
-        report
-            .entities
-            .iter()
-            .all(|entity| entity.span().end <= span.start || span.end <= entity.span().start)
-    );
-    for replace in [false, true] {
-        let mut reviewed = report.clone();
-        assert_eq!(
-            reviewed.resolve_identifier_reviews(&[]),
-            Err(TxtError::ReviewRequired)
-        );
-        reviewed.resolve_identifier_reviews(&[replace]).unwrap();
-        let mut active = session(35);
-        let result = active.rewrite(source.as_bytes(), reviewed).unwrap();
-        let output = std::str::from_utf8(&result.bytes).unwrap();
-        assert_eq!(output.contains(invalid), !replace);
-        assert!(output.contains("IBAN volontairement invalide : "));
-        assert_eq!(result.restore(output).plain_text, source);
-    }
+    assert!(report.identifier_reviews().is_empty());
+    assert!(report.entities.iter().any(|e| {
+        let span = e.span();
+        e.category() == Category::Iban
+            && e.source() == DetectionSource::Rule
+            && &source[span.start..span.end] == invalid
+    }));
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains(invalid));
+    assert!(output.contains("IBAN volontairement invalide : "));
+    assert_eq!(result.restore(output).plain_text, source);
 }
 
 #[test]
@@ -840,6 +822,7 @@ fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
         spans(&text, &report),
         [
             (Category::Iban, valid_model.to_owned()),
+            (Category::Iban, invalid.to_owned()),
             (Category::Iban, valid_rule.to_owned())
         ]
     );
@@ -856,7 +839,6 @@ fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
     assert_eq!(
         review,
         [
-            invalid,
             short,
             "adresse@incomplete",
             "06 11 22 33",
@@ -864,14 +846,14 @@ fn model_identifier_validation_distinguishes_valid_review_and_ordinary_text() {
         ]
     );
     report
-        .resolve_identifier_reviews(&[false, false, false, false, false])
+        .resolve_identifier_reviews(&[false, false, false, false])
         .unwrap();
     let mut active = session(36);
     let result = active.rewrite(text.as_bytes(), report).unwrap();
     let output = std::str::from_utf8(&result.bytes).unwrap();
     assert!(output.starts_with("\t## 5.\u{a0}Coordonnées\r\nIBAN\u{a0}:\u{202f}"));
     assert!(output.contains("; 420\u{202f}500 euros\r\n"));
-    assert!(output.contains(invalid));
+    assert!(!output.contains(invalid));
     assert_eq!(active.restore(output).plain_text, text);
 }
 
@@ -1779,7 +1761,7 @@ fn historical_bare_organization_does_not_override_competing_legal_forms() {
 }
 
 #[test]
-fn wrapped_nir_and_repeated_invalid_iban_require_review_without_model_help() {
+fn wrapped_nir_and_repeated_invalid_iban_are_masked_without_model_help() {
     // All values are synthetic. The check digits are deliberately invalid.
     let nir = "2 90 01 75\r\n  000 100 00";
     let nir_inline = "290017500010000";
@@ -1798,13 +1780,10 @@ fn wrapped_nir_and_repeated_invalid_iban_require_review_without_model_help() {
     );
     let mut model = Fixture(&[("000 100 00", "phone_number", 0.99)]);
     let mut active = session(69);
-    assert!(matches!(
-        process(source.as_bytes(), &mut model, &mut active),
-        Err(TxtError::ReviewRequired)
-    ));
-    let mut report = detect(source.as_bytes(), &mut model).unwrap();
-    let review: Vec<_> = report
-        .identifier_reviews()
+    let report = detect(source.as_bytes(), &mut model).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    let detection: Vec<_> = report
+        .entities
         .iter()
         .map(|item| {
             let span = item.span();
@@ -1812,7 +1791,7 @@ fn wrapped_nir_and_repeated_invalid_iban_require_review_without_model_help() {
         })
         .collect();
     assert_eq!(
-        review,
+        detection,
         [
             (Category::Nir, nir),
             (Category::Nir, nir_inline),
@@ -1821,7 +1800,6 @@ fn wrapped_nir_and_repeated_invalid_iban_require_review_without_model_help() {
             (Category::Iban, iban),
         ]
     );
-    report.resolve_identifier_reviews(&[true; 5]).unwrap();
     let result = active.rewrite(source.as_bytes(), report).unwrap();
     let output = std::str::from_utf8(&result.bytes).unwrap();
     for original in [nir, nir_inline, iban, iban_grouped] {
@@ -1872,5 +1850,228 @@ fn protects_tabular_roles_and_register_labels_without_exempting_values() {
     assert!(!output.contains("Aubier Cargo SAS"));
     assert!(!output.contains("Zoé Valande"));
     assert!(!output.contains("zoe.test"));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn spelled_medical_title_links_only_with_independent_corroboration() {
+    let source = "Le docteur Hélène Marchand consulte. Le Dr Marchand confirme. Le docteur Marchand rédige le certificat.";
+    let mut active = session(77);
+    let result = process(
+        source.as_bytes(),
+        &mut Fixture(&[("Hélène Marchand", "person", 0.97)]),
+        &mut active,
+    )
+    .unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let surname = mappings["Marchand"].as_str();
+    assert_eq!(
+        mappings["Hélène Marchand"].split_whitespace().last(),
+        Some(surname)
+    );
+    assert!(output.contains(&format!("Le Dr {surname} confirme")));
+    assert!(output.contains(&format!("Le docteur {surname} rédige")));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn unique_untitled_owner_and_same_surname_doctors_still_require_review() {
+    let no_anchor = "Hélène Marchand répond. Le docteur Marchand rédige le certificat.";
+    let no_anchor_preds = [("Hélène Marchand", "person", 0.97)];
+    let homonyms = "Le docteur Hélène Marchand consulte. Le docteur Olivier Marchand signe. Le docteur Marchand confirme.";
+    let homonym_preds = [
+        ("Hélène Marchand", "person", 0.97),
+        ("Olivier Marchand", "person", 0.96),
+    ];
+    let contradictory = "Mme Hélène Marchand consulte. Monsieur Marchand confirme.";
+    let split_cell =
+        "Le docteur\tHélène Marchand répond. Le docteur Marchand rédige le certificat.";
+    for (source, predictions) in [
+        (no_anchor, no_anchor_preds.as_slice()),
+        (split_cell, no_anchor_preds.as_slice()),
+        (homonyms, homonym_preds.as_slice()),
+        (contradictory, no_anchor_preds.as_slice()),
+    ] {
+        let active = session(77);
+        let report = active
+            .detect(source.as_bytes(), &mut Fixture(predictions))
+            .unwrap();
+        assert_eq!(report.identifier_reviews().len(), 1, "{source}");
+        let span = report.identifier_reviews()[0].span();
+        assert_eq!(&source[span.start..span.end], "Marchand");
+        assert!(matches!(
+            session(77).rewrite(source.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+    }
+}
+
+#[test]
+fn explicit_civil_titles_resolve_a_conflict_but_unknown_titles_do_not() {
+    let source = "Monsieur Thomas Petit intervient. Madame Claire Petit signe. M. Petit confirme.";
+    let predictions = [
+        ("Thomas Petit", "person", 0.97),
+        ("Claire Petit", "person", 0.96),
+    ];
+    let mut active = session(79);
+    let result = process(source.as_bytes(), &mut Fixture(&predictions), &mut active).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    let mappings: std::collections::BTreeMap<_, _> = active
+        .mappings()
+        .map(|item| (item.original, item.pseudonym))
+        .collect();
+    let surname = mappings["Thomas Petit"].split_whitespace().last().unwrap();
+    assert!(output.contains(&format!("M. {surname} confirme")));
+    assert_eq!(result.restore(output).plain_text, source);
+    let unknown = "Monsieur Thomas Petit intervient. Claire Petit signe. M. Petit confirme.";
+    let report = session(79)
+        .detect(unknown.as_bytes(), &mut Fixture(&predictions))
+        .unwrap();
+    assert_eq!(report.identifier_reviews().len(), 1);
+    let split_cell = source.replace("M. Petit", "M.\tPetit");
+    let report = session(79)
+        .detect(split_cell.as_bytes(), &mut Fixture(&predictions))
+        .unwrap();
+    assert_eq!(report.identifier_reviews().len(), 1);
+}
+
+#[test]
+fn high_specificity_identifiers_mask_typo_keys_but_do_not_swallow_references() {
+    // All values are invented. The NIR month is plausible, but the key and
+    // both account checksums are deliberately wrong.
+    let account = "FR00 0000 0000 0000 0000 0000 001";
+    let card = "5555 5555 5555 4445";
+    let nir = "2 90 01 75 000 100 00";
+    let text = format!(
+        "IBAN : {account}\nNuméro de carte bancaire : {card}\nNIR : {nir}\n\
+         Référence : VIR-{account}\nMontant TTC : 420 500 €\n\
+         Lot : 5555 5555 5555 4447\nCarte bancaire : 5555 5555 5555 4447 99\n"
+    );
+    let mut model = Fixture(&[]);
+    let report = detect(text.as_bytes(), &mut model).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        spans(&text, &report),
+        [
+            (Category::Iban, account.to_owned()),
+            (Category::CreditCard, card.to_owned()),
+            (Category::Nir, nir.to_owned()),
+        ]
+    );
+    let mut active = session(81);
+    let result = active.rewrite(text.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains(&format!("Référence : VIR-{account}\n")));
+    assert!(!output.contains(&format!("IBAN : {account}\n")));
+    assert!(output.contains("Montant TTC : 420 500 €"));
+    assert!(output.contains("Lot : 5555 5555 5555 4447"));
+    assert!(output.contains("Carte bancaire : 5555 5555 5555 4447 99"));
+    assert_eq!(result.restore(output).plain_text, text);
+}
+
+#[test]
+fn account_fragments_and_incompatible_nir_month_stay_for_review() {
+    let short = "FR00 0000 0000";
+    let card = "5555 5555 5555 4445";
+    let unusual = "2 90 39 75 000 100 00";
+    let source = format!("IBAN : {short}\nLot : {card}\nNIR : {unusual}");
+    let mut model = Fixture(&[(short, "iban", 0.96), (card, "credit_card", 0.96)]);
+    let report = detect(source.as_bytes(), &mut model).unwrap();
+    assert!(report.entities.is_empty());
+    assert_eq!(
+        report
+            .identifier_reviews()
+            .iter()
+            .map(|e| {
+                let span = e.span();
+                (e.category(), &source[span.start..span.end])
+            })
+            .collect::<Vec<_>>(),
+        [
+            (Category::Iban, short),
+            (Category::CreditCard, card),
+            (Category::Nir, unusual),
+        ]
+    );
+}
+
+#[test]
+fn international_ibans_need_matching_registry_shapes_not_just_mod97() {
+    // All values have valid mod-97 check digits, but the second Germany-like
+    // reference has the wrong length and XZ is not a supported country.
+    let supported = "DE09000000000000000001";
+    let longer = "DE4600000000000000000111";
+    let unknown = "XZ57000000000000000001";
+    let source = format!("{supported}. {longer}. {unknown}. Référence : VIR-{supported}.");
+    let mut model = Fixture(&[
+        (supported, "iban", 0.96),
+        (longer, "iban", 0.96),
+        (unknown, "iban", 0.96),
+    ]);
+    let mut report = detect(source.as_bytes(), &mut model).unwrap();
+    assert_eq!(
+        spans(&source, &report),
+        [(Category::Iban, supported.to_owned())]
+    );
+    assert_eq!(
+        report
+            .identifier_reviews()
+            .iter()
+            .map(|e| {
+                let span = e.span();
+                &source[span.start..span.end]
+            })
+            .collect::<Vec<_>>(),
+        [longer, unknown]
+    );
+    report.resolve_identifier_reviews(&[false, false]).unwrap();
+    let mut active = session(82);
+    let result = active.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.starts_with(supported));
+    assert!(output.contains(&format!("VIR-{supported}")));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn checksum_invalid_supported_foreign_iban_keeps_review_without_guessing() {
+    let bad = "DE00 0000 0000 0000 0000 01";
+    let text = format!("IBAN : {bad}");
+    let report = detect(text.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.entities.is_empty());
+    let [pending] = report.identifier_reviews() else {
+        panic!("expected review")
+    };
+    assert_eq!(pending.category(), Category::Iban);
+    assert_eq!(&text[pending.span().start..pending.span().end], bad);
+}
+
+#[test]
+fn explicit_passport_fields_mask_a_bounded_shape_without_touching_references() {
+    let source = concat!(
+        "Numéro de passeport étranger : ZQ0000007\n",
+        "Numéro de passeport présenté : 05ZX00008\n",
+        "Référence de facture : ZQ0000009\n",
+        "Numéro de passeport ou référence : ZQ0000010\n",
+        "Numéro de passeport : ZQ0000011-P\n"
+    );
+    let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        spans(source, &report),
+        [
+            (Category::Passport, "ZQ0000007".to_owned()),
+            (Category::Passport, "05ZX00008".to_owned()),
+        ]
+    );
+    let result = session(83).rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains("ZQ0000007"));
+    assert!(output.contains("Référence de facture : ZQ0000009"));
+    assert!(output.contains("Numéro de passeport ou référence : ZQ0000010"));
     assert_eq!(result.restore(output).plain_text, source);
 }

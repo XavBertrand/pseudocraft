@@ -4,7 +4,7 @@ use super::{
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
     review::separate_owner,
-    rules::{MONTHS, luhn, parse_date},
+    rules::{MONTHS, iso_date_fields, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
 use crate::{DeanonymizeResult, DeanonymizeSegment, push_literal};
@@ -1238,6 +1238,14 @@ fn preserve_whitespace(original: &str, value: String) -> String {
 }
 
 fn date_surface(surface: &str, date: time::Date) -> String {
+    if iso_date_fields(surface).is_some() {
+        return format!(
+            "{:04}-{:02}-{:02}",
+            date.year(),
+            u8::from(date.month()),
+            date.day()
+        );
+    }
     static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{M}]+|[0-9]+").unwrap());
     let mut index = 0;
     FIELD
@@ -1335,6 +1343,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
         }
         Nir => format!("NIR FICTIF-{:016X}", number),
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
+        StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),
         DrivingLicence => format!("PERMIS-FICTIF-{:016X}", number),
         BankAccount => format!("RIB-FICTIF-{:010}", number % 10_000_000_000),
         Passport | LicensePlate => {
@@ -1383,7 +1392,7 @@ fn address(original: &str, number: u64) -> String {
             r"(?i)\b(?<number>[0-9]{1,5})(?:[\p{Zs}]+(?:bis|ter|quater))?[\p{Zs}]+",
             r"(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
             r"(?<street>[\p{L}\p{M}][\p{L}\p{M}'’\- \r\n]{0,100}?)",
-            r"(?:[\p{Zs}]*,[\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*)",
+            r"(?:[\p{Zs}]*,[\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*|[\p{Zs}]+)",
             r"(?<zip>[0-9]{5})[\p{Zs}]+(?<city>[\p{L}\p{M}'’\- ]{1,100})$"
         )).unwrap()
     });

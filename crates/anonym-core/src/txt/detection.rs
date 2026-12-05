@@ -2,9 +2,10 @@ use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
     identity::{
-        AliasLists, following_legal_form, organization_name, organization_owners,
+        AliasLists, PersonCues, following_legal_form, organization_name, organization_owners,
         organization_seed, organization_spelling, person_name, person_owners, person_spelling,
-        preceding_legal_form, remove_accents, same_person_spelling, surname_particle,
+        preceding_legal_form, remove_accents, same_person_spelling, spelled_medical_title,
+        surname_particle,
     },
     pseudonyms::Dictionary,
     rules,
@@ -98,6 +99,7 @@ pub(super) fn detect_with_history(
                 matches!(
                     item.category,
                     Category::EmployeeId
+                        | Category::StudentId
                         | Category::DrivingLicence
                         | Category::LicensePlate
                         | Category::Organization
@@ -362,6 +364,7 @@ fn structured(category: Category) -> bool {
             | Category::Passport
             | Category::LicensePlate
             | Category::EmployeeId
+            | Category::StudentId
             | Category::DrivingLicence
     )
 }
@@ -974,6 +977,8 @@ fn propagate(
     }
 
     let mut strong_owners = BTreeSet::new();
+    let mut person_cues = BTreeMap::<String, PersonCues>::new();
+    let mut school_owners = BTreeMap::<_, BTreeSet<String>>::new();
     let mut list_owners = BTreeMap::<_, BTreeSet<_>>::new();
     for seed in &seeds {
         let surface = seed.span.slice(text)?;
@@ -994,6 +999,12 @@ fn propagate(
             continue;
         }
         let owner = seed.identity.as_ref().map_or(&key, |item| &item.canonical);
+        if seed.category == Category::Person
+            && seed.source == DetectionSource::Rule
+            && let Some(role) = rules::school_person_role(&text[..seed.span.start])
+        {
+            school_owners.entry(role).or_default().insert(owner.clone());
+        }
         if let Some(index) = lists.entry(text, seed.span) {
             list_owners
                 .entry(index)
@@ -1001,6 +1012,13 @@ fn propagate(
                 .insert((seed.category, owner.clone()));
         }
         if seed.confidence.0 >= 0.90 && claims.full.get(&key).is_some_and(|set| set.len() == 1) {
+            if seed.category == Category::Person {
+                person_cues.entry(owner.clone()).or_default().record(
+                    text,
+                    seed.span.start,
+                    surface,
+                );
+            }
             strong_owners.insert((seed.category, owner.clone()));
             claims.alias(surface, seed.category, Form::Full, owner);
         }
@@ -1055,18 +1073,31 @@ fn propagate(
             .entry(text, span)
             .and_then(|index| list_owners.get(&index));
         let entries = assignments[found.pattern().as_usize()];
+        let same_role_owners = (!school_owners.is_empty())
+            .then(|| rules::school_person_role(&text[..start]))
+            .flatten()
+            .and_then(|role| school_owners.get(&role))
+            .filter(|_| {
+                text[end..]
+                    .split(['\t', '\r', '\n'])
+                    .next()
+                    .is_some_and(|tail| tail.trim().is_empty())
+            });
         let in_list = local.is_some_and(|owners| {
             entries.keys().any(|(category, identity)| {
                 owners.contains(&(*category, identity.canonical.clone()))
             })
         });
         let list_entry = lists.entry(text, span).is_some();
-        let mut applicable = entries.iter().filter(|((category, identity), evidence)| {
+        let applicable = entries.iter().filter(|((category, identity), evidence)| {
+            let school_context = *category == Category::Person
+                && matches!(identity.form, Form::Given | Form::Surname)
+                && same_role_owners.is_some_and(|owners| owners.contains(&identity.canonical));
             let local_owner = local
                 .is_some_and(|owners| owners.contains(&(*category, identity.canonical.clone())));
             let current = evidence.current
                 && (!in_list || identity.form == Form::Full || local_owner)
-                && alias_context(text, start, end, identity.form, in_list);
+                && (school_context || alias_context(text, start, end, identity.form, in_list));
             let historical = evidence.historical
                 && alias_context(
                     text,
@@ -1119,6 +1150,25 @@ fn propagate(
                 identity: None,
             });
         }
+        // Prune a candidate only if its independently observed full-name title
+        // contradicts this occurrence and another candidate has an explicit
+        // compatible title. Unknown or contradictory-in-itself evidence never
+        // eliminates an owner. Repeated short spellings with different owners
+        // are still blocked below, irrespective of individual context.
+        let civil_title = |category: Category, identity: &Identity| {
+            if category != Category::Person || identity.form != Form::Surname {
+                return None;
+            }
+            person_cues
+                .get(&identity.canonical)
+                .and_then(|cues| cues.civil_title_matches(text, start, &text[start..end]))
+        };
+        let matching_title = applicable
+            .clone()
+            .any(|((category, identity), _)| civil_title(*category, identity) == Some(true));
+        let mut applicable = applicable.filter(|((category, identity), _)| {
+            !matching_title || civil_title(*category, identity) != Some(false)
+        });
         let has_strong_owner = applicable.clone().any(|((category, identity), evidence)| {
             evidence.historical || strong_owners.contains(&(*category, identity.canonical.clone()))
         });
@@ -1131,7 +1181,20 @@ fn propagate(
         if !has_strong_owner {
             continue;
         }
+        // A spelled professional title is sufficient only in combination with
+        // an independently qualified full name and no other plausible owner.
+        // Do not infer the surname's owner from the title or uniqueness alone.
+        let person_title_conflict = *category == Category::Person
+            && identity.form == Form::Surname
+            && (person_cues
+                .get(&identity.canonical)
+                .is_some_and(|cues| cues.contradicts(text, start, &text[start..end]))
+                || (spelled_medical_title(text, start)
+                    && !person_cues
+                        .get(&identity.canonical)
+                        .is_some_and(|cues| cues.corroborates_medical_title(start))));
         if ambiguous
+            || person_title_conflict
             || (*category == Category::Organization
                 && identity.form != Form::Full
                 && overlaps().any(|seed| seed.category != Category::Organization))
@@ -1312,6 +1375,10 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
     static GIVEN_CUE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)(?:[\p{Zs}]+(?:du[\p{Zs}]+bénéficiaire|de[\p{Zs}]+la[\p{Zs}]+bénéficiaire))?[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
     });
+    static REVERSED_CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|[\t\n])[\p{Zs}]*nom[\p{Zs}]+et[\p{Zs}]+prénoms?[\p{Zs}]*:[\p{Zs}]*$")
+            .unwrap()
+    });
     static SHORT_DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:\([\p{Zs}\t]*ci-après(?:[\p{Zs}\t]+(?:dénommée?|appelée?))?|,[\p{Zs}\t]*(?:dite?|dénommée?|appelée?))[\p{Zs}\t]+[«"][\p{Zs}\t]*$"#).unwrap()
     });
@@ -1355,7 +1422,15 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
             surface.starts_with(char::is_uppercase)
                 && (in_list || (bounded_end(text, end) && GIVEN_CUE.is_match(&text[..start])))
         }
-        Form::GivenSurnameInitial | Form::PartialSurnameInitial | Form::Reversed => {
+        Form::Reversed => {
+            (in_list && surface.starts_with(char::is_uppercase))
+                || (REVERSED_CUE.is_match(&text[..start])
+                    && text[end..]
+                        .split(['\t', '\r', '\n'])
+                        .next()
+                        .is_some_and(|tail| tail.trim().is_empty()))
+        }
+        Form::GivenSurnameInitial | Form::PartialSurnameInitial => {
             in_list && surface.starts_with(char::is_uppercase)
         }
         Form::Initial => {
@@ -1369,7 +1444,9 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
         }
         Form::Surname => {
             capitalized_last()
-                && (in_list || (surname_context(text, start) && no_name_continuation()))
+                && (in_list
+                    || ((surname_context(text, start) || spelled_medical_title(text, start))
+                        && no_name_continuation()))
         }
     }
 }

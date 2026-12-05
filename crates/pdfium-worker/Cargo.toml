@@ -1,0 +1,22 @@
+[package]
+name = "pseudocraft-pdfium-worker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[features]
+windows-confined = ["dep:windows-sys"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dependencies]
+libloading = "=0.8.9"
+sha2 = "=0.10.9"
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+libc = "=0.2.191"
+
+# Deliberately separate from the desktop workspace and packaging.
+[workspace]

@@ -60,28 +60,14 @@ fn same_case_reuses_person_and_alias_across_formats_in_both_orders() {
                 let plan = store
                     .prepare_pdf_review(&case.id, &head, &mut draft)
                     .unwrap();
-                assert!(
-                    matches!(plan.pending.as_slice(), [item] if matches!(item.reason, anonym_core::txt::ReviewReason::Identifier))
-                );
-                assert_eq!(draft.report().identifier_reviews().len(), 1);
-                assert!(matches!(
-                    store.preview_pdf_txt(&case.id, &head, &mut draft),
-                    Err(ExportError::Txt(TxtError::ReviewRequired))
-                ));
-                assert!(matches!(
-                    store.export_pdf_txt(&case.id, &head, draft.clone(), &target),
-                    Err(ExportError::Txt(TxtError::ReviewRequired))
-                ));
+                assert!(plan.pending.is_empty());
+                assert!(draft.report().entities.iter().any(|entity| {
+                    entity.category() == anonym_core::txt::Category::Iban
+                        && draft.text().get(entity.span().start..entity.span().end)
+                            == Some(IDENTIFIER)
+                }));
                 assert!(!target.exists());
                 assert_eq!(store.case(&case.id).unwrap().active_revision, head);
-                let decision = if pdf_first {
-                    ReviewDecision::Keep
-                } else {
-                    ReviewDecision::Substitute
-                };
-                store
-                    .resolve_pdf_review(&case.id, &head, &mut draft, &[decision])
-                    .unwrap();
                 let original = draft.text().to_owned();
                 let evidence = draft.evidence();
                 assert!(!evidence.spans.is_empty());
@@ -99,7 +85,7 @@ fn same_case_reuses_person_and_alias_across_formats_in_both_orders() {
                     Err(ExportError::Store(StoreError::Conflict))
                 ));
                 let preview = store.preview_pdf_txt(&case.id, &head, &mut draft).unwrap();
-                assert_eq!(preview.text.contains(IDENTIFIER), pdf_first);
+                assert!(!preview.text.contains(IDENTIFIER));
                 let stale = draft.clone();
                 let published = store
                     .export_pdf_txt(&case.id, &head, draft, &target)
@@ -225,7 +211,7 @@ fn pdf_refusal_source_changes_and_original_aliases_cannot_publish() {
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
     store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .resolve_pdf_review(&case.id, head, &mut draft, &[])
         .unwrap();
     store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
 
@@ -247,7 +233,7 @@ fn pdf_refusal_source_changes_and_original_aliases_cannot_publish() {
     *changed.last_mut().unwrap() = b' ';
     fs::write(&source, changed).unwrap();
     assert!(matches!(
-        store.resolve_pdf_review(&case.id, head, &mut pending, &[ReviewDecision::Keep]),
+        store.resolve_pdf_review(&case.id, head, &mut pending, &[]),
         Err(ExportError::SourceChanged)
     ));
     assert!(matches!(
@@ -282,7 +268,7 @@ fn recovers_an_interrupted_pdf_export_without_materializing_the_projection() {
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
     store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .resolve_pdf_review(&case.id, head, &mut draft, &[])
         .unwrap();
     let projection = draft.text().to_owned();
     let expected = store
@@ -341,13 +327,13 @@ fn fresh_pdf_requires_a_current_matching_preview_and_protects_the_source() {
     let plan = store
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
-    assert_eq!(plan.pending.len(), 1);
+    assert!(plan.pending.is_empty());
     assert!(matches!(
         store.export_pdf(&case.id, head, draft.clone(), &target),
         Err(ExportError::Txt(TxtError::ReviewRequired))
     ));
     store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .resolve_pdf_review(&case.id, head, &mut draft, &[])
         .unwrap();
     assert!(matches!(
         store.export_pdf(&case.id, head, draft.clone(), &target),
@@ -437,7 +423,7 @@ fn fresh_pdf_recovers_staged_bytes_and_restores_with_a_historical_dictionary() {
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
     store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .resolve_pdf_review(&case.id, head, &mut draft, &[])
         .unwrap();
     let projection = draft.text().to_owned();
     let digest = draft.evidence().projection_sha256;
@@ -603,7 +589,7 @@ fn fresh_pdf_reconciles_a_rename_to_a_recently_freed_windows_name() {
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
     store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .resolve_pdf_review(&case.id, head, &mut draft, &[])
         .unwrap();
     let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
     let id = draft.operation_id().to_owned();
@@ -740,7 +726,7 @@ fn adobe_distiller_sample_enters_the_normal_document_review() {
 }
 
 #[test]
-fn rule_only_identifiers_in_native_pdf_block_export_until_reviewed() {
+fn rule_only_structured_identifiers_in_native_pdf_are_substituted_and_restore_exactly() {
     struct NoModel;
     impl InferenceEngine for NoModel {
         fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
@@ -765,19 +751,20 @@ fn rule_only_identifiers_in_native_pdf_block_export_until_reviewed() {
     let plan = store
         .prepare_pdf_review(&case.id, head, &mut draft)
         .unwrap();
-    assert_eq!(plan.pending.len(), 3);
-    assert!(matches!(
-        store.preview_pdf_txt(&case.id, head, &mut draft),
-        Err(ExportError::Txt(TxtError::ReviewRequired))
-    ));
-    assert!(matches!(
-        store.export_pdf_txt(&case.id, head, draft.clone(), &target),
-        Err(ExportError::Txt(TxtError::ReviewRequired))
-    ));
+    assert!(plan.pending.is_empty());
+    assert_eq!(
+        draft
+            .report()
+            .entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.category(),
+                anonym_core::txt::Category::Iban | anonym_core::txt::Category::Nir
+            ))
+            .count(),
+        3
+    );
     assert!(!target.exists());
-    store
-        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute; 3])
-        .unwrap();
     let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
     let published = store
         .export_pdf_txt(&case.id, head, draft, &target)
@@ -790,5 +777,67 @@ fn rule_only_identifiers_in_native_pdf_block_export_until_reviewed() {
     assert_eq!(output.lines().count(), original.lines().count());
     assert_eq!(fs::read(source).unwrap(), fixture);
     let revision = store.revision(&case.id, &published.revision_id).unwrap();
+    assert_eq!(revision.dictionary.restore(&output).plain_text, original);
+}
+
+#[test]
+fn incomplete_native_pdf_iban_still_blocks_until_explicitly_resolved() {
+    struct Partial;
+    const VALUE: &str = "FR00 0000 0000";
+    impl InferenceEngine for Partial {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find(VALUE).unwrap();
+            Ok(vec![EntitySpan {
+                start,
+                end: start + VALUE.len(),
+                label: "iban".into(),
+                score: 0.99,
+            }])
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("partial.pdf");
+    let target = root.path().join("export.txt");
+    let fixture = include_bytes!("../../../../../tests/fixtures/identifier-partial.pdf");
+    fs::write(&source, fixture).unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic partial PDF IBAN").unwrap();
+    let head = &case.active_revision;
+    let mut draft = store
+        .txt_inspection(&case.id, head)
+        .unwrap()
+        .inspect_pdf(&source, &mut Partial)
+        .unwrap();
+    let original = draft.text().to_owned();
+    let plan = store
+        .prepare_pdf_review(&case.id, head, &mut draft)
+        .unwrap();
+    assert!(matches!(
+        plan.pending.as_slice(), [item]
+        if matches!(item.reason, anonym_core::txt::ReviewReason::Identifier)
+    ));
+    assert!(matches!(
+        store.preview_pdf_txt(&case.id, head, &mut draft),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(matches!(
+        store.export_pdf_txt(&case.id, head, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(!target.exists());
+    assert_eq!(store.case(&case.id).unwrap().active_revision, *head);
+    store
+        .resolve_pdf_review(&case.id, head, &mut draft, &[ReviewDecision::Substitute])
+        .unwrap();
+    let preview = store.preview_pdf_txt(&case.id, head, &mut draft).unwrap();
+    let record = store
+        .export_pdf_txt(&case.id, head, draft, &target)
+        .unwrap();
+    let output = fs::read_to_string(&target).unwrap();
+    assert_eq!(output, preview.text);
+    assert!(!output.contains(VALUE));
+    assert_eq!(fs::read(&source).unwrap(), fixture);
+    let revision = store.revision(&case.id, &record.revision_id).unwrap();
     assert_eq!(revision.dictionary.restore(&output).plain_text, original);
 }

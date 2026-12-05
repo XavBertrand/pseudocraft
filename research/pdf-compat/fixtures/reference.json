@@ -1,0 +1,353 @@
+{
+  "reference_mupdf": "1.26.11",
+  "reference_binding": "1.26.6",
+  "python": "3.12.16",
+  "candidate_labels": [],
+  "candidates_run": 0,
+  "fixture_count": 19,
+  "reference_passed": 19,
+  "results": {
+    "plain": {
+      "fixture_bytes": 635,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 6.4
+      },
+      "candidates": {}
+    },
+    "startxref-wrong": {
+      "fixture_bytes": 632,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": true,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": true,
+        "process_probe_ms": 0.886
+      },
+      "candidates": {}
+    },
+    "xref-stream": {
+      "fixture_bytes": 615,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.804
+      },
+      "candidates": {}
+    },
+    "object-stream": {
+      "fixture_bytes": 582,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.678
+      },
+      "candidates": {}
+    },
+    "incremental": {
+      "fixture_bytes": 828,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.7
+      },
+      "candidates": {}
+    },
+    "flate": {
+      "fixture_bytes": 658,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.778
+      },
+      "candidates": {}
+    },
+    "ascii85-flate": {
+      "fixture_bytes": 702,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.75
+      },
+      "candidates": {}
+    },
+    "asciihex": {
+      "fixture_bytes": 711,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.742
+      },
+      "candidates": {}
+    },
+    "runlength": {
+      "fixture_bytes": 660,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 1.122
+      },
+      "candidates": {}
+    },
+    "lzw": {
+      "fixture_bytes": 655,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.982
+      },
+      "candidates": {}
+    },
+    "jpeg": {
+      "fixture_bytes": 15617,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "image_filter_match": true,
+        "rendered_image": {
+          "clip_px": [
+            468,
+            129
+          ],
+          "dark_fraction": 0.062529,
+          "gray_sha256": "3db87f57c281be93f37129d746ea452f202ede0aacaeb5a6234efef1f07f79c3",
+          "min_gray": 0,
+          "max_gray": 255
+        },
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 6.821
+      },
+      "candidates": {}
+    },
+    "jpx": {
+      "fixture_bytes": 10659,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "image_filter_match": true,
+        "rendered_image": {
+          "clip_px": [
+            468,
+            129
+          ],
+          "dark_fraction": 0.060227,
+          "gray_sha256": "80167f466ebbc8defa164bb04428e790bc9c0805fccd0b1f407ed3ee5676c368",
+          "min_gray": 0,
+          "max_gray": 255
+        },
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 12.905
+      },
+      "candidates": {}
+    },
+    "ccitt": {
+      "fixture_bytes": 2622,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "image_filter_match": true,
+        "rendered_image": {
+          "clip_px": [
+            468,
+            129
+          ],
+          "dark_fraction": 0.062363,
+          "gray_sha256": "5b18f6c821232bee5057ce6d84264430dcfc7d0d6048456ec8490619336800e1",
+          "min_gray": 0,
+          "max_gray": 255
+        },
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 5.373
+      },
+      "candidates": {}
+    },
+    "acroform": {
+      "fixture_bytes": 1124,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "form_value_match": true,
+        "form_appearance_matches": 1,
+        "form_conflict_detected": false,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 1.841
+      },
+      "candidates": {}
+    },
+    "acroform-stale": {
+      "fixture_bytes": 1124,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "form_value_match": true,
+        "form_appearance_matches": 1,
+        "form_conflict_detected": true,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 1.114
+      },
+      "candidates": {}
+    },
+    "password-rc4": {
+      "fixture_bytes": 1101,
+      "reference": {
+        "open": true,
+        "encrypted": true,
+        "repair_detected": false,
+        "rejects_wrong_password": true,
+        "accepts_fixture_password": true,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 1.226
+      },
+      "candidates": {}
+    },
+    "inert-actions": {
+      "fixture_bytes": 889,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 1,
+        "native_markers": 1,
+        "native_expected": 1,
+        "superseded_markers_visible": 0,
+        "js_dictionary_present": true,
+        "uri_dictionary_present": true,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 1.063
+      },
+      "candidates": {}
+    },
+    "page-budget": {
+      "fixture_bytes": 9116,
+      "reference": {
+        "open": true,
+        "encrypted": false,
+        "repair_detected": false,
+        "page_count": 32,
+        "native_markers": 2,
+        "native_expected": 2,
+        "superseded_markers_visible": 0,
+        "fixture_ok": true,
+        "repair_diagnostic": false,
+        "process_probe_ms": 0.989
+      },
+      "candidates": {}
+    },
+    "unrecoverable": {
+      "fixture_bytes": 35,
+      "reference": {
+        "open": false,
+        "error_class": "FileDataError",
+        "repair_diagnostic": true,
+        "fixture_ok": true,
+        "process_probe_ms": 0.111
+      },
+      "candidates": {}
+    }
+  }
+}

@@ -1,5 +1,5 @@
 # Architecture de PseudoCraft
-
+code
 **État vérifié au 1er décembre 2026.** Le point de départ est le commit `1621614`. Le moteur TXT est opérationnel. L’acceptation M4 du package Windows reste ouverte. Les choix ci-dessous constituent l’architecture cible. Les [jalons et mesures historiques](PROJECT_STATE.md), la [traçabilité](requirements-traceability.md) et les [écarts avec Python](migration-from-python.md) conservent leurs preuves.
 
 ## Audit du workspace avant C01

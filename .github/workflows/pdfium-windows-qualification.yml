@@ -1,0 +1,119 @@
+name: PDFium Windows synthetic qualification
+
+on:
+  push:
+    paths:
+      - '.github/workflows/pdfium-windows-qualification.yml'
+      - 'crates/pdfium-worker/**'
+      - 'crates/windows-sandbox/**'
+      - 'research/pdf-compat/pdfium-worker/**'
+      - 'research/pdf-compat/windows-sandbox/**'
+      - 'research/pdf-compat/Verifier-PDFium.cmd'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualification:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-pdfium
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and lint native Windows binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($crate in 'pdfium-worker','windows-sandbox') {
+            $manifest = "crates/$crate/Cargo.toml"
+            $features = if ($crate -eq "windows-sandbox") { @("--features", "probe") } else { @() }
+            cargo +1.95.0-x86_64-pc-windows-msvc clippy --locked --target x86_64-pc-windows-msvc --manifest-path $manifest @features --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo +1.95.0-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --manifest-path $manifest @features
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo +1.95.0-x86_64-pc-windows-msvc build --locked --release --target x86_64-pc-windows-msvc --manifest-path $manifest @features
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build the Kernel32-only bootstrap and report runner context
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bins = 'target-pdfium/x86_64-pc-windows-msvc/release'
+          rustc +1.95.0-x86_64-pc-windows-msvc --target x86_64-pc-windows-msvc --edition 2024 -C panic=abort -C opt-level=z -C link-arg=/ENTRY:pseudocraft_bootstrap_entry -C link-arg=/SUBSYSTEM:CONSOLE -C link-arg=/NODEFAULTLIB -o "$bins/pseudocraft-lpac-bootstrap.exe" 'research/pdf-compat/windows-sandbox/bootstrap.rs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +1.95.0-x86_64-pc-windows-msvc --target x86_64-pc-windows-msvc --edition 2024 --cfg pc_no_stdio -C panic=abort -C opt-level=z -C link-arg=/ENTRY:pseudocraft_bootstrap_entry -C link-arg=/SUBSYSTEM:CONSOLE -C link-arg=/NODEFAULTLIB -o "$bins/pseudocraft-lpac-bootstrap-exit.exe" 'research/pdf-compat/windows-sandbox/bootstrap.rs'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $os = Get-CimInstance Win32_OperatingSystem
+          "os_build=$($os.BuildNumber); product_type=$($os.ProductType); session_id=$([Diagnostics.Process]::GetCurrentProcess().SessionId); is_interactive=$([Environment]::UserInteractive)"
+      - name: Prepare pinned PDFium and its upstream license notices
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wheel = Join-Path $env:RUNNER_TEMP 'pypdfium2-5.15.2-py3-none-win_amd64.whl'
+          Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl' -OutFile $wheel -TimeoutSec 60
+          py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel 'target-pdfium/kit'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bins = 'target-pdfium/x86_64-pc-windows-msvc/release'
+          Copy-Item "$bins/pseudocraft-pdfium-worker.exe","$bins/pseudocraft-windows-sandbox-probe.exe","$bins/pseudocraft-lpac-bootstrap.exe","$bins/pseudocraft-lpac-bootstrap-exit.exe" 'target-pdfium/kit'
+          Copy-Item 'research/pdf-compat/Verifier-PDFium.cmd' 'target-pdfium/kit'
+          Copy-Item 'research/pdf-compat/windows-sandbox/README.md' 'target-pdfium/kit/Qualification.md'
+          Copy-Item 'research/pdf-compat/windows-sandbox/NETWORK-BOUNDARY.md' 'target-pdfium/kit/NETWORK-BOUNDARY.md'
+      - name: Test the exact synthetic fixture gate
+        id: smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'target-pdfium/kit').Path
+          py -3 research/pdf-compat/windows-sandbox/pe_imports.py "$dir"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          py -3 research/pdf-compat/pdfium-worker/smoke.py --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$dir/*.exe","$dir/*.dll" -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii "$dir/SHA256SUMS.txt"
+      - name: Compare startup images under the same LPAC and Job
+        shell: pwsh
+        run: |
+          $dir = (Resolve-Path 'target-pdfium/kit').Path
+          & "$dir/pseudocraft-windows-sandbox-probe.exe" diagnose-startup
+          if ($LASTEXITCODE -ne 0) { Write-Warning 'Startup comparison unavailable; full confinement gate remains mandatory.' }
+          exit 0
+      - name: Validate Windows confinement with synthetic input
+        id: isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'target-pdfium/kit').Path
+          $lines = @(& "$dir/pseudocraft-windows-sandbox-probe.exe" qualify --worker "$dir/pseudocraft-pdfium-worker.exe" --library "$dir/pdfium.dll")
+          $status = $LASTEXITCODE
+          $lines | Write-Host
+          if ($status -ne 0) { exit $status }
+          $verdict = $lines | Select-Object -Last 1
+          $result = $verdict | ConvertFrom-Json
+          if ($result.schema -ne 2 -or $result.status -ne 'synthetic_boundary_attested' -or $result.scope -ne 'lpac_job_and_pdfium_fixture') { throw 'Synthetic LPAC boundary was not attested' }
+          $verdict | Set-Content -Encoding utf8 "$dir/CI-synthetic.json"
+      - name: Mark diagnostic kit as unqualified
+        if: ${{ failure() && steps.smoke.outcome == 'success' && steps.isolation.outcome == 'failure' }}
+        shell: pwsh
+        run: |
+          '{"schema":2,"status":"unqualified","scope":"synthetic_only"}' | Set-Content -Encoding ascii 'target-pdfium/kit/CI-synthetic.json'
+          'Diagnostic uniquement. Le test de confinement CI a echoue. Aucun document utilisateur.' | Set-Content -Encoding ascii 'target-pdfium/kit/ISOLATION-NON-QUALIFIEE.txt'
+      - name: Upload PDFium qualification evidence (no executables)
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-PDFium-Windows-evidence-${{ matrix.runner }}
+          path: |
+            target-pdfium/kit/CI-synthetic.json
+            target-pdfium/kit/SHA256SUMS.txt
+            target-pdfium/kit/ISOLATION-NON-QUALIFIEE.txt
+          if-no-files-found: error

@@ -39,6 +39,7 @@ pub enum Category {
     Passport,
     Url,
     EmployeeId,
+    StudentId,
     DrivingLicence,
 }
 

@@ -1,5 +1,10 @@
 mod files;
+mod import_document;
+use import_document::file_drop;
 mod model_cache;
+mod model_commands;
+mod ocr_review;
+use ocr_review::OcrSession;
 mod workspace;
 
 use anonym_core::{
@@ -7,18 +12,16 @@ use anonym_core::{
     inference::{InferenceError, direct::ProductionModel},
     txt::TxtError,
 };
-use anonym_service::{
-    ExportError, PdfInspectionError, StoreError, TxtInspection, ocr_preview, pdf::Refusal,
-};
+use anonym_service::{ExportError, PdfInspectionError, StoreError, ocr_preview, pdf::Refusal};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
-use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent, async_runtime};
+use tauri::{AppHandle, Manager, Window, WindowEvent, async_runtime};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use workspace::{
     Approval, CaseView, DocumentView, RestoreTarget, Review, ReviewEdits, Selection, Startup,
@@ -35,12 +38,17 @@ enum Error {
     PdfUnsupported,
     PdfInvalid,
     PdfLimit,
-    PdfOcrPreviewAvailable,
+    ImportCancelled,
     OcrAssetsMissing,
+    OcrModelMissing,
     OcrModelDownload,
     OcrModelInvalid,
     OcrModelCache,
     OcrPreviewFailed,
+    OcrUnresolved,
+    OcrPageBlocked {
+        page: usize,
+    },
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -84,6 +92,7 @@ enum Error {
     LocalPathRequired,
     StaleSelection,
     ExportFailed,
+    ExportFormatMismatch,
     DestinationChanged,
     OriginalDestination,
     NotExported,
@@ -128,6 +137,7 @@ struct ModelsStatus {
     #[serde(flatten)]
     gliner: ModelStatus,
     ocr: ModelStatus,
+    orientation: ModelStatus,
 }
 
 #[derive(Default)]
@@ -137,14 +147,11 @@ struct State {
     model_status: Mutex<ModelStatus>,
     workspace: Mutex<Workspace>,
     operating: AtomicBool,
+    import_job: Mutex<Option<import_document::ActiveImport>>,
+    next_import_id: AtomicU32,
     ocr: Mutex<Option<OcrSession>>,
     ocr_status: Mutex<ModelStatus>,
-}
-
-struct OcrSession {
-    selection: Selection,
-    source: ocr_preview::Document,
-    reader: ocr_preview::Reader,
+    orientation_status: Mutex<ModelStatus>,
 }
 
 impl From<ocr_preview::Error> for Error {
@@ -233,23 +240,6 @@ impl State {
         *self.model_status.lock().expect("model status mutex") = status;
     }
 
-    fn provision_gliner(&self) -> Result<(), Error> {
-        let result = model_cache::prepare(|received, total| {
-            self.set_model_status(ModelStatus::Downloading { received, total });
-        });
-        match result {
-            Ok(cache) => {
-                let _ = self.gliner_cache.set(cache);
-                self.set_model_status(ModelStatus::Idle);
-                Ok(())
-            }
-            Err(error) => {
-                self.set_model_status(ModelStatus::Failed { error });
-                Err(error)
-            }
-        }
-    }
-
     fn prepare_model(&self) -> Result<(), Error> {
         self.set_model_status(ModelStatus::Loading);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -283,15 +273,6 @@ impl State {
         *self.ocr_status.lock().expect("OCR status mutex") = status;
     }
 
-    fn provision_ocr(&self) -> Result<(), Error> {
-        let result = prepare_ocr_assets();
-        self.set_ocr_status(match result {
-            Ok(()) => ModelStatus::Ready,
-            Err(error) => ModelStatus::Failed { error },
-        });
-        result
-    }
-
     fn ocr_cache(&self) -> Result<PathBuf, Error> {
         match self.ocr_status() {
             ModelStatus::Ready => model_cache::directory("ocr").map_err(|_| Error::OcrModelCache),
@@ -306,61 +287,6 @@ impl State {
         }
         Ok(Operation(&self.operating))
     }
-
-    fn detect_path(
-        &self,
-        selection: &Selection,
-        inspection: TxtInspection,
-        path: &Path,
-    ) -> Result<Review, Error> {
-        if self
-            .ocr
-            .lock()
-            .map_err(|_| Error::ProcessingFailed)?
-            .is_some()
-        {
-            return Err(Error::ReviewPending);
-        }
-        match self.status() {
-            ModelStatus::Idle => self.prepare_model()?,
-            ModelStatus::Failed { error } => return Err(error),
-            ModelStatus::Loading | ModelStatus::Downloading { .. } => {
-                return Err(Error::ModelLoading);
-            }
-            ModelStatus::Ready => {}
-        }
-        let model = self.model.get().ok_or(Error::ModelLoading)?;
-        let revision = inspection.revision_id().to_owned();
-        let draft = {
-            let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-            inspection
-                .inspect_document(path, &mut *model)
-                .map_err(Error::from)
-        };
-        let draft = match draft {
-            Err(
-                Error::PdfInvalid
-                | Error::PdfUnsupported
-                | Error::PdfImageContent
-                | Error::PdfUnreliableText,
-            ) if ocr_preview::Document::open(path).is_ok() => {
-                return Err(Error::PdfOcrPreviewAvailable);
-            }
-            other => other?,
-        };
-        self.workspace()?.begin(selection, revision, draft)
-    }
-}
-
-fn prepare_ocr_assets() -> Result<(), Error> {
-    let cache = model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)?;
-    let _lock = model_cache::lock(&cache).map_err(|_| Error::OcrModelCache)?;
-    let legacy = binary_assets().ok().map(|assets| assets.join("ocr"));
-    ocr_preview::cache::prepare(&cache, legacy.as_deref()).map_err(|error| match error {
-        ocr_preview::cache::Error::Download => Error::OcrModelDownload,
-        ocr_preview::cache::Error::Integrity => Error::OcrModelInvalid,
-        ocr_preview::cache::Error::Local => Error::OcrModelCache,
-    })
 }
 
 struct Operation<'a>(&'a AtomicBool);
@@ -407,6 +333,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
     ModelsStatus {
         gliner: state.status(),
         ocr: state.ocr_status(),
+        orientation: state.orientation_status(),
     }
 }
 
@@ -445,33 +372,6 @@ fn binary_assets() -> Result<PathBuf, Error> {
         .ok()
         .and_then(|exe| exe.parent().map(|directory| directory.join("assets")))
         .ok_or(Error::ModelMissing)
-}
-
-#[tauri::command]
-async fn retry_model(app: AppHandle) -> Result<(), Error> {
-    exclusive(app, |state| {
-        let gliner = if matches!(state.status(), ModelStatus::Failed { .. }) {
-            let reload = state.gliner_cache.get().is_some();
-            state.set_model_status(ModelStatus::Loading);
-            state.provision_gliner().and_then(|()| {
-                if reload {
-                    state.prepare_model()
-                } else {
-                    Ok(())
-                }
-            })
-        } else {
-            Ok(())
-        };
-        let ocr = if matches!(state.ocr_status(), ModelStatus::Failed { .. }) {
-            state.set_ocr_status(ModelStatus::Loading);
-            state.provision_ocr()
-        } else {
-            Ok(())
-        };
-        gliner.and(ocr)
-    })
-    .await
 }
 
 #[tauri::command]
@@ -536,112 +436,44 @@ async fn case_history(app: AppHandle, selection: Selection) -> Result<CaseView, 
 }
 
 #[tauri::command]
-async fn pick_ocr_preview(
-    app: AppHandle,
-    window: Window,
-    selection: Selection,
-) -> Result<Option<ocr_preview::Page>, Error> {
-    let handle = app.clone();
-    exclusive(app, move |state| {
-        let cache = state.ocr_cache()?;
-        // Respect case scope and do not interrupt a pseudonymization review.
-        let _ = state.workspace()?.import_revision(&selection)?;
-        let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
-        current.take();
-        let Some(file) = handle
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("Choisir un PDF pour l’aperçu OCR")
-            .add_filter("PDF", &["pdf"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
-        };
-        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
-        let mut source = ocr_preview::Document::open(&path)?;
-        let assets = binary_assets()?;
-        let runtime = runtime_path(&assets);
-        files::validate_local(&runtime, false).map_err(|_| Error::OcrAssetsMissing)?;
-        if cfg!(windows) {
-            files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
-                .map_err(|_| Error::OcrAssetsMissing)?;
-        }
-        let mut reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
-            if matches!(
-                error,
-                ocr_preview::Error::MissingAssets | ocr_preview::Error::BadAssets
-            ) {
-                state.set_ocr_status(ModelStatus::Failed {
-                    error: Error::OcrModelInvalid,
-                });
-                Error::OcrModelInvalid
-            } else {
-                error.into()
-            }
-        })?;
-        let page = source.preview(&mut reader, 0)?;
-        *current = Some(OcrSession {
-            selection,
-            source,
-            reader,
-        });
-        Ok(Some(page))
-    })
-    .await
-}
-
-#[tauri::command]
 async fn get_ocr_preview_page(
     app: AppHandle,
     selection: Selection,
     page: usize,
-) -> Result<ocr_preview::Page, Error> {
+    rotation: Option<u16>,
+    session_id: u32,
+    reset_rotation: Option<bool>,
+) -> Result<ocr_review::Preview, Error> {
     exclusive(app, move |state| {
-        let _ = state.workspace()?.import_revision(&selection)?;
+        let inspection = state.workspace()?.import_revision(&selection)?;
         let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
         let session = current
             .as_mut()
-            .filter(|s| s.selection == selection)
+            .filter(|s| s.selection == selection && session_id == s.id)
             .ok_or(Error::ReviewExpired)?;
-        Ok(session.source.preview(&mut session.reader, page)?)
+        if session.revision != inspection.revision_id() {
+            return Err(Error::StaleRevision);
+        }
+        session.preview(page, rotation, reset_rotation.unwrap_or(false))
     })
     .await
 }
 
 #[tauri::command]
-async fn close_ocr_preview(app: AppHandle, selection: Selection) -> Result<(), Error> {
+async fn close_ocr_preview(
+    app: AppHandle,
+    selection: Selection,
+    session_id: u32,
+) -> Result<(), Error> {
     exclusive(app, move |state| {
         let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
-        if current.as_ref().is_some_and(|s| s.selection == selection) {
+        if current
+            .as_ref()
+            .is_some_and(|s| s.selection == selection && session_id == s.id)
+        {
             current.take();
         }
         Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-async fn pick_txt_review(
-    app: AppHandle,
-    window: Window,
-    selection: Selection,
-) -> Result<Option<Review>, Error> {
-    let handle = app.clone();
-    exclusive(app, move |state| {
-        let revision = state.workspace()?.import_revision(&selection)?;
-        let Some(file) = handle
-            .dialog()
-            .file()
-            .set_parent(&window)
-            .set_title("Choisir un fichier TXT ou PDF")
-            .add_filter("TXT UTF-8 et PDF", &["txt", "pdf"])
-            .blocking_pick_file()
-        else {
-            return Ok(None);
-        };
-        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
-        state.detect_path(&selection, revision, &path).map(Some)
     })
     .await
 }
@@ -718,21 +550,37 @@ async fn export_txt(
 ) -> Result<Option<DocumentView>, Error> {
     let handle = app.clone();
     exclusive(app, move |state| {
-        let directory = state.workspace()?.export_directory(&selection, &token)?;
-        let Some(folder) = handle
+        let (directory, extension) = state
+            .workspace()?
+            .export_dialog_options(&selection, &token, &filename)?;
+        let filter = if extension == "pdf" { "PDF" } else { "TXT" };
+        let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choisir le dossier de destination du TXT")
+            .set_title("Enregistrer le document pseudonymisé / Save pseudonymized document")
             .set_directory(directory)
-            .blocking_pick_folder()
+            .set_file_name(filename)
+            .add_filter(filter, &[extension])
+            .blocking_save_file()
         else {
             return Ok(None);
         };
-        let directory = folder.into_path().map_err(|_| Error::InvalidSelection)?;
+        let file = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        if !file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        {
+            return Err(Error::ExportFormatMismatch);
+        }
+        let directory = file.parent().ok_or(Error::InvalidSelection)?;
+        let filename = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(Error::InvalidSelection)?;
         state
             .workspace()?
-            .export(&selection, &token, &directory, &filename)
+            .export(&selection, &token, directory, filename)
             .map(Some)
     })
     .await
@@ -859,63 +707,6 @@ fn copy_text(_: &Window, _: &str) -> Result<(), Error> {
     Err(Error::OperationUnavailable)
 }
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-enum DropEvent {
-    Started {
-        selection: Selection,
-    },
-    Finished {
-        selection: Selection,
-        result: Result<String, Error>,
-    },
-}
-
-fn file_drop(window: &Window, paths: Vec<PathBuf>) {
-    let state = window.state::<State>();
-    if state.operating.load(Ordering::Acquire) {
-        return;
-    }
-    let Ok(selection) = state
-        .workspace
-        .try_lock()
-        .map_err(|_| Error::Busy)
-        .and_then(|workspace| workspace.active())
-    else {
-        return;
-    };
-    let window = window.clone();
-    async_runtime::spawn(async move {
-        let handle = window.clone();
-        let _ = exclusive(window.app_handle().clone(), move |state| {
-            let result = (|| {
-                let [path] = paths.as_slice() else {
-                    return Err(Error::InvalidSelection);
-                };
-                let revision = state.workspace()?.import_revision(&selection)?;
-                let _ = handle.emit(
-                    "txt-file-dropped",
-                    DropEvent::Started {
-                        selection: selection.clone(),
-                    },
-                );
-                state
-                    .detect_path(&selection, revision, path)
-                    .map(|review| review.token)
-            })();
-            // The operation guard stays held until the worker returns. The event is emitted afterward.
-            Ok((selection, result))
-        })
-        .await
-        .map(|(selection, result)| {
-            let _ = window.emit(
-                "txt-file-dropped",
-                DropEvent::Finished { selection, result },
-            );
-        });
-    });
-}
-
 fn request_close(window: &Window) {
     let state = window.state::<State>();
     let Ok(operation) = state.start_exclusive() else {
@@ -925,7 +716,12 @@ fn request_close(window: &Window) {
         .workspace
         .try_lock()
         .map(|workspace| workspace.needs_close_confirmation())
-        .unwrap_or(true);
+        .unwrap_or(true)
+        || state
+            .ocr
+            .try_lock()
+            .map(|session| session.is_some())
+            .unwrap_or(true);
     if !confirm {
         let _ = window.destroy();
         return;
@@ -955,29 +751,27 @@ pub fn run() {
             state.set_model_status(ModelStatus::Loading);
             state.set_ocr_status(ModelStatus::Loading);
             let handle = app.handle().clone();
-            let _gliner = async_runtime::spawn_blocking(move || {
-                let _ = handle.state::<State>().provision_gliner();
-            });
-            let handle = app.handle().clone();
-            let _ocr = async_runtime::spawn_blocking(move || {
-                let _ = handle.state::<State>().provision_ocr();
+            let _models = async_runtime::spawn_blocking(move || {
+                model_commands::initialize_offline(&handle.state::<State>());
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_backend_info,
             get_model_status,
-            retry_model,
+            model_commands::download_models,
+            model_commands::import_model_pack,
             initialize_cases,
             create_case,
             open_case,
             rename_case,
             delete_case,
             case_history,
-            pick_txt_review,
-            pick_ocr_preview,
+            import_document::pick_document,
+            import_document::cancel_document_import,
             get_ocr_preview_page,
             close_ocr_preview,
+            ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
             resume_txt_review,
@@ -1022,6 +816,7 @@ mod tests {
             ocr: ModelStatus::Failed {
                 error: Error::OcrModelDownload,
             },
+            orientation: ModelStatus::Idle,
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -1029,7 +824,8 @@ mod tests {
                 "state": "downloading",
                 "received": 10,
                 "total": 40,
-                "ocr": { "state": "failed", "error": "ocr_model_download" }
+                "ocr": { "state": "failed", "error": "ocr_model_download" },
+                "orientation": { "state": "idle" }
             })
         );
     }

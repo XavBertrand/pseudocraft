@@ -1,0 +1,20 @@
+Hayro fallback font and character mapping assets (not the Hayro code license)
+Pinned distributor: Craft-libs 6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8.
+
+14 Foxit substitute PFB fonts:
+Copyright 2014 PDFium Authors. All rights reserved.
+Original code copyright 2014 Foxit Software Inc. http://www.foxitsoftware.com
+Extracted by Hayro from PDFium's Foxit font data. See the accompanying
+hayro-interpret assets/LICENSE_FOXIT for the BSD redistribution conditions and
+disclaimer, and assets/README.md for the retained provenance and attribution.
+
+Compressed Adobe CMaps (cmaps.brotli):
+Copyright 1990-2023 Adobe. All rights reserved.
+Includes four Adobe Unicode conversion CMaps from mapping-resources-pdf:
+Korea1-UCS2 (Copyright 1990-2019 Adobe), CNS1-UCS2 and GB1-UCS2
+(Copyright 1990-2020 Adobe), Japan1-UCS2 (Copyright 1990-2023 Adobe).
+Additional provenance:
+https://github.com/LaurenzV/cmap-resources/tree/5d490e4b9af819322500d8409ac61eecdb6e8d93/pdf2unicode
+See the accompanying hayro-cmap assets/LICENSE.txt for the Adobe BSD
+redistribution conditions and disclaimer, retained for the compressed form.
+Neither the authors nor contributors endorse PseudoCraft.
