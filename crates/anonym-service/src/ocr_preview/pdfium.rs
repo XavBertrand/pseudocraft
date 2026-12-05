@@ -2,15 +2,16 @@
 //! crosses from the untrusted worker into OCR. No execution or request relay.
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Cursor, Read, Write},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
 
 use pseudocraft_windows_sandbox_probe::{Request, Sandbox};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
-use super::*;
+use super::{frame::Frame, *};
 
 const ENGINE: &str = "pdfium-159.0.8149.0";
 const DLL_PIN: &str = "42d87f68957d745ce9377dfb1d8d63691e19082a7ec29ff421d22779d3142b29";
@@ -19,6 +20,9 @@ const FILE_SHARE_READ: u32 = 1;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 const MAX_PAGES: usize = 32;
+const MAX_SIDE_PT: f32 = 4096.;
+const MIN_DPI: u16 = 36;
+const PREFERRED_DPI: u16 = 200;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +44,59 @@ struct InventoryPage {
     render_budget_200dpi: Option<bool>,
 }
 
+#[derive(Clone, Copy)]
+struct Geometry {
+    width_pt: f32,
+    height_pt: f32,
+}
+
+impl InventoryPage {
+    fn geometry(&self) -> Option<Geometry> {
+        let geometry = Geometry {
+            width_pt: self.width_pt?,
+            height_pt: self.height_pt?,
+        };
+        [geometry.width_pt, geometry.height_pt]
+            .iter()
+            .all(|p| p.is_finite() && *p > 0. && *p <= MAX_SIDE_PT)
+            .then_some(geometry)
+    }
+}
+
+impl Geometry {
+    /// The producer reports the complete f32 display geometry (its result
+    /// already includes declared PDF rotation). This independently enforces
+    /// the size contract, not the truth of page contents.
+    fn dimensions(self, dpi: u16) -> Option<[u32; 2]> {
+        if !(MIN_DPI..=PREFERRED_DPI).contains(&dpi) {
+            return None;
+        }
+        let px = |pt: f32| (f64::from(pt) * f64::from(dpi) / 72.).ceil() as u32;
+        let [w, h] = [px(self.width_pt), px(self.height_pt)];
+        (w > 0
+            && h > 0
+            && w <= MAX_RASTER_SIDE
+            && h <= MAX_RASTER_SIDE
+            && w.checked_mul(h)
+                .is_some_and(|pixels| pixels <= MAX_RASTER_AREA))
+        .then_some([w, h])
+    }
+
+    fn preview_dpi(self) -> Option<u16> {
+        (MIN_DPI..=PREFERRED_DPI)
+            .rev()
+            .find(|&dpi| self.dimensions(dpi).is_some())
+    }
+}
+
+fn read_frame(bytes: &[u8], expected: [u32; 2]) -> Result<frame::Frame, Error> {
+    let frame = frame::Frame::read(Cursor::new(bytes)).map_err(|_| Error::Render)?;
+    if frame.dimensions() != expected {
+        return Err(Error::Render);
+    }
+    Ok(frame)
+}
+
 fn read_inventory(bytes: &[u8]) -> Result<Vec<InventoryPage>, Error> {
     if bytes.len() > 16 * 1024 {
         return Err(Error::Limit);
@@ -54,14 +111,11 @@ fn read_inventory(bytes: &[u8]) -> Result<Vec<InventoryPage>, Error> {
         return Err(Error::Render);
     }
     for (index, page) in report.pages.iter().enumerate() {
-        let bounded = |v: Option<f32>| v.is_some_and(|p| p.is_finite() && p > 0. && p <= 4096.);
         if index != page.index
             || !match page.status.as_str() {
-                "geometry_read" => {
-                    bounded(page.width_pt)
-                        && bounded(page.height_pt)
-                        && page.render_budget_200dpi.is_some()
-                }
+                "geometry_read" => page.geometry().is_some_and(|geometry| {
+                    page.render_budget_200dpi == Some(geometry.dimensions(PREFERRED_DPI).is_some())
+                }),
                 "page_load" | "page_geometry_limit" => {
                     page.width_pt.is_none()
                         && page.height_pt.is_none()
@@ -161,12 +215,19 @@ impl Document {
         self.pages.len()
     }
 
-    fn raster(&mut self, page: usize, dpi: u16) -> Result<compat_research::Frame, Error> {
+    fn raster(&mut self, page: usize, dpi: u16) -> Result<frame::Frame, Error> {
+        let expected = self
+            .pages
+            .get(page)
+            .ok_or(Error::OutOfRange)?
+            .geometry()
+            .and_then(|geometry| geometry.dimensions(dpi))
+            .ok_or(Error::Render)?;
         let bytes = self
             .sandbox
             .request(self.stage.path(), &self.pdf, Request::Render { page, dpi })
             .map_err(|_| Error::Render)?;
-        compat_research::Frame::read(Cursor::new(bytes)).map_err(|_| Error::Render)
+        read_frame(&bytes, expected)
     }
 
     pub(super) fn preview(
@@ -176,6 +237,9 @@ impl Document {
         manual: Option<QuarterTurn>,
     ) -> Result<Page, Error> {
         let meta = self.pages.get(page).ok_or(Error::OutOfRange)?;
+        // The fallback broker offers geometry and pixels only. Never infer
+        // Native or Mixed from OCR agreement or a painted text candidate.
+        // Verified native text stays in the ordinary PDFCraft import path.
         let mut result = Page {
             page,
             page_count: self.page_count(),
@@ -191,19 +255,16 @@ impl Document {
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
         };
-        let (Some(width), Some(height)) = (meta.width_pt, meta.height_pt) else {
+        let Some(geometry) = meta.geometry() else {
             result.notices.push("render_unavailable");
             return Ok(result);
         };
-        // Bounded downscaling for large pages; never relax the frame budget.
-        // Leave one-pixel and area headroom for PDFium's outward rounding.
-        let dpi = (200.0_f32
-            .min(2998.0 * 72.0 / width.max(height))
-            .min(72.0 * (5_990_000.0 / (width * height)).sqrt()))
-        .floor() as u16;
-        if dpi < 36 {
+        let Some(dpi) = geometry.preview_dpi() else {
             result.notices.push("raster_budget");
             return Ok(result);
+        };
+        if dpi < PREFERRED_DPI {
+            result.notices.push("raster_reduced_resolution");
         }
         let frame = match self.raster(page, dpi) {
             Ok(frame) => frame,
@@ -305,6 +366,44 @@ mod tests {
     }
 
     #[test]
+    fn raster_uses_page_geometry_and_checks_the_frame_independently() {
+        let geometry = Geometry {
+            width_pt: 71.0004,
+            height_pt: 84.,
+        };
+        assert_eq!(geometry.dimensions(72), Some([72, 84]));
+        assert_eq!(geometry.preview_dpi(), Some(200));
+        assert_eq!(geometry.dimensions(MIN_DPI - 1), None);
+
+        let geometry = Geometry {
+            width_pt: MAX_SIDE_PT,
+            height_pt: MAX_SIDE_PT,
+        };
+        let dpi = geometry.preview_dpi().unwrap();
+        assert_eq!(dpi, 43);
+        assert!(geometry.dimensions(dpi).is_some());
+        assert_eq!(geometry.dimensions(dpi + 1), None);
+
+        let frame = b"P5\n2 1\n255\n\x00\xff";
+        assert!(read_frame(frame, [2, 1]).is_ok());
+        assert!(read_frame(frame, [1, 2]).is_err());
+    }
+
+    #[test]
+    fn inventory_preserves_skipped_page_indices_and_rejects_bad_budget_claims() {
+        let inventory = |budget| {
+            format!(
+                r#"{{"schema":1,"engine":"{ENGINE}","status":"opened","page_count":2,"pages":[{{"index":0,"status":"page_load"}},{{"index":1,"status":"geometry_read","width_pt":4096,"height_pt":4096,"render_budget_200dpi":{budget}}}]}}"#
+            )
+        };
+        let pages = read_inventory(inventory(false).as_bytes()).unwrap();
+        assert!(pages[0].geometry().is_none());
+        assert_eq!(pages[1].index, 1);
+        assert_eq!(pages[1].geometry().unwrap().preview_dpi(), Some(43));
+        assert!(read_inventory(inventory(true).as_bytes()).is_err());
+    }
+
+    #[test]
     #[ignore = "requires the pinned distribution assets, and BFE and LPAC on Windows"]
     fn packaged_worker() {
         let assets = std::env::var_os("PSEUDOCRAFT_PDFIUM_TEST_ASSETS").expect("packaged assets");
@@ -328,8 +427,20 @@ mod tests {
         assert!(response.stdout.is_empty());
         assert!(String::from_utf8_lossy(&response.stderr).contains("windows_confinement_required"));
 
-        let mut opened = Document::open(source, assets).expect("LPAC application transport");
-        assert_eq!(opened.page_count(), 1);
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("independent.pdf");
+        std::fs::write(&path, source).unwrap();
+        let crate::document::Loaded::Ocr(input) =
+            crate::document::load(&path).expect("application admission")
+        else {
+            panic!("a vector-only PDF must not become an exportable review");
+        };
+        // Deliberately change the path after intake. The broker must render
+        // the bytes classified by the common desktop document entry point.
+        std::fs::write(path, b"changed after load").unwrap();
+        let mut preview = input.open(assets).expect("LPAC application transport");
+        assert_eq!(preview.page_count(), 1);
+        let opened = preview.pdfium.as_mut().expect("confined PDFium route");
         let image = opened
             .raster(0, 72)
             .expect("LPAC PDFium render on an independent PDF");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { AlertTriangle, ArrowRight, Clipboard, FileScan, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
+import { ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate } from "./components/CaseHistory";
 import { ConfirmDelete } from "./components/ConfirmDelete";
@@ -11,7 +12,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ModelStatus, OcrPreviewPage, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrPreviewPage, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -46,6 +47,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [work, setWork] = useState<Work | null>(null);
   const running = useRef(false);
   const [dropping, setDropping] = useState(false);
+  const [importStage, setImportStage] = useState<ImportProgress | null>(null);
+  const [cancellingImport, setCancellingImport] = useState(false);
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
@@ -64,6 +67,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
   const focusRestoration = useRef(false);
+  const options = useRef<HTMLDetailsElement>(null);
   const restorationHeading = useRef<HTMLHeadingElement>(null);
 
   function chooseRestoration(documentId: string | null) {
@@ -165,6 +169,15 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const start = useEffectEvent(() => { void initialize(false); });
   useEffect(() => { start(); }, [backend]);
 
+  function showImported(result: ImportedDocument, scope: CaseSelection) {
+    if (!sameSelection(selectionRef.current, scope)) return;
+    if (result.kind === "review") showReview(result.review);
+    else {
+      setDestination("protect");
+      setOcr(result.page);
+    }
+  }
+
   function showReview(review: CaseReview) {
     if (!sameSelection(selectionRef.current, review.selection)) return;
     setReviewError(null);
@@ -177,16 +190,17 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (event.status === "started") {
       dropRunning.current = true;
       setDropping(true);
+      setImportStage(null);
+      setCancellingImport(false);
       setNotice(null);
       return;
     }
     try {
       if ("Ok" in event.result) {
-        const scope = event.selection;
-        const review = await backend.review(scope, event.result.Ok).catch(() => backend.review(scope, null));
-        if (review) showReview(review);
+        showImported(event.result.Ok, event.selection);
       } else if (event.result.Err !== "review_pending" && !running.current) {
-        failure(event.result.Err, "Impossible d’analyser le fichier déposé.");
+        if (event.result.Err === "import_cancelled") setNotice({ text: "Import annulé." });
+        else failure(event.result.Err, "Impossible d’analyser le fichier déposé.");
       }
     } catch (error) {
       if (sameSelection(selectionRef.current, event.selection)) failure(error, "Impossible d’ouvrir la revue du fichier déposé.");
@@ -194,6 +208,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       if (sameSelection(selectionRef.current, event.selection)) {
         dropRunning.current = false;
         setDropping(false);
+        setImportStage(null);
+        setCancellingImport(false);
       }
     }
   });
@@ -206,6 +222,27 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     return () => { watching = false; void listener.then((unlisten) => unlisten(), () => {}); };
   }, [backend]);
 
+  const receiveImportProgress = useEffectEvent((event: ImportProgress) => {
+    if (sameSelection(selectionRef.current, event.selection)) setImportStage(event);
+  });
+  useEffect(() => {
+    let watching = true;
+    const subscription = backend.onImportProgress((event) => {
+      if (watching) receiveImportProgress(event);
+    });
+    void subscription.catch(() => {});
+    return () => { watching = false; void subscription.then((unlisten) => unlisten(), () => {}); };
+  }, [backend]);
+
+  async function cancelDocumentImport() {
+    if (!selection || !importStage || cancellingImport) return;
+    try {
+      if (await backend.cancelImport(selection, importStage.importId)) setCancellingImport(true);
+    } catch (error) {
+      failure(error, "Impossible d’annuler l’import.");
+    }
+  }
+
   const modelWorking = work === "import" || work === "model" || work === "ocr" || dropping;
   useEffect(() => {
     if (!storageReady) return;
@@ -216,7 +253,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading") {
+        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading" || status.orientation?.state === "loading") {
           timer = setTimeout(readModel, 200);
         }
       } catch {
@@ -288,20 +325,23 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (!selection) return;
     await run("import", async () => {
       try {
-        const review = await backend.pickReview(selection).catch(async (error: unknown) => {
+        setImportStage(null);
+        setCancellingImport(false);
+        const imported = await backend.pickDocument(selection).catch(async (error: unknown) => {
+          if (error === "import_cancelled") return null;
           const pending = await backend.review(selection, null).catch(() => null);
-          if (pending) return pending;
+          if (pending) return { kind: "review", review: pending } as const;
           throw error;
         });
         if (!sameSelection(selectionRef.current, selection)) return;
-        if (review) {
-          showReview(review);
-        } else {
-          setNotice({ text: "Import annulé." });
-        }
+        if (imported) showImported(imported, selection);
+        else setNotice({ text: "Import annulé." });
       } catch (error) {
         failure(error, "Impossible d’analyser le fichier.");
         if (expired(error)) await refreshAfter(selection);
+      } finally {
+        setImportStage(null);
+        setCancellingImport(false);
       }
     });
   }
@@ -409,7 +449,23 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  const modelBusy = model.state === "loading" || model.state === "downloading";
+  async function provision(kind: ModelKind, method: "download" | "local") {
+    await run("model", async () => {
+      try {
+        if (method === "download") await backend.downloadModels(kind);
+        else if (!(await backend.importModelPack(kind))) return;
+        setNotice({ text: "Modèle installé et vérifié. Vous pouvez l’utiliser hors ligne." });
+      } catch (error) {
+        failure(error, "Impossible de préparer ce modèle local.");
+      }
+    });
+  }
+
+  const importInProgress = dropping || work === "import";
+  const stageLabel = cancellingImport ? "Annulation en cours…"
+    : importStage?.stage === "ocr" ? "Lecture OCR locale…"
+    : importStage?.stage === "review" ? "Préparation de la revue…"
+    : "Ouverture et identification du document…";
   if (draft) return <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
     exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
@@ -429,7 +485,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
-          <details className="desk-settings">
+          <details className="desk-settings" ref={options}>
             <summary><Settings2 size={16} aria-hidden="true" /> Options</summary>
             <div className="desk-settings-content">
               <label className="review-language">{reviewStrings[reviewLanguage].language}
@@ -438,34 +494,21 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 </select>
               </label>
               <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
+              {storageReady && <ModelTools model={model} disabled={blocked}
+                onDownload={(kind) => void provision(kind, "download")}
+                onImport={(kind) => void provision(kind, "local")} />}
               <button className="button" disabled={blocked || !storageReady || Boolean(deleting)}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button>
             </div>
           </details>
         </div>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
-        {storageReady && (["loading", "downloading", "failed"].includes(model.state) || ["loading", "downloading", "failed"].includes(model.ocr.state)) && <section className="model-station" aria-label="Préparation des outils locaux">
-          {model.state === "downloading" && <>
-            <p role="status">Téléchargement de GLiNER…</p>
-            <progress aria-label="Téléchargement de GLiNER" max={model.total} value={model.received} />
-          </>}
-          {model.state === "loading" && <p role="status">Préparation du modèle GLiNER…</p>}
-          {model.ocr.state === "downloading" && <>
-            <p role="status">Téléchargement des modèles OCR…</p>
-            <progress aria-label="Téléchargement des modèles OCR" max={model.ocr.total} value={model.ocr.received} />
-          </>}
-          {model.ocr.state === "loading" && <p role="status">Préparation des modèles OCR…</p>}
-          {model.state === "failed" && <p className="feedback error" role="alert">
-            {messageFor(model.error, "Impossible de préparer GLiNER.", true)}
-          </p>}
-          {model.ocr.state === "failed" && <p className="feedback error" role="alert">
-            {messageFor(model.ocr.error, "Impossible de préparer les modèles OCR.", true)}
-          </p>}
-          {(model.state === "failed" || model.ocr.state === "failed") && <button className="button" disabled={blocked}
-            onClick={() => void run("model", async () => {
-              try { await backend.retryModel(); } catch { /* The model status carries the error. */ }
-            })}>Réessayer le chargement</button>}
-        </section>}
+        {storageReady && model.state === "failed" && <p className="feedback">
+          GLiNER n’est pas disponible pour les TXT et PDF textuels vérifiés.{" "}
+          <button type="button" className="text-button" onClick={() => {
+            if (options.current) { options.current.open = true; options.current.querySelector("summary")?.focus(); }
+          }}>Gérer les modèles locaux</button>
+        </p>}
         <section className="case-masthead" aria-labelledby="case-heading">
           <div className="case-heading-row"><div>
             <p className="eyebrow">{active ? "Dossier de pseudonymisation" : "Votre espace de travail"}</p>
@@ -514,22 +557,17 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               <p className="eyebrow">01 / Préparer le document</p>
               <h2 id="protect">Pseudonymiser un document</h2>
               <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie en TXT. L’original ne change pas.</p>
-              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted) || modelBusy || model.state === "failed"}
+              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted)}
                 onClick={() => void pick()}>
-                {dropping || work === "import" ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> Ouverture et détection locale…</>
+                {importInProgress ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> {stageLabel}</>
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
               </button>
+              {importInProgress && importStage && <div role="status" className="feedback">
+                {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
+                  onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
+              </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={blocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
-              {backend.pickOcrPreview && !ocr && <div className="ocr-route">
-                <FileScan size={22} aria-hidden="true" />
-                <div><strong>Le document est un scan ?</strong><p>L’aperçu permet de confronter la lecture au scan original. Il ne crée pas de fichier exportable.</p></div>
-                <button className="button" disabled={!storageReady || blocked || model.ocr.state !== "ready" || Boolean(draft || approved || deleting || hasInterrupted)}
-                  aria-label="Aperçu OCR d’un PDF scanné ou mixte (expérimental)"
-                  onClick={() => void updateOcr((scope) => backend.pickOcrPreview!(scope))}>
-                  {work === "ocr" ? "Lecture OCR locale…" : "Ouvrir l’aperçu OCR"}
-                </button>
-              </div>}
               {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
                 onPage={backend.ocrPreviewPage
                   ? (page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page)) : undefined}

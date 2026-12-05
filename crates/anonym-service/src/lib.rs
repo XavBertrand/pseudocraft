@@ -1,4 +1,5 @@
 //! Headless persistence and durable export for pseudonymization cases.
+pub mod document;
 pub mod files;
 #[cfg(feature = "ocr-preview")]
 pub mod ocr_preview;

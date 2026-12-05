@@ -397,7 +397,7 @@ mod tests {
     #[test]
     #[ignore = "requires locally provisioned pinned model/runtime and PR17 synthetic fixtures"]
     fn lcnet_synthetic_smoke() {
-        use super::super::{asset, cache};
+        use super::super::{cache, recognizer::asset};
         use pdfcraft_render::{PageRenderer, RenderConfig, RenderRequest, RequestKind};
         use std::{path::PathBuf, sync::Arc, time::Instant};
 

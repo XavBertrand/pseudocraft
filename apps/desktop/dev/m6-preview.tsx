@@ -29,9 +29,12 @@ const connect = async ():Promise<BackendConnection>=>({
   cases:{
     initialize:async()=>({cases,issues:[]}),create:async()=>view("0"),open:async id=>id!==null?view(id):null,
     rename:async s=>view(s.caseId).case,delete:async()=>{},history:async s=>view(s.caseId),
-    modelStatus:async()=>({state:"ready",ocr:{state:"ready"}}),retryModel:async()=>{},
-    pickOcrPreview:async()=>({page:0,pageCount:1,image:scanImage,lines:[{text:"Pièce de démonstration",bounds:[0.09,0.13,0.59,0.2]},{text:"Cette page est un spécimen fictif.",bounds:[0.09,0.25,0.53,0.3]}]}),
-    closeOcrPreview:async()=>{},pickReview:async s=>review(s),review:async s=>review(s),
+    modelStatus:async()=>({state:"ready",ocr:{state:"ready"},orientation:{state:"ready"}}),downloadModels:async()=>{},importModelPack:async()=>true,
+    pickDocument:async s=>new URLSearchParams(location.search).has("ocr")
+      ? {kind:"ocr",page:{page:0,pageCount:1,image:scanImage,lines:[{text:"Pièce de démonstration",bounds:[0.09,0.13,0.59,0.2]},{text:"Cette page est un spécimen fictif.",bounds:[0.09,0.25,0.53,0.3]}]}}
+      : {kind:"review",review:review(s)},
+    cancelImport:async()=>false,onImportProgress:async()=>()=>{},
+    closeOcrPreview:async()=>{},review:async s=>review(s),
     approve:async()=>({token:"preview",filename:"Contrat de travail.anon.txt",substitutions:4,text:source.replace("Élise Martel","Sarah Lenoir").replace("Atelier Boréal","Groupe des Lisières").replace("elise@example.invalid","contact@courrier.invalid").replace("Belrive","Bellecombe")}),
     resumeReview:async()=>{},cancel:async()=>{},onDrop:async()=>()=>{},exportFile:async()=>doc,
     verify:async()=>{},reveal:async()=>{},copyFile:async()=>{},copyText:async()=>{},

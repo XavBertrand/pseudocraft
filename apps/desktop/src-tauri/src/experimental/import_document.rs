@@ -1,0 +1,350 @@
+//! Single native ingress for picker and drag-and-drop. Dispatches to a
+//! verified, exportable review or an explicitly non-exportable OCR preview.
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+
+use anonym_service::{document, ocr_preview};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
+use tauri_plugin_dialog::DialogExt;
+
+use super::workspace::{Review, Selection};
+use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, files, runtime_path};
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum Imported {
+    Review { review: Box<Review> },
+    Ocr { page: Box<ocr_preview::Page> },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Stage {
+    Identify,
+    Review,
+    Ocr,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    selection: Selection,
+    import_id: u32,
+    stage: Stage,
+}
+
+pub(super) struct ActiveImport {
+    selection: Selection,
+    id: u32,
+    cancelled: bool,
+}
+
+struct Job<'a> {
+    state: &'a State,
+    selection: &'a Selection,
+    live: bool,
+    id: u32,
+}
+
+impl<'a> Job<'a> {
+    fn start(state: &'a State, selection: &'a Selection) -> Result<Self, Error> {
+        let mut current = state
+            .import_job
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?;
+        if current.is_some() {
+            return Err(Error::Busy);
+        }
+        let id = state
+            .next_import_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| Error::ProcessingFailed)?;
+        *current = Some(ActiveImport {
+            selection: selection.clone(),
+            id,
+            cancelled: false,
+        });
+        Ok(Self {
+            state,
+            selection,
+            live: true,
+            id,
+        })
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        let current = self
+            .state
+            .import_job
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?;
+        match current.as_ref() {
+            Some(job)
+                if job.selection == *self.selection && job.id == self.id && !job.cancelled =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::ImportCancelled),
+        }
+    }
+
+    /// Take the slot atomically with respect to cancellation before committing
+    /// any review/session to case state. A late Cancel cannot cancel a later job.
+    fn finish(&mut self) -> Result<(), Error> {
+        let mut current = self
+            .state
+            .import_job
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?;
+        let result = match current.take() {
+            Some(job)
+                if job.selection == *self.selection && job.id == self.id && !job.cancelled =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::ImportCancelled),
+        };
+        self.live = false;
+        result
+    }
+
+    fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
+        self.check()?;
+        let _ = window.emit(
+            "document-import-progress",
+            Progress {
+                selection: self.selection.clone(),
+                import_id: self.id,
+                stage,
+            },
+        );
+        Ok(())
+    }
+}
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        if self.live
+            && let Ok(mut current) = self.state.import_job.lock()
+        {
+            current.take();
+        }
+    }
+}
+
+fn cancel(state: &State, selection: &Selection, import_id: u32) -> Result<bool, Error> {
+    let mut slot = state
+        .import_job
+        .lock()
+        .map_err(|_| Error::ProcessingFailed)?;
+    if let Some(active) = slot
+        .as_mut()
+        .filter(|active| active.selection == *selection && active.id == import_id)
+    {
+        active.cancelled = true;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub(super) fn cancel_document_import(
+    state: tauri::State<'_, State>,
+    selection: Selection,
+    import_id: u32,
+) -> Result<bool, Error> {
+    cancel(&state, &selection, import_id)
+}
+
+fn open_review(
+    state: &State,
+    window: &Window,
+    selection: &Selection,
+    path: &Path,
+) -> Result<Imported, Error> {
+    let inspection = state.workspace()?.import_revision(selection)?;
+    if state
+        .ocr
+        .lock()
+        .map_err(|_| Error::ProcessingFailed)?
+        .is_some()
+    {
+        return Err(Error::ReviewPending);
+    }
+    let mut job = Job::start(state, selection)?;
+    job.stage(window, Stage::Identify)?;
+    match document::load(path)? {
+        document::Loaded::Review(input) => {
+            job.stage(window, Stage::Review)?;
+            match state.status() {
+                ModelStatus::Idle => state.prepare_model()?,
+                ModelStatus::Failed { error } => return Err(error),
+                ModelStatus::Loading | ModelStatus::Downloading { .. } => {
+                    return Err(Error::ModelLoading);
+                }
+                ModelStatus::Ready => {}
+            }
+            job.check()?;
+            let model = state.model.get().ok_or(Error::ModelLoading)?;
+            let revision = inspection.revision_id().to_owned();
+            let draft = {
+                let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
+                inspection.inspect_loaded(input, &mut *model)?
+            };
+            job.finish()?;
+            let review = state.workspace()?.begin(selection, revision, draft)?;
+            Ok(Imported::Review {
+                review: Box::new(review),
+            })
+        }
+        document::Loaded::Ocr(input) => {
+            job.stage(window, Stage::Ocr)?;
+            let cache = state.ocr_cache()?;
+            let assets = binary_assets()?;
+            let mut source = input.open(&assets)?;
+            job.check()?;
+            let runtime = runtime_path(&assets);
+            files::validate_local(&runtime, false).map_err(|_| Error::OcrAssetsMissing)?;
+            if cfg!(windows) {
+                files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
+                    .map_err(|_| Error::OcrAssetsMissing)?;
+            }
+            let mut reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
+                if matches!(
+                    error,
+                    ocr_preview::Error::MissingAssets | ocr_preview::Error::BadAssets
+                ) {
+                    state.set_ocr_status(ModelStatus::Failed {
+                        error: Error::OcrModelInvalid,
+                    });
+                    Error::OcrModelInvalid
+                } else {
+                    error.into()
+                }
+            })?;
+            job.check()?;
+            let page = source.preview(&mut reader, 0)?;
+            job.finish()?;
+            let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+            *current = Some(OcrSession {
+                selection: selection.clone(),
+                source,
+                reader,
+            });
+            Ok(Imported::Ocr {
+                page: Box::new(page),
+            })
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) async fn pick_document(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+) -> Result<Option<Imported>, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let _ = state.workspace()?.import_revision(&selection)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choisir un document")
+            .add_filter("Documents TXT et PDF", &["txt", "pdf"])
+            .blocking_pick_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        open_review(state, &window, &selection, &path).map(Some)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum DropEvent<'a> {
+    Started {
+        selection: &'a Selection,
+    },
+    Finished {
+        selection: &'a Selection,
+        result: Result<Imported, Error>,
+    },
+}
+
+fn emit(window: &Window, event: DropEvent<'_>) {
+    if let Ok(value) = serde_json::to_value(event) {
+        let _ = window.emit("document-file-dropped", value);
+    }
+}
+
+pub(super) fn file_drop(window: &Window, paths: Vec<PathBuf>) {
+    let state = window.state::<State>();
+    if state.operating.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(selection) = state
+        .workspace
+        .try_lock()
+        .map_err(|_| Error::Busy)
+        .and_then(|workspace| workspace.active())
+    else {
+        return;
+    };
+    let window = window.clone();
+    async_runtime::spawn(async move {
+        let handle = window.clone();
+        let result = exclusive(window.app_handle().clone(), move |state| {
+            let result = match paths.as_slice() {
+                [path] => {
+                    emit(
+                        &handle,
+                        DropEvent::Started {
+                            selection: &selection,
+                        },
+                    );
+                    open_review(state, &handle, &selection, path)
+                }
+                _ => Err(Error::InvalidSelection),
+            };
+            Ok((selection, result))
+        })
+        .await;
+        if let Ok((selection, result)) = result {
+            emit(
+                &window,
+                DropEvent::Finished {
+                    selection: &selection,
+                    result,
+                },
+            );
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_cannot_commit_a_review_or_survive_into_the_next_job() {
+        let state = State::default();
+        let selection =
+            serde_json::from_str::<Selection>(r#"{"caseId":"fixture","generation":1}"#).unwrap();
+        let mut job = Job::start(&state, &selection).unwrap();
+        assert_eq!(cancel(&state, &selection, job.id), Ok(true));
+        assert_eq!(job.check(), Err(Error::ImportCancelled));
+        assert_eq!(job.finish(), Err(Error::ImportCancelled));
+        let mut next = Job::start(&state, &selection).unwrap();
+        assert_eq!(cancel(&state, &selection, job.id), Ok(false));
+        assert_eq!(next.finish(), Ok(()));
+        assert!(state.import_job.lock().unwrap().is_none());
+    }
+}
