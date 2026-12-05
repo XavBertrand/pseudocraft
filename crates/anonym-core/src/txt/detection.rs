@@ -8,7 +8,7 @@ use super::{
     },
     pseudonyms::Dictionary,
     rules,
-    surface::{boundary, canonical, fold_grapheme, name_hyphen, word},
+    surface::{boundary, canonical, fold_grapheme, name_hyphen, restoration_boundary, word},
 };
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
@@ -285,7 +285,22 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
         {
             detection.span.start -= width;
         }
-        if name.suffix.is_empty()
+        // An explicitly registered name may be truncated by the model at a
+        // hyphen. Mask the complete lexical compound rather than emitting a
+        // substitution key that the restoration boundary must reject.
+        static COMPOUND_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:[-\u{2010}\u{2011}]\p{Lu}[\p{L}\p{M}]{1,39}){1,2}").unwrap()
+        });
+        let explicit = organization_name(&text[detection.span.start..detection.span.end]);
+        if !explicit.prefix.is_empty()
+            && explicit.suffix.is_empty()
+            && explicit.has_uppercase_legal_form()
+            && let Some(tail) = COMPOUND_TAIL.find(&text[detection.span.end..])
+            && restoration_boundary(text, detection.span.start, detection.span.end + tail.end())
+        {
+            detection.span.end += tail.end();
+        }
+        if explicit.suffix.is_empty()
             && let Some(width) = following_legal_form(&text[detection.span.end..])
             && bounded_end(text, detection.span.end + width)
         {
@@ -1295,7 +1310,7 @@ fn organization_cue(before: &str) -> bool {
 
 fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool) -> bool {
     static GIVEN_CUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
+        Regex::new(r"(?i)(?:^|\n)[ \t]*(?:prénom|prénoms)(?:[\p{Zs}]+(?:du[\p{Zs}]+bénéficiaire|de[\p{Zs}]+la[\p{Zs}]+bénéficiaire))?[ \t]*:[\p{Zs}\t]*$|\b(?:bonjour|bonsoir|merci)[\p{Zs}\t]+$").unwrap()
     });
     static SHORT_DECLARATION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)(?:\([\p{Zs}\t]*ci-après(?:[\p{Zs}\t]+(?:dénommée?|appelée?))?|,[\p{Zs}\t]*(?:dite?|dénommée?|appelée?))[\p{Zs}\t]+[«"][\p{Zs}\t]*$"#).unwrap()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
+import { AlertTriangle, Check, CheckCircle2, Clipboard, FileUp, FolderOpen, LoaderCircle, ShieldCheck } from "lucide-react";
 import examples from "../../../tests/fixtures/examples.json";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { CaseWorkspace } from "./CaseWorkspace";
@@ -27,8 +27,11 @@ export function App({ connect = connectBackend }: { connect?: () => Promise<Back
     return () => { active = false; };
   }, [connect]);
 
-  if (!connection) return <main className="workspace">
-    {error ? <Feedback notice={{ text: error, error: true }} /> : <p className="feedback" role="status">Connexion à PseudoCraft…</p>}
+  if (!connection) return <main className="startup-screen">
+    <div className="startup-card"><span className="brand-mark"><ShieldCheck size={26} aria-hidden="true" /></span>
+      <p className="eyebrow">Atelier de confidentialité</p><h1>PseudoCraft</h1>
+      {error ? <Feedback notice={{ text: error, error: true }} /> : <p role="status">Connexion à PseudoCraft…</p>}
+    </div>
   </main>;
   if ("cases" in connection) return <CaseWorkspace backend={connection.cases} info={connection.info} />;
   return <DemoWorkspace connection={connection} />;

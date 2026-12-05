@@ -1,4 +1,5 @@
-import { Clipboard, FolderOpen } from "lucide-react";
+import { useState } from "react";
+import { Clipboard, FileText, FolderOpen, Search } from "lucide-react";
 import { messageFor } from "../lib/backend";
 import type { DocumentRecord } from "../types/workspace";
 
@@ -12,26 +13,39 @@ const status = {
 
 export const exportDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
-export function CaseHistory({ documents, disabled, checks, onAction, onRestore }: {
+export function CaseHistory({ documents, disabled, checks, onAction, onRestore, onImport }: {
   documents: DocumentRecord[];
   disabled: boolean;
   checks: Record<string, string>;
   onAction: (action: "verify" | "reveal" | "copyFile", id: string) => void;
   onRestore: (id: string) => void;
+  onImport: () => void;
 }) {
-  return <section className="document-panel" aria-labelledby="history">
-    <h2 id="history">Historique des documents</h2>
-    {!documents.length && <p>Aucun document traité.</p>}
+  const [query, setQuery] = useState("");
+  const records = documents.filter((entry) => entry.error !== null || entry.state !== "published"
+    || entry.sourceName.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
+  return <section className="document-panel history-panel" aria-labelledby="history">
+    <p className="eyebrow">02 / Retrouver les exports</p>
+    <div className="section-title"><h2 id="history">Historique des documents</h2>
+      {documents.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
+        <input type="search" aria-label="Rechercher un document" placeholder="Rechercher un fichier…" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>}
+    </div>
+    <p className="panel-lead">Retrouvez les copies exportées et restaurez une réponse avec le dictionnaire utilisé pour un document précis.</p>
+    {!documents.length && <div className="history-empty"><FileText size={23} aria-hidden="true" /><p>Aucun document traité.</p>
+      <button type="button" className="button" disabled={disabled} onClick={onImport}>Préparer un document</button>
+    </div>}
+    {documents.length > 0 && records.length === 0 && <p role="status">Aucun fichier ne correspond à la recherche.</p>}
     <ul className="case-history">
-      {documents.map((entry) => (
+      {records.map((entry) => (
         <li key={entry.id} className="result-card">
           {entry.error !== null ? <>
             <strong>Intervention nécessaire</strong>
             <p>{messageFor(entry.error, "Impossible de lire cette opération.", true)}</p>
           </> : <>
             <div className="history-title">
-              <strong>{entry.sourceName}</strong>
-              <span>{status[entry.state]}</span>
+              <strong><FileText size={18} aria-hidden="true" /> {entry.sourceName}</strong>
+              <span className={`history-status ${entry.state}`}>{status[entry.state]}</span>
             </div>
             <p className="result-note">{exportDate.format(entry.processedAt)} · {entry.format.toUpperCase()}</p>
             <details>

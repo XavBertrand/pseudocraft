@@ -75,8 +75,41 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
+    result.extend(wrapped_phone_values(text));
     result.extend(typed_table_values(text));
     result
+}
+
+/// A phone value in a labelled plain-text field can wrap once. Do not join
+/// unlabelled lines, cross a table cell, or take the prefix of a longer number.
+fn wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    static WRAPPED: LazyLock<Regex> = LazyLock::new(|| {
+        const SPACE: &str = r"[\p{Zs}]{0,8}";
+        const SEP: &str = r"(?:[\p{Zs}.\-]{0,3}|[\p{Zs}]{0,8}\r?\n[\p{Zs}]{1,24})";
+        Regex::new(&format!(
+            r"(?im)^{SPACE}(?:tél(?:éphone)?\.?|mobile|portable)(?:[\p{{Zs}}]+(?:professionnel|personnel|mobile|fixe))?{SPACE}[:=]{SPACE}(?<v>(?:0[1-9]|(?:\+33|0033){SPACE}(?:\(0\){SPACE})?[1-9])(?:{SEP}[0-9]{{2}}){{4}})"
+        ))
+        .unwrap()
+    });
+    WRAPPED.captures_iter(text).filter_map(|capture| {
+        let value = capture.name("v")?;
+        let after = text[value.end()..].trim_start_matches(|c: char| {
+            (c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')) || matches!(c, '.' | '-')
+        });
+        (value.as_str().bytes().filter(|&b| b == b'\n').count() == 1
+            && boundary(text, value.start(), value.end(), false)
+            && !after.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '€' | '%' | '$')))
+        .then_some(Detection {
+            span: ByteSpan {
+                start: value.start(),
+                end: value.end(),
+            },
+            category: Category::PhoneNumber,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
 }
 
 /// Deterministic identity candidates. A check digit decides whether to ask
