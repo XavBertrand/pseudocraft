@@ -62,3 +62,66 @@ pub(crate) fn open_library(path: &Path) -> Result<Library, Failure> {
     drop(pin);
     Ok(loaded.into())
 }
+
+#[cfg(feature = "windows-confined")]
+pub(crate) fn require_confined_token() -> Result<(), Failure> {
+    use std::{mem::size_of, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{GetTokenInformation, TOKEN_QUERY, TokenCapabilities, TokenIsAppContainer},
+        System::{
+            JobObjects::IsProcessInJob,
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+    };
+    struct Token(HANDLE);
+    impl Drop for Token {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+    let current = unsafe { GetCurrentProcess() };
+    let mut in_job = 0;
+    if unsafe { IsProcessInJob(current, null_mut(), &mut in_job) } == 0 || in_job != 1 {
+        return Err(Failure::Confinement);
+    }
+    let mut handle = null_mut();
+    if unsafe { OpenProcessToken(current, TOKEN_QUERY, &mut handle) } == 0 || handle.is_null() {
+        return Err(Failure::Confinement);
+    }
+    let token = Token(handle);
+    let mut app = 0u32;
+    let mut bytes = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenIsAppContainer,
+            (&mut app as *mut u32).cast(),
+            size_of::<u32>() as u32,
+            &mut bytes,
+        )
+    } == 0
+        || app != 1
+        || bytes != size_of::<u32>() as u32
+    {
+        return Err(Failure::Confinement);
+    }
+    // A TOKEN_GROUPS with zero capabilities fits here; a large or
+    // unrecognized reply is a refusal, not an empty capability set.
+    let mut capability_buffer = [0usize; 16];
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenCapabilities,
+            capability_buffer.as_mut_ptr().cast(),
+            size_of::<[usize; 16]>() as u32,
+            &mut bytes,
+        )
+    } == 0
+        || bytes < 4
+        || capability_buffer[0] as u32 != 0
+    {
+        return Err(Failure::Confinement);
+    }
+    Ok(())
+}

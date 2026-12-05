@@ -27,8 +27,9 @@ mod gate {
     };
 
     use crate::launch::{
-        BootstrapVariant, Failure, Profile, host_pipe, is_access_denied, run, run_bootstrap,
-        run_dpapi_canary, run_no_window_diagnostic, run_standard_diagnostic, windows_dir,
+        BootstrapVariant, Failure, HTTP_PHASES, Profile, host_pipe, is_access_denied, run,
+        run_bootstrap, run_dpapi_canary, run_no_window_diagnostic, run_standard_diagnostic,
+        windows_dir,
     };
 
     pub(super) static WINSOCK_FAILURE: std::sync::atomic::AtomicU32 =
@@ -47,24 +48,6 @@ mod gate {
         );
         Failure::Protocol
     }
-
-    pub(super) const HTTP_PHASES: &[&str] = &[
-        "address",
-        "system_directory",
-        "load_library",
-        "resolve",
-        "open",
-        "timeouts",
-        "connect",
-        "request",
-        "disable_features",
-        "autologon",
-        "header_limit",
-        "send",
-        "receive",
-        "query_status",
-        "status",
-    ];
 
     fn http_failure(error: crate::http_canary::HttpFailure) -> Failure {
         let index = HTTP_PHASES
