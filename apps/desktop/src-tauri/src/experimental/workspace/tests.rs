@@ -107,12 +107,16 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
         workspace.export(scope, &review.token, root.path(), "occupied.txt"),
         Err(Error::DestinationOccupied)
     ));
+    let other_directory = root.path().join("Autre dossier");
+    fs::create_dir(&other_directory).unwrap();
+    let chosen = "Transcription revue.txt";
     let exported = workspace
-        .export(scope, &review.token, root.path(), &approved.filename)
+        .export(scope, &review.token, &other_directory, chosen)
         .unwrap();
     assert_eq!(exported.id, review.token);
     let first_revision = exported.details.unwrap().revision_id;
-    let first_output = fs::read_to_string(root.path().join(&approved.filename)).unwrap();
+    let first_output = fs::read_to_string(other_directory.join(chosen)).unwrap();
+    assert!(!root.path().join(&approved.filename).exists());
     assert_eq!(first_output, approved.text);
     assert_eq!(fs::read_to_string(&source).unwrap(), FIRST);
     assert_eq!(fs::read(&occupied).unwrap(), b"unchanged");
