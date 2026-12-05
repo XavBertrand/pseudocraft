@@ -117,3 +117,21 @@ avec Rust 1.95 (dépendances épinglées). Ce contrôle ne lance aucun appel
 Win32. L'exécution du test sur un Windows réel et le passage de la
 fixture PDFium sous le jeton LPAC restent à démontrer. Aucun PDF ni
 binaire de distribution n'est inclus dans ce dossier.
+
+### Interpreting startup diagnostics
+
+`lpac_startup` runs the staged, trusted qualification executable under the
+same verified token, job and three allowed handles, with empty input. Its
+fixed reply proves that the child reached application code without loading
+PDFium or exercising the test network and host resources. `lpac_restrictions`
+then probes isolation; `pdfium_render` runs the separately pinned worker on
+the analytical fixture. These labels add no runtime permissions and do not
+dump child output, environment, paths, or DLL search locations.
+
+A failure `worker_exit:0xc0000142:status_dll_init_failed` means Windows
+reported failure during DLL initialization. It does not identify a DLL. If
+prefixed with `lpac_startup`, PDFium did not run; diagnose the OS/runtime
+environment on a clean Windows 11 standard-user session. No files outside the
+existing sandbox staging grant, window-station/desktop privileges, network
+exceptions, DLL allowlist changes, or unsandboxed fallback are granted by the
+diagnostic.
