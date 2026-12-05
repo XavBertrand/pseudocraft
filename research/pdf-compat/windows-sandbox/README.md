@@ -135,3 +135,40 @@ environment on a clean Windows 11 standard-user session. No files outside the
 existing sandbox staging grant, window-station/desktop privileges, network
 exceptions, DLL allowlist changes, or unsandboxed fallback are granted by the
 diagnostic.
+
+### Isoler un échec du chargeur (0xC0000142)
+
+Le [run 47301298000](https://github.com/XavBertrand/pseudocraft/actions/runs/47301298000)
+échoue au démarrage du binaire de sonde réutilisé comme enfant, **avant tout
+chargement de PDFium par cet enfant**. Le smoke non isolé rend la fixture.
+[0xC0000142](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
+ne nomme pas la DLL responsable. Dans ce kit, les imports directs PE mesurés
+sont :
+
+| Image | Dépendances distinctives, en plus des API cœurs |
+|---|---|
+| Sonde Rust (image du courtier) | ADVAPI32, USERENV, COMBASE, WS2_32, VCRUNTIME140 et API UCRT |
+| Worker Rust | VCRUNTIME140 et API UCRT ; aucune importation statique de PDFium |
+| DLL PDFium | ADVAPI32, GDI32 et USER32 ; pas de table d'import retardé |
+
+Le nouveau kit utilise un exercice différentiel, sans PDF, sous **exactement
+la même politique LPAC**, avec le SID attendu, les ACL témoins et le même
+Job Object. Les trois enfants écrivent seulement un marqueur fixe :
+
+- `kernel32_only` : programme sans bibliothèque standard Rust ni CRT.
+- `pdfium_worker_image` : image habituelle du worker, sans chargement de PDFium.
+- `rust_broker_image` : image Rust de la sonde, sans appeler les API sensibles.
+
+Si seul le premier passe, il faut rechercher une dépendance partagée Rust/CRT ;
+si les deux premiers passent, les dépendances propres au courtier sont la
+piste suivante. Si les trois échouent au même endroit, le chargeur ou le
+contexte de lancement de l'hôte reste en cause, sans preuve sur une DLL précise.
+La CI contrôle les imports du bootstrap et exécute la comparaison sur deux
+images hébergées, [Windows 2022 et 2025](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+Aucune de ces images ne remplace un vrai poste Windows 11 standard. Le verdict
+diagnostique ne remplace jamais l'ensemble des épreuves d'isolation.
+
+**Alternatives :** un AppContainer empaqueté avec [Win32 app isolation/MSIX](https://learn.microsoft.com/en-us/windows/apps/get-started/intro-pack-dep-proc)
+mérite qualification si la cause tient au lancement desktop non empaqueté.
+Cela ne résout pas à lui seul la distribution ZIP sans installation ; ni Job
+Object seul, ni ACL assouplies, ni exécution non confinée ne constituent un repli.
