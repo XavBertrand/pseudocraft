@@ -9,6 +9,9 @@ use std::{
 };
 
 const GRID: i32 = 100_000;
+// The production broker's native-v1 contract is an integer display grid.
+// Keep normalized decimals only for the historical Linux research command.
+const INTEGER_WIRE_GRID: bool = cfg!(windows);
 const CHAR_CAP: i32 = 32_768;
 const OBJECT_CAP: i32 = 2048;
 const IMAGE_CAP: usize = 128;
@@ -408,7 +411,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         }
         let Some(ch) = scalar.filter(|ch| {
             !ch.is_control()
-                && !matches!(*ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffd}')
+                && !matches!(*ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffd}' | '\u{feff}')
         }).filter(|_| generated == 0 && unsafe { (api.map_error)(text.handle,i) } == 0) else {
             uncertain += 1;
             finish(&mut lines, &mut active)?;
@@ -455,7 +458,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         if i != 0 {
             frame.push(b',');
         }
-        json_rect(&mut frame, rect).map_err(|_| Failure::Io)?;
+        json_rect(&mut frame, rect, INTEGER_WIRE_GRID).map_err(|_| Failure::Io)?;
     }
     frame.extend_from_slice(b"],\"lines\":[");
     for (i, line) in lines.into_iter().enumerate() {
@@ -463,7 +466,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
             frame.push(b',');
         }
         frame.extend_from_slice(b"{\"visibility\":\"candidate\",\"bounds\":");
-        json_rect(&mut frame, line.rect).map_err(|_| Failure::Io)?;
+        json_rect(&mut frame, line.rect, INTEGER_WIRE_GRID).map_err(|_| Failure::Io)?;
         frame.extend_from_slice(b",\"text\":\"");
         for ch in line.text.chars() {
             match ch {
@@ -483,8 +486,27 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         .map_err(|_| Failure::Io)
 }
 
-fn json_rect(out: &mut Vec<u8>, [l, t, r, b]: Rect) -> std::io::Result<()> {
+fn json_rect(out: &mut Vec<u8>, [l, t, r, b]: Rect, integer_grid: bool) -> std::io::Result<()> {
+    if integer_grid {
+        return write!(out, "[{l},{t},{r},{b}]");
+    }
     let normalized = |v| f64::from(v) / f64::from(GRID);
     let (l, t, r, b) = (normalized(l), normalized(t), normalized(r), normalized(b));
     write!(out, "[{l:.5},{t:.5},{r:.5},{b:.5}]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounds_match_each_platform_wire_contract() {
+        let mut frame = Vec::new();
+        let bounds = [1, 200, 30_000, GRID];
+        json_rect(&mut frame, bounds, true).unwrap();
+        assert_eq!(frame, b"[1,200,30000,100000]");
+        frame.clear();
+        json_rect(&mut frame, bounds, false).unwrap();
+        assert_eq!(frame, b"[0.00001,0.00200,0.30000,1.00000]");
+    }
 }
