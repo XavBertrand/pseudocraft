@@ -673,3 +673,31 @@ du Setup. Le contrôle de syntaxe s’exécute désormais avant compilation ;
 les tailles, empreintes et rapports intermédiaires sont collectés à
 part de la validation complète. Seules ces preuves, jamais les binaires
 sous blocage, peuvent être publiées par ce chemin.
+
+### Mesures et contrôles observés du candidat léger
+
+[Run 47406179910](https://github.com/XavBertrand/pseudocraft/actions/runs/47406179910),
+commit `47b5d20` ; [relevés JSON, imports PE et carte CRT](https://github.com/XavBertrand/pseudocraft/actions/runs/47406179910/artifacts/15880802764).
+Ces mesures sont celles des fichiers générés, indépendamment du contrôle
+final de l’installeur. Référence : run 47383991187.
+
+| Paquet x64 | Référence (octets) | Candidat (octets) | Écart |
+| --- | ---: | ---: | ---: |
+| ZIP portable | 24 110 144 | 25 407 329 | +1 297 185 (+5,38 %) |
+| Setup | 315 373 094 | 16 712 741 | −298 660 353 (−94,70 %) |
+
+- ZIP : `d5ad5fba17ad5f43ca4f3588669cf3087190f585384075bc1d70f9eaa51e4406`.
+- Setup : `177de2ccab24c6d5ec464ec271ce83421f9cf7e9367e4b71a7837eb53478ca44`.
+
+Ce run a franchi le contrôle de version NSIS, de compression LZMA et
+d’empreintes des quatre plugins. L’inspection statique a ensuite échoué :
+le répertoire `licenses/` n’a pas été retrouvé au chemin attendu dans
+la charge extraite du Setup. Le hook restaure à présent explicitement
+`$INSTDIR`, comme le fait le modèle Tauri avant le hook, plutôt que
+d’utiliser un registre NSIS (non résolu par l’extracteur statique).
+La correction ne dispense d’aucun contrôle : les notices, empreintes et
+le refus réel du Setup en absence de prérequis sont rejoués. Ceci ne
+constitue ni un test des deux profils Windows 11 vierges, ni un essai du
+bureau hors ligne, ni une autorisation de redistribution. Le retrait des
+132 anciens artefacts est documenté par [le run de retrait et ses
+preuves](https://github.com/XavBertrand/pseudocraft/actions/runs/47406947658/artifacts/15879263523).

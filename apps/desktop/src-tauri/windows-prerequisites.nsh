@@ -2,11 +2,11 @@
 !define PC_PREREQUISITE_EXE "${__FILEDIR__}\..\..\..\target\experimental-package\PseudoCraft-Prerequisites.exe"
 !macro NSIS_HOOK_PREINSTALL
   InitPluginsDir
-  Push $OUTDIR
   SetOutPath "$PLUGINSDIR"
   File "/oname=pc-prerequisite-check.exe" "${PC_PREREQUISITE_EXE}"
-  Pop $1
-  SetOutPath "$1"
+  ; Restore the upstream install section's explicit destination.
+  ; An indirect register here also obscures the layout in static NSIS extraction.
+  SetOutPath "$INSTDIR"
   ${If} ${Silent}
     ExecWait '"$PLUGINSDIR\pc-prerequisite-check.exe" --probe' $0
     IfErrors pc_prereq_error
