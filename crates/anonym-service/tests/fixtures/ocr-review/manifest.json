@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "source_metadata_marker": "FIXTURE_ONLY_PRIVATE_BASE_METADATA",
+  "files": [
+    {
+      "name": "printed.pdf",
+      "sha256": "c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33",
+      "pages": [
+        {
+          "printed_reference": [
+            "FICHE DE SUIVI",
+            "Nom : Lila Verne",
+            "Date : 28 février 2026",
+            "Référence : FIC-0427",
+            "Montant : 321,40 euros"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        }
+      ]
+    },
+    {
+      "name": "signed.pdf",
+      "sha256": "47c82e8f89d05f41b8c06d0f0b6854ababaaacd9a79e58be3d5f98237f13af93",
+      "pages": [
+        {
+          "printed_reference": [
+            "FICHE DE SUIVI",
+            "Nom : Lila Verne",
+            "Date : 28 février 2026",
+            "Référence : FIC-0427",
+            "Montant : 321,40 euros",
+            "Note et signature :"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": true,
+          "handwriting_zones_top_left_normalized": [
+            [
+              0.08,
+              0.54,
+              0.31,
+              0.61
+            ],
+            [
+              0.13,
+              0.6,
+              0.42,
+              0.71
+            ]
+          ],
+          "clockwise_raster_rotation_degrees": 0
+        }
+      ]
+    },
+    {
+      "name": "multipage.pdf",
+      "sha256": "f65f3cbea6cdc8cc8360faff98d3672d5e4c127edc54162f839bce3ca64451a5",
+      "pages": [
+        {
+          "printed_reference": [
+            "DOSSIER FICTIF",
+            "Volet : Alpha",
+            "Référence : FIC-0101"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        },
+        {
+          "printed_reference": [
+            "SUITE DU DOSSIER",
+            "Volet : Bêta",
+            "Référence : FIC-0202"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        },
+        {
+          "printed_reference": [
+            "FIN DU DOSSIER",
+            "Volet : Gamma",
+            "Référence : FIC-0303"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed.pdf",
+      "sha256": "21ccbcd7f5f6ffee5dc8febb21b1cff9ffbd76292f86b10c341188b9a8d1b4ab",
+      "pages": [
+        {
+          "printed_reference": [
+            "Document numérisé",
+            "Nom : Lila Verne",
+            "Référence : FIC-0427"
+          ],
+          "native_reference": [
+            "EN-TÊTE NATIF",
+            "Service de démonstration"
+          ],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        }
+      ]
+    },
+    {
+      "name": "degraded.pdf",
+      "sha256": "2a55144a462cec56c273e47189add8e3f18274b907bf93b53aa8115a13944040",
+      "pages": [
+        {
+          "printed_reference": [
+            "FICHE DE SUIVI",
+            "Nom : Lila Verne",
+            "Date : 28 février 2026",
+            "Référence : FIC-0427",
+            "Montant : 321,40 euros"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": true,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 0
+        }
+      ]
+    },
+    {
+      "name": "rotated.pdf",
+      "sha256": "ec9da8e25d4f1a46b87841bd757bae5f73eeccd07fe0e49241a159aa9c14e746",
+      "pages": [
+        {
+          "printed_reference": [
+            "FICHE DE SUIVI",
+            "Nom : Lila Verne",
+            "Date : 28 février 2026",
+            "Référence : FIC-0427",
+            "Montant : 321,40 euros"
+          ],
+          "native_reference": [],
+          "requires_manual_transcription_or_omission_review": false,
+          "handwriting_zones_top_left_normalized": [],
+          "clockwise_raster_rotation_degrees": 90
+        }
+      ]
+    }
+  ]
+}
