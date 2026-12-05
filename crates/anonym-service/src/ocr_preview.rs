@@ -46,7 +46,7 @@ pub struct Document(PreviewSource);
 enum PreviewSource {
     Strict(Box<PdfCraftPreview>),
     #[cfg(windows)]
-    Confined(pdfium::Document),
+    Confined(Box<pdfium::Document>),
 }
 
 struct PdfCraftPreview {
@@ -312,11 +312,9 @@ impl Document {
     ) -> Result<Self, Error> {
         #[cfg(windows)]
         if Self::desktop_confinement_configured() {
-            return Ok(Self(PreviewSource::Confined(pdfium::Document::open(
-                bytes,
-                assets,
-                allow_hybrid,
-            )?)));
+            return Ok(Self(PreviewSource::Confined(Box::new(
+                pdfium::Document::open(bytes, assets, allow_hybrid)?,
+            ))));
         }
         let _ = (bytes, assets, allow_hybrid);
         Err(Error::Pdf(pdf::Refusal::InvalidPdf))
