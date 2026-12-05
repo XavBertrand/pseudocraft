@@ -1,5 +1,9 @@
 # PR #18 : transcription OCR et pseudonymisation en deux revues
 
+> Ce document décrit l’itération précédente. Voir [la revue en un clic et
+> l’audit des bulletins](PR18-OCR-SCHOOL-REVIEW.md) pour le comportement actuel.
+
+
 ## Audit et choix
 
 Avant ce changement, le service séparait la revue TXT/PDF natif de l’aperçu
