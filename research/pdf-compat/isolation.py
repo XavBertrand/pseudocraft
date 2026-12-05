@@ -8,7 +8,6 @@ import signal
 import subprocess
 import tempfile
 import time
-import psutil
 
 # bwrap installs this filter AFTER building the namespace and BEFORE exec.
 # Inner Python tightens it again before reading a document.
@@ -51,6 +50,7 @@ LIBS = ("/usr/lib", "/lib", "/lib64", "/usr/share/fonts",
         "/usr/share/fontconfig", "/etc/fonts")
 
 def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIMIT_OUTPUT, data_mounts=()):
+    import psutil
     if len(inp) > 40 * 1024**2:
         raise ValueError("input beyond qualification budget")
     flags = ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
@@ -76,11 +76,13 @@ def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIM
         seccomp(bf.fileno())
         bf.seek(0)
         fi.write(inp); fi.seek(0)
-        if len(data_mounts)>1: raise ValueError('single mounted PDF data allowed')
+        if len(data_mounts)>1: raise ValueError('only one anonymous data mount is supported')
         inherited=[bf.fileno()]
         extra=[]
         for data,dst in data_mounts:
-            if dst!='/in/document.pdf' or len(data)>32*1024**2: raise ValueError('data mount outside PDF budget')
+            limits_by_path = {'/in/document.pdf': 32 * 1024**2, '/evidence.json': 128 * 1024}
+            if dst not in limits_by_path or len(data) > limits_by_path[dst]:
+                raise ValueError('anonymous data mount outside its budget')
             fm.write(data);fm.seek(0)
             inherited.append(fm.fileno())
             extra+=['--ro-bind-data',str(fm.fileno()),dst]
