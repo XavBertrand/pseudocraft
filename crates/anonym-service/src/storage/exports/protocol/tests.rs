@@ -1408,3 +1408,68 @@ fn omitted_page_remains_visible_and_missing_review_cannot_start() {
     );
     assert_eq!(fs::read_to_string(target).unwrap(), preview.text);
 }
+
+#[test]
+fn guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen() {
+    struct Names;
+    impl anonym_core::inference::InferenceEngine for Names {
+        fn infer(
+            &mut self,
+            input: anonym_core::inference::InferenceInput<'_>,
+        ) -> Result<Vec<anonym_core::inference::EntitySpan>, anonym_core::inference::InferenceError>
+        {
+            let name = "Alba Rochedor";
+            let start = input.text.find(name).unwrap();
+            Ok(vec![anonym_core::inference::EntitySpan {
+                start,
+                end: start + name.len(),
+                label: "person".into(),
+                score: 0.96,
+            }])
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join(DB);
+    let source = root.path().join("source.txt");
+    let target = root.path().join("personnalise.anon.txt");
+    let original = "\u{feff}Alba Rochedor écrit. Copie : Rochedor.\r\n";
+    fs::write(&source, original).unwrap();
+    let mut store = open(&db);
+    let case = store.create_case("Export contrôlé").unwrap();
+    let head = case.active_revision;
+    let mut draft = store
+        .txt_inspection(&case.id, &head)
+        .unwrap()
+        .inspect_txt(&source, &mut Names)
+        .unwrap();
+    let plan = store
+        .prepare_txt_review(&case.id, &head, &mut draft)
+        .unwrap();
+    let mut edited = draft.report().clone();
+    assert_eq!(
+        draft
+            .resolve_safe_export_review(
+                &mut edited,
+                &plan,
+                &vec![anonym_core::txt::ReviewDecision::Automatic; plan.pending.len()]
+            )
+            .unwrap(),
+        1
+    );
+    *draft.report_mut() = edited;
+    let preview = store.preview_txt(&case.id, &head, &mut draft).unwrap();
+    assert!(!preview.text.contains("Rochedor"));
+    assert!(preview.text.contains("[IDENTITE_A_VERIFIER_"));
+    assert!(!target.exists());
+    let record = store.export_txt(&case.id, &head, draft, &target).unwrap();
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    assert_eq!(fs::read_to_string(&target).unwrap(), preview.text);
+    drop(store);
+    let store = open(&db);
+    let dictionary = store
+        .revision(&case.id, &record.revision_id)
+        .unwrap()
+        .dictionary;
+    assert_eq!(dictionary.restore(&preview.text).plain_text, original);
+}

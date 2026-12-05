@@ -280,6 +280,19 @@ pub(super) fn assign_reviewed(
     {
         return Ok(emitted.clone());
     }
+    if let Some(emitted) = super::neutral_identity(owner, surface) {
+        let folded = canonical(&emitted);
+        if original.contains(&folded) || !reserved.insert(folded) {
+            return Err(TxtError::PseudonymCollision);
+        }
+        dictionary
+            .reviewed
+            .entry(key.clone())
+            .or_default()
+            .insert(owner.to_owned(), (form, emitted.clone()));
+        dictionary.reverse.insert(emitted.clone(), key);
+        return Ok(emitted);
+    }
     let selected = Identity {
         canonical: owner.to_owned(),
         form,

@@ -81,6 +81,8 @@ enum Error {
     ReviewExpired,
     InvalidReview,
     IdentifierReviewRequired,
+    UnmaskedSensitive,
+    UnmaskedCritical,
     IdentityConflict,
     PseudonymCollision,
     NoSubstitutions,
@@ -105,6 +107,8 @@ impl From<TxtError> for Error {
         match error {
             TxtError::InvalidEncoding => Self::InvalidEncoding,
             TxtError::InvalidSpan => Self::InvalidReview,
+            TxtError::UnmaskedCritical => Self::UnmaskedCritical,
+            TxtError::UnmaskedSensitive => Self::UnmaskedSensitive,
             TxtError::ReviewRequired => Self::IdentifierReviewRequired,
             TxtError::IdentityConflict => Self::IdentityConflict,
             TxtError::PseudonymCollision => Self::PseudonymCollision,

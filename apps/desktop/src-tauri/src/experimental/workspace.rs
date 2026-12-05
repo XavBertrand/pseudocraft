@@ -155,6 +155,7 @@ pub struct Approved {
     token: String,
     filename: String,
     substitutions: usize,
+    automatic_masks: usize,
     text: String,
 }
 
@@ -475,7 +476,8 @@ impl Workspace {
             return Err(Error::ReviewExpired);
         }
         let mut draft = operation.draft.clone();
-        *draft.report_mut() = apply_edits(&draft, &operation.plan, edits)?;
+        let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
+        *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
         let preview = self.store()?.preview_txt_with_conflict(
@@ -517,6 +519,7 @@ impl Workspace {
             token: token.to_owned(),
             filename,
             substitutions: preview.substitutions,
+            automatic_masks,
             text: preview.text,
         }))
     }
@@ -779,7 +782,7 @@ fn apply_edits(
     draft: &TxtDraft,
     plan: &ReviewPlan,
     edits: ReviewEdits,
-) -> Result<DetectionReport, Error> {
+) -> Result<(DetectionReport, usize), Error> {
     let count = draft.report().entities.len();
     let excluded: BTreeSet<_> = edits.excluded.iter().copied().collect();
     let separated: BTreeSet<_> = edits.separated.iter().copied().collect();
@@ -818,8 +821,8 @@ fn apply_edits(
             report.separate_occurrence(span, added.category)?;
         }
     }
-    report.resolve_review(plan, &edits.decisions)?;
     report.entities.sort_by_key(Detection::span);
+    let automatic_masks = draft.resolve_safe_export_review(&mut report, plan, &edits.decisions)?;
     let mut end = 0;
     for entity in &report.entities {
         let span = entity.span();
@@ -837,7 +840,7 @@ fn apply_edits(
     if report.entities.is_empty() {
         return Err(Error::NoSubstitutions);
     }
-    Ok(report)
+    Ok((report, automatic_masks))
 }
 
 #[cfg(all(test, windows))]

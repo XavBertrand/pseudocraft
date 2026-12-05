@@ -616,10 +616,10 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
     const approve = button("Aperçu avant export");
-    expect(approve.disabled).toBe(true);
+    expect(approve.disabled).toBe(false);
     fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
     fireEvent.click(button("Confirmer la conservation"));
-    expect(approve.disabled).toBe(true);
+    expect(approve.disabled).toBe(false);
     expect(service.approve).not.toHaveBeenCalled();
     expect(screen.getByText("1 décision restante")).toBeTruthy();
     expect(screen.getByText("5555 5555 5555 4445", { selector: "mark" })).toBeTruthy();
@@ -631,6 +631,28 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [], decisions: [{ action: "keep" }, { action: "substitute" }],
     });
+  });
+
+  it("allows a checked preview without a manual identity choice and shows neutral masks", async () => {
+    const service = backend();
+    vi.mocked(service.approve).mockResolvedValueOnce({
+      token: draft.token, filename: "synthétique.anon.txt", substitutions: 1,
+      text: "[IDENTITE_A_VERIFIER_0123456789abcdef]", automaticMasks: 1,
+    });
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text: "Rochedor", entities: [],
+      identifierReviews: [{ start: 0, end: 8, category: "person", reason: "ambiguous_identity", candidates: [] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const preview = await screen.findByRole<HTMLButtonElement>("button", { name: "Aperçu avant export" });
+    expect(preview.disabled).toBe(false);
+    fireEvent.click(preview);
+    await screen.findByText("1 mention masquée sans rattachement certain.");
+    expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
+      excluded: [], added: [], decisions: [{ action: "automatic" }],
+    });
+    expect(service.exportFile).not.toHaveBeenCalled();
   });
 
   it("applies one explicit decision to grouped review entries across display formats", async () => {
@@ -650,7 +672,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByText("Ce choix s’applique aux 2 occurrences de cet identifiant.");
     const approve = button("Aperçu avant export");
-    expect(approve.disabled).toBe(true);
+    expect(approve.disabled).toBe(false);
     fireEvent.click(button("Remplacer cette valeur"));
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
@@ -702,7 +724,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(review.getByRole("button", { name: /Associer à Anne Petit/ }));
     expect(screen.getByText("1 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(button("Créer une identité distincte"));
-    expect(button("Aperçu avant export").disabled).toBe(true);
+    expect(button("Aperçu avant export").disabled).toBe(false);
     expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(button("Décision précédente"));
     expect(button("Créer une identité distincte").getAttribute("aria-pressed")).toBe("true");
@@ -710,7 +732,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
     fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
     expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
-    expect(button("Aperçu avant export").disabled).toBe(true);
+    expect(button("Aperçu avant export").disabled).toBe(false);
     fireEvent.click(button("Confirmer la conservation"));
     fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("button", { name: "Exporter le TXT" });
@@ -844,7 +866,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(within(review).getByText(/Plusieurs identités possibles.*Page 2/)).toBeTruthy();
     expect(within(review).getByText("La mise en page du PDF est perdue lors de l’export en TXT.")).toBeTruthy();
     expect(within(review).getByText("Vérifiez les mots regroupés dans les cellules de tableau multilignes. Pages : 2.")).toBeTruthy();
-    expect(button("Aperçu avant export").disabled).toBe(true);
+    expect(button("Aperçu avant export").disabled).toBe(false);
     fireEvent.click(button(/Associer à Élodie Brumelle/));
     fireEvent.click(button("Aperçu avant export"));
     await screen.findByRole("heading", { name: "Aperçu avant export" });

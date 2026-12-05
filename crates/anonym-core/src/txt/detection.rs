@@ -239,6 +239,7 @@ pub(super) fn detect_with_history(
         identity_claims,
         review_choices: BTreeMap::new(),
         review_prepared: false,
+        export_guard: Vec::new(),
         source_digest: Sha256::digest(input).into(),
         dictionary_digest: None,
     })
