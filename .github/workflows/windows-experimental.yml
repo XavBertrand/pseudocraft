@@ -92,6 +92,21 @@ jobs:
         shell: pwsh
         run: |
           cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::pdfium::tests::packaged_worker -- --ignored --nocapture
+      - name: Measure confined PDFium geometry on generated synthetic fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --example pdfium_geometry_diagnostic --example pdfium_geometry_score
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --example pdfium_geometry_diagnostic --example native_table_qualification --example pdfium_geometry_score
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          py -3 -m pip install -r research/layout-md/m6c4/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bins = 'target/x86_64-pc-windows-msvc/release/examples'
+          py -3 research/layout-md/m6c4/benchmark.py --baseline-cli "$bins/native_table_qualification.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          py -3 research/layout-md/m6c4/benchmark.py --cli "$bins/pdfium_geometry_diagnostic.exe" --assets "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS" --aggregates-only --score-cli "$bins/pdfium_geometry_score.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check and test experimental Rust commands on Windows
         run: |
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings

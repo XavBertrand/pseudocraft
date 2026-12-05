@@ -14,6 +14,8 @@ const MAX_RASTER_AREA: u32 = 6_000_000;
 const MAX_RASTER_SIDE: u32 = 3000;
 const MAX_LINES: usize = 180;
 pub mod cache;
+pub mod diagnostic;
+pub use diagnostic::diagnose_pdfium_geometry;
 #[cfg(any(feature = "pdf-compat-research", windows))]
 mod frame;
 mod recognizer;

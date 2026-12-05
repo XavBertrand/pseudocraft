@@ -93,6 +93,8 @@ pub enum Separator {
 pub enum Origin {
     NativeGlyph,
     NativeLine,
+    /// Positioned PDFium text for the diagnostic, never qualified as native coverage.
+    PdfiumNativeCandidate,
     OcrLine,
     // These have no reusable per-character geometry.
     UserCorrection,

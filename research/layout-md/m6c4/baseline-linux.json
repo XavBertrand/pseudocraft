@@ -1,0 +1,249 @@
+{
+  "schema": 1,
+  "mode": "strict_pdfcraft_baseline",
+  "cohorts": {
+    "M6A": {
+      "documents": 11,
+      "expected_page_kinds": {
+        "native": 7,
+        "scanned": 5
+      },
+      "admitted_documents": 0,
+      "native_pages_admitted": 0,
+      "refusals": {
+        "unsupported_profile": 11
+      },
+      "measurement_failures": 0
+    },
+    "M6A-stress": {
+      "documents": 4,
+      "expected_page_kinds": {
+        "scanned": 2,
+        "native": 2
+      },
+      "admitted_documents": 0,
+      "native_pages_admitted": 0,
+      "refusals": {
+        "unsupported_profile": 4
+      },
+      "measurement_failures": 0
+    },
+    "M6C.4": {
+      "documents": 5,
+      "expected_page_kinds": {
+        "native": 4,
+        "mixed": 1,
+        "scanned": 1
+      },
+      "admitted_documents": 0,
+      "native_pages_admitted": 0,
+      "refusals": {
+        "unsupported_profile": 5
+      },
+      "measurement_failures": 0
+    }
+  },
+  "documents": [
+    {
+      "id": "native_invoice_ruled",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "native_salary_borderless",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "native_merged_multiline",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "native_bank_multipage",
+      "cohort": "M6A",
+      "expected_pages": 2,
+      "expected_page_kinds": {
+        "native": 2
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "native_prose_negative",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "native_two_tables",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "scan_invoice_ruled",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "scan_salary_borderless",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "scan_merged_turned90",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "scan_invoice_turned180",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "scan_bank_turned270",
+      "cohort": "M6A",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "stress_scan_skew3",
+      "cohort": "M6A-stress",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "stress_scan_interrupted_rule",
+      "cohort": "M6A-stress",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "stress_native_sparse_multiline",
+      "cohort": "M6A-stress",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "stress_native_form_negative",
+      "cohort": "M6A-stress",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "m6c4_native_cropped",
+      "cohort": "M6C.4",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "m6c4_native_rotated",
+      "cohort": "M6C.4",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "m6c4_native_nested_forms",
+      "cohort": "M6C.4",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "native": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "m6c4_mixed_same_page",
+      "cohort": "M6C.4",
+      "expected_pages": 1,
+      "expected_page_kinds": {
+        "mixed": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    },
+    {
+      "id": "m6c4_mixed_between_pages",
+      "cohort": "M6C.4",
+      "expected_pages": 2,
+      "expected_page_kinds": {
+        "native": 1,
+        "scanned": 1
+      },
+      "admitted": false,
+      "refusal": "unsupported_profile"
+    }
+  ]
+}
