@@ -16,17 +16,22 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, LocalFree, SetHandleInformation,
-        WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
+        LocalFree, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Security::{
-        Authorization::ConvertSidToStringSidW,
-        FreeSid, GetTokenInformation,
+        AccessCheck,
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            SDDL_REVISION_1,
+        },
+        DuplicateToken, EqualSid, FreeSid, GENERIC_MAPPING, GetTokenInformation,
         Isolation::{
             CreateAppContainerProfile, DeleteAppContainerProfile, GetAppContainerFolderPath,
         },
-        PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, TOKEN_QUERY, TokenCapabilities,
-        TokenIsAppContainer, TokenIsLessPrivilegedAppContainer,
+        PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SecurityIdentification,
+        TOKEN_APPCONTAINER_INFORMATION, TOKEN_DUPLICATE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+        TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer,
     },
     Storage::FileSystem::PIPE_ACCESS_DUPLEX,
     System::{
@@ -70,6 +75,7 @@ pub(crate) enum Failure {
     ProfileFolderMismatch,
     Io(&'static str),
     Token,
+    LpacAcl(&'static str),
     PipeLimit,
     Timeout,
     Protocol,
@@ -85,6 +91,7 @@ impl std::fmt::Display for Failure {
             Self::ProfileFolderMismatch => out.write_str("profile_folder_outside_fresh_container"),
             Self::Io(stage) => write!(out, "io:{stage}"),
             Self::Token => out.write_str("unexpected_token"),
+            Self::LpacAcl(which) => write!(out, "lpac_acl_proof:{which}"),
             Self::PipeLimit => out.write_str("output_limit"),
             Self::Timeout => out.write_str("timeout"),
             Self::Protocol => out.write_str("protocol"),
@@ -438,53 +445,171 @@ fn job() -> Result<Handle, Failure> {
     Ok(job)
 }
 
-fn token_flags(process: HANDLE) -> Result<(), Failure> {
-    let mut token = null_mut();
-    ok(
-        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) },
-        "open_token",
-    )?;
-    let token = Handle::new(token, "token")?;
-    for class in [TokenIsAppContainer, TokenIsLessPrivilegedAppContainer] {
-        let (mut flag, mut written) = (0_u32, 0);
-        ok(
-            unsafe {
-                GetTokenInformation(
-                    token.0,
-                    class,
-                    (&mut flag as *mut u32).cast(),
-                    4,
-                    &mut written,
-                )
-            },
-            "inspect_token_flag",
-        )?;
-        if flag != 1 || written != 4 {
-            return Err(Failure::Token);
-        }
-    }
+fn token_info(
+    token: HANDLE,
+    class: TOKEN_INFORMATION_CLASS,
+    stage: &'static str,
+) -> Result<(Vec<usize>, usize), Failure> {
     let mut required = 0;
-    unsafe { GetTokenInformation(token.0, TokenCapabilities, null_mut(), 0, &mut required) };
+    let status = unsafe { GetTokenInformation(token, class, null_mut(), 0, &mut required) };
+    if status != 0 || !matches!(unsafe { GetLastError() }, ERROR_INSUFFICIENT_BUFFER) {
+        return Err(last(stage));
+    }
     if !(4..=65536).contains(&required) {
         return Err(Failure::Token);
     }
-    // Aligned for TOKEN_GROUPS; only the GroupCount prefix is consumed.
     let mut data = vec![0_usize; (required as usize).div_ceil(size_of::<usize>())];
     let mut written = 0;
     ok(
         unsafe {
             GetTokenInformation(
-                token.0,
-                TokenCapabilities,
+                token,
+                class,
                 data.as_mut_ptr().cast(),
                 required,
                 &mut written,
             )
         },
-        "inspect_capabilities",
+        stage,
     )?;
-    if written < 4 || data[0] as u32 != 0 {
+    if written < 4 || written > required {
         return Err(Failure::Token);
+    }
+    Ok((data, written as usize))
+}
+
+fn checked_container_sid(token: HANDLE, expected: PSID) -> Result<(), Failure> {
+    let (data, written) = token_info(token, TokenAppContainerSid, "inspect_container_sid")?;
+    if written < size_of::<TOKEN_APPCONTAINER_INFORMATION>() {
+        return Err(Failure::Token);
+    }
+    // GetTokenInformation returns a pointer into this owned, aligned buffer.
+    let actual =
+        unsafe { (*data.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer };
+    let offset = (actual as usize)
+        .checked_sub(data.as_ptr() as usize)
+        .ok_or(Failure::Token)?;
+    if written.saturating_sub(offset) < 8 {
+        return Err(Failure::Token);
+    }
+    let sid = actual.cast::<u8>();
+    let (revision, count) = unsafe { (*sid, *sid.add(1) as usize) };
+    if revision != 1 || count > 15 || written - offset < 8 + count * 4 {
+        return Err(Failure::Token);
+    }
+    if unsafe { EqualSid(actual, expected) } == 0 {
+        return Err(Failure::LpacAcl("different_container_sid"));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Denied,
+    Granted,
+}
+
+fn access_probe(token: HANDLE, sddl: &str, stage: &'static str) -> Result<Access, Failure> {
+    const READ_CANARY: u32 = 1;
+    let text = wide(OsStr::new(sddl))?;
+    let mut descriptor = null_mut();
+    ok(
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            )
+        },
+        "acl_probe_descriptor",
+    )?;
+    if descriptor.is_null() {
+        return Err(Failure::LpacAcl("missing_descriptor"));
+    }
+    let generic = GENERIC_MAPPING {
+        GenericRead: READ_CANARY,
+        GenericWrite: 2,
+        GenericExecute: 4,
+        GenericAll: 7,
+    };
+    let mut privileges = [0_usize; 32];
+    let mut length = size_of::<[usize; 32]>() as u32;
+    let (mut granted, mut access) = (0, 0);
+    let status = unsafe {
+        AccessCheck(
+            descriptor,
+            token,
+            READ_CANARY,
+            &generic,
+            privileges.as_mut_ptr().cast(),
+            &mut length,
+            &mut granted,
+            &mut access,
+        )
+    };
+    // Capture LastError before freeing the in-memory descriptor.
+    let result = ok(status, stage);
+    unsafe { LocalFree(descriptor) };
+    result?;
+    // A failed API call or ambiguous output is not evidence of denial.
+    match (access, granted) {
+        (0, 0) => Ok(Access::Denied),
+        (1, READ_CANARY) => Ok(Access::Granted),
+        _ => Err(Failure::LpacAcl("unrecognized_access_result")),
+    }
+}
+
+fn token_flags(process: HANDLE, profile: &Profile) -> Result<(), Failure> {
+    let mut token = null_mut();
+    ok(
+        unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) },
+        "open_token",
+    )?;
+    let token = Handle::new(token, "token")?;
+    let (mut flag, mut written) = (0_u32, 0);
+    ok(
+        unsafe {
+            GetTokenInformation(
+                token.0,
+                TokenIsAppContainer,
+                (&mut flag as *mut u32).cast(),
+                4,
+                &mut written,
+            )
+        },
+        "inspect_appcontainer_flag",
+    )?;
+    if flag != 1 || written != 4 {
+        return Err(Failure::Token);
+    }
+    checked_container_sid(token.0, profile.sid)?;
+    let (caps, _) = token_info(token.0, TokenCapabilities, "inspect_capabilities")?;
+    if caps[0] as u32 != 0 {
+        return Err(Failure::Token);
+    }
+
+    // Class 46 is not a documented Win32 query contract. Instead check the
+    // relevant enforcement property on this actual suspended child token.
+    // The duplicate is only supplied to AccessCheck; never impersonate it.
+    let mut duplicate = null_mut();
+    ok(
+        unsafe { DuplicateToken(token.0, SecurityIdentification, &mut duplicate) },
+        "duplicate_token_for_acl_proof",
+    )?;
+    let duplicate = Handle::new(duplicate, "acl_probe_token")?;
+    let sid = profile.sid_string()?;
+    // Both descriptors grant the ordinary-account half through Everyone.
+    // For the AppContainer half, the intended package must still get access,
+    // but All Application Packages must not. The ACLs exist only in memory.
+    let control = format!("O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;{sid})");
+    if access_probe(duplicate.0, &control, "access_check_container_control")? != Access::Granted {
+        return Err(Failure::LpacAcl("container_control_denied"));
+    }
+    let probe = "O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;S-1-15-2-1)";
+    if access_probe(duplicate.0, probe, "access_check_all_application_packages")? != Access::Denied
+    {
+        return Err(Failure::LpacAcl("all_application_packages_granted"));
     }
     Ok(())
 }
@@ -614,7 +739,7 @@ pub(crate) fn run(
     if in_job == 0 {
         return Err(Failure::Protocol);
     }
-    token_flags(process.0.0)?;
+    token_flags(process.0.0, profile)?;
     drop(stdin_r);
     drop(stdout_w);
     drop(stderr_w);
