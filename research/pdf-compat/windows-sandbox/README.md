@@ -287,3 +287,13 @@ aucune politique Windows :
 Ces diagnostics ne remplacent pas automatiquement les épreuves requises.
 Une connexion HTTP inattendue fait échouer le kit ; l'absence de réception
 ne suffit pas à le qualifier. Aucun PDF ni contenu utilisateur n'est utilisé.
+
+### Attestation par défaut (schéma 2)
+
+Voir [la décision de sécurité et les critères de publication](NETWORK-BOUNDARY.md).
+`qualify` ne lance plus de sondes Winsock ni WinHTTP. Le résultat
+`synthetic_boundary_attested` porte uniquement sur la mire dans le worker
+isolé et le profil attesté sur le poste, pas sur l'application distribuée.
+Les anciennes expérimentations sont conservées sous la commande explicite
+`diagnose-legacy-network --worker <exe> --library <dll>`, hors du parcours
+de qualification. Elles ne sont ni nécessaires ni suffisantes pour ce verdict.
