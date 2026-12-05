@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)][string] $RuntimeDirectory,
     [Parameter(Mandatory = $true)][string] $Destination,
     [string] $CrtDirectory,
-    [string] $PdfiumDirectory
+    [string] $PdfiumDirectory,
+    [Parameter(Mandatory = $true)][string] $NoticeDirectory
 )
 $ErrorActionPreference = 'Stop'
 $exe = Get-Item -LiteralPath $Executable
@@ -69,6 +70,18 @@ try {
     }
     foreach ($name in 'DeBERTa-MIT.txt', 'GLiNER-Apache-2.0.txt', 'MODEL-NOTICE.txt', 'Microsoft-CRT.txt') {
         Copy-Verified (Join-Path $PSScriptRoot "licenses/$name") "licenses/$name"
+    }
+    $noticeRoot = (Get-Item -LiteralPath $NoticeDirectory).FullName
+    foreach ($required in 'index.json', 'WINDOWS-REDISTRIBUTION.md', 'windows-redistribution.json', 'sources/option-ext-0.2.0.crate', 'sources/SOURCES.txt') {
+        if (!(Test-Path -LiteralPath (Join-Path $noticeRoot $required) -PathType Leaf)) {
+            throw "Missing distribution notice: $required"
+        }
+    }
+    foreach ($record in (Get-ChildItem -LiteralPath $noticeRoot -File -Recurse)) {
+        $relative = [IO.Path]::GetRelativePath($noticeRoot, $record.FullName).Replace([char]92, [char]47)
+        $leaf = "licenses/distribution/$relative"
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $stage $leaf)) | Out-Null
+        Copy-Verified $record.FullName $leaf
     }
     if ($PdfiumDirectory) {
         $pin = $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256

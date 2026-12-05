@@ -1,0 +1,8 @@
+{
+  "status": "blocked",
+  "blockers": [
+    "MSVC: confirm the distributor's eligibility and effective protective terms and assent under §5, including the static CRT in the worker.",
+    "WebView2: verify the exact Evergreen offline installer redistribution terms and the loader from the build; the official deployment guide is not a substitute for these terms.",
+    "NSIS: attest the exact stub and plugin provenance and corresponding LZMA CPL source/notice obligations."
+  ]
+}

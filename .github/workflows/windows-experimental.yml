@@ -112,12 +112,15 @@ jobs:
           foreach ($file in $runtime.files.Keys) {
             Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
           }
+      - name: Collect notices for the exact Windows dependency graph
+        run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
       - name: Assemble and validate the Windows runtime package
         run: |
           ./tools/m3b/assemble-experimental.ps1 `
             -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
             -Destination target/experimental-package `
+            -NoticeDirectory target/distribution-notices `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
       - name: Create the portable ZIP
         run: Compress-Archive -Path 'target/experimental-package/*' -DestinationPath 'target/PseudoCraft-Windows-x64-Portable.zip'
@@ -129,8 +132,31 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows NSIS setup executable.' }
           Copy-Item -LiteralPath $installers[0].FullName -Destination 'target/PseudoCraft-Windows-x64-Setup.exe'
-      - name: Report Windows package sizes and hashes (public binary freeze)
+      - name: Verify the notices inside the generated ZIP and Setup
+        id: notice-audit
         run: |
-          Get-ChildItem -LiteralPath 'target' -File | Where-Object Name -Match '^PseudoCraft-Windows-x64-(Portable|Setup)' | ForEach-Object {
-            Write-Host "$($_.Name): $($_.Length) bytes; SHA256 $((Get-FileHash -LiteralPath $_.FullName).Hash)"
-          }
+          ./tools/m3b/verify-distribution-notices.ps1 `
+            -Stage target/experimental-package `
+            -Portable target/PseudoCraft-Windows-x64-Portable.zip `
+            -Setup target/PseudoCraft-Windows-x64-Setup.exe `
+            -Evidence target/windows-notice-verification.json
+      - name: Upload the notice verification evidence (no executables)
+        uses: actions/upload-artifact@v7
+        with:
+          name: PseudoCraft-Windows-notice-verification
+          path: target/windows-notice-verification.json
+          if-no-files-found: error
+      - name: Upload the portable ZIP
+        if: steps.notice-audit.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/PseudoCraft-Windows-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload the setup executable
+        if: steps.notice-audit.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/PseudoCraft-Windows-x64-Setup.exe
+          archive: false
+          if-no-files-found: error

@@ -176,3 +176,81 @@ Avant une diffusion publique en binaire :
 
 Aucun de ces changements de licence, de packaging ou d’exécution
 n’est appliqué par cet audit.
+
+## 5. Correctifs de packaging et décision de redistribution
+
+La PR met en œuvre la collecte des notices au moment du build, sans changement
+du code applicatif, des modèles, des moteurs ou du confinement. Les notices
+Rust et npm proviennent des versions verrouillées ; pour les crates qui ne
+les mettent pas dans leur archive, la collecte emploie les fichiers du dépôt
+amont au commit de publication avec SHA-256 épinglé. Le ZIP et le Setup
+reçoivent la même arborescence `licenses/distribution/`. L’index indique
+la provenance et les éventuels avis encore introuvables. Le contrôle CI
+réextrait les deux charges sans exécuter le Setup, compare tous les SHA-256
+des notices au dossier de staging et publie le relevé, pas les binaires
+tant que la redistribution est bloquée.
+
+### Droits des ressources vérifiés
+
+- **Foxit :** les 14 PFB de Hayro ont été comparés octet par octet aux
+  tableaux C++ [du PDFium officiel à 2b675cf](https://pdfium.googlesource.com/pdfium/+/2b675cf15ab4b68bf1ed4e0511ba2479e11f1605/core/fxge/fontdata/chromefontdata/).
+  Les fichiers source identifient le copyright Foxit. Les
+  [conditions BSD reprises avec les PFB](https://github.com/storytold/craft-libs/blob/6afe03f5b6de3c288ddcd3dbf0bb0320a2b20ca8/vendor/hayro-interpret/assets/LICENSE_FOXIT)
+  autorisent la redistribution source et binaire avec ou sans modification,
+  sous conservation du copyright, des conditions et de l’exclusion de
+  garantie, sans implication d’approbation. La notice complète et
+  l’attribution Foxit/PDFium sont maintenant collectées.
+- **Adobe :** le blob de 250 740 octets a le SHA-256
+  `ddf37af521d904d5646c2fc37b2e912dc1b56f0d210190b61f598154758e46`.
+  L’inventaire décompressé donne 61 tables prédéfinies et quatre tables
+  Adobe UCS2 (CNS1, GB1, Japan1, Korea1) ; Adobe-KR est dans le dépôt
+  générateur, pas dans le blob. La
+  [licence Adobe des CMaps](https://github.com/adobe-type-tools/cmap-resources/blob/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/LICENSE.md)
+  et [celle de mapping-resources-pdf](https://github.com/adobe-type-tools/mapping-resources-pdf/blob/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5/LICENSE.txt)
+  autorisent la copie et la redistribution, y compris binaire et
+  transformée par compression, aux conditions BSD analogues. Le texte,
+  les copyrights applicables et le lien vers le générateur sont conservés.
+- **option-ext 0.2.0 :** le texte MPL et le fichier source `.crate`
+  exact sont livrés ; le SHA-256 de Cargo.lock
+  `04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d`
+  est vérifié lors de l’assemblage. Le destinataire peut accéder aux
+  sources localement sans compilation ni compte, ou via le lien amont.
+
+- **Eigen dans ONNX Runtime :** l’identifiant du binaire Microsoft et
+  le manifeste NuGet corroborent le commit ORT. Le pipeline Windows
+  CPU à cette révision utilise vcpkg et épingle Eigen à `1d8b82b` ;
+  aucune rustine de code Eigen n’est appliquée par ce port (uniquement
+  un renommage de fichier de configuration CMake et les options du build).
+  [La source exacte et le SHA-256 de son archive vérifiée](../tools/m3b/licenses/WINDOWS-NATIVE-SOURCES.md)
+  sont indiqués dans les paquets, sans réutiliser les patches s390x de
+  l’autre chemin de build. Les notices et l’offre de source Microsoft
+  pour les autres composants natifs de la roue sont conservées.
+
+### Points bloquants avant diffusion
+
+- **Redistribuables Visual Studio/CRT :** l’image de CI indique Visual
+  Studio Enterprise 2022 et fournit les DLL sous REDIST. Le
+  [§5 des termes Enterprise/Professional](https://visualstudio.microsoft.com/wp-content/uploads/2021/11/Visual-Studio-2022-Enterprise-Professional-License-EN.docx)
+  ne se limite pas à la signature Microsoft ni à la présence dans REDIST :
+  établir que le distributeur bénéficie des droits, et que les conditions
+  applicables, notamment la protection contractuelle et l’assentiment
+  requis du destinataire, sont correctement traitées. Le worker emploie
+  aussi le CRT statique. Aucun contrat, choix de licence pour le code propre
+  ou changement de prérequis n’est introduit ici.
+- **WebView2 :** l’étape de contrôle relève le SHA-256, la version de
+  l’installeur et sa signature. Cela ne remplace ni les termes exacts
+  de redistribution de l’Evergreen Standalone Installer téléchargé, ni les
+  termes du loader. L’avis de confidentialité Microsoft est référencé.
+- **NSIS :** l’image de référence fournit NSIS 3.10, Tauri CLI 2.13.0
+  référence son plugin 0.6.1, et le fichier Setup inspecté est LZMA.
+  Conserver le relevé exact de version et de provenance de la prochaine
+  génération et les conditions du stub/plugins. L’exception LZMA permet
+  la liaison mais ne dispense pas de l’obligation d’accès à la source du
+  module CPL. Le pointeur vers les sources et les termes est livré ; la
+  correspondance complète des binaires est encore à attester.
+
+Ce blocage concerne **les nouvelles publications d’exécutables**. Il ne
+modifie pas les anciennes livraisons, et ne constitue pas un jugement
+rétroactif sur les droits de PseudoCraft. Le rapport du contrôle du prochain
+build permettra de documenter les paquets effectivement générés, indépendamment
+de leur aptitude à la diffusion.

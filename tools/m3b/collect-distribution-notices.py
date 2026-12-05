@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Stage third-party license records for the Windows package, not runtime code."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tomllib
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+DESKTOP = ROOT / "apps/desktop"
+WINDOWS = "x86_64-pc-windows-msvc"
+WINDOWS_GRAPHS = [
+    (["--features", "anonymapp/experimental"], ["-p", "anonymapp", "--features", "experimental"]),
+    (
+        ["--manifest-path", "crates/pdfium-worker/Cargo.toml", "--features", "windows-confined"],
+        ["--manifest-path", "crates/pdfium-worker/Cargo.toml", "--features", "windows-confined"],
+    ),
+]
+NPM_SHIPPED = {
+    "@tauri-apps/api", "lucide-react", "react", "react-dom", "scheduler", "tailwindcss"
+}
+NOTICE = re.compile(r"^(?:licen[cs]e|copying|notice|copyright|unlicense|legal|authors)(?:$|[_. -])", re.I)
+
+
+def cargo(*args):
+    return subprocess.check_output(["cargo", *args], cwd=ROOT, encoding="utf-8")
+
+
+def linked_packages():
+    packages = {}
+    for meta_args, tree_args in WINDOWS_GRAPHS:
+        meta = json.loads(cargo("metadata", "--locked", "--format-version", "1",
+                                "--filter-platform", WINDOWS, *meta_args))
+        tree = cargo("tree", "--locked", "--target", WINDOWS, "-e", "normal,no-proc-macro",
+                     "--prefix", "none", "--format", "{p}", *tree_args)
+        selected = set()
+        for line in tree.splitlines():
+            match = re.match(r"^(\S+) v(\S+)", line)
+            if not match:
+                raise RuntimeError(f"Unrecognized cargo tree row: {line!r}")
+            selected.add(match.groups())
+        for name, version in sorted(selected):
+            matches = [p for p in meta["packages"] if (p["name"], p["version"]) == (name, version)]
+            if len(matches) != 1:
+                raise RuntimeError(f"Cannot unambiguously resolve licenses for {name} {version}")
+            package = matches[0]
+            if package["source"]:  # No license assumed for first-party code.
+                packages[package["id"]] = package
+    return sorted(packages.values(), key=lambda p: (p["name"], p["version"], p["source"]))
+
+
+def top_notices(root):
+    for path in sorted(root.iterdir()):
+        if path.is_file() and NOTICE.match(path.name):
+            yield path
+        elif path.is_dir() and path.name.casefold() in {"licenses", "licences"}:
+            yield from sorted(p for p in path.rglob("*") if p.is_file())
+
+
+def copy_paths(base, paths, dest):
+    copied = []
+    for path in sorted(set(paths)):
+        relative = path.relative_to(base)
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+        copied.append(relative.as_posix())
+    return copied
+
+
+@lru_cache(maxsize=None)
+def pinned_bytes(url, expected, limit):
+    with urllib.request.urlopen(url, timeout=30) as f:
+        data = f.read(limit + 1)
+    if len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
+        raise RuntimeError(f"Pinned license asset does not match: {url}")
+    return data
+
+
+def pinned_notices(package, dest, pins):
+    found = []
+    for pin in pins.get(package, []):
+        target = dest / "upstream" / pin["file"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(pinned_bytes(pin["url"], pin["sha256"], 256 * 1024))
+        found.append("upstream/" + pin["file"])
+    return found
+
+
+def rust_notices(package, dest):
+    root = Path(package["manifest_path"]).parent
+    paths = list(top_notices(root))
+    if package.get("license_file"):
+        path = (root / package["license_file"]).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            paths.append(path)
+    copied = copy_paths(root, paths, dest)
+    # Cargo workspace licenses may be inherited outside the package directory.
+    if package["source"].startswith("git+"):
+        parent = root
+        while parent != parent.parent and not (parent / ".git").exists():
+            parent = parent.parent
+        if not (parent / ".git").exists():
+            raise RuntimeError(f"Cannot identify pinned Git checkout for {package['id']}")
+        inherited = [p for p in sorted(parent.iterdir()) if p.is_file() and NOTICE.match(p.name)]
+        copied += ["workspace/" + n for n in copy_paths(parent, inherited, dest / "workspace")]
+    name = package["name"]
+    # Independently licensed resources/code not covered by the crate SPDX field.
+    extra = {
+        "hayro-interpret": ["assets/LICENSE_FOXIT", "assets/CGATS_LICENSE.txt", "assets/README.md"],
+        "hayro-cmap": ["assets/LICENSE.txt"],
+        "onig_sys": ["oniguruma/COPYING"],
+    }.get(name, [])
+    for rel in extra:
+        if not (root / rel).is_file():
+            raise RuntimeError(f"Required source notice missing: {name}/{rel}")
+    copied += copy_paths(root, [root / n for n in extra], dest)
+    return copied
+
+
+def install_mpl_source(out):
+    packages = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+    pin = next(p for p in packages if p["name"] == "option-ext" and p["version"] == "0.2.0")
+    url = "https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate"
+    data = pinned_bytes(url, pin["checksum"], 65536)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "option-ext-0.2.0.crate").write_bytes(data)
+    (out / "SOURCES.txt").write_text(
+        "option-ext 0.2.0 — Mozilla Public License 2.0\n"
+        "The accompanying .crate is the exact Rust source package (a gzip tar archive),\n"
+        "provided at no charge. Extract it with tar -xzf option-ext-0.2.0.crate.\n"
+        f"Original published source: {url}\n"
+        f"SHA-256: {pin['checksum']}\n"
+        "See ../rust/option-ext-0.2.0/ for its license and notices.\n",
+        encoding="utf-8",
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    out = args.destination
+    out.mkdir(parents=True)
+    groups = json.loads((ROOT / "tools/m3b/licenses/windows-upstream-notice-pins.json").read_text(encoding="utf-8"))
+    pins = {name: group["notices"] for group in groups for name in group["packages"]}
+    shutil.copyfile(ROOT / "tools/m3b/licenses/windows-upstream-notice-pins.json",
+                    out / "windows-upstream-notice-pins.json")
+    packages = linked_packages()
+    package_names = {f"{p['name']}-{p['version']}" for p in packages}
+    native_notices = {"nsis-3.10", "nsis-tauri-utils-0.6.1"}
+    downloads = {(pin["url"], pin["sha256"], 256 * 1024)
+                 for name in package_names | native_notices for pin in pins.get(name, [])}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda spec: pinned_bytes(*spec), sorted(downloads)))
+    rows = []
+    missing = []
+    for p in packages:
+        name = f"{p['name']}-{p['version']}"
+        dest = out / "rust" / name
+        notices = rust_notices(p, dest) + pinned_notices(name, dest, pins)
+        rows.append({"package": name, "ecosystem": "Rust", "license": p["license"],
+                     "source": p["source"] if p["source"].startswith("git+") else
+                               f"https://crates.io/crates/{p['name']}/{p['version']}",
+                     "notices": [f"rust/{name}/{n}" for n in notices]})
+        if not notices:
+            missing.append(f"Rust {name}")
+    lock = json.loads((DESKTOP / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    prod = {p.removeprefix("node_modules/") for p, spec in lock.items() if p and not spec.get("dev")}
+    if not prod <= NPM_SHIPPED:
+        raise RuntimeError("Review and identify the new JavaScript production dependencies")
+    for name in sorted(NPM_SHIPPED):
+        spec = lock[f"node_modules/{name}"]
+        folder = name.removeprefix("@").replace("/", "-") + "-" + spec["version"]
+        root = DESKTOP / "node_modules" / name
+        notices = copy_paths(root, list(top_notices(root)), out / "npm" / folder)
+        rows.append({"package": name + "@" + spec["version"], "ecosystem": "npm",
+                     "license": spec["license"], "source": spec["resolved"],
+                     "notices": [f"npm/{folder}/{n}" for n in notices]})
+        if not notices:
+            missing.append(f"npm {name}")
+    for name in sorted(native_notices):
+        if not pinned_notices(name, out / "native" / name, pins):
+            raise RuntimeError(f"No installer notice pinned for {name}")
+    install_mpl_source(out / "sources")
+    for name in ("WINDOWS-REDISTRIBUTION.md", "windows-redistribution.json", "HAYRO-ASSET-ATTRIBUTION.txt",
+                 "WINDOWS-NATIVE-SOURCES.md"):
+        shutil.copyfile(ROOT / "tools/m3b/licenses" / name, out / name)
+    (out / "index.json").write_text(json.dumps({"packages": rows, "without_notice_file": missing},
+                                              indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Collected {len(rows)} dependency records; {len(missing)} require separate review")
+    for item in missing:
+        print(f"No license file collected: {item}")
+
+
+if __name__ == "__main__":
+    main()
