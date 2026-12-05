@@ -31,6 +31,7 @@ const MAX_PAGE_GLYPHS: usize = 8_000;
 const MAX_COORDINATE: f32 = 4096.0;
 
 pub(super) struct Evidence {
+    pub viewport: ([f32; 4], u16),
     pub bounds: [f32; 4],
     pub glyphs: BTreeMap<String, usize>,
     pub placements: Option<skia::Placements>,
@@ -430,6 +431,7 @@ fn check_document(
             return Err(Refusal::NoNativeText { page });
         }
         evidence.push(Evidence {
+            viewport: (display.crop, display.rotation as u16),
             #[cfg(feature = "ocr-preview")]
             id,
             #[cfg(feature = "ocr-preview")]

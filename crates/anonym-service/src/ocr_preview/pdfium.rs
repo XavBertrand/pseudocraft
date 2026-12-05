@@ -260,6 +260,7 @@ impl Document {
             // only. PDF points and intrinsic rotation are not attested by IPC.
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
+            evidence: PageEvidence::default(),
         };
         let Some(geometry) = meta.geometry() else {
             result.notices.push("render_unavailable");
@@ -283,6 +284,8 @@ impl Document {
         frame.write_png(&mut png)?;
         result.image = STANDARD.encode(png);
         let dimensions = frame.dimensions();
+        result.evidence.display_pixels = Some(dimensions);
+        result.evidence.display_points = Some([geometry.width_pt, geometry.height_pt]);
         let selection = self.hybrid.as_ref().and_then(|hybrid| {
             hybrid.page(page, [geometry.width_pt, geometry.height_pt], dimensions)
         });
@@ -290,7 +293,9 @@ impl Document {
             Some(HybridPage::Native {
                 admission,
                 structure,
+                glyphs,
             }) => {
+                result.evidence.native_glyphs = glyphs;
                 result.notices.remove(0);
                 result.notices.push("verified_native_preserved");
                 let decision = manual.map_or_else(Decision::unavailable, Decision::manual);
@@ -300,12 +305,18 @@ impl Document {
             Some(HybridPage::Targeted {
                 admission,
                 lines,
+                glyphs,
                 region,
             }) => {
                 if let Some(cropped) = frame.crop(region)
                     && let Ok((decision, raster_lines)) =
                         engine.recognize_worker_lines(cropped, manual)
                 {
+                    result.evidence.ocr = Some(OcrTransform::new(
+                        dimensions,
+                        Some(region),
+                        decision.applied,
+                    ));
                     result.notices.remove(0);
                     result.notices.push("verified_native_preserved");
                     if raster_lines.is_empty() {
@@ -323,8 +334,9 @@ impl Document {
                             Some(region.normalized(dimensions[0], dimensions[1])),
                         ))
                         .collect();
-                    let structure =
-                        structure::analyze_with_order_bounds(orderable, PageKind::Mixed);
+                    let (structure, order) =
+                        structure::analyze_with_line_order(orderable, PageKind::Mixed);
+                    result.evidence.native_glyphs = place_native_glyphs(glyphs, order, &structure);
                     finish(&mut result, decision, structure, Some(admission));
                     return Ok(result);
                 }
@@ -335,7 +347,14 @@ impl Document {
             None => (),
         }
         match engine.recognize_worker_frame(frame, manual) {
-            Ok(read) => finish(&mut result, read.orientation, read.structure, None),
+            Ok(read) => {
+                result.evidence.ocr = Some(OcrTransform::new(
+                    dimensions,
+                    None,
+                    read.orientation.applied,
+                ));
+                finish(&mut result, read.orientation, read.structure, None);
+            }
             Err(_) => result.notices.push("recognition_unavailable"),
         }
         Ok(result)
@@ -361,6 +380,7 @@ fn finish(
         page.page_kind = admission.kind;
         page.pdf_crop = admission.crop;
         page.pdf_rotation = admission.pdf_rotation;
+        page.evidence.pdf_viewport = Some((admission.crop, admission.pdf_rotation));
     }
     page.lines = structure
         .lines

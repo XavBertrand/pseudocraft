@@ -190,10 +190,20 @@ pub struct PseudonymMapping {
     pub pseudonym: String,
 }
 
+/// The exact source and output ranges of one successful substitution.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReplacementSpan {
+    /// UTF-8 byte range in the original body, excluding any BOM.
+    pub source: ByteSpan,
+    /// UTF-8 byte range in the pseudonymized body, excluding any BOM.
+    pub output: ByteSpan,
+}
+
 pub struct ProcessingResult {
     pub bytes: Vec<u8>,
     pub detections: DetectionReport,
     pub substitution_count: usize,
+    replacement_spans: Vec<ReplacementSpan>,
     revision: std::sync::Arc<pseudonyms::Revision>,
 }
 

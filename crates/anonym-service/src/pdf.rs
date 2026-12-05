@@ -32,6 +32,9 @@ pub struct Projection {
     pub text: String,
     pub spans: Vec<Span>,
     pub warnings: Vec<Warning>,
+    /// Original crop and clockwise /Rotate used by PDFCraft, per source page.
+    #[serde(skip)]
+    pub viewports: Vec<([f32; 4], u16)>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -199,6 +202,7 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
         text: String::new(),
         spans: Vec::new(),
         warnings,
+        viewports: pages.iter().map(|page| page.viewport).collect(),
     };
     for (page, evidence) in pages.into_iter().enumerate() {
         append_verified_page(&mut renderer, &mut result, page, evidence)?;
@@ -246,6 +250,7 @@ fn verified_ocr_projection(
         text: String::new(),
         spans: Vec::new(),
         warnings,
+        viewports: pages.iter().map(|page| page.viewport).collect(),
     };
     for (page, evidence) in pages.into_iter().enumerate() {
         if evidence.admission.kind == OcrPageKind::Scanned {

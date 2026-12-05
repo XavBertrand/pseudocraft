@@ -78,6 +78,64 @@ pub struct Page {
     /// Unrotated PDF crop in points, and the PDF-declared clockwise turn.
     pub pdf_crop: [f32; 4],
     pub pdf_rotation: u16,
+    /// Internal evidence, deliberately absent from the desktop preview wire format.
+    #[serde(skip)]
+    pub evidence: PageEvidence,
+}
+
+/// Observed page geometry. Missing observations are never replaced with
+/// nominal dimensions, the identity transform or a fabricated PDF crop.
+#[derive(Default)]
+pub struct PageEvidence {
+    /// Attested PDF crop (points) and the PDF-declared clockwise quarter-turn.
+    pub pdf_viewport: Option<([f32; 4], u16)>,
+    /// Validated PDFium display extent, not the crop in original PDF space.
+    pub display_points: Option<[f32; 2]>,
+    /// Full displayed raster, before any crop or correction.
+    pub display_pixels: Option<[u32; 2]>,
+    pub ocr: Option<OcrTransform>,
+    /// Exact PDFCraft glyph evidence, only when aligned to page structure text.
+    pub native_glyphs: Vec<NativeGlyph>,
+}
+
+/// Pixels are in the full displayed raster; the quarter-turn is CCW and
+/// relative to the indicated crop, before any recognition.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OcrTransform {
+    pub display_region_pixels: [u32; 4],
+    pub applied: QuarterTurn,
+}
+
+impl OcrTransform {
+    fn new([width, height]: [u32; 2], region: Option<RasterRegion>, applied: QuarterTurn) -> Self {
+        Self {
+            display_region_pixels: region.map_or([0, 0, width, height], |r| {
+                [r.left, r.top, r.right, r.bottom]
+            }),
+            applied,
+        }
+    }
+
+    /// Dimensions actually offered to the recognizer, after the quarter-turn.
+    pub fn input_dimensions(self) -> Option<[u32; 2]> {
+        let [l, t, r, b] = self.display_region_pixels;
+        let (width, height) = (r.checked_sub(l)?, b.checked_sub(t)?);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        Some(match self.applied {
+            QuarterTurn::Deg0 | QuarterTurn::Deg180 => [width, height],
+            QuarterTurn::Deg90 | QuarterTurn::Deg270 => [height, width],
+        })
+    }
+}
+
+pub struct NativeGlyph {
+    /// Half-open UTF-8 bytes in the exact local `PageStructure::text`.
+    pub start: usize,
+    pub end: usize,
+    /// Original PDFCraft quadrilateral in its displayed page coordinates.
+    pub quad: [[f32; 2]; 4],
 }
 
 #[derive(Debug, Serialize)]
@@ -112,12 +170,36 @@ fn pdf_bounds([l, t, r, b]: [f32; 4], page: pdf::OcrPageAdmission) -> Option<[f3
     })
 }
 
+struct NativeLines {
+    lines: Vec<SourceLine>,
+    /// Parallel to lines, with offsets relative to each individual line.
+    glyphs: Vec<Vec<NativeGlyph>>,
+}
+
+fn place_native_glyphs(
+    mut by_input_line: Vec<Vec<NativeGlyph>>,
+    order: Vec<usize>,
+    structure: &structure::PageStructure,
+) -> Vec<NativeGlyph> {
+    let mut placed = Vec::new();
+    for (input, line) in order.into_iter().zip(&structure.lines) {
+        if let Some(glyphs) = by_input_line.get_mut(input) {
+            placed.extend(glyphs.drain(..).map(|g| NativeGlyph {
+                start: line.start + g.start,
+                end: line.start + g.end,
+                quad: g.quad,
+            }));
+        }
+    }
+    placed
+}
+
 fn native_lines(
     projection: &pdf::Projection,
     index: usize,
     page: pdf::OcrPageAdmission,
     keep_cells: bool,
-) -> Option<Vec<SourceLine>> {
+) -> Option<NativeLines> {
     // Do not assume that native glyph coordinates and the visual viewport
     // agree under an unverified crop or rotation.
     if page.pdf_rotation != 0 {
@@ -137,17 +219,26 @@ fn native_lines(
             f32::NEG_INFINITY,
         ],
     );
-    let mut lines = Vec::new();
-    let flush = |text: &mut String, bbox: &mut [f32; 4], lines: &mut Vec<SourceLine>| {
+    let mut out = NativeLines {
+        lines: Vec::new(),
+        glyphs: Vec::new(),
+    };
+    let mut glyphs = Vec::new();
+    let flush = |text: &mut String,
+                 bbox: &mut [f32; 4],
+                 glyphs: &mut Vec<NativeGlyph>,
+                 out: &mut NativeLines| {
         if !text.trim().is_empty() && bbox.iter().all(|p| p.is_finite()) {
-            lines.push(SourceLine {
+            out.lines.push(SourceLine {
                 text: std::mem::take(text),
                 bounds: [bbox[0] / w, bbox[1] / h, bbox[2] / w, bbox[3] / h]
                     .map(|p| p.clamp(0.0, 1.0)),
                 source: Source::Native,
             });
+            out.glyphs.push(std::mem::take(glyphs));
         } else {
             text.clear();
+            glyphs.clear();
         }
         *bbox = [
             f32::INFINITY,
@@ -159,7 +250,13 @@ fn native_lines(
     for span in projection.spans.iter().filter(|s| s.page == index) {
         match &span.origin {
             pdf::Origin::Glyph { quad } => {
+                let start = text.len();
                 text.push_str(projection.text.get(span.start..span.end)?);
+                glyphs.push(NativeGlyph {
+                    start,
+                    end: text.len(),
+                    quad: *quad,
+                });
                 for [x, y] in quad {
                     bbox[0] = bbox[0].min(*x);
                     bbox[1] = bbox[1].min(*y);
@@ -171,16 +268,17 @@ fn native_lines(
             pdf::Origin::CellBreak if keep_cells => {
                 text.push_str(projection.text.get(span.start..span.end)?);
             }
-            _ => flush(&mut text, &mut bbox, &mut lines),
+            _ => flush(&mut text, &mut bbox, &mut glyphs, &mut out),
         }
     }
-    flush(&mut text, &mut bbox, &mut lines);
-    (!lines.is_empty()
-        && lines.len() <= MAX_LINES
-        && lines
+    flush(&mut text, &mut bbox, &mut glyphs, &mut out);
+    (!out.lines.is_empty()
+        && out.lines.len() <= MAX_LINES
+        && out
+            .lines
             .iter()
             .all(|l| l.bounds[0] < l.bounds[2] && l.bounds[1] < l.bounds[3]))
-    .then_some(lines)
+    .then_some(out)
 }
 
 #[cfg(any(windows, test))]
@@ -194,10 +292,12 @@ enum HybridPage {
     Native {
         admission: pdf::OcrPageAdmission,
         structure: structure::PageStructure,
+        glyphs: Vec<NativeGlyph>,
     },
     Targeted {
         admission: pdf::OcrPageAdmission,
         lines: Vec<SourceLine>,
+        glyphs: Vec<Vec<NativeGlyph>>,
         region: RasterRegion,
     },
 }
@@ -238,7 +338,7 @@ impl HybridDocument {
         if !viewport_matches(admission, display_size) {
             return None;
         }
-        let lines = native_lines(
+        let NativeLines { lines, glyphs } = native_lines(
             &self.native,
             index,
             admission,
@@ -250,10 +350,19 @@ impl HybridDocument {
                 // Keep PDFCraft's verified separators and exact reading order
                 // (including tab-separated inferred cells) on native pages.
                 let mut text = String::new();
+                let mut glyphs = Vec::new();
                 for span in self.native.spans.iter().filter(|span| {
                     span.page == index && !matches!(span.origin, pdf::Origin::PageBreak)
                 }) {
+                    let start = text.len();
                     text.push_str(self.native.text.get(span.start..span.end)?);
+                    if let pdf::Origin::Glyph { quad } = span.origin {
+                        glyphs.push(NativeGlyph {
+                            start,
+                            end: text.len(),
+                            quad,
+                        });
+                    }
                 }
                 let mut cursor = 0;
                 for line in &mut structure.lines {
@@ -267,6 +376,7 @@ impl HybridDocument {
                 Some(HybridPage::Native {
                     admission,
                     structure,
+                    glyphs,
                 })
             }
             pdf::OcrPageKind::Mixed => {
@@ -274,6 +384,7 @@ impl HybridDocument {
                 Some(HybridPage::Targeted {
                     admission,
                     lines,
+                    glyphs,
                     region,
                 })
             }
@@ -391,6 +502,12 @@ impl PdfCraftPreview {
             structure: structure::analyze(Vec::new(), kind(page_kind)),
             pdf_crop: admission.crop,
             pdf_rotation: admission.pdf_rotation,
+            evidence: PageEvidence {
+                pdf_viewport: admission
+                    .eligible
+                    .then_some((admission.crop, admission.pdf_rotation)),
+                ..Default::default()
+            },
         };
         if !admission.eligible {
             result.notices.push("page_not_admitted");
@@ -436,16 +553,21 @@ impl PdfCraftPreview {
             return Ok(result);
         }
         result.image = STANDARD.encode(png);
+        result.evidence.display_pixels = Some([w, h]);
         let native = self
             .native
             .as_ref()
             .and_then(|p| native_lines(p, page, admission, false));
-        let source_lines = if matches!(page_kind, pdf::OcrPageKind::Native) && native.is_some() {
+        let mut native_glyphs_by_line = Vec::new();
+        let source_lines = if page_kind == pdf::OcrPageKind::Native
+            && let Some(native) = native
+        {
             if let Some(turn) = manual {
                 result.orientation = Decision::manual(turn);
             }
+            native_glyphs_by_line = native.glyphs;
             native
-                .unwrap_or_default()
+                .lines
                 .into_iter()
                 .map(|l| {
                     let b = l.bounds;
@@ -454,9 +576,9 @@ impl PdfCraftPreview {
                 .collect()
         } else {
             let targeted = if matches!(page_kind, pdf::OcrPageKind::Mixed) {
-                native.and_then(|lines| {
-                    let region = RasterRegion::disjoint(admission, &lines, w, h)?;
-                    Some((region, lines))
+                native.and_then(|native| {
+                    let region = RasterRegion::disjoint(admission, &native.lines, w, h)?;
+                    Some((region, native))
                 })
             } else {
                 None
@@ -499,7 +621,10 @@ impl PdfCraftPreview {
             };
             let mut source_lines: Vec<_> = targeted
                 .into_iter()
-                .flat_map(|(_, lines)| lines)
+                .flat_map(|(_, native)| {
+                    native_glyphs_by_line = native.glyphs;
+                    native.lines
+                })
                 .map(|l| {
                     let b = l.bounds;
                     (l, b)
@@ -509,7 +634,10 @@ impl PdfCraftPreview {
                 .applied
                 .rotate_gray(gray, w_scan, h_scan)
                 .ok()
-                .and_then(|(g, rw, rh)| engine.read(&g, rw, rh).ok());
+                .and_then(|(g, rw, rh)| {
+                    result.evidence.ocr = Some(OcrTransform::new([w, h], region, decision.applied));
+                    engine.read(&g, rw, rh).ok()
+                });
             if let Some(lines) = scanned {
                 if lines.is_empty() {
                     result.notices.push("empty_raster_transcript");
@@ -534,7 +662,10 @@ impl PdfCraftPreview {
             result.notices.push("unreadable_lines");
         }
         result.coverage = Coverage::NeedsReview;
-        result.structure = structure::analyze_with_order_bounds(source_lines, kind(page_kind));
+        let (structure, order) = structure::analyze_with_line_order(source_lines, kind(page_kind));
+        result.evidence.native_glyphs =
+            place_native_glyphs(native_glyphs_by_line, order, &structure);
+        result.structure = structure;
         result.lines = result
             .structure
             .lines
@@ -684,6 +815,7 @@ mod tests {
             admission,
             lines,
             region,
+            ..
         } = plan
             .page(0, [width, height], [pixels_x, pixels_y])
             .expect("exact worker geometry")
@@ -728,6 +860,7 @@ mod tests {
             let HybridPage::Native {
                 structure,
                 admission,
+                glyphs,
             } = hybrid
                 .page(page, [width, height], [width as u32, height as u32])
                 .unwrap()
@@ -742,6 +875,27 @@ mod tests {
                 .map(|s| &source.text[s.start..s.end])
                 .collect();
             assert_eq!(structure.text, expected);
+            let expected_glyphs: Vec<_> = source
+                .spans
+                .iter()
+                .filter_map(|s| {
+                    if s.page == page
+                        && let pdf::Origin::Glyph { quad } = s.origin
+                    {
+                        Some((&source.text[s.start..s.end], quad))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert!(!glyphs.is_empty());
+            assert_eq!(
+                glyphs
+                    .into_iter()
+                    .map(|glyph| { (&structure.text[glyph.start..glyph.end], glyph.quad) })
+                    .collect::<Vec<_>>(),
+                expected_glyphs
+            );
             for line in structure.lines {
                 assert_eq!(line.text, structure.text[line.start..line.end]);
             }
@@ -758,13 +912,34 @@ mod tests {
         assert_eq!(plan.native.text, control.text);
         let mut matched = 0;
         for (page, expected) in school_test_fixture::CELLS.iter().enumerate() {
-            let Some(HybridPage::Targeted { lines, region, .. }) =
-                plan.page(page, [600., 800.], [600, 800])
+            let Some(HybridPage::Targeted {
+                lines,
+                glyphs,
+                region,
+                ..
+            }) = plan.page(page, [600., 800.], [600, 800])
             else {
                 panic!("decorative JPEG must not replace verified native text with full OCR");
             };
             assert_eq!([region.w(), region.h()], [42, 42]);
-            let layout = structure::analyze(lines, PageKind::Mixed);
+            let orderable = lines
+                .into_iter()
+                .map(|line| {
+                    let b = line.bounds;
+                    (line, b)
+                })
+                .collect();
+            let (layout, order) = structure::analyze_with_line_order(orderable, PageKind::Mixed);
+            let placed = place_native_glyphs(glyphs, order, &layout);
+            assert!(!placed.is_empty());
+            for glyph in placed {
+                assert!(layout.lines.iter().any(|line| {
+                    line.source == Source::Native
+                        && line.start <= glyph.start
+                        && glyph.end <= line.end
+                }));
+                assert!(layout.text.get(glyph.start..glyph.end).is_some());
+            }
             let cells = layout.table_candidate.expect("aligned native rows");
             assert_eq!([cells.rows, cells.columns], [3, 3]);
             for cell in cells.cells {
@@ -816,6 +991,101 @@ mod document_tests {
             RasterRegion::disjoint(page(), &[native([0.1, 0.24, 0.8, 0.3])], 200, 400).is_none()
         );
     }
+    #[test]
+    fn cropped_and_rotated_ocr_evidence_describes_the_recognizer_input() {
+        let region = RasterRegion {
+            left: 30,
+            top: 40,
+            right: 130,
+            bottom: 240,
+        };
+        let turn = QuarterTurn::Deg90;
+        let transform = OcrTransform::new([400, 500], Some(region), turn);
+        assert_eq!(transform.display_region_pixels, [30, 40, 130, 240]);
+        assert_eq!(transform.applied, turn);
+        assert_eq!(transform.input_dimensions(), Some([200, 100]));
+        let original = OcrTransform::new([400, 500], None, QuarterTurn::Deg180);
+        assert_eq!(original.display_region_pixels, [0, 0, 400, 500]);
+        assert_eq!(original.input_dimensions(), Some([400, 500]));
+        assert_eq!(
+            OcrTransform {
+                display_region_pixels: [3, 0, 2, 1],
+                applied: turn,
+            }
+            .input_dimensions(),
+            None
+        );
+    }
+
+    #[test]
+    fn internal_geometry_evidence_does_not_change_the_preview_wire_format() {
+        let page = Page {
+            page: 0,
+            page_count: 1,
+            page_kind: pdf::OcrPageKind::Indeterminate,
+            image: String::new(),
+            lines: Vec::new(),
+            coverage: Coverage::NotProcessed,
+            notices: Vec::new(),
+            orientation: Decision::unavailable(),
+            structure: structure::analyze(Vec::new(), PageKind::Unknown),
+            pdf_crop: [0.; 4],
+            pdf_rotation: 0,
+            evidence: PageEvidence {
+                display_pixels: Some([400, 500]),
+                ..Default::default()
+            },
+        };
+        let wire = serde_json::to_value(page).unwrap();
+        assert!(wire.get("evidence").is_none());
+        assert_eq!(wire["pdfRotation"], 0);
+        assert!(wire.get("structure").is_some());
+    }
+
+    #[test]
+    fn overlapping_duplicate_lines_keep_distinct_native_glyph_evidence() {
+        let bounds = [0.1, 0.1, 0.8, 0.4];
+        let earlier = [[1., 5.], [2., 5.], [2., 6.], [1., 6.]];
+        let later = [[3., 5.], [4., 5.], [4., 6.], [3., 6.]];
+        let line = |source| {
+            (
+                SourceLine {
+                    text: "é".into(),
+                    bounds,
+                    source,
+                },
+                bounds,
+            )
+        };
+        let (structure, order) = structure::analyze_with_line_order(
+            vec![
+                line(Source::Native),
+                line(Source::Native),
+                line(Source::Ocr),
+            ],
+            PageKind::Mixed,
+        );
+        let glyph = |quad| NativeGlyph {
+            start: 0,
+            end: 2,
+            quad,
+        };
+        let touched = place_native_glyphs(
+            vec![vec![glyph(earlier)], vec![glyph(later)]],
+            order,
+            &structure,
+        );
+        assert_eq!(structure.text, "é\né\né");
+        assert_eq!(
+            touched
+                .iter()
+                .map(|g| (g.start, g.end, g.quad))
+                .collect::<Vec<_>>(),
+            [(0, 2, earlier), (3, 5, later)]
+        );
+        assert_eq!(structure.lines[2].source, Source::Ocr);
+    }
+
     #[test]
     fn normalized_boxes_keep_the_original_pdf_coordinate_mapping() {
         let mut admission = page();

@@ -1,6 +1,6 @@
 use super::{
-    ByteSpan, Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping, TxtError,
-    decode,
+    ByteSpan, Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping,
+    ReplacementSpan, TxtError, decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
     review::{masked_owner_id, separate_owner},
@@ -175,6 +175,14 @@ impl Dictionary {
 }
 
 impl ProcessingResult {
+    /// Exact substituted ranges, in source and output order.
+    ///
+    /// Offsets are relative to the UTF-8 body, after any BOM. The gaps
+    /// between successive substitutions are copied byte for byte.
+    pub fn replacement_spans(&self) -> &[ReplacementSpan] {
+        &self.replacement_spans
+    }
+
     /// Restore a response with the dictionary revision that produced this result.
     pub fn restore(&self, input: &str) -> DeanonymizeResult {
         self.revision.restore(input)
@@ -374,9 +382,18 @@ impl TxtSession {
                 Ok(replacements) => {
                     let mut output = String::with_capacity(text.len());
                     let mut start = 0;
+                    let mut replacement_spans = Vec::with_capacity(replacements.len());
                     for (entity, replacement) in report.entities.iter().zip(&replacements) {
                         output.push_str(&text[start..entity.span.start]);
+                        let output_start = output.len();
                         output.push_str(replacement);
+                        replacement_spans.push(ReplacementSpan {
+                            source: entity.span,
+                            output: ByteSpan {
+                                start: output_start,
+                                end: output.len(),
+                            },
+                        });
                         start = entity.span.end;
                     }
                     output.push_str(&text[start..]);
@@ -418,6 +435,7 @@ impl TxtSession {
                         bytes,
                         detections: report,
                         substitution_count,
+                        replacement_spans,
                         revision,
                     });
                 }

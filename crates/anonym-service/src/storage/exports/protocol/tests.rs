@@ -1361,13 +1361,30 @@ fn omitted_page_remains_visible_and_missing_review_cannot_start() {
     let mut draft = make(
         &store,
         vec![
-            OcrReviewedPage::Transcribed("Contact : corrected@ocr.invalid".into()),
+            OcrReviewedPage::Corrected {
+                text: "Contact corrigé : corrected@ocr.invalid".into(),
+                frame: geometry::Frame {
+                    displayed_pixels: Some([200, 300]),
+                    ocr_input: Some(([0, 0, 200, 300], 90)),
+                    ..geometry::Frame::default()
+                },
+            },
             OcrReviewedPage::Omitted,
         ],
     )
     .unwrap();
     let projection = draft.text().to_owned();
-    assert!(projection.ends_with(OCR_OMITTED_PAGE));
+    assert_eq!(
+        projection,
+        format!("Contact corrigé : corrected@ocr.invalid\n\n{OCR_OMITTED_PAGE}")
+    );
+    let doc = draft.document_geometry().unwrap();
+    assert!(doc.matches(&projection));
+    assert_eq!(doc.pages()[0].anomalies, [geometry::Anomaly::UserEdited]);
+    assert_eq!(doc.pages()[0].frame.ocr_input.unwrap().1, 90);
+    assert_eq!(doc.pages()[1].anomalies, [geometry::Anomaly::PageOmitted]);
+    assert!(doc.elements().iter().all(|element| element.shape.is_none()));
+    assert_eq!(doc.elements()[2].bytes.end, projection.len());
     store
         .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
         .unwrap();
@@ -1392,11 +1409,28 @@ fn omitted_page_remains_visible_and_missing_review_cannot_start() {
         .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
         .unwrap();
     assert!(preview.text.ends_with(OCR_OMITTED_PAGE));
+    assert_eq!(
+        preview.geometry_placements(),
+        Some(&[geometry::Placement::Unassigned][..])
+    );
     let target = root.path().join("safe.txt");
     let record = store
         .export_txt(&case.id, &case.active_revision, draft, &target)
         .unwrap();
     assert_eq!(record.document.statistics["ocr_pages_omitted"], 1);
+    assert_ne!(record.revision_id, case.active_revision);
+    assert_eq!(
+        record.document.projection_sha256,
+        Some(Sha256::digest(projection.as_bytes()).into())
+    );
+    drop(store);
+    let store = open(&root.path().join(DB));
+    let recovered = store.export_record(&record.id).unwrap();
+    assert_eq!(recovered.revision_id, record.revision_id);
+    assert_eq!(
+        recovered.document.projection_sha256,
+        record.document.projection_sha256
+    );
     assert_eq!(
         store
             .revision(&case.id, &record.revision_id)
