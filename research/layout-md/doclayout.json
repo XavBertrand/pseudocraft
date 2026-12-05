@@ -1,0 +1,146 @@
+{
+  "model_revision": "46bbdf188bb0a772c08aed74882ce7e51a8f1ea6",
+  "weights_bytes": 130502049,
+  "oracle_crop": false,
+  "oracle_orientation": true,
+  "dpi": 144,
+  "model_init_wall_ms": 1062.95,
+  "p50_wall_ms": 1239.57,
+  "p95_wall_ms": 1418.06,
+  "process_peak_kib": 1240684,
+  "runtime": "1.24.3",
+  "pdfium": "159.0.8149.0@sourcebuild-toolchained",
+  "pages": [
+    {
+      "id": "native_invoice_ruled",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.9779
+      ],
+      "p50_wall_ms": 1318.25
+    },
+    {
+      "id": "native_salary_borderless",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.7826
+      ],
+      "p50_wall_ms": 1238.5
+    },
+    {
+      "id": "native_merged_multiline",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.9862
+      ],
+      "p50_wall_ms": 1305.83
+    },
+    {
+      "id": "native_bank_multipage",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.8114
+      ],
+      "p50_wall_ms": 1191.53
+    },
+    {
+      "id": "native_bank_multipage",
+      "page": 2,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.7932
+      ],
+      "p50_wall_ms": 1392.74
+    },
+    {
+      "id": "native_prose_negative",
+      "page": 1,
+      "matched": 0,
+      "predicted": 0,
+      "expected": 0,
+      "iou": [],
+      "p50_wall_ms": 1333.03
+    },
+    {
+      "id": "native_two_tables",
+      "page": 1,
+      "matched": 2,
+      "predicted": 2,
+      "expected": 2,
+      "iou": [
+        0.9695,
+        0.9544
+      ],
+      "p50_wall_ms": 1281.49
+    },
+    {
+      "id": "scan_invoice_ruled",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.9779
+      ],
+      "p50_wall_ms": 1262.56
+    },
+    {
+      "id": "scan_salary_borderless",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.7826
+      ],
+      "p50_wall_ms": 1232.81
+    },
+    {
+      "id": "scan_merged_turned90",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.9862
+      ],
+      "p50_wall_ms": 1214.06
+    },
+    {
+      "id": "scan_invoice_turned180",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.9779
+      ],
+      "p50_wall_ms": 1151.15
+    },
+    {
+      "id": "scan_bank_turned270",
+      "page": 1,
+      "matched": 1,
+      "predicted": 1,
+      "expected": 1,
+      "iou": [
+        0.8114
+      ],
+      "p50_wall_ms": 1218.43
+    }
+  ]
+}
