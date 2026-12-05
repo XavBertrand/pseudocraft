@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{io::Read, path::PathBuf, time::Instant};
 use unicode_normalization::UnicodeNormalization;
+#[path = "pdf_compat_ocr/hybrid.rs"]
+mod hybrid;
 #[path = "pdf_compat_ocr/metrics.rs"]
 mod metrics;
 
@@ -48,6 +50,7 @@ fn run() -> Result<serde_json::Value, &'static str> {
     let mut manual = None;
     let mut truth = None;
     let mut reference = None;
+    let mut native = None;
     let mut paths = Vec::new();
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -58,6 +61,9 @@ fn run() -> Result<serde_json::Value, &'static str> {
                     .and_then(|n| QuarterTurn::try_from(n).ok())
                     .ok_or("usage")?,
             );
+        } else if arg == "--native-inventory" && native.is_none() {
+            let path = PathBuf::from(args.next().ok_or("usage")?);
+            native = Some(hybrid::Inventory::load(&path));
         } else if arg == "--comparison-reference" && reference.is_none() {
             let path = PathBuf::from(args.next().ok_or("usage")?);
             reference = Some(metrics::Reference::load(&path)?);
@@ -96,6 +102,10 @@ fn run() -> Result<serde_json::Value, &'static str> {
     let start = Instant::now();
     let mut reader = Reader::load(models, runtime).map_err(|_| "models")?;
     let model_init_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let original = native
+        .as_ref()
+        .and_then(|inventory| inventory.as_ref().ok())
+        .map(|_| frame.clone());
     let start = Instant::now();
     let page = reader
         .recognize_worker_frame(frame, manual)
@@ -114,13 +124,43 @@ fn run() -> Result<serde_json::Value, &'static str> {
         "modelInitMs": model_init_ms,
         "recognitionMs": recognition_ms,
     });
-    if let Some(reference) = reference {
+    if let Some(reference) = &reference {
         result["referenceMetrics"] = reference.score(&page.structure);
     }
-    if let Some(fixture) = truth {
+    if let Some(fixture) = &truth {
         result["fieldsExact"] = json!(field_count(&fixture.fields, &page.structure.text));
         result["fieldsTotal"] = json!(fixture.fields.len());
         result["syntheticMetrics"] = fixture.score(&page.structure);
+    }
+    if matches!(native, Some(Err(_))) {
+        result["hybridMetrics"] = json!({"status":"invalid_inventory"});
+    }
+    if let (Some(Ok(native)), Some(original)) = (native, original) {
+        let begin = Instant::now();
+        let (images, inventory_incomplete) = native.measurements();
+        if let Some((candidate, proven_blank)) = native.project(&original, &page) {
+            let mut metrics = json!({
+                "stats": candidate.fusion,
+                "imageObjects": images,
+                "objectInventoryIncomplete": inventory_incomplete,
+                "provenBlankOcrRegions": proven_blank,
+                "layout": candidate.structure.layout,
+                "coverage": candidate.structure.coverage,
+                "notices": candidate.structure.notices,
+                "fusionMs": begin.elapsed().as_secs_f64() * 1_000.0,
+            });
+            if let Some(reference) = &reference {
+                metrics["referenceMetrics"] = reference.score(&candidate.structure);
+            }
+            if let Some(fixture) = &truth {
+                metrics["syntheticMetrics"] = fixture.score(&candidate.structure);
+                metrics["fieldsExact"] =
+                    json!(field_count(&fixture.fields, &candidate.structure.text));
+            }
+            result["hybridMetrics"] = metrics;
+        } else {
+            result["hybridMetrics"] = json!({"status":"fusion_budget"});
+        }
     }
     Ok(result)
 }

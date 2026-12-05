@@ -11,6 +11,9 @@ type Bounds = [f32; 4];
 pub enum NativeEvidence {
     /// Caller verified visible glyphs, geometry, decoding and position.
     VerifiedVisible,
+    /// The parser found painted glyph candidates and the viewport has ink.
+    /// Clipping, occlusion and Unicode correctness are not certified.
+    PaintedCandidate,
     /// Ordinary extraction, invisible layer, or unavailable verification.
     Unverified,
 }
@@ -35,6 +38,7 @@ pub struct FusionStats {
     pub conflicting_native_candidates: usize,
     pub unverified_native_candidates: usize,
     pub unresolved_raster_regions: usize,
+    pub painted_candidate_lines: usize,
 }
 
 #[derive(Serialize)]
@@ -98,6 +102,7 @@ pub fn fuse(
         conflicting_native_candidates: 0,
         unverified_native_candidates: 0,
         unresolved_raster_regions: unread_regions,
+        painted_candidate_lines: 0,
     };
     let mut used = vec![false; ocr.len()];
     let mut lines = Vec::with_capacity(native.len() + ocr.len());
@@ -108,13 +113,16 @@ pub fn fuse(
             evidence,
         } = candidate;
         line.source = Source::Native;
-        if evidence != NativeEvidence::VerifiedVisible
+        if evidence == NativeEvidence::Unverified
             || !valid(line.bounds)
             || !valid(reading_bounds)
             || line.text.trim().is_empty()
         {
             fusion.unverified_native_candidates += 1;
             continue;
+        }
+        if evidence == NativeEvidence::PaintedCandidate {
+            fusion.painted_candidate_lines += 1;
         }
         let overlaps: Vec<_> = ocr
             .iter()
@@ -158,6 +166,10 @@ pub fn fuse(
         (
             fusion.conflicting_native_candidates,
             Notice::ConflictingSources,
+        ),
+        (
+            fusion.painted_candidate_lines,
+            Notice::UnverifiedNativeCandidate,
         ),
         (
             fusion.unverified_native_candidates,

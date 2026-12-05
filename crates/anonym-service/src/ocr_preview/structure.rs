@@ -57,6 +57,7 @@ pub enum Notice {
     AnalysisLimit,
     ConflictingSources,
     UnverifiedTextLayer,
+    UnverifiedNativeCandidate,
     UncoveredRegion,
 }
 

@@ -13,7 +13,7 @@ from worker_check import frame_valid
 MAX_DOCUMENT_BYTES = 16 * 1024**2
 MEASUREMENTS = {"orientation", "layout", "coverage", "notices", "lineCount",
                 "nonemptyLines", "modelInitMs", "recognitionMs", "fieldsExact",
-                "fieldsTotal", "referenceMetrics"}
+                "fieldsTotal", "referenceMetrics", "hybridMetrics"}
 RENDER_FAILURES = {"usage", "unsupported_platform", "library_pin", "library_load",
                    "exec_seal_failed", "input_limit", "parse_refused", "protected_pdf",
                    "page_count_limit", "page_load", "page_geometry_limit",
@@ -88,25 +88,37 @@ def run_corpus(args):
                         if reference is not None:
                             scratch = [(json.dumps(reference, ensure_ascii=True).encode(), "/evidence.json")]
                             extra = ["--comparison-reference", "/evidence.json"]
+                native_ms = 0
+                native_rss = 0
+                if args.hybrid:
+                    ret, native_json, _, native_ms, native_rss = run(
+                        base + ["native", str(n - 1)], assets, blob, timeout=20, output=512*1024)
+                    inventory = get_object(native_json) if ret == 0 else {}
+                    if (inventory.get("index"), inventory.get("status"), inventory.get("coverage")) == (n-1, "native_unverified", "unverified"):
+                        scratch.append((native_json, "/native.json"))
+                        extra += ["--native-inventory", "/native.json"]
+                    else:
+                        result["native_issue"] = "native_unavailable"
+                    result["native_ms"] = native_ms
                 rc, out, _, ocr_ms, ocr_rss = run(
                     ["/bridge", *extra, "/models", "/ort/lib.so"], ocr_assets + refs, frame,
                     timeout=65, output=65536, data_mounts=scratch)
                 obj = get_object(out)
                 result["ocr_ms"] = ocr_ms
-                result["sampled_tree_peak_mib"] = max(render_rss, ocr_rss)
+                result["sampled_tree_peak_mib"] = max(render_rss, ocr_rss, native_rss)
                 if rc == 0 and obj.get("status") == "needsReview":
                     result["analyzed"] = True
                     result["metrics"] = {k: v for k, v in obj.items() if k in MEASUREMENTS}
                 else:
                     code = obj.get("code")
-                    result["issue"] = code if code in {"frame", "models", "recognition", "reference"} else (
+                    result["issue"] = code if code in {"frame", "models", "recognition", "reference", "native_inventory"} else (
                         "ocr_timeout" if rc == 124 else "ocr_failed")
             else:
                 reason = get_object(errors).get("status")
                 result["issue"] = reason if reason in RENDER_FAILURES else (
                     "render_timeout" if rc == 124 else "render_failed")
             result["wall_ms"] = round((time.monotonic() - t0) * 1000, 1)
-            result["pipeline_children_ms"] = round(render_ms + (result["ocr_ms"] or 0), 1)
+            result["pipeline_children_ms"] = round(render_ms + (result["ocr_ms"] or 0) + result.get("native_ms", 0), 1)
             pages.append(result)
             all_pages.append(result)
         docs[key] = {"opened": True, "page_count": count, "pages": pages,
@@ -116,7 +128,7 @@ def run_corpus(args):
                      "inspect_ms": inspect_ms,
                      "sampled_child_tree_peak_mib": max([inspect_rss] + [p["sampled_tree_peak_mib"] for p in pages])}
     durations = [p["pipeline_children_ms"] for p in all_pages if p["analyzed"]]
-    return {"schema": 1, "mode": "full_page_ocr_with_per_page_cold_model_load", "dpi": args.dpi,
+    return {"schema": 1, "mode": "paired_full_page_vs_hybrid" if args.hybrid else "full_page_ocr_with_per_page_cold_model_load", "dpi": args.dpi,
             "opened": sum(d["opened"] for d in docs.values()),
             "pages_identified": len(all_pages), "rendered": sum(p["rendered"] for p in all_pages),
             "analyzed": len(durations), "pipeline_children_p50_ms": statistics.median(durations) if durations else None,
@@ -128,6 +140,7 @@ def main():
     for name in ("input", "output", "worker", "library", "bridge", "ort", "models"):
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--hybrid", action="store_true")
     parser.add_argument("--mupdf-packages", type=Path)
     parser.add_argument("--tessdata", type=Path)
     parser.add_argument("--dpi", type=int, choices=range(72, 201), default=200, metavar="72..200")

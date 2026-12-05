@@ -1,4 +1,5 @@
 """Linux-x64 research isolation; fails closed, no production or Windows claims."""
+from contextlib import ExitStack
 import ctypes
 import errno
 import os
@@ -72,17 +73,19 @@ def run(command, ro_mounts, inp=b"", timeout=60, memory=LIMIT_MEMORY, output=LIM
         resource.setrlimit(resource.RLIMIT_CORE, (0,0))
         resource.setrlimit(resource.RLIMIT_NOFILE, (64,64))
     start=time.monotonic()
-    with tempfile.TemporaryFile() as bf, tempfile.TemporaryFile() as fi, tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe, tempfile.TemporaryFile() as fm:
+    with tempfile.TemporaryFile() as bf, tempfile.TemporaryFile() as fi, tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe, ExitStack() as mounts:
         seccomp(bf.fileno())
         bf.seek(0)
         fi.write(inp); fi.seek(0)
-        if len(data_mounts)>1: raise ValueError('only one anonymous data mount is supported')
+        if len(data_mounts) > 2 or len({dst for _, dst in data_mounts}) != len(data_mounts):
+            raise ValueError('invalid anonymous data mounts')
         inherited=[bf.fileno()]
         extra=[]
         for data,dst in data_mounts:
-            limits_by_path = {'/in/document.pdf': 32 * 1024**2, '/evidence.json': 128 * 1024}
+            limits_by_path = {'/in/document.pdf': 32 * 1024**2, '/evidence.json': 128 * 1024, '/native.json': 512 * 1024}
             if dst not in limits_by_path or len(data) > limits_by_path[dst]:
                 raise ValueError('anonymous data mount outside its budget')
+            fm = mounts.enter_context(tempfile.TemporaryFile())
             fm.write(data);fm.seek(0)
             inherited.append(fm.fileno())
             extra+=['--ro-bind-data',str(fm.fileno()),dst]
