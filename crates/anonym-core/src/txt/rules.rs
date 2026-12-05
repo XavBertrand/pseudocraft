@@ -112,8 +112,9 @@ fn wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
     })
 }
 
-/// Deterministic identity candidates. A check digit decides whether to ask
-/// for review, not whether a recognisable value is sensitive.
+/// Deterministic account and personal identifier candidates. A checksum can
+/// confirm a format, but its failure does not make an otherwise unmistakable
+/// identifier public. Only high-specificity shapes bypass the manual queue.
 pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>) {
     // Tabs separate projected PDF cells. Never consume a tab, blank line or
     // unbounded indentation as part of a candidate.
@@ -125,14 +126,21 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         )
     }
     fn iban(gap: &str) -> String {
-        // Country prefix stays attached; the rest permits both four-character
-        // display groups and the traditional French RIB field boundaries.
-        std::iter::once("FR[0-9]{2}")
-            .chain(std::iter::repeat_n("[0-9]", 10))
-            .chain(std::iter::repeat_n("[A-Z0-9]", 11))
-            .chain(std::iter::repeat_n("[0-9]", 2))
+        // Keep the country and check pair attached. Permit local grouping
+        // inside BBAN, using only the verified national profiles below.
+        let alternatives = IBAN_PROFILES
+            .iter()
+            .map(|(country, format)| {
+                std::iter::once(format!("{country}[0-9]{{2}}"))
+                    .chain(format.iter().flat_map(|&(count, part)| {
+                        std::iter::repeat_n(part.regex().to_owned(), count)
+                    }))
+                    .collect::<Vec<_>>()
+                    .join(gap)
+            })
             .collect::<Vec<_>>()
-            .join(gap)
+            .join("|");
+        format!("(?:{alternatives})")
     }
     static NIR_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -152,6 +160,14 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         .unwrap()
     });
 
+    static CREDIT_CARD_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?carte[\p{Zs}]+(?:bancaire|de[\p{Zs}]+crédit|de[\p{Zs}]+débit)[\p{Zs}]*[:=][\p{Zs}]*(?<v>[3-6][0-9]{3}(?:[\p{Zs}-]?[0-9]{4}){3})").unwrap()
+    });
+
+    static PASSPORT_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:numéro|n[°º])[\p{Zs}]+(?:de[\p{Zs}]+)?passeport(?<q>(?:[\p{Zs}]+\p{L}+){0,4})[\p{Zs}]*[:=][\p{Zs}]*(?<v>[0-9]{2}[A-Z]{2}[0-9]{5}|[A-Z]{2}[0-9]{7})").unwrap()
+    });
+
     let mut automatic = Vec::new();
     let mut pending = Vec::new();
     let mut seen_nirs = std::collections::BTreeSet::new();
@@ -160,17 +176,26 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
         (Category::Nir, &*NIR_INLINE, false),
         (Category::Iban, &*IBAN_WRAPPED, true),
         (Category::Iban, &*IBAN_INLINE, false),
+        (Category::CreditCard, &*CREDIT_CARD_FIELD, true),
+        (Category::Passport, &*PASSPORT_FIELD, true),
     ] {
         for captures in pattern.captures_iter(text) {
             let item = captures.name("v").unwrap();
             let raw = item.as_str();
             let field_start = captures.get(0).unwrap().start();
-            if !boundary(text, item.start(), item.end(), false)
-                || text[field_start..item.end()]
-                    .bytes()
-                    .filter(|&b| b == b'\n')
-                    .count()
-                    > 1
+            if !boundary(
+                text,
+                item.start(),
+                item.end(),
+                matches!(
+                    category,
+                    Category::Iban | Category::CreditCard | Category::Passport
+                ),
+            ) || text[field_start..item.end()]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count()
+                > 1
             {
                 continue;
             }
@@ -178,22 +203,58 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
             let follows_digits = text[item.end()..]
                 .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'))
                 .starts_with(|c: char| c.is_ascii_digit());
-            if follows_digits {
+            let card_has_more_digits = category == Category::CreditCard
+                && text[item.end()..]
+                    .trim_start_matches(|c: char| {
+                        (c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')) || c == '-'
+                    })
+                    .starts_with(|c: char| c.is_ascii_digit());
+            if follows_digits || card_has_more_digits {
                 continue;
             }
-            let valid = match category {
+            let confident = match category {
                 Category::Nir => {
                     if explicit {
                         seen_nirs.insert(value.clone());
                     } else if !seen_nirs.contains(&value) {
                         continue;
                     }
-                    valid_nir(&value)
+                    // An explicit NIR field (or the exact value repeated from
+                    // one) and a plausible ordinary month can carry more
+                    // evidence than an erroneous check key. Unusual month
+                    // codes still need a valid checksum or manual review.
+                    valid_nir(&value) || usual_nir_shape(&value)
                 }
-                Category::Iban if french_iban_shape(&value) => valid_iban(&value),
+                Category::Iban if french_iban_shape(&value) || valid_iban(&value) => true,
+                Category::Iban if registry_iban_shape(&value) && explicit => false,
+                Category::CreditCard => true,
+                Category::Passport => {
+                    // This is a typed field, not a declaration that these
+                    // shapes are a universal passport format. A compound label
+                    // (« passeport ou référence ») does not identify a type.
+                    let qualifiers = captures.name("q").unwrap().as_str();
+                    if qualifiers
+                        .split_whitespace()
+                        .map(str::to_lowercase)
+                        .any(|word| {
+                            matches!(
+                                word.as_str(),
+                                "ou" | "et" | "référence" | "références" | "facture" | "dossier"
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                    true
+                }
+
                 _ => continue,
             };
-            let target = if valid { &mut automatic } else { &mut pending };
+            let target = if confident {
+                &mut automatic
+            } else {
+                &mut pending
+            };
             target.push(Detection {
                 span: ByteSpan {
                     start: item.start(),
@@ -223,13 +284,86 @@ fn valid_nir(compact: &str) -> bool {
         .is_ok_and(|n| key.parse::<u64>() == Ok(97 - n % 97))
 }
 
+fn usual_nir_shape(value: &str) -> bool {
+    matches!(value.as_bytes().first(), Some(b'1' | b'2'))
+        && value
+            .get(3..5)
+            .and_then(|month| month.parse::<u8>().ok())
+            .is_some_and(|month| (1..=12).contains(&month))
+}
+
+#[derive(Clone, Copy)]
+enum BbanPart {
+    Digits,
+    Letters,
+    Alphanumeric,
+}
+
+impl BbanPart {
+    fn regex(self) -> &'static str {
+        match self {
+            Self::Digits => "[0-9]",
+            Self::Letters => "[A-Z]",
+            Self::Alphanumeric => "[A-Z0-9]",
+        }
+    }
+
+    fn accepts(self, byte: &u8) -> bool {
+        match self {
+            Self::Digits => byte.is_ascii_digit(),
+            Self::Letters => byte.is_ascii_alphabetic(),
+            Self::Alphanumeric => byte.is_ascii_alphanumeric(),
+        }
+    }
+}
+
+use BbanPart::{Alphanumeric, Digits, Letters};
+
+type IbanProfile = (&'static str, &'static [(usize, BbanPart)]);
+// Supported national profiles, not an exhaustive registry. See SWIFT ISO
+// 13616 IBAN registry: https://www.swift.com/swift-resource/9606/download?language=en
+const IBAN_PROFILES: &[IbanProfile] = &[
+    ("FR", &[(10, Digits), (11, Alphanumeric), (2, Digits)]),
+    ("BE", &[(12, Digits)]),
+    ("DE", &[(18, Digits)]),
+    ("ES", &[(20, Digits)]),
+    ("GB", &[(4, Letters), (14, Digits)]),
+    ("IE", &[(4, Letters), (14, Digits)]),
+    ("IT", &[(1, Letters), (10, Digits), (12, Alphanumeric)]),
+    ("NL", &[(4, Letters), (10, Digits)]),
+];
+
+fn registry_iban_shape(value: &str) -> bool {
+    let Some((head, mut bban)) = value.as_bytes().split_at_checked(4) else {
+        return false;
+    };
+    if !head[2..].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let Some((_, profile)) = IBAN_PROFILES
+        .iter()
+        .find(|(code, _)| head[..2].eq_ignore_ascii_case(code.as_bytes()))
+    else {
+        return false;
+    };
+    for &(length, part) in *profile {
+        let Some((chunk, rest)) = bban.split_at_checked(length) else {
+            return false;
+        };
+        if !chunk.iter().all(|byte| part.accepts(byte)) {
+            return false;
+        }
+        bban = rest;
+    }
+    bban.is_empty()
+}
+
 fn french_iban_shape(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 27
-        && bytes[..2].eq_ignore_ascii_case(b"FR")
-        && bytes[2..14].iter().all(u8::is_ascii_digit)
-        && bytes[14..25].iter().all(u8::is_ascii_alphanumeric)
-        && bytes[25..].iter().all(u8::is_ascii_digit)
+    value
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|code| code.eq_ignore_ascii_case(b"FR"))
+        && registry_iban_shape(value)
 }
 
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
@@ -444,20 +578,11 @@ fn compact(value: &str) -> String {
 }
 
 fn valid_iban(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if !(15..=34).contains(&bytes.len())
-        || !bytes.iter().all(u8::is_ascii_alphanumeric)
-        || !bytes[..2].iter().all(u8::is_ascii_alphabetic)
-        || !bytes[2..4].iter().all(u8::is_ascii_digit)
-        || !(2..=98).contains(&(10 * (bytes[2] - b'0') + bytes[3] - b'0'))
-    {
+    if !registry_iban_shape(value) {
         return false;
     }
-    if bytes[..2].eq_ignore_ascii_case(b"FR")
-        && (bytes.len() != 27
-            || !bytes[4..14].iter().all(u8::is_ascii_digit)
-            || !bytes[25..].iter().all(u8::is_ascii_digit))
-    {
+    let bytes = value.as_bytes();
+    if !(2..=98).contains(&(10 * (bytes[2] - b'0') + bytes[3] - b'0')) {
         return false;
     }
     let mut remainder = 0;
@@ -531,14 +656,27 @@ pub(super) fn validate_model(
         }
     };
     match category {
-        Category::Iban => classify(
-            valid_iban(&normalized),
-            bytes.len() <= 40
-                && bytes
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-                && ((iban_prefix && digits >= 6) || (digits >= 3 && IBAN_CUE.is_match(line))),
-        ),
+        Category::Iban => {
+            // The deterministic French rule already catches the complete
+            // shape. For model candidates, reject spans glued to a word
+            // or hyphenated reference even if their checksum happens to pass.
+            let edge = |c: char| super::surface::word(c) || super::surface::name_hyphen(c);
+            if value.contains('\t')
+                || value.bytes().filter(|&b| b == b'\n').count() > 1
+                || before.chars().next_back().is_some_and(edge)
+                || after.chars().next().is_some_and(edge)
+            {
+                return Reject;
+            }
+            classify(
+                valid_iban(&normalized),
+                bytes.len() <= 40
+                    && bytes
+                        .iter()
+                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                    && ((iban_prefix && digits >= 6) || (digits >= 3 && IBAN_CUE.is_match(line))),
+            )
+        }
         Category::CreditCard => {
             let separators = normalized
                 .bytes()

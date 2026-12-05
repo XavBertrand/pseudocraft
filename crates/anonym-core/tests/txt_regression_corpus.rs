@@ -112,26 +112,11 @@ fn rule_only_catches_identifiers_without_crossing_cells_or_mutating_money() {
         let expected = annotations(&source, &[(&nir, Category::Nir), (&iban, Category::Iban)]);
         assert_eq!(expected.len(), 4);
         let mut session = TxtSession::with_seed([71; 32]);
-        let mut report = session
+        let report = session
             .detect(source.as_bytes(), &mut Predictions(&[]))
             .unwrap();
-        let plan = session
-            .prepare_review(source.as_bytes(), &mut report)
-            .unwrap();
-        assert_eq!(observed(report.identifier_reviews()), expected);
-        assert!(
-            plan.pending
-                .iter()
-                .all(|item| matches!(item.reason, ReviewReason::Identifier))
-        );
-        assert!(matches!(
-            session.rewrite(source.as_bytes(), report.clone()),
-            Err(TxtError::ReviewRequired)
-        ));
-        assert_eq!(session.mappings().count(), 0);
-        report
-            .resolve_review(&plan, &[ReviewDecision::Substitute; 4])
-            .unwrap();
+        assert!(report.identifier_reviews().is_empty());
+        assert_eq!(observed(&report.entities), expected);
         let output = run_rewrite(&mut session, &source, report, &expected);
         let compact = |text: &str| {
             text.chars()

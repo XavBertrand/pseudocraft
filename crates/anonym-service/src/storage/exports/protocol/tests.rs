@@ -762,7 +762,7 @@ fn pending_identifier_blocks_preview_and_publication_until_explicitly_resolved()
             let start = input.text.find("FR00").unwrap();
             Ok(vec![EntitySpan {
                 start,
-                end: start + "FR00 0000 0000 0000 0000 0000 000".len(),
+                end: start + "FR00 0000 0000".len(),
                 label: "iban".into(),
                 score: 0.99,
             }])
@@ -772,7 +772,7 @@ fn pending_identifier_blocks_preview_and_publication_until_explicitly_resolved()
     let setup = Setup::new();
     let mut store = setup.store();
     let head = &setup.old.revision_id;
-    let input = "IBAN : FR00 0000 0000 0000 0000 0000 000\r\n";
+    let input = "IBAN : FR00 0000 0000\r\n";
     let source = setup.root.path().join("identifier.txt");
     let destination = setup.root.path().join("identifier-out.txt");
     fs::write(&source, input).unwrap();

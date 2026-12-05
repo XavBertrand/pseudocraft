@@ -1,6 +1,6 @@
 use super::{
     Category, Detection,
-    pseudonyms::explicit_person_gender,
+    pseudonyms::{GivenNameGender, explicit_person_gender},
     surface::{canonical, name_hyphen},
 };
 use regex::Regex;
@@ -254,6 +254,79 @@ pub(super) fn person_owners(
     }
     owners.extend(middle_links);
     owners
+}
+
+/// Independent evidence from explicit titles beside strong full-name mentions.
+#[derive(Default)]
+pub(super) struct PersonCues {
+    medical_mentions: BTreeSet<usize>,
+    genders: BTreeSet<GivenNameGender>,
+}
+
+impl PersonCues {
+    pub fn record(&mut self, text: &str, start: usize, surface: &str) {
+        if medical_title(text, start) {
+            self.medical_mentions.insert(start);
+        }
+        self.genders.extend(civil_gender_at(text, start, surface));
+    }
+
+    pub fn corroborates_medical_title(&self, before: usize) -> bool {
+        // Require a recent independent mention, not merely a matching roster
+        // entry or a medical title on the short occurrence being resolved.
+        self.medical_mentions
+            .range(..before)
+            .next_back()
+            .is_some_and(|&start| before - start <= 4096)
+    }
+
+    pub fn civil_title_matches(&self, text: &str, start: usize, surface: &str) -> Option<bool> {
+        (self.genders.len() == 1)
+            .then(|| {
+                civil_gender_at(text, start, surface).map(|gender| self.genders.contains(&gender))
+            })
+            .flatten()
+    }
+
+    pub fn contradicts(&self, text: &str, start: usize, surface: &str) -> bool {
+        civil_gender_at(text, start, surface)
+            .is_some_and(|gender| self.genders.iter().any(|observed| *observed != gender))
+    }
+}
+
+pub(super) fn spelled_medical_title(text: &str, start: usize) -> bool {
+    matches!(title_before(text, start).as_str(), "docteur" | "docteure")
+}
+
+fn medical_title(text: &str, start: usize) -> bool {
+    matches!(
+        title_before(text, start).as_str(),
+        "dr" | "dr." | "docteur" | "docteure"
+    )
+}
+
+fn title_before(text: &str, start: usize) -> String {
+    let before = &text[..start];
+    let end = before.trim_end_matches(|c: char| {
+        c.is_whitespace() && !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}')
+    });
+    if end.len() == before.len() {
+        return String::new();
+    }
+    canonical(
+        end.rsplit(|c: char| !c.is_alphabetic() && c != '.')
+            .next()
+            .unwrap_or(""),
+    )
+}
+
+// The generic identity parser also supports tab-separated text. A tab in
+// a verified PDF projection can delimit a different cell; it is not evidence
+// for pruning a candidate under the new title corroboration policy.
+fn civil_gender_at(text: &str, start: usize, surface: &str) -> Option<GivenNameGender> {
+    (!title_before(text, start).is_empty())
+        .then(|| explicit_person_gender(text, start, surface))
+        .flatten()
 }
 
 /// Contiguous entries under a heading that explicitly introduces aliases.
