@@ -1,5 +1,5 @@
-//! Single local document intake for desktop review. Exportable text and OCR
-//! preview are intentionally represented by distinct, opaque inputs.
+//! Single local document intake. Verified native extraction and a
+//! user-reviewed OCR transcription have distinct proofs and share the text pipeline.
 
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub enum Loaded {
 }
 
 /// Input proven suitable for the existing pseudonymization review pipeline.
-/// Fields are private so desktop callers cannot build one from OCR text.
+/// Fields are private so desktop callers cannot manufacture native evidence.
 pub struct ReviewInput {
     pub(crate) source: files::Source,
     pub(crate) digest: [u8; 32],
@@ -27,12 +27,21 @@ pub(crate) enum ReviewText {
     Pdf(pdf::Projection),
 }
 
-/// Original bytes accepted only for an attempted OCR preview. A broker refusal
-/// terminates this route; it cannot lead to pseudonymization/export.
+/// Original bytes accepted for the OCR route. A broker refusal terminates it.
 #[cfg(feature = "ocr-preview")]
 pub struct OcrInput {
+    source: files::Source,
     bytes: Vec<u8>,
     confined_only: bool,
+}
+
+/// Identity and digest of the *same* PDF snapshot that was opened for OCR.
+#[cfg(feature = "ocr-preview")]
+#[derive(Clone)]
+pub struct OcrReviewSource {
+    pub(crate) source: files::Source,
+    pub(crate) digest: [u8; 32],
+    pub(crate) page_count: usize,
 }
 
 #[cfg(feature = "ocr-preview")]
@@ -41,10 +50,28 @@ impl OcrInput {
         self,
         assets: &Path,
     ) -> Result<crate::ocr_preview::Document, crate::ocr_preview::Error> {
-        if self.confined_only {
-            return crate::ocr_preview::Document::open_confined_desktop_bytes(self.bytes, assets);
-        }
-        crate::ocr_preview::Document::open_desktop_bytes(self.bytes, assets)
+        self.open_for_review(assets).map(|(document, _)| document)
+    }
+
+    pub fn open_for_review(
+        self,
+        assets: &Path,
+    ) -> Result<(crate::ocr_preview::Document, OcrReviewSource), crate::ocr_preview::Error> {
+        let digest = Sha256::digest(&self.bytes).into();
+        let document = if self.confined_only {
+            crate::ocr_preview::Document::open_confined_desktop_bytes(self.bytes, assets)?
+        } else {
+            crate::ocr_preview::Document::open_desktop_bytes(self.bytes, assets)?
+        };
+        let page_count = document.page_count();
+        Ok((
+            document,
+            OcrReviewSource {
+                source: self.source,
+                digest,
+                page_count,
+            },
+        ))
     }
 }
 
@@ -119,6 +146,7 @@ fn load_pdf(path: &Path) -> Result<Loaded, PdfInspectionError> {
                 _ => return Err(PdfInspectionError::Refused(reason)),
             };
             Ok(Loaded::Ocr(OcrInput {
+                source,
                 bytes,
                 confined_only,
             }))

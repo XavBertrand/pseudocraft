@@ -103,6 +103,28 @@ impl Store {
         )
     }
 
+    /// Only an OCR review can use this desktop route. Exact approved text
+    /// and the producing revision are still enforced by the existing journal.
+    pub fn export_ocr_pdf(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: TxtDraft,
+        destination: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        if !draft.is_ocr() {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        self.export_at(
+            case_id,
+            expected,
+            draft,
+            destination,
+            OutputFormat::Pdf,
+            |_| {},
+        )
+    }
+
     fn export_at(
         &mut self,
         case_id: &str,
@@ -145,6 +167,14 @@ impl Store {
         } else {
             preview_sha256
         };
+        let mut statistics = std::collections::BTreeMap::from([(
+            "substitutions".into(),
+            output.substitution_count as u64,
+        )]);
+        if let Some((reviewed, omitted)) = draft.pdf.as_ref().and_then(|pdf| pdf.ocr_pages) {
+            statistics.insert("ocr_pages_reviewed".into(), reviewed as u64);
+            statistics.insert("ocr_pages_omitted".into(), omitted as u64);
+        }
         let document = DocumentDetails {
             format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
             output_format: is_pdf.then(|| extension.into()),
@@ -161,7 +191,7 @@ impl Store {
             processed_at: now()?,
             adapter_version: ADAPTER_VERSION,
             engine_version: DICTIONARY_ENGINE_VERSION,
-            statistics: [("substitutions".into(), output.substitution_count as u64)].into(),
+            statistics,
         };
         let _lock = export_lock(&self.export_lock)?;
         let directory = pin_destination(&document)?;

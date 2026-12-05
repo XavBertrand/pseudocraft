@@ -16,6 +16,7 @@ fn main() {
             "cancel_document_import",
             "get_ocr_preview_page",
             "close_ocr_preview",
+            "approve_ocr_review",
             "get_txt_review",
             "approve_txt_review",
             "resume_txt_review",

@@ -20,6 +20,7 @@
     "allow-cancel-document-import",
     "allow-get-ocr-preview-page",
     "allow-close-ocr-preview",
+    "allow-approve-ocr-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",
     "allow-resume-txt-review",

@@ -3,6 +3,8 @@ mod import_document;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
+mod ocr_review;
+use ocr_review::OcrSession;
 mod workspace;
 
 use anonym_core::{
@@ -43,6 +45,7 @@ enum Error {
     OcrModelInvalid,
     OcrModelCache,
     OcrPreviewFailed,
+    OcrUnresolved,
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -86,6 +89,7 @@ enum Error {
     LocalPathRequired,
     StaleSelection,
     ExportFailed,
+    ExportFormatMismatch,
     DestinationChanged,
     OriginalDestination,
     NotExported,
@@ -145,12 +149,6 @@ struct State {
     ocr: Mutex<Option<OcrSession>>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
-}
-
-struct OcrSession {
-    selection: Selection,
-    source: ocr_preview::Document,
-    reader: ocr_preview::Reader,
 }
 
 impl From<ocr_preview::Error> for Error {
@@ -440,30 +438,36 @@ async fn get_ocr_preview_page(
     selection: Selection,
     page: usize,
     rotation: Option<u16>,
-) -> Result<ocr_preview::Page, Error> {
+    session_id: u32,
+    reset_rotation: Option<bool>,
+) -> Result<ocr_review::Preview, Error> {
     exclusive(app, move |state| {
-        let _ = state.workspace()?.import_revision(&selection)?;
+        let inspection = state.workspace()?.import_revision(&selection)?;
         let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
         let session = current
             .as_mut()
-            .filter(|s| s.selection == selection)
+            .filter(|s| s.selection == selection && session_id == s.id)
             .ok_or(Error::ReviewExpired)?;
-        let rotation = rotation
-            .map(ocr_preview::orientation::QuarterTurn::try_from)
-            .transpose()
-            .map_err(|_| Error::InvalidSelection)?;
-        Ok(session
-            .source
-            .preview_with_rotation(&mut session.reader, page, rotation)?)
+        if session.revision != inspection.revision_id() {
+            return Err(Error::StaleRevision);
+        }
+        session.preview(page, rotation, reset_rotation.unwrap_or(false))
     })
     .await
 }
 
 #[tauri::command]
-async fn close_ocr_preview(app: AppHandle, selection: Selection) -> Result<(), Error> {
+async fn close_ocr_preview(
+    app: AppHandle,
+    selection: Selection,
+    session_id: u32,
+) -> Result<(), Error> {
     exclusive(app, move |state| {
         let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
-        if current.as_ref().is_some_and(|s| s.selection == selection) {
+        if current
+            .as_ref()
+            .is_some_and(|s| s.selection == selection && session_id == s.id)
+        {
             current.take();
         }
         Ok(())
@@ -543,21 +547,37 @@ async fn export_txt(
 ) -> Result<Option<DocumentView>, Error> {
     let handle = app.clone();
     exclusive(app, move |state| {
-        let directory = state.workspace()?.export_directory(&selection, &token)?;
-        let Some(folder) = handle
+        let (directory, extension) = state
+            .workspace()?
+            .export_dialog_options(&selection, &token, &filename)?;
+        let filter = if extension == "pdf" { "PDF" } else { "TXT" };
+        let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Choisir le dossier de destination du TXT")
+            .set_title("Enregistrer le document pseudonymisé / Save pseudonymized document")
             .set_directory(directory)
-            .blocking_pick_folder()
+            .set_file_name(filename)
+            .add_filter(filter, &[extension])
+            .blocking_save_file()
         else {
             return Ok(None);
         };
-        let directory = folder.into_path().map_err(|_| Error::InvalidSelection)?;
+        let file = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        if !file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        {
+            return Err(Error::ExportFormatMismatch);
+        }
+        let directory = file.parent().ok_or(Error::InvalidSelection)?;
+        let filename = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(Error::InvalidSelection)?;
         state
             .workspace()?
-            .export(&selection, &token, &directory, &filename)
+            .export(&selection, &token, directory, filename)
             .map(Some)
     })
     .await
@@ -693,7 +713,12 @@ fn request_close(window: &Window) {
         .workspace
         .try_lock()
         .map(|workspace| workspace.needs_close_confirmation())
-        .unwrap_or(true);
+        .unwrap_or(true)
+        || state
+            .ocr
+            .try_lock()
+            .map(|session| session.is_some())
+            .unwrap_or(true);
     if !confirm {
         let _ = window.destroy();
         return;
@@ -743,6 +768,7 @@ pub fn run() {
             import_document::cancel_document_import,
             get_ocr_preview_page,
             close_ocr_preview,
+            ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
             resume_txt_review,

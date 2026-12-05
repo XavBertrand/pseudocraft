@@ -1206,3 +1206,205 @@ fn explicit_review_keeps_homonyms_separate_and_reuses_the_chosen_key_after_reope
 }
 
 mod pdf;
+
+#[cfg(feature = "ocr-preview")]
+fn ocr_source(path: &Path, page_count: usize) -> crate::document::OcrReviewSource {
+    let (source, bytes) = files::read_ocr_pdf_source(path).unwrap();
+    // Models and rendering are exercised separately. Inject the same identity
+    // and digest normally handed back by the successfully opened OCR renderer.
+    crate::document::OcrReviewSource {
+        source,
+        digest: Sha256::digest(&bytes).into(),
+        page_count,
+    }
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn reviewed_ocr_pdf_is_fresh_and_restores_the_corrected_transcript() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("signed-scan.pdf");
+    let target = root.path().join("safe.anon.pdf");
+    let original = include_bytes!("../../../../tests/fixtures/ocr-review/signed.pdf");
+    fs::write(&source, original).unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Synthetic OCR review").unwrap();
+    let exact = "Contact corrigé : corrected@ocr.invalid\n[ZONE MANUSCRITE NON TRANSCRITE]";
+    let mut draft = store
+        .txt_inspection(&case.id, &case.active_revision)
+        .unwrap()
+        .inspect_ocr(
+            ocr_source(&source, 1),
+            vec![OcrReviewedPage::Transcribed(exact.into())],
+            &mut Fixture,
+        )
+        .unwrap();
+    assert_eq!(draft.text(), exact);
+    assert!(matches!(
+        store.export_ocr_pdf(&case.id, &case.active_revision, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    store
+        .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
+        .unwrap();
+    let preview = store
+        .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
+        .unwrap();
+    assert!(!preview.text.contains("corrected@ocr.invalid"));
+    assert!(preview.text.contains(OCR_MANUSCRIPT));
+    assert!(matches!(
+        store.export_ocr_pdf(&case.id, &case.active_revision, draft.clone(), &source),
+        Err(ExportError::File(files::Error::OriginalDestination))
+    ));
+    fs::write(&source, b"source changed after transcription").unwrap();
+    assert!(matches!(
+        store.export_ocr_pdf(&case.id, &case.active_revision, draft.clone(), &target),
+        Err(ExportError::SourceChanged)
+    ));
+    assert!(!target.exists());
+    fs::write(&source, original).unwrap();
+    let record = store
+        .export_ocr_pdf(&case.id, &case.active_revision, draft, &target)
+        .unwrap();
+    assert_eq!(record.state, ExportState::Published);
+    assert_eq!(record.document.statistics["ocr_pages_reviewed"], 1);
+    assert_eq!(
+        record.document.projection_sha256,
+        Some(Sha256::digest(exact.as_bytes()).into())
+    );
+    drop(store);
+    let store = open(&database);
+    let released = store.read_pdf_export(&record.id).unwrap();
+    assert_eq!(released, preview.text);
+    assert_eq!(
+        store
+            .revision(&case.id, &record.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&released)
+            .plain_text,
+        exact
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    let bytes = fs::read(&target).unwrap();
+    let output = lopdf::Document::load_mem(&bytes).unwrap();
+    assert!(output.trailer.get(b"Info").is_err());
+    let forbidden = [
+        b"Metadata".as_slice(),
+        b"OCProperties",
+        b"OC",
+        b"Annots",
+        b"AcroForm",
+        b"EmbeddedFiles",
+        b"XObject",
+    ];
+    for object in output.objects.values() {
+        let dictionary = match object {
+            lopdf::Object::Dictionary(dict) => dict,
+            lopdf::Object::Stream(stream) => &stream.dict,
+            _ => continue,
+        };
+        assert!(forbidden.iter().all(|key| dictionary.get(key).is_err()));
+        assert_ne!(
+            dictionary
+                .get(b"Subtype")
+                .ok()
+                .and_then(|item| item.as_name().ok()),
+            Some(b"Image".as_slice())
+        );
+    }
+    for source_only in [
+        "FIXTURE_ONLY_PRIVATE_BASE_METADATA",
+        "Lila Verne",
+        "changed after transcription",
+        "corrected@ocr.invalid",
+    ] {
+        assert!(!released.contains(source_only));
+        assert!(
+            !bytes
+                .windows(source_only.len())
+                .any(|part| part == source_only.as_bytes())
+        );
+    }
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
+fn omitted_page_remains_visible_and_missing_review_cannot_start() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("multipage.pdf");
+    fs::write(
+        &source,
+        include_bytes!("../../../../tests/fixtures/ocr-review/multipage.pdf"),
+    )
+    .unwrap();
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic omission review").unwrap();
+    let make = |store: &Store, pages| {
+        store
+            .txt_inspection(&case.id, &case.active_revision)
+            .unwrap()
+            .inspect_ocr(ocr_source(&source, 2), pages, &mut Fixture)
+    };
+    assert!(matches!(
+        make(&store, vec![OcrReviewedPage::Omitted]),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    assert!(matches!(
+        make(
+            &store,
+            vec![OcrReviewedPage::Omitted, OcrReviewedPage::Omitted]
+        ),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    let mut draft = make(
+        &store,
+        vec![
+            OcrReviewedPage::Transcribed("Contact : corrected@ocr.invalid".into()),
+            OcrReviewedPage::Omitted,
+        ],
+    )
+    .unwrap();
+    let projection = draft.text().to_owned();
+    assert!(projection.ends_with(OCR_OMITTED_PAGE));
+    store
+        .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
+        .unwrap();
+    let mut damaged = draft.clone();
+    let start = projection.find(OCR_OMITTED_PAGE).unwrap();
+    damaged
+        .report_mut()
+        .entities
+        .push(anonym_core::txt::Detection::manual(
+            ByteSpan {
+                start,
+                end: start + OCR_OMITTED_PAGE.len(),
+            },
+            anonym_core::txt::Category::Organization,
+        ));
+    assert!(
+        store
+            .preview_txt_with_conflict(&case.id, &case.active_revision, &mut damaged, &mut None,)
+            .is_err()
+    );
+    let preview = store
+        .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
+        .unwrap();
+    assert!(preview.text.ends_with(OCR_OMITTED_PAGE));
+    let target = root.path().join("safe.txt");
+    let record = store
+        .export_txt(&case.id, &case.active_revision, draft, &target)
+        .unwrap();
+    assert_eq!(record.document.statistics["ocr_pages_omitted"], 1);
+    assert_eq!(
+        store
+            .revision(&case.id, &record.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&preview.text)
+            .plain_text,
+        projection,
+    );
+    assert_eq!(fs::read_to_string(target).unwrap(), preview.text);
+}

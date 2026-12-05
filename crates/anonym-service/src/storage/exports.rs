@@ -103,7 +103,24 @@ pub struct PdfEvidence {
     pub projection_sha256: [u8; 32],
     pub spans: Vec<pdf::Span>,
     pub warnings: Vec<pdf::Warning>,
+    // Set only for a human-reviewed OCR projection, never for native extraction.
+    ocr_pages: Option<(usize, usize)>,
 }
+
+#[cfg(feature = "ocr-preview")]
+pub enum OcrReviewedPage {
+    Transcribed(String),
+    Omitted,
+}
+
+/// Limit edited OCR projections to the same budget as verified native text.
+#[cfg(feature = "ocr-preview")]
+pub const MAX_OCR_REVIEW_TEXT: usize = 128 * 1024;
+
+const OCR_OMITTED_PAGE: &str = "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]";
+const OCR_MANUSCRIPT: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
+const OCR_UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE];
 
 #[derive(Clone)]
 pub struct TxtDraft {
@@ -141,6 +158,11 @@ impl TxtDraft {
 
     pub fn pdf_evidence(&self) -> Option<&PdfEvidence> {
         self.pdf.as_deref()
+    }
+
+    /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
+    pub fn is_ocr(&self) -> bool {
+        self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
     }
 
     /// Edit the detected spans during review. The report remains bound to its source bytes.
@@ -217,11 +239,91 @@ impl TxtInspection {
                     projection_sha256: Sha256::digest(text.as_bytes()).into(),
                     spans,
                     warnings,
+                    ocr_pages: None,
                 };
                 (text.into_bytes(), Some(Arc::new(evidence)))
             }
         };
         self.inspect_projection(input.source, input.digest, bytes, evidence, model)
+    }
+
+    /// Bind the explicitly reviewed transcription to the same original PDF
+    /// that was rendered. Neither original PDF objects nor images enter the
+    /// draft or the export encoder.
+    #[cfg(feature = "ocr-preview")]
+    pub fn inspect_ocr(
+        self,
+        original: crate::document::OcrReviewSource,
+        pages: Vec<OcrReviewedPage>,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        if pages.is_empty() || pages.len() != original.page_count {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let count = pages.len();
+        let mut omitted = 0;
+        let mut text = Zeroizing::new(String::new());
+        let mut spans = Vec::new();
+        for (page, review) in pages.into_iter().enumerate() {
+            if page != 0 {
+                let start = text.len();
+                text.push_str("\n\n");
+                spans.push(pdf::Span {
+                    start,
+                    end: text.len(),
+                    page: page - 1,
+                    origin: pdf::Origin::PageBreak,
+                });
+            }
+            match review {
+                OcrReviewedPage::Transcribed(value) => {
+                    let value = Zeroizing::new(value);
+                    if value.trim().is_empty()
+                        || value
+                            .chars()
+                            .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{feff}')
+                    {
+                        return Err(TxtError::InvalidEncoding.into());
+                    }
+                    if value.len() > MAX_OCR_REVIEW_TEXT.saturating_sub(text.len()) {
+                        return Err(TxtError::Inference(
+                            anonym_core::inference::InferenceError::InputLimit,
+                        )
+                        .into());
+                    }
+                    text.push_str(&value);
+                }
+                OcrReviewedPage::Omitted => {
+                    text.push_str(OCR_OMITTED_PAGE);
+                    omitted += 1;
+                }
+            }
+            if text.len() > MAX_OCR_REVIEW_TEXT {
+                return Err(TxtError::Inference(
+                    anonym_core::inference::InferenceError::InputLimit,
+                )
+                .into());
+            }
+        }
+        if omitted == count {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let current = files::read_ocr_pdf_source(&original.source.path)
+            .map_err(|_| ExportError::SourceChanged)?;
+        verify_snapshot(&original.source, original.digest, current)?;
+        let evidence = Arc::new(PdfEvidence {
+            projection_sha256: Sha256::digest(text.as_bytes()).into(),
+            spans,
+            warnings: Vec::new(),
+            ocr_pages: Some((count, omitted)),
+        });
+        self.inspect_projection(
+            original.source,
+            original.digest,
+            std::mem::take(&mut *text).into_bytes(),
+            Some(evidence),
+            model,
+        )
     }
 
     /// Inspect a supported local document for the desktop text review.
@@ -267,6 +369,7 @@ impl TxtInspection {
             projection_sha256: Sha256::digest(text.as_bytes()).into(),
             spans,
             warnings,
+            ocr_pages: None,
         });
         let draft =
             self.inspect_projection(source, digest, text.into_bytes(), Some(evidence), model)?;
@@ -285,7 +388,25 @@ impl TxtInspection {
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
-        let report = self.revision.dictionary.detect(&bytes, model)?;
+        let mut report = self.revision.dictionary.detect(&bytes, model)?;
+        if pdf
+            .as_ref()
+            .is_some_and(|evidence| evidence.ocr_pages.is_some())
+        {
+            let text = std::str::from_utf8(&bytes).map_err(|_| TxtError::InvalidEncoding)?;
+            let marker_spans: Vec<_> = OCR_MARKERS
+                .iter()
+                .flat_map(|marker| text.match_indices(marker))
+                .map(|(start, marker)| start..start + marker.len())
+                .collect();
+            report.entities.retain(|detection| {
+                let span = detection.span();
+                !marker_spans
+                    .iter()
+                    .any(|marker| marker.start <= span.start && span.end <= marker.end)
+            });
+        }
+
         Ok(TxtDraft {
             source,
             pdf,
@@ -449,6 +570,17 @@ impl TxtDraft {
     ) -> Result<(TxtSession, anonym_core::txt::ProcessingResult), ExportError> {
         let output =
             dictionary.rewrite_with_conflict(&self.input, self.report.clone(), conflict)?;
+        if self.is_ocr() {
+            let output_text =
+                std::str::from_utf8(&output.bytes).map_err(|_| TxtError::Integrity)?;
+            if OCR_MARKERS.into_iter().any(|marker| {
+                self.text().matches(marker).count() != output_text.matches(marker).count()
+            }) {
+                // Refuse rather than publish an OCR omission label that was lost
+                // through a manual or automatically propagated substitution.
+                return Err(TxtError::Integrity.into());
+            }
+        }
         if output.substitution_count == 0 {
             return Err(ExportError::NoSubstitutions);
         }
@@ -463,19 +595,36 @@ impl TxtDraft {
     }
 
     fn verify_source(&self) -> Result<(files::Source, u64), ExportError> {
-        let (source, bytes) = if self.pdf.is_some() {
+        #[cfg(feature = "ocr-preview")]
+        if self.is_ocr() {
+            return verify_snapshot(
+                &self.source,
+                self.digest,
+                files::read_ocr_pdf_source(&self.source.path)
+                    .map_err(|_| ExportError::SourceChanged)?,
+            );
+        }
+        let snapshot = if self.pdf.is_some() {
             files::read_pdf_source(&self.source.path).map_err(|_| ExportError::SourceChanged)?
         } else {
             files::read_source(&self.source.path)?
         };
-        let bytes = Zeroizing::new(bytes);
-        if source.identity != self.source.identity
-            || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != self.digest
-        {
-            return Err(ExportError::SourceChanged);
-        }
-        Ok((source, bytes.len() as u64))
+        verify_snapshot(&self.source, self.digest, snapshot)
     }
+}
+
+fn verify_snapshot(
+    expected: &files::Source,
+    digest: [u8; 32],
+    (source, bytes): (files::Source, Vec<u8>),
+) -> Result<(files::Source, u64), ExportError> {
+    let bytes = Zeroizing::new(bytes);
+    if source.identity != expected.identity
+        || <[u8; 32]>::from(Sha256::digest(bytes.as_slice())) != digest
+    {
+        return Err(ExportError::SourceChanged);
+    }
+    Ok((source, bytes.len() as u64))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -574,6 +723,17 @@ impl Store {
         _: &str,
         _: &str,
         _: PdfDraft,
+        _: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    /// Publish an OCR review using the same fail-closed platform export boundary.
+    pub fn export_ocr_pdf(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: TxtDraft,
         _: &Path,
     ) -> Result<ExportRecord, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())

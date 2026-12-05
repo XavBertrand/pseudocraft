@@ -73,6 +73,30 @@ fn desktop_reopens_dictionaries_reuses_mappings_and_restores_exact_history() {
         .unwrap();
     assert_eq!(approved.filename, "premier.anon.txt");
     assert_eq!(approved.substitutions, 1);
+    let canonical_source = source.canonicalize().unwrap();
+    // Opening the Save As dialog (or cancelling it) does not publish or
+    // change the approved operation; retry can still use the same token.
+    for _ in 0..2 {
+        assert_eq!(
+            workspace
+                .export_dialog_options(scope, &review.token, &approved.filename)
+                .unwrap(),
+            (canonical_source.parent().unwrap().to_path_buf(), "txt")
+        );
+        assert_eq!(
+            workspace.snapshot(scope).unwrap().case.active_revision,
+            case.case.active_revision
+        );
+    }
+    assert!(matches!(
+        workspace.export_dialog_options(scope, &review.token, "../different.anon.txt"),
+        Err(Error::InvalidSelection)
+    ));
+    assert!(matches!(
+        workspace.export_dialog_options(scope, &review.token, "different.anon.pdf"),
+        Err(Error::ExportFormatMismatch)
+    ));
+
     assert!(matches!(
         workspace.export(scope, &review.token, root.path(), "premier.txt"),
         Err(Error::OriginalDestination)

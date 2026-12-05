@@ -1,5 +1,5 @@
 //! Single native ingress for picker and drag-and-drop. Dispatches to a
-//! verified, exportable review or an explicitly non-exportable OCR preview.
+//! verified native review or an OCR transcription that first requires manual review.
 use std::{
     path::{Path, PathBuf},
     sync::atomic::Ordering,
@@ -16,8 +16,12 @@ use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, fil
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Imported {
-    Review { review: Box<Review> },
-    Ocr { page: Box<ocr_preview::Page> },
+    Review {
+        review: Box<Review>,
+    },
+    Ocr {
+        page: Box<super::ocr_review::Preview>,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -205,7 +209,7 @@ fn open_review(
             job.stage(window, Stage::Ocr)?;
             let cache = state.ocr_cache()?;
             let assets = binary_assets()?;
-            let mut source = input.open(&assets)?;
+            let (source, original) = input.open_for_review(&assets)?;
             job.check()?;
             let runtime = runtime_path(&assets);
             files::validate_local(&runtime, false).map_err(|_| Error::OcrAssetsMissing)?;
@@ -213,7 +217,7 @@ fn open_review(
                 files::validate_local(&assets.join("onnxruntime_providers_shared.dll"), false)
                     .map_err(|_| Error::OcrAssetsMissing)?;
             }
-            let mut reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
+            let reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
                 if matches!(
                     error,
                     ocr_preview::Error::MissingAssets | ocr_preview::Error::BadAssets
@@ -227,14 +231,18 @@ fn open_review(
                 }
             })?;
             job.check()?;
-            let page = source.preview(&mut reader, 0)?;
-            job.finish()?;
-            let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
-            *current = Some(OcrSession {
-                selection: selection.clone(),
+            let mut session = OcrSession::new(
+                selection.clone(),
+                job.id,
+                inspection.revision_id().to_owned(),
+                original,
                 source,
                 reader,
-            });
+            );
+            let page = session.preview(0, None, false)?;
+            job.finish()?;
+            let mut current = state.ocr.lock().map_err(|_| Error::ProcessingFailed)?;
+            *current = Some(session);
             Ok(Imported::Ocr {
                 page: Box::new(page),
             })
