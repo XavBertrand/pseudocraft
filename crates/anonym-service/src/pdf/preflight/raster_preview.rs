@@ -461,16 +461,7 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<RasterAdmission>, Refusal> {
             .map_err(invalid)?
             .remove(b"Annots");
     }
-    if !no_render.is_empty() {
-        // Keep numbering, but never let the renderer interpret content from a
-        // skipped page. Empty resources also override inherited resources.
-        let empty = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
-        for page in no_render {
-            let dict = doc.get_dictionary_mut(page).map_err(invalid)?;
-            dict.set("Contents", Object::Reference(empty));
-            dict.set("Resources", Object::Dictionary(Dictionary::new()));
-        }
-    }
+    blank_pages(&mut doc, &no_render)?;
     let mut raster_source = Vec::new();
     doc.save_to(&mut raster_source)
         .map_err(|_| Refusal::InvalidPdf)?;
@@ -478,6 +469,20 @@ pub(super) fn mixed(bytes: &[u8]) -> Result<Option<RasterAdmission>, Refusal> {
         replacement: Some(raster_source),
         pages: admitted,
     }))
+}
+
+pub(super) fn blank_pages(doc: &mut Document, pages: &[ObjectId]) -> Result<(), Refusal> {
+    if !pages.is_empty() {
+        // Preserve numbering, but never let the renderer interpret a skipped
+        // page. Empty resources also override those inherited from the tree.
+        let empty = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
+        for &page in pages {
+            let dict = doc.get_dictionary_mut(page).map_err(invalid)?;
+            dict.set("Contents", Object::Reference(empty));
+            dict.set("Resources", Object::Dictionary(Dictionary::new()));
+        }
+    }
+    Ok(())
 }
 
 fn direct_raster_image(dict: &Dictionary) -> bool {
@@ -707,6 +712,79 @@ mod tests {
                 .iter()
                 .all(u8::is_ascii_whitespace)
         );
+    }
+
+    #[test]
+    fn strict_jpeg_budget_blanks_only_the_over_budget_suffix_and_checks_it() {
+        let bytes = plain_rasters(&[360; 7], (8, 8), false);
+        let mut doc = Document::load_mem(&bytes).unwrap();
+        let image = |doc: &mut Document, shade| {
+            const WIDTH: u32 = 3072;
+            const HEIGHT: u32 = 2048;
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+                .encode(
+                    &vec![shade; (WIDTH * HEIGHT) as usize],
+                    WIDTH,
+                    HEIGHT,
+                    image::ColorType::L8.into(),
+                )
+                .unwrap();
+            doc.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "BitsPerComponent" => 8,
+                    "ColorSpace" => "DeviceGray", "Filter" => "DCTDecode",
+                    "Width" => i64::from(WIDTH), "Height" => i64::from(HEIGHT),
+                },
+                jpeg,
+            ))
+        };
+        let kept_image = image(&mut doc, 210);
+        let skipped_image = image(&mut doc, 240);
+        let pages = doc.get_pages();
+        for (page, id) in &pages {
+            let resource_id = if *page <= 5 {
+                kept_image
+            } else {
+                skipped_image
+            };
+            let dict = doc.get_dictionary_mut(*id).unwrap();
+            dict.set(
+                "Resources",
+                dictionary! { "XObject" => dictionary! { "Scan" => resource_id } },
+            );
+        }
+        let mut all = Vec::new();
+        doc.save_to(&mut all).unwrap();
+        assert!(matches!(
+            super::super::check_ocr_evidence(&all),
+            Err(Refusal::StructureLimit)
+        ));
+        let admission = pdf::prepare_ocr(all).unwrap();
+        assert_eq!(admission.pages.len(), 7);
+        assert!(admission.pages[..5].iter().all(|p| p.eligible));
+        assert!(admission.pages[5..].iter().all(|p| !p.eligible));
+        let sanitized = Document::load_mem(&admission.bytes).unwrap();
+        let rendered = sanitized.get_pages();
+        assert_eq!(rendered.len(), 7);
+        assert!(sanitized.get_object(skipped_image).is_err());
+        assert!(sanitized.get_object(kept_image).is_ok());
+        let last = sanitized.get_dictionary(rendered[&7]).unwrap();
+        assert!(
+            last.get_deref(b"Contents", &sanitized)
+                .unwrap()
+                .as_stream()
+                .unwrap()
+                .content
+                .is_empty()
+        );
+        // Quota exhaustion is not a shortcut around validating the last page.
+        doc.get_dictionary_mut(pages[&7])
+            .unwrap()
+            .set("AA", dictionary! {});
+        let mut invalid = Vec::new();
+        doc.save_to(&mut invalid).unwrap();
+        assert!(pdf::prepare_ocr(invalid).is_err());
     }
 
     #[test]
