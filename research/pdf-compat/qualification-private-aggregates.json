@@ -1,0 +1,2243 @@
+{
+  "schema": 1,
+  "mode": "full_page_ocr_with_per_page_cold_model_load",
+  "dpi": 200,
+  "opened": 10,
+  "pages_identified": 35,
+  "rendered": 35,
+  "analyzed": 35,
+  "page_wall_p50_ms": 2723.3,
+  "page_wall_p95_ms": 4380.3,
+  "docs": {
+    "D01": {
+      "opened": true,
+      "page_count": 1,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 84.5,
+          "ocr_ms": 4139.4,
+          "sampled_tree_peak_mib": 224.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 79,
+            "modelInitMs": 293.145614,
+            "nonemptyLines": 72,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9261552095413208,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3802.9231210000003
+          },
+          "wall_ms": 4226.2,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 53,
+                "anchors": 53,
+                "exactAnywhere": 48,
+                "exactAtAnchor": 44,
+                "exactElsewhereOnly": 4,
+                "intersectingOcrRegion": 53,
+                "repeatCandidates": 23
+              },
+              "text": {
+                "anchored": 183,
+                "anchors": 183,
+                "exactAnywhere": 168,
+                "exactAtAnchor": 157,
+                "exactElsewhereOnly": 11,
+                "intersectingOcrRegion": 183,
+                "repeatCandidates": 87
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 1,
+      "analyzed": 1,
+      "cold_document_wall_ms": 4266.3,
+      "inspect_ms": 39.4,
+      "sampled_child_tree_peak_mib": 224.0
+    },
+    "D02": {
+      "opened": true,
+      "page_count": 1,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 66.5,
+          "ocr_ms": 2055.2,
+          "sampled_tree_peak_mib": 236.3,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 70,
+            "modelInitMs": 178.785282,
+            "nonemptyLines": 50,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.9219947457313538,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 1835.241674
+          },
+          "wall_ms": 2123.1,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 1,
+      "analyzed": 1,
+      "cold_document_wall_ms": 2147.7,
+      "inspect_ms": 18.1,
+      "sampled_child_tree_peak_mib": 236.3
+    },
+    "D03": {
+      "opened": true,
+      "page_count": 1,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 145.3,
+          "ocr_ms": 2393.8,
+          "sampled_tree_peak_mib": 244.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 53,
+            "modelInitMs": 246.57915699999998,
+            "nonemptyLines": 41,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9252603054046631,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2119.0737510000004
+          },
+          "wall_ms": 2540.4,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 22,
+                "anchors": 22,
+                "exactAnywhere": 19,
+                "exactAtAnchor": 16,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 22,
+                "repeatCandidates": 4
+              },
+              "text": {
+                "anchored": 117,
+                "anchors": 117,
+                "exactAnywhere": 96,
+                "exactAtAnchor": 81,
+                "exactElsewhereOnly": 15,
+                "intersectingOcrRegion": 116,
+                "repeatCandidates": 27
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 1,
+      "analyzed": 1,
+      "cold_document_wall_ms": 2574.5,
+      "inspect_ms": 33.8,
+      "sampled_child_tree_peak_mib": 244.0
+    },
+    "D04": {
+      "opened": true,
+      "page_count": 2,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 50.5,
+          "ocr_ms": 2093.1,
+          "sampled_tree_peak_mib": 238.9,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 44,
+            "modelInitMs": 133.418746,
+            "nonemptyLines": 43,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9264199137687683,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1927.8106500000001
+          },
+          "wall_ms": 2144.8,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 28,
+                "anchors": 28,
+                "exactAnywhere": 26,
+                "exactAtAnchor": 26,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 28,
+                "repeatCandidates": 9
+              },
+              "text": {
+                "anchored": 107,
+                "anchors": 107,
+                "exactAnywhere": 103,
+                "exactAtAnchor": 103,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 107,
+                "repeatCandidates": 43
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 66.1,
+          "ocr_ms": 1417.3,
+          "sampled_tree_peak_mib": 237.6,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 37,
+            "modelInitMs": 131.243063,
+            "nonemptyLines": 34,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9254406690597534,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1238.830024
+          },
+          "wall_ms": 1484.7,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 10,
+                "anchors": 10,
+                "exactAnywhere": 8,
+                "exactAtAnchor": 8,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 10,
+                "repeatCandidates": 1
+              },
+              "text": {
+                "anchored": 40,
+                "anchors": 40,
+                "exactAnywhere": 30,
+                "exactAtAnchor": 30,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 40,
+                "repeatCandidates": 5
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 2,
+      "analyzed": 2,
+      "cold_document_wall_ms": 3647.1,
+      "inspect_ms": 17.3,
+      "sampled_child_tree_peak_mib": 238.9
+    },
+    "D05": {
+      "opened": true,
+      "page_count": 1,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 64.4,
+          "ocr_ms": 2225.4,
+          "sampled_tree_peak_mib": 220.9,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 47,
+            "modelInitMs": 135.129881,
+            "nonemptyLines": 43,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9235921502113342,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2068.643666
+          },
+          "wall_ms": 2290.7,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 42,
+                "anchors": 42,
+                "exactAnywhere": 40,
+                "exactAtAnchor": 40,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 42,
+                "repeatCandidates": 14
+              },
+              "text": {
+                "anchored": 163,
+                "anchors": 163,
+                "exactAnywhere": 156,
+                "exactAtAnchor": 156,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 163,
+                "repeatCandidates": 71
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 1,
+      "analyzed": 1,
+      "cold_document_wall_ms": 2339.7,
+      "inspect_ms": 48.6,
+      "sampled_child_tree_peak_mib": 220.9
+    },
+    "D06": {
+      "opened": true,
+      "page_count": 4,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 59.6,
+          "ocr_ms": 3381.9,
+          "sampled_tree_peak_mib": 238.6,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 59,
+            "modelInitMs": 133.518645,
+            "nonemptyLines": 59,
+            "notices": [
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9286538362503052,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3196.77092
+          },
+          "wall_ms": 3442.6,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 185,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 42,
+                "anchors": 42,
+                "exactAnywhere": 42,
+                "exactAtAnchor": 41,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 42,
+                "repeatCandidates": 14
+              },
+              "amount": {
+                "anchored": 18,
+                "anchors": 18,
+                "exactAnywhere": 5,
+                "exactAtAnchor": 4,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 18,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 3,
+                "anchors": 3,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 3,
+                "repeatCandidates": 0
+              },
+              "reference": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 121,
+                "anchors": 121,
+                "exactAnywhere": 106,
+                "exactAtAnchor": 106,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 121,
+                "repeatCandidates": 33
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 36.7,
+          "ocr_ms": 2685.5,
+          "sampled_tree_peak_mib": 237.6,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 67,
+            "modelInitMs": 132.65565600000002,
+            "nonemptyLines": 66,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9064863920211792,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2516.070575
+          },
+          "wall_ms": 2723.3,
+          "proxy_indications": {
+            "image_instances": 0,
+            "visible_native_anchors": 145,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 36,
+                "anchors": 36,
+                "exactAnywhere": 28,
+                "exactAtAnchor": 28,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 36,
+                "repeatCandidates": 11
+              },
+              "text": {
+                "anchored": 109,
+                "anchors": 109,
+                "exactAnywhere": 84,
+                "exactAtAnchor": 81,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 107,
+                "repeatCandidates": 43
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 3,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 35.8,
+          "ocr_ms": 3419.5,
+          "sampled_tree_peak_mib": 238.8,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "tableCandidate",
+            "lineCount": 73,
+            "modelInitMs": 130.541618,
+            "nonemptyLines": 72,
+            "notices": [
+              "unreadableRegion",
+              "unverifiedTable"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9252177476882935,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3250.9417040000003
+          },
+          "wall_ms": 3456.7,
+          "proxy_indications": {
+            "image_instances": 0,
+            "visible_native_anchors": 249,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 54,
+                "anchors": 54,
+                "exactAnywhere": 48,
+                "exactAtAnchor": 43,
+                "exactElsewhereOnly": 5,
+                "intersectingOcrRegion": 54,
+                "repeatCandidates": 18
+              },
+              "amount": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "reference": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 193,
+                "anchors": 193,
+                "exactAnywhere": 186,
+                "exactAtAnchor": 175,
+                "exactElsewhereOnly": 11,
+                "intersectingOcrRegion": 193,
+                "repeatCandidates": 104
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 4,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 51.0,
+          "ocr_ms": 999.9,
+          "sampled_tree_peak_mib": 239.4,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "lines",
+            "lineCount": 13,
+            "modelInitMs": 200.641626,
+            "nonemptyLines": 11,
+            "notices": [
+              "unreadableRegion"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9299164414405823,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 756.022011
+          },
+          "wall_ms": 1052.4,
+          "proxy_indications": {
+            "image_instances": 0,
+            "visible_native_anchors": 68,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 11,
+                "anchors": 11,
+                "exactAnywhere": 5,
+                "exactAtAnchor": 5,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 11,
+                "repeatCandidates": 2
+              },
+              "date": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 56,
+                "anchors": 56,
+                "exactAnywhere": 29,
+                "exactAtAnchor": 27,
+                "exactElsewhereOnly": 2,
+                "intersectingOcrRegion": 56,
+                "repeatCandidates": 10
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 4,
+      "analyzed": 4,
+      "cold_document_wall_ms": 10739.9,
+      "inspect_ms": 64.5,
+      "sampled_child_tree_peak_mib": 239.4
+    },
+    "D07": {
+      "opened": true,
+      "page_count": 9,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 83.8,
+          "ocr_ms": 3162.6,
+          "sampled_tree_peak_mib": 221.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 84,
+            "modelInitMs": 158.675626,
+            "nonemptyLines": 77,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.9238327145576477,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2973.175267
+          },
+          "wall_ms": 3248.5,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 65.7,
+          "ocr_ms": 2993.9,
+          "sampled_tree_peak_mib": 223.4,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 70,
+            "modelInitMs": 130.237259,
+            "nonemptyLines": 68,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.9252693057060242,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2830.085542
+          },
+          "wall_ms": 3060.6,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 3,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 66.3,
+          "ocr_ms": 2262.2,
+          "sampled_tree_peak_mib": 224.7,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 59,
+            "modelInitMs": 127.179181,
+            "nonemptyLines": 57,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.925057053565979,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2118.066532
+          },
+          "wall_ms": 2329.4,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 26,
+                "anchors": 26,
+                "exactAnywhere": 24,
+                "exactAtAnchor": 22,
+                "exactElsewhereOnly": 2,
+                "intersectingOcrRegion": 26,
+                "repeatCandidates": 10
+              },
+              "text": {
+                "anchored": 119,
+                "anchors": 119,
+                "exactAnywhere": 98,
+                "exactAtAnchor": 98,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 119,
+                "repeatCandidates": 34
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 4,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 49.3,
+          "ocr_ms": 286.9,
+          "sampled_tree_peak_mib": 221.6,
+          "metrics": {
+            "coverage": "unverified",
+            "layout": "lines",
+            "lineCount": 1,
+            "modelInitMs": 117.273135,
+            "nonemptyLines": 1,
+            "notices": [],
+            "orientation": {
+              "applied": 0,
+              "confidence": null,
+              "predicted": null,
+              "status": "uncertain"
+            },
+            "recognitionMs": 149.40498499999998
+          },
+          "wall_ms": 337.3,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 5,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 65.1,
+          "ocr_ms": 2633.3,
+          "sampled_tree_peak_mib": 222.1,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 76,
+            "modelInitMs": 129.611837,
+            "nonemptyLines": 76,
+            "notices": [
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9303311705589294,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2462.777983
+          },
+          "wall_ms": 2699.7,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 31,
+                "anchors": 31,
+                "exactAnywhere": 26,
+                "exactAtAnchor": 25,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 31,
+                "repeatCandidates": 3
+              },
+              "text": {
+                "anchored": 144,
+                "anchors": 144,
+                "exactAnywhere": 122,
+                "exactAtAnchor": 120,
+                "exactElsewhereOnly": 2,
+                "intersectingOcrRegion": 144,
+                "repeatCandidates": 49
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 6,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 85.1,
+          "ocr_ms": 2066.8,
+          "sampled_tree_peak_mib": 223.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 63,
+            "modelInitMs": 155.75428599999998,
+            "nonemptyLines": 63,
+            "notices": [
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.8892771005630493,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1868.393979
+          },
+          "wall_ms": 2153.0,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 19,
+                "anchors": 19,
+                "exactAnywhere": 18,
+                "exactAtAnchor": 18,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 19,
+                "repeatCandidates": 5
+              },
+              "text": {
+                "anchored": 104,
+                "anchors": 104,
+                "exactAnywhere": 95,
+                "exactAtAnchor": 92,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 104,
+                "repeatCandidates": 45
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 7,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 69.6,
+          "ocr_ms": 2040.8,
+          "sampled_tree_peak_mib": 222.3,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 44,
+            "modelInitMs": 152.464673,
+            "nonemptyLines": 42,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9268341064453125,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1855.152515
+          },
+          "wall_ms": 2111.7,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 28,
+                "anchors": 28,
+                "exactAnywhere": 25,
+                "exactAtAnchor": 24,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 28,
+                "repeatCandidates": 19
+              },
+              "text": {
+                "anchored": 102,
+                "anchors": 102,
+                "exactAnywhere": 88,
+                "exactAtAnchor": 82,
+                "exactElsewhereOnly": 6,
+                "intersectingOcrRegion": 102,
+                "repeatCandidates": 63
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 8,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 100.7,
+          "ocr_ms": 3246.7,
+          "sampled_tree_peak_mib": 218.9,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 113,
+            "modelInitMs": 150.657443,
+            "nonemptyLines": 89,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.8851500749588013,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 3058.5679840000003
+          },
+          "wall_ms": 3348.7,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 9,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 68.2,
+          "ocr_ms": 2622.0,
+          "sampled_tree_peak_mib": 223.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 86,
+            "modelInitMs": 151.58188,
+            "nonemptyLines": 77,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.890028178691864,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2426.858063
+          },
+          "wall_ms": 2691.3,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 9,
+      "analyzed": 9,
+      "cold_document_wall_ms": 22016.6,
+      "inspect_ms": 35.4,
+      "sampled_child_tree_peak_mib": 224.7
+    },
+    "D08": {
+      "opened": true,
+      "page_count": 7,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 64.8,
+          "ocr_ms": 2885.4,
+          "sampled_tree_peak_mib": 221.4,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 84,
+            "modelInitMs": 139.940404,
+            "nonemptyLines": 78,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.92228102684021,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2719.740325
+          },
+          "wall_ms": 2951.2,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "text": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 65.1,
+          "ocr_ms": 3270.1,
+          "sampled_tree_peak_mib": 220.6,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "tableCandidate",
+            "lineCount": 81,
+            "modelInitMs": 128.048471,
+            "nonemptyLines": 81,
+            "notices": [
+              "unverifiedTable"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.9227440357208252,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 3112.173364
+          },
+          "wall_ms": 3336.3,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "text": {
+                "anchored": 2,
+                "anchors": 2,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 2,
+                "repeatCandidates": 0
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 3,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 84.3,
+          "ocr_ms": 2349.7,
+          "sampled_tree_peak_mib": 223.1,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 58,
+            "modelInitMs": 130.590778,
+            "nonemptyLines": 57,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9253402352333069,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2180.388153
+          },
+          "wall_ms": 2436.8,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 29,
+                "anchors": 29,
+                "exactAnywhere": 28,
+                "exactAtAnchor": 28,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 29,
+                "repeatCandidates": 11
+              },
+              "text": {
+                "anchored": 116,
+                "anchors": 116,
+                "exactAnywhere": 102,
+                "exactAtAnchor": 102,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 116,
+                "repeatCandidates": 34
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 4,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 83.4,
+          "ocr_ms": 2709.3,
+          "sampled_tree_peak_mib": 220.3,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 80,
+            "modelInitMs": 125.87922100000002,
+            "nonemptyLines": 76,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9285576343536377,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2544.20742
+          },
+          "wall_ms": 2794.4,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 31,
+                "anchors": 31,
+                "exactAnywhere": 25,
+                "exactAtAnchor": 25,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 31,
+                "repeatCandidates": 8
+              },
+              "text": {
+                "anchored": 148,
+                "anchors": 148,
+                "exactAnywhere": 123,
+                "exactAtAnchor": 120,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 148,
+                "repeatCandidates": 51
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 5,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 66.8,
+          "ocr_ms": 1865.0,
+          "sampled_tree_peak_mib": 220.9,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 68,
+            "modelInitMs": 115.10355999999999,
+            "nonemptyLines": 67,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9223232865333557,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1725.684846
+          },
+          "wall_ms": 1933.1,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 17,
+                "anchors": 17,
+                "exactAnywhere": 15,
+                "exactAtAnchor": 15,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 17,
+                "repeatCandidates": 5
+              },
+              "text": {
+                "anchored": 107,
+                "anchors": 107,
+                "exactAnywhere": 98,
+                "exactAtAnchor": 95,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 107,
+                "repeatCandidates": 44
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 6,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 98.4,
+          "ocr_ms": 2527.2,
+          "sampled_tree_peak_mib": 226.1,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 81,
+            "modelInitMs": 177.618817,
+            "nonemptyLines": 69,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.9220001101493835,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2315.505869
+          },
+          "wall_ms": 2627.0,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {},
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 7,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 84.1,
+          "ocr_ms": 2413.7,
+          "sampled_tree_peak_mib": 218.9,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 82,
+            "modelInitMs": 159.074534,
+            "nonemptyLines": 67,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 90,
+              "confidence": 0.8830706477165222,
+              "predicted": 90,
+              "status": "automatic"
+            },
+            "recognitionMs": 2208.388996
+          },
+          "wall_ms": 2499.6,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 0,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "text": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "independent_ocr_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 7,
+      "analyzed": 7,
+      "cold_document_wall_ms": 18597.8,
+      "inspect_ms": 18.7,
+      "sampled_child_tree_peak_mib": 226.1
+    },
+    "D09": {
+      "opened": true,
+      "page_count": 7,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 65.7,
+          "ocr_ms": 3030.7,
+          "sampled_tree_peak_mib": 237.3,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 70,
+            "modelInitMs": 151.215131,
+            "nonemptyLines": 65,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9272671937942505,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2839.1047230000004
+          },
+          "wall_ms": 3097.7,
+          "proxy_indications": {
+            "image_instances": 6,
+            "visible_native_anchors": 194,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 15,
+                "anchors": 15,
+                "exactAnywhere": 13,
+                "exactAtAnchor": 13,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 15,
+                "repeatCandidates": 4
+              },
+              "amount": {
+                "anchored": 4,
+                "anchors": 4,
+                "exactAnywhere": 3,
+                "exactAtAnchor": 3,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 4,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 3,
+                "anchors": 3,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 3,
+                "repeatCandidates": 0
+              },
+              "reference": {
+                "anchored": 3,
+                "anchors": 3,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 3,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 169,
+                "anchors": 169,
+                "exactAnywhere": 159,
+                "exactAtAnchor": 156,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 168,
+                "repeatCandidates": 80
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 53.9,
+          "ocr_ms": 2920.7,
+          "sampled_tree_peak_mib": 235.8,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 61,
+            "modelInitMs": 131.154836,
+            "nonemptyLines": 56,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9266591668128967,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 2741.1052649999997
+          },
+          "wall_ms": 2976.1,
+          "proxy_indications": {
+            "image_instances": 6,
+            "visible_native_anchors": 175,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 23,
+                "anchors": 23,
+                "exactAnywhere": 19,
+                "exactAtAnchor": 19,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 23,
+                "repeatCandidates": 10
+              },
+              "amount": {
+                "anchored": 6,
+                "anchors": 6,
+                "exactAnywhere": 6,
+                "exactAtAnchor": 6,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 6,
+                "repeatCandidates": 4
+              },
+              "date": {
+                "anchored": 10,
+                "anchors": 10,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 10,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 136,
+                "anchors": 136,
+                "exactAnywhere": 124,
+                "exactAtAnchor": 118,
+                "exactElsewhereOnly": 6,
+                "intersectingOcrRegion": 136,
+                "repeatCandidates": 80
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 3,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 36.6,
+          "ocr_ms": 4342.4,
+          "sampled_tree_peak_mib": 238.8,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 163,
+            "modelInitMs": 131.959762,
+            "nonemptyLines": 161,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9217995405197144,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 4182.296713999999
+          },
+          "wall_ms": 4380.3,
+          "proxy_indications": {
+            "image_instances": 3,
+            "visible_native_anchors": 195,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 46,
+                "anchors": 46,
+                "exactAnywhere": 29,
+                "exactAtAnchor": 29,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 46,
+                "repeatCandidates": 21
+              },
+              "amount": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 28,
+                "anchors": 28,
+                "exactAnywhere": 24,
+                "exactAtAnchor": 24,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 28,
+                "repeatCandidates": 15
+              },
+              "text": {
+                "anchored": 120,
+                "anchors": 120,
+                "exactAnywhere": 103,
+                "exactAtAnchor": 100,
+                "exactElsewhereOnly": 3,
+                "intersectingOcrRegion": 120,
+                "repeatCandidates": 81
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 4,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 35.5,
+          "ocr_ms": 3511.8,
+          "sampled_tree_peak_mib": 238.4,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 112,
+            "modelInitMs": 149.089912,
+            "nonemptyLines": 112,
+            "notices": [
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.923662543296814,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3310.819867
+          },
+          "wall_ms": 3548.6,
+          "proxy_indications": {
+            "image_instances": 2,
+            "visible_native_anchors": 171,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 30,
+                "anchors": 30,
+                "exactAnywhere": 21,
+                "exactAtAnchor": 21,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 30,
+                "repeatCandidates": 14
+              },
+              "amount": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 25,
+                "anchors": 25,
+                "exactAnywhere": 22,
+                "exactAtAnchor": 21,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 25,
+                "repeatCandidates": 19
+              },
+              "text": {
+                "anchored": 115,
+                "anchors": 115,
+                "exactAnywhere": 105,
+                "exactAtAnchor": 104,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 115,
+                "repeatCandidates": 82
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 5,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 51.8,
+          "ocr_ms": 3910.5,
+          "sampled_tree_peak_mib": 237.4,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 140,
+            "modelInitMs": 139.83074000000002,
+            "nonemptyLines": 139,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9134271740913391,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3731.2119
+          },
+          "wall_ms": 3963.9,
+          "proxy_indications": {
+            "image_instances": 3,
+            "visible_native_anchors": 185,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 34,
+                "anchors": 34,
+                "exactAnywhere": 20,
+                "exactAtAnchor": 20,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 34,
+                "repeatCandidates": 11
+              },
+              "amount": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 23,
+                "anchors": 23,
+                "exactAnywhere": 20,
+                "exactAtAnchor": 20,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 23,
+                "repeatCandidates": 12
+              },
+              "text": {
+                "anchored": 127,
+                "anchors": 127,
+                "exactAnywhere": 118,
+                "exactAtAnchor": 117,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 127,
+                "repeatCandidates": 98
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 6,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 63.2,
+          "ocr_ms": 4186.6,
+          "sampled_tree_peak_mib": 228.1,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 139,
+            "modelInitMs": 160.562844,
+            "nonemptyLines": 139,
+            "notices": [
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9170097708702087,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3868.139355
+          },
+          "wall_ms": 4252.3,
+          "proxy_indications": {
+            "image_instances": 2,
+            "visible_native_anchors": 196,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 36,
+                "anchors": 36,
+                "exactAnywhere": 34,
+                "exactAtAnchor": 34,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 36,
+                "repeatCandidates": 24
+              },
+              "amount": {
+                "anchored": 1,
+                "anchors": 1,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 1,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 24,
+                "anchors": 24,
+                "exactAnywhere": 21,
+                "exactAtAnchor": 21,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 24,
+                "repeatCandidates": 17
+              },
+              "text": {
+                "anchored": 135,
+                "anchors": 135,
+                "exactAnywhere": 114,
+                "exactAtAnchor": 112,
+                "exactElsewhereOnly": 2,
+                "intersectingOcrRegion": 135,
+                "repeatCandidates": 89
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 7,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 67.9,
+          "ocr_ms": 1250.3,
+          "sampled_tree_peak_mib": 235.8,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 26,
+            "modelInitMs": 126.28943600000001,
+            "nonemptyLines": 25,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9282270669937134,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 1096.5661639999998
+          },
+          "wall_ms": 1320.0,
+          "proxy_indications": {
+            "image_instances": 2,
+            "visible_native_anchors": 74,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 13,
+                "anchors": 13,
+                "exactAnywhere": 11,
+                "exactAtAnchor": 11,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 12,
+                "repeatCandidates": 4
+              },
+              "amount": {
+                "anchored": 2,
+                "anchors": 2,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 2,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 3,
+                "anchors": 3,
+                "exactAnywhere": 2,
+                "exactAtAnchor": 2,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 3,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 56,
+                "anchors": 56,
+                "exactAnywhere": 52,
+                "exactAtAnchor": 51,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 56,
+                "repeatCandidates": 23
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 7,
+      "analyzed": 7,
+      "cold_document_wall_ms": 23573.5,
+      "inspect_ms": 34.2,
+      "sampled_child_tree_peak_mib": 238.8
+    },
+    "D10": {
+      "opened": true,
+      "page_count": 2,
+      "pages": [
+        {
+          "page": 1,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 51.5,
+          "ocr_ms": 5294.1,
+          "sampled_tree_peak_mib": 236.0,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 155,
+            "modelInitMs": 113.40647,
+            "nonemptyLines": 150,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9266819953918457,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 5145.977366
+          },
+          "wall_ms": 5347.1,
+          "proxy_indications": {
+            "image_instances": 2,
+            "visible_native_anchors": 201,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 31,
+                "anchors": 31,
+                "exactAnywhere": 14,
+                "exactAtAnchor": 13,
+                "exactElsewhereOnly": 1,
+                "intersectingOcrRegion": 31,
+                "repeatCandidates": 6
+              },
+              "date": {
+                "anchored": 2,
+                "anchors": 2,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 2,
+                "repeatCandidates": 0
+              },
+              "reference": {
+                "anchored": 4,
+                "anchors": 4,
+                "exactAnywhere": 1,
+                "exactAtAnchor": 1,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 4,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 164,
+                "anchors": 164,
+                "exactAnywhere": 100,
+                "exactAtAnchor": 90,
+                "exactElsewhereOnly": 10,
+                "intersectingOcrRegion": 164,
+                "repeatCandidates": 17
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        },
+        {
+          "page": 2,
+          "rendered": true,
+          "analyzed": true,
+          "render_ms": 70.3,
+          "ocr_ms": 3953.1,
+          "sampled_tree_peak_mib": 239.7,
+          "metrics": {
+            "coverage": "needsReview",
+            "layout": "ambiguous",
+            "lineCount": 92,
+            "modelInitMs": 151.35375100000002,
+            "nonemptyLines": 85,
+            "notices": [
+              "unreadableRegion",
+              "ambiguousLayout"
+            ],
+            "orientation": {
+              "applied": 0,
+              "confidence": 0.9262493848800659,
+              "predicted": 0,
+              "status": "automatic"
+            },
+            "recognitionMs": 3771.011305
+          },
+          "wall_ms": 4025.3,
+          "proxy_indications": {
+            "image_instances": 1,
+            "visible_native_anchors": 256,
+            "invisible_native_spans": 0
+          },
+          "proxy_comparison": {
+            "categories": {
+              "accents": {
+                "anchored": 10,
+                "anchors": 10,
+                "exactAnywhere": 3,
+                "exactAtAnchor": 3,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 10,
+                "repeatCandidates": 0
+              },
+              "date": {
+                "anchored": 7,
+                "anchors": 7,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 7,
+                "repeatCandidates": 0
+              },
+              "reference": {
+                "anchored": 4,
+                "anchors": 4,
+                "exactAnywhere": 0,
+                "exactAtAnchor": 0,
+                "exactElsewhereOnly": 0,
+                "intersectingOcrRegion": 4,
+                "repeatCandidates": 0
+              },
+              "text": {
+                "anchored": 235,
+                "anchors": 235,
+                "exactAnywhere": 137,
+                "exactAtAnchor": 105,
+                "exactElsewhereOnly": 32,
+                "intersectingOcrRegion": 233,
+                "repeatCandidates": 29
+              }
+            },
+            "invisibleSpans": 0,
+            "locatedOrderPairs": 0,
+            "orderedPairs": 0,
+            "provenance": "native_visible_proxy",
+            "referenceOrderPairs": 0
+          }
+        }
+      ],
+      "rendered": 2,
+      "analyzed": 2,
+      "cold_document_wall_ms": 9437.5,
+      "inspect_ms": 64.7,
+      "sampled_child_tree_peak_mib": 239.7
+    }
+  }
+}
