@@ -114,16 +114,49 @@ comme une projection réversible ou un export de production.
 
 ### WSL
 
-Construire et exécuter le **binaire Windows MSVC** ci-dessus. Depuis
-WSL, seule l’interopérabilité Windows est envisageable : placer le PDF,
-le diagnostic, les assets et le dossier de rapport sur un volume Windows
-local (par exemple sous `/mnt/c/`), convertir les chemins avec
-`wslpath -w`, puis appeler le `.exe` Windows avec ces chemins. Ne pas
-passer de chemin Linux natif, de chemin UNC `\\wsl.localhost\…` ou de
-montage réseau : le broker local les refuse. Un diagnostic compilé pour
-Linux sort immédiatement avec `windows_ocr_preview_required`, sans
-ouvrir le PDF. L’interopérabilité WSL doit être validée sur le poste
-cible ; elle n’est pas une autre voie de confinement.
+Depuis WSL, à la racine du dépôt :
+
+```bash
+./scripts/build-geometry-diagnostic-windows-from-wsl.sh
+
+# Utiliser le chemin imprimé par la compilation ; exemples avec espaces :
+build='/mnt/c/Users/Moi/AppData/Local/PseudoCraft/geometry-diagnostic/build.EXEMPLE'
+pdf='/mnt/c/Users/Moi/Documents privés/exemple.pdf'
+./scripts/run-geometry-diagnostic-from-wsl.sh --build-dir "$build" --pdf "$pdf"
+
+# Facultatif et hors CI : compte rendu LOCAL, EN CLAIR, sous un nom nouveau.
+# Choisir un dossier local hors dépôt Git, hors partage et hors synchronisation.
+report='/mnt/c/Users/Moi/Documents privés/diagnostic-exemple.md'
+./scripts/run-geometry-diagnostic-from-wsl.sh --build-dir "$build" --pdf "$pdf" --markdown "$report"
+```
+
+Le script construit le **binaire Windows MSVC**, pas Tauri, Node.js ou
+npm. Il copie uniquement les fichiers du commit Git courant vers un
+instantané temporaire Windows ; les modifications non commitées et
+les documents non suivis ne sont pas copiés. Le dossier affiché
+contient l’exécutable et ses assets vérifiés ; les sources temporaires
+sont supprimées ensuite. Le lanceur vérifie `SHA256SUMS` en utilisant
+la liste fixe des trois fichiers connus ; ce manifeste local détecte
+une corruption accidentelle, ce n’est ni une signature ni un
+remplacement des empreintes contrôlées par le broker Windows. Utiliser
+uniquement un build que vous avez compilé vous-même. Prérequis :
+`git`, `tar`, `wslpath`, `sha256sum` sous WSL,
+`pwsh.exe` (PowerShell 7.4+ x64), Rust 1.95.0 MSVC x64 et Visual
+Studio Build Tools configurés côté Windows, ainsi que Python 3.11+.
+Si nécessaire, passer `--python-exe 'C:\Users\Moi\Python311\python.exe'`
+au script de compilation. Pour réutiliser le wheel public déjà
+téléchargé, passer son chemin local Windows ou WSL avec `--wheel` :
+son nom, son empreinte et son contenu restent vérifiés.
+
+Le lanceur transmet uniquement des chemins au diagnostic Windows ;
+il ne copie pas le PDF et ne transforme pas le compte rendu. Le PDF
+et l’éventuel rapport doivent se trouver sur un volume Windows local
+monté dans WSL (par exemple sous `/mnt/c/`). Les chemins WSL natifs
+et les chemins UNC, dont les partages `\\wsl.localhost\…`, ne sont
+pas un moyen de contourner cette vérification. La règle de création
+sous un nouveau nom, sans écrasement, est appliquée par le binaire
+Windows. L’interopérabilité WSL n’est pas une autre voie de confinement.
+Un binaire Linux natif ne traite aucun PDF sur ce parcours.
 
 ## Rejouer les tests
 
