@@ -7,6 +7,7 @@ use super::{
         preceding_legal_form, remove_accents, same_person_spelling, spelled_medical_title,
         surname_particle,
     },
+    name_recovery,
     pseudonyms::Dictionary,
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen, restoration_boundary, word},
@@ -224,7 +225,7 @@ pub(super) fn detect_with_history(
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
     let seeds = resolve_seeds(text, candidates);
-    let (mut entities, mut alias_reviews, identity_claims) =
+    let (mut entities, mut alias_reviews, mut identity_claims) =
         propagate(text, seeds, &protected, history)?;
     without_review_overlaps(&mut alias_reviews, &reserved);
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
@@ -232,6 +233,15 @@ pub(super) fn detect_with_history(
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
     identifier_reviews.dedup_by_key(|item| (item.span, item.category));
     without_review_overlaps(&mut entities, &identifier_reviews);
+    let additional =
+        name_recovery::recover(text, &entities, &identifier_reviews, &protected, model)?;
+    for item in additional {
+        if !item.owners.is_empty() {
+            identity_claims.insert(item.detection.span, item.owners);
+        }
+        identifier_reviews.push(item.detection);
+    }
+    identifier_reviews.sort_by_key(|item| (item.span, item.category));
     Ok(DetectionReport {
         entities,
         identifier_reviews,

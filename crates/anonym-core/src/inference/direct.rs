@@ -341,6 +341,19 @@ impl ProductionModel {
 }
 
 impl InferenceEngine for ProductionModel {
+    fn reread_people(
+        &mut self,
+        excerpt: &str,
+        threshold: f32,
+    ) -> Result<Option<Vec<EntitySpan>>, InferenceError> {
+        self.infer(InferenceInput {
+            text: excerpt,
+            labels: &["person".to_owned()],
+            threshold,
+        })
+        .map(Some)
+    }
+
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
         let mut output = Vec::new();
         let chunks = super::chunks::chunks(request.text, 800);

@@ -2,6 +2,7 @@
 mod detection;
 mod export_guard;
 mod identity;
+mod name_recovery;
 mod protected;
 mod pseudonyms;
 mod review;

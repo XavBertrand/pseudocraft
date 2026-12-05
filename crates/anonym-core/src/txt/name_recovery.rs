@@ -1,0 +1,443 @@
+use super::{
+    ByteSpan, Category, Confidence, Detection, DetectionSource, TxtError,
+    detection::{Form, Identity},
+    identity::{person_name, remove_accents, surname_particle},
+    protected::ProtectedRanges,
+    surface::{canonical, restoration_boundary},
+};
+use crate::inference::{InferenceEngine, InferenceError};
+use regex::Regex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+const FLOOR: f32 = 0.65;
+const SINGLE_FLOOR: f32 = 0.80;
+const MAX_WINDOWS: usize = 8;
+const MAX_WINDOW_BYTES: usize = 256;
+const MAX_HINTS: usize = 4_096;
+const MAX_PAIR_SIDE: usize = 4;
+
+pub(super) struct Recovery {
+    pub detection: Detection,
+    pub owners: Vec<Identity>,
+}
+
+#[derive(Default)]
+struct Hint {
+    owners: BTreeSet<Identity>,
+    complete: bool,
+    formatting: bool,
+    field: bool,
+}
+
+type Owners = BTreeSet<Identity>;
+type NamePairs = BTreeMap<String, BTreeMap<String, Owners>>;
+
+#[derive(Default)]
+struct Index {
+    given: NamePairs,
+    surname: NamePairs,
+    single: BTreeMap<String, Owners>,
+}
+
+fn normalized(value: &str) -> String {
+    remove_accents(&canonical(value))
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn decent(value: &str) -> bool {
+    (3..=40).contains(&value.chars().count())
+        && value.chars().all(char::is_alphabetic)
+        && !surname_particle(value)
+}
+
+fn allowed_gap(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 16
+        && !value.contains('\t')
+        && value.chars().all(char::is_whitespace)
+        && value.bytes().filter(|&b| b == b'\n').count() <= 1
+        && value.bytes().filter(|&b| b == b'\r').count() <= 1
+}
+
+static WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{L}\p{M}\p{N}]+(?:[-‐‑'’][\p{L}\p{M}\p{N}]+)*").unwrap());
+static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?im)(?:^|\t)[\p{Zs}]*(?:nom[\p{Zs}]+et[\p{Zs}]+prénoms?|identité[\p{Zs}]+du[\p{Zs}]+signataire|signataire|à[\p{Zs}]+l['’]attention[\p{Zs}]+de)[\p{Zs}]*:[\p{Zs}]*(?<value>[^\r\n\t;]{3,88})").unwrap()
+});
+
+impl Index {
+    fn new(text: &str, entities: &[Detection]) -> Self {
+        let mut me = Self::default();
+        for entity in entities.iter().filter(|e| e.category == Category::Person) {
+            let surface = &text[entity.span.start..entity.span.end];
+            let owner = entity
+                .identity
+                .as_ref()
+                .map_or_else(|| canonical(surface), |identity| identity.canonical.clone());
+            let identity = |form| Identity {
+                canonical: owner.clone(),
+                form,
+            };
+            if let Some(parts) = person_name(surface) {
+                let left = normalized(parts.given);
+                let right = normalized(&surface[parts.given.len()..]);
+                if !decent(&left) || !decent(&right) {
+                    continue;
+                }
+                me.given
+                    .entry(left.clone())
+                    .or_default()
+                    .entry(right.clone())
+                    .or_default()
+                    .insert(identity(Form::Full));
+                me.surname
+                    .entry(right)
+                    .or_default()
+                    .entry(left.clone())
+                    .or_default()
+                    .insert(identity(Form::Full));
+                me.single
+                    .entry(left)
+                    .or_default()
+                    .insert(identity(Form::Given));
+                let family = normalized(parts.surname);
+                if decent(&family) {
+                    me.single
+                        .entry(family)
+                        .or_default()
+                        .insert(identity(Form::Surname));
+                }
+            } else {
+                let key = normalized(surface);
+                // Do not turn arbitrary short spans containing punctuation or
+                // whitespace into single-word dictionary entries.
+                if decent(&key) && WORD.find(surface).is_some_and(|m| m.as_str() == surface) {
+                    me.single
+                        .entry(key)
+                        .or_default()
+                        .insert(identity(Form::Full));
+                }
+            }
+        }
+        me
+    }
+}
+
+// Enumerate just the locally observed glyph confusion, not arbitrary edit
+// distances. The other part of the name must match an anchor exactly.
+fn alternatives(value: &str) -> BTreeSet<String> {
+    let mut result = BTreeSet::new();
+    if !(4..=40).contains(&value.chars().count()) {
+        return result;
+    }
+    for (i, c) in value.char_indices() {
+        let substitutes: &[char] = match c {
+            '0' => &['o'],
+            '1' => &['l', 'i'],
+            '5' => &['s'],
+            '8' => &['b'],
+            _ => &[],
+        };
+        for replacement in substitutes {
+            result.insert(format!(
+                "{}{replacement}{}",
+                &value[..i],
+                &value[i + c.len_utf8()..]
+            ));
+        }
+    }
+    for (from, to) in [("rn", "m"), ("m", "rn")] {
+        for (i, _) in value.match_indices(from) {
+            result.insert(format!("{}{to}{}", &value[..i], &value[i + from.len()..]));
+        }
+    }
+    result
+}
+
+fn taken(spans: &[ByteSpan], span: ByteSpan) -> bool {
+    spans
+        .get(spans.partition_point(|s| s.end <= span.start))
+        .is_some_and(|s| s.start < span.end)
+}
+
+fn window(text: &str, span: ByteSpan) -> ByteSpan {
+    // At most the current line plus its immediate neighbours. Never cross a
+    // blank line; cap long OCR lines independently of the model limits.
+    let before = &text[..span.start];
+    let after = &text[span.end..];
+    let left_break = ["\n\n", "\n\r\n"]
+        .into_iter()
+        .filter_map(|breaks| before.rfind(breaks).map(|pos| pos + breaks.len()))
+        .max()
+        .unwrap_or(0);
+    let right_break = ["\n\n", "\n\r\n"]
+        .into_iter()
+        .filter_map(|breaks| after.find(breaks))
+        .min()
+        .unwrap_or(after.len());
+    let padding = (MAX_WINDOW_BYTES.saturating_sub(span.end - span.start)) / 2;
+    let left = before
+        .rmatch_indices('\n')
+        .nth(1)
+        .map_or(0, |(i, _)| i + 1)
+        .max(left_break)
+        .max(span.start.saturating_sub(padding));
+    let right = span.end
+        + after
+            .match_indices('\n')
+            .nth(1)
+            .map_or(after.len(), |(i, _)| i)
+            .min(right_break)
+            .min(padding);
+    ByteSpan {
+        start: text.ceil_char_boundary(left),
+        end: text.floor_char_boundary(right),
+    }
+}
+
+fn plausible_single(text: &str, span: ByteSpan) -> bool {
+    if text[span.start..span.end].starts_with(char::is_uppercase) {
+        return true;
+    }
+    let before =
+        text[..span.start].trim_end_matches(|c: char| c.is_whitespace() && !c.is_control());
+    let previous = before
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or("");
+    !matches!(
+        canonical(previous).as_str(),
+        "un" | "une" | "le" | "la" | "les" | "du" | "des" | "ce" | "cette" | "ces"
+    )
+}
+
+fn pair_hint(index: &Index, left: &str, right: &str) -> Hint {
+    let mut hint = Hint::default();
+    if let Some(exact) = index.given.get(left).and_then(|m| m.get(right)) {
+        hint.owners.extend(exact.iter().cloned());
+        hint.formatting = true;
+    }
+    for (map, exact, other) in [(&index.given, left, right), (&index.surname, right, left)] {
+        if let Some(partners) = map.get(exact) {
+            for alternate in alternatives(other) {
+                if let Some(owners) = partners.get(&alternate) {
+                    hint.owners.extend(owners.iter().cloned());
+                }
+            }
+        }
+    }
+    hint.complete = !hint.owners.is_empty();
+    hint
+}
+
+pub(super) fn recover(
+    text: &str,
+    entities: &[Detection],
+    pending: &[Detection],
+    protected: &ProtectedRanges,
+    engine: &mut dyn InferenceEngine,
+) -> Result<Vec<Recovery>, TxtError> {
+    let index = Index::new(text, entities);
+    let mut occupied: Vec<_> = entities
+        .iter()
+        .chain(pending)
+        .map(Detection::span)
+        .collect();
+    occupied.sort_unstable();
+    let mut farthest = 0;
+    for s in &mut occupied {
+        farthest = farthest.max(s.end);
+        s.end = farthest;
+    }
+    let available = |span: ByteSpan| {
+        !taken(&occupied, span)
+            && !protected.overlaps(span)
+            && restoration_boundary(text, span.start, span.end)
+    };
+    let mut hints = BTreeMap::<ByteSpan, Hint>::new();
+    if !index.single.is_empty() || !index.given.is_empty() {
+        let words: Vec<_> = WORD.find_iter(text).collect();
+        let normalized_words: Vec<_> = words.iter().map(|m| normalized(m.as_str())).collect();
+        for (i, token) in words.iter().enumerate() {
+            if hints.len() >= MAX_HINTS {
+                break;
+            }
+            let word_span = ByteSpan {
+                start: token.start(),
+                end: token.end(),
+            };
+            // Isolated, lowercase repetitions need positive model evidence.
+            if let Some(owners) = index.single.get(&normalized_words[i])
+                && available(word_span)
+                && plausible_single(text, word_span)
+            {
+                let hint = hints.entry(word_span).or_default();
+                hint.owners.extend(owners.iter().cloned());
+            }
+            // Form an adjacent pair of components, allowing splits inside a
+            // compound name and a single soft line wrap, never a table tab.
+            let mut left = String::new();
+            for mid in i + 1..=(i + MAX_PAIR_SIDE).min(words.len()) {
+                if mid > i + 1 && !allowed_gap(&text[words[mid - 2].end()..words[mid - 1].start()])
+                {
+                    break;
+                }
+                left.push_str(&normalized_words[mid - 1]);
+                if left.len() > 80 || mid == words.len() {
+                    break;
+                }
+                if !index.given.contains_key(&left)
+                    && !alternatives(&left)
+                        .iter()
+                        .any(|other| index.given.contains_key(other))
+                {
+                    continue;
+                }
+                let mut right = String::new();
+                for j in mid..(mid + MAX_PAIR_SIDE).min(words.len()) {
+                    if !allowed_gap(&text[words[j - 1].end()..words[j].start()]) {
+                        break;
+                    }
+                    right.push_str(&normalized_words[j]);
+                    if right.len() > 80 {
+                        break;
+                    }
+                    let span = ByteSpan {
+                        start: token.start(),
+                        end: words[j].end(),
+                    };
+                    if !available(span) {
+                        continue;
+                    }
+                    let tail = &text[span.end..];
+                    let next =
+                        tail.trim_start_matches(|c: char| c.is_whitespace() && !c.is_control());
+                    // This would be a prefix of a different (possibly longer)
+                    // name, not a complete recovered mention.
+                    if next.len() != tail.len()
+                        && (next.starts_with(char::is_uppercase)
+                            || next.split_whitespace().next().is_some_and(surname_particle))
+                    {
+                        continue;
+                    }
+                    let hint = pair_hint(&index, &left, &right);
+                    if hint.complete {
+                        let found = hints.entry(span).or_default();
+                        found.owners.extend(hint.owners);
+                        found.complete = true;
+                        found.formatting |= hint.formatting;
+                    }
+                }
+            }
+        }
+    }
+    for capture in FIELD
+        .captures_iter(text)
+        .take(MAX_HINTS.saturating_sub(hints.len()))
+    {
+        let m = capture.name("value").unwrap();
+        let value = m.as_str().trim_end();
+        let span = ByteSpan {
+            start: m.start(),
+            end: m.start() + value.len(),
+        };
+        if available(span) && person_name(value).is_some() {
+            hints.entry(span).or_default().field = true;
+        }
+    }
+
+    let mut ranked: Vec<_> = hints.into_iter().collect();
+    ranked.sort_unstable_by_key(|(span, hint)| {
+        (
+            !hint.formatting,
+            !hint.complete,
+            !hint.field,
+            span.start,
+            std::cmp::Reverse(span.end),
+        )
+    });
+    let mut selected = BTreeMap::<usize, Recovery>::new();
+    let mut reads = BTreeMap::new();
+    let mut enabled = true;
+    for (span, hint) in ranked {
+        if selected
+            .range(..span.end)
+            .next_back()
+            .is_some_and(|(_, item)| item.detection.span.end > span.start)
+        {
+            continue;
+        }
+        let plain = &text[span.start..span.end];
+        // Two exactly matching name components already suffice to request
+        // neutral masking; save the model budget for uncertain cases.
+        if hint.formatting && person_name(plain).is_some() {
+            push_recovery(&mut selected, span, hint.owners);
+            continue;
+        }
+        if span.end - span.start > MAX_WINDOW_BYTES {
+            continue;
+        }
+        let context = window(text, span);
+        let mut confirmation = false;
+        if enabled && (reads.len() < MAX_WINDOWS || reads.contains_key(&context)) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = reads.entry(context) {
+                let excerpt = &text[context.start..context.end];
+                let Some(predictions) = engine.reread_people(excerpt, FLOOR)? else {
+                    // Inference engines that implement only the first pass
+                    // cannot confirm this or any later window.
+                    enabled = false;
+                    continue;
+                };
+                for prediction in &predictions {
+                    prediction.surface(excerpt)?;
+                    if prediction.label != "person" {
+                        return Err(InferenceError::InvalidOutput.into());
+                    }
+                }
+                slot.insert(predictions);
+            }
+            confirmation = reads.get(&context).is_some_and(|predictions| {
+                predictions.iter().any(|prediction| {
+                    // Do not accept a neighbouring detection as evidence or widen
+                    // model output across an identifier or another person's name.
+                    prediction.start + context.start == span.start
+                        && prediction.end + context.start == span.end
+                        && prediction.score
+                            >= if hint.complete || hint.field {
+                                FLOOR
+                            } else {
+                                SINGLE_FLOOR
+                            }
+                })
+            });
+        }
+        // Literal formatting equivalence has two matching name components.
+        // Glyph confusions or isolated tokens need additional contextual
+        // evidence from the separate model pass. No automatic identity link.
+        if confirmation {
+            push_recovery(&mut selected, span, hint.owners);
+        }
+    }
+    Ok(selected.into_values().collect())
+}
+
+fn push_recovery(selected: &mut BTreeMap<usize, Recovery>, span: ByteSpan, owners: Owners) {
+    selected.insert(
+        span.start,
+        Recovery {
+            detection: Detection {
+                span,
+                category: Category::Person,
+                confidence: Confidence(FLOOR),
+                source: DetectionSource::Propagation,
+                identity: None,
+            },
+            owners: owners.into_iter().collect(),
+        },
+    );
+}
