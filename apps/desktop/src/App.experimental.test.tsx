@@ -125,6 +125,32 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.open).toHaveBeenLastCalledWith(null);
   });
 
+  it("closes and clears the new-case form only after creation succeeds and selects its result", async () => {
+    const service = backend();
+    let finish!: (view: CaseView) => void;
+    vi.mocked(service.create).mockRejectedValueOnce("case_name")
+      .mockImplementationOnce(() => new Promise<CaseView>((resolve) => { finish = resolve; }));
+    await openFirst(service);
+    const newCase = { ...secondView, case: { ...second, id: "c", name: "Dossier C" }, selection: { caseId: "c", generation: 3 } };
+    fireEvent.click(button("Nouveau dossier"));
+    fireEvent.change(screen.getByLabelText("Nom du dossier"), { target: { value: "  Dossier C  " } });
+    fireEvent.click(button("Créer le dossier"));
+    await screen.findByRole("alert");
+    expect((screen.getByLabelText("Nom du dossier") as HTMLInputElement).value).toBe("  Dossier C  ");
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
+    fireEvent.click(button("Créer le dossier"));
+    expect(button("Créer le dossier").disabled).toBe(true);
+    expect(screen.getByLabelText("Nom du dossier")).toBeTruthy();
+    await act(async () => finish(newCase));
+    await screen.findByRole("heading", { name: "Dossier C" });
+    expect(service.create).toHaveBeenLastCalledWith("Dossier C");
+    expect(button("Dossier C").getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByLabelText("Nom du dossier")).toBeNull();
+    expect(service.open).toHaveBeenCalledTimes(1);
+    fireEvent.click(button("Nouveau dossier"));
+    expect((screen.getByLabelText("Nom du dossier") as HTMLInputElement).value).toBe("");
+  });
+
   it("opens a scan through the same picker in a non-exportable review", async () => {
     const service = backend();
     const page = { page: 0, pageCount: 2, image: "AA==", lines: [{ text: "IBAN lu", bounds: [0.1, 0.2, 0.8, 0.3] as [number, number, number, number] }] };

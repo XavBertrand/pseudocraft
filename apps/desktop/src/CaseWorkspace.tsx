@@ -16,6 +16,7 @@ import type {
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
+type NameForm = { mode: "create" | "rename"; value: string };
 type Work = "ocr" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
 function Feedback({ notice }: { notice: Notice | null }) {
@@ -54,8 +55,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
   const [destination, setDestination] = useState<Destination>("protect");
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [nameForm, setNameForm] = useState<"create" | "rename" | null>(null);
-  const [name, setName] = useState("");
+  const [nameForm, setNameForm] = useState<NameForm | null>(null);
   const [deleting, setDeleting] = useState<CaseSummary | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [draft, setDraft] = useState<CaseReview | null>(null);
@@ -278,12 +278,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }
 
   async function saveName() {
+    const form = nameForm;
+    if (!form) return;
+    const value = form.value.trim();
+    if (!value) return;
     await run("case", async () => {
       try {
-        if (nameForm === "create") {
-          setCase(await backend.create(name.trim()));
+        if (form.mode === "create") {
+          setCase(await backend.create(value));
         } else if (selection) {
-          const updated = await backend.rename(selection, name.trim());
+          const updated = await backend.rename(selection, value);
           updateSummary(updated);
           setActive((current) => current && { ...current, case: updated });
           setNameForm(null);
@@ -482,7 +486,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         onSelect={(id) => void open(id)} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
-        }} canCreate={storageReady} onCreate={() => { setName(""); setNameForm("create"); }} />
+        }} canCreate={storageReady} onCreate={() => setNameForm({ mode: "create", value: "" })} />
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
           <details className="desk-settings" ref={options}>
@@ -517,16 +521,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
           </div>
           {active && <div className="result-actions">
-            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => {
-              setName(active.case.name);
-              setNameForm("rename");
-            }}>Renommer</button>
+            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
             <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => void open(null)}>Fermer le dossier</button>
           </div>}</div>
           {nameForm && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
             <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
-              value={name} onChange={(event) => setName(event.target.value)} /></label>
-            <button className="button primary" disabled={!name.trim() || blocked || !storageReady}>{nameForm === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
+              value={nameForm.value} onChange={(event) => setNameForm({ ...nameForm, value: event.target.value })} /></label>
+            <button type="submit" className="button primary" disabled={!nameForm.value.trim() || blocked || !storageReady}>{nameForm.mode === "create" ? "Créer le dossier" : "Enregistrer le nom"}</button>
             <button type="button" className="button" disabled={blocked} onClick={() => setNameForm(null)}>Annuler</button>
           </form>}
           {work === "storage" && <p role="status">Ouverture des dossiers et vérification des exports…</p>}
@@ -543,7 +544,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <h2>Un dossier par affaire</h2>
             <p>Sélectionnez un dossier ou créez-en un pour commencer.</p>
             <p>Les documents d’une même affaire partagent leur dictionnaire. Vous pourrez rétablir les noms dans la réponse de votre outil IA.</p>
-            <button type="button" className="button primary" disabled={blocked} onClick={() => { setName(""); setNameForm("create"); }}>
+            <button type="button" className="button primary" disabled={blocked} onClick={() => setNameForm({ mode: "create", value: "" })}>
               Créer un dossier <ArrowRight size={17} aria-hidden="true" />
             </button>
           </div>}
