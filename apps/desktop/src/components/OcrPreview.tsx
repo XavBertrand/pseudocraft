@@ -38,9 +38,10 @@ function usefulWarnings(page: OcrPreviewPage) {
   return warnings;
 }
 
-export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose }: {
+export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContinue, onClose }: {
   page: OcrPreviewPage;
   busy: boolean;
+  preparing: boolean;
   onPage?: (page: number) => void;
   onRotation?: (rotation: "auto" | OcrRotation) => Promise<boolean>;
   onContinue?: (pages: OcrApprovalPage[]) => void;
@@ -149,10 +150,11 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
       </div>
       {onContinue && <button type="button" className="button primary" disabled={busy || !ready}
         onClick={() => onContinue(overrides.map((entry) => entry.resolution === "omitted" ? { ...entry, text: "" } : entry))}>
-        Pseudonymiser le document
+        {preparing ? "Préparation du document…" : "Pseudonymiser le document"}
       </button>}
     </div>
 
+    {preparing && <p role="status">Lecture des pages restantes et détection des informations à remplacer.</p>}
     <nav className="ocr-toolbar ocr-pagination" aria-label="Pages du document">
       <button type="button" className="button" disabled={busy || !onPage || page.page === 0} onClick={() => revisit(page.page - 1)}>Page précédente</button>
       <label htmlFor={pageId} className="sr-only">Choisir une page</label>

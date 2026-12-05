@@ -19,7 +19,7 @@ import type {
 type Notice = { text: string; error?: boolean };
 type CaseSwitch = { id: string | null; name: string | null };
 type NameForm = { mode: "create" | "rename"; value: string };
-type Work = "ocr" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
+type Work = "ocr" | "ocrApprove" | "storage" | "case" | "import" | "review" | "export" | "file" | "model";
 
 function Feedback({ notice }: { notice: Notice | null }) {
   return notice && <p className={notice.error ? "feedback error" : "feedback"} role={notice.error ? "alert" : "status"}>{notice.text}</p>;
@@ -252,7 +252,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
   }
 
-  const modelWorking = work === "import" || work === "model" || work === "ocr" || dropping;
+  const modelWorking = work === "import" || work === "model" || work === "ocr" || work === "ocrApprove" || dropping;
   useEffect(() => {
     if (!storageReady) return;
     let watching = true;
@@ -380,7 +380,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   async function approveOcr(pages: OcrApprovalPage[]) {
     if (!selection || !ocr || !backend.approveOcrReview) return;
     const approve = backend.approveOcrReview;
-    await run("ocr", async () => {
+    await run("ocrApprove", async () => {
       try {
         const review = await approve(selection, ocr.sessionId, pages);
         if (!sameSelection(selectionRef.current, selection) || !sameSelection(selection, review.selection)) return;
@@ -652,7 +652,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
-              {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked}
+              {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked} preparing={work === "ocrApprove"}
                 onPage={backend.ocrPreviewPage
                   ? (page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page, undefined, ocr.sessionId)) : undefined}
                 onRotation={backend.ocrPreviewPage
