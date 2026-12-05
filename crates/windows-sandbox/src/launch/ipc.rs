@@ -36,8 +36,9 @@ pub(super) fn transfer(
     pipes: ParentPipes,
     input: &[u8],
     timeout: Duration,
-    production: bool,
+    production_stdout_cap: Option<usize>,
 ) -> Result<Vec<u8>, Failure> {
+    let production = production_stdout_cap.is_some();
     let mut writer = pipes.input.file();
     let (send, receive) = mpsc::channel();
     if production {
@@ -65,7 +66,7 @@ pub(super) fn transfer(
     let tx = send.clone();
     let out = pipes.output.file();
     let err = pipes.error.file();
-    let cap = if production { 6_000_064 } else { STDOUT_CAP };
+    let cap = production_stdout_cap.unwrap_or(STDOUT_CAP);
     thread::Builder::new()
         .spawn(move || {
             let _ = tx.send((0, capture(out, cap)));

@@ -271,6 +271,7 @@ fn finish(lines: &mut Vec<Line>, active: &mut Option<Line>) -> Result<(), Failur
 
 /// Native text may leave the worker only via a supervisor-captured pipe.
 /// Redirecting to a regular file or terminal is not supported.
+#[cfg(target_os = "linux")]
 pub(super) fn stdout_is_pipe() -> bool {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat fills stat on success; no filesystem path is traversed.
@@ -278,6 +279,20 @@ pub(super) fn stdout_is_pipe() -> bool {
         libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) == 0
             && stat.assume_init().st_mode & libc::S_IFMT == libc::S_IFIFO
     }
+}
+
+#[cfg(windows)]
+pub(super) fn stdout_is_pipe() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(kind: u32) -> Handle;
+        fn GetFileType(handle: Handle) -> u32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = (-11_i32) as u32;
+    const FILE_TYPE_PIPE: u32 = 3;
+    // SAFETY: this queries the current process's standard handle without
+    // opening a resource or changing the inherited handle allowlist.
+    unsafe { GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE }
 }
 
 pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Result<(), Failure> {

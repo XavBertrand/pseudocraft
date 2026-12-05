@@ -24,6 +24,8 @@ use std::{
 pub enum Request {
     Inspect,
     Render { page: usize, dpi: u16 },
+    GeometryV1 { page: usize },
+    NativeV1 { page: usize },
 }
 
 #[derive(Debug)]
@@ -82,23 +84,36 @@ impl Sandbox {
             OsString::from("--library"),
             stage.join("pdfium.dll").into_os_string(),
         ];
-        match request {
-            Request::Inspect => args.push("inspect".into()),
+        let stdout_cap = match request {
+            Request::Inspect => {
+                args.push("inspect".into());
+                16 * 1024
+            }
             Request::Render { page, dpi } if page < 32 && (36..=200).contains(&dpi) => {
                 args.extend([
                     "render".into(),
                     page.to_string().into(),
                     dpi.to_string().into(),
                 ]);
+                6_000_064
+            }
+            Request::GeometryV1 { page } if page < 32 => {
+                args.extend(["geometry-v1".into(), page.to_string().into()]);
+                16 * 1024
+            }
+            Request::NativeV1 { page } if page < 32 => {
+                args.extend(["native-v1".into(), page.to_string().into()]);
+                512 * 1024
             }
             _ => return Err(WorkerUnavailable),
-        }
+        };
         launch::render_transport(
             &self.profile,
             &stage.join("pseudocraft-pdfium-worker.exe"),
             &args,
             stage,
             pdf,
+            stdout_cap,
         )
         .map_err(|_| WorkerUnavailable)
     }
