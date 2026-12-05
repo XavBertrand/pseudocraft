@@ -409,6 +409,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const errorText = error == null ? null : language === "fr" ? messageFor(error, fallback, true)
     : englishReviewErrors[error as ServiceError] ?? fallback;
 
+  const ocrGaps = draft.ocrReviewed
+    ? [...draft.text.matchAll(/\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE(?: \/ PAGE NOT TRANSCRIBED)?)\]/g)].length : 0;
+
   return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby="review-title" lang={language}
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
     <header className="review-header">
@@ -424,6 +427,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
               {draft.format === "pdf" && <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>}
+              {ocrGaps > 0 && <p role="status">{language === "fr"
+                ? `Zones ou pages non transcrites signalées dans le texte : ${ocrGaps}.`
+                : `Untranscribed regions or pages marked in the text: ${ocrGaps}.`}</p>}
               {draft.format === "pdf" && !!draft.wrappedTablePages?.length &&
                 <p>{copy.pdfWrap} {draft.wrappedTablePages.join(", ")}.</p>}
             </div>

@@ -46,6 +46,9 @@ enum Error {
     OcrModelCache,
     OcrPreviewFailed,
     OcrUnresolved,
+    OcrPageBlocked {
+        page: usize,
+    },
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,

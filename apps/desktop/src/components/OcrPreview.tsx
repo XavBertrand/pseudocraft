@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { OcrApprovalPage, OcrPreviewPage, OcrRotation } from "../types/workspace";
 
 const pageLabels: Record<NonNullable<OcrPreviewPage["pageKind"]>, string> = {
@@ -12,15 +12,11 @@ const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
 const unreadableMarker = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 const pageOmittedMarker = "[PAGE NON TRANSCRITE]";
 
-type PageDraft = Omit<OcrApprovalPage, "resolution"> & {
-  resolution?: OcrApprovalPage["resolution"];
-};
-
 function usefulWarnings(page: OcrPreviewPage) {
   const has = (code: string) => page.notices?.includes(code);
   const structure = page.structure?.notices ?? [];
   const warnings: string[] = [];
-  if (!page.image) warnings.push("L’original ne peut pas être affiché. Cette page ne peut pas être confirmée comme transcrite.");
+  if (!page.image) warnings.push("L’original ne peut pas être affiché. Laissez cette page de côté pour continuer.");
   else if (page.coverage === "not_processed" || !page.lines.some(({ text }) => text.trim())) {
     warnings.push("Aucun texte exploitable n’a été lu. Vérifiez la page et complétez le texte à la main.");
   } else if (has("unreadable_lines") || has("empty_raster_transcript") || has("recognition_unavailable")
@@ -56,26 +52,46 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
   const editor = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => { title.current?.focus(); }, []);
-  const [drafts, setDrafts] = useState<Record<number, PageDraft>>({});
+  const [drafts, setDrafts] = useState<Record<number, OcrApprovalPage>>({});
+  const [tab, setTab] = useState<"comparison" | "options">("comparison");
+  const tabsId = useId();
   const [showZones, setShowZones] = useState(false);
   const [choice, setChoice] = useState<{ pageVersion: number; rotation: "auto" | OcrRotation } | null>(null);
   const [rerunConfirmed, setRerunConfirmed] = useState<number | null>(null);
   const [omitConfirmed, setOmitConfirmed] = useState<number | null>(null);
   const [closeConfirmed, setCloseConfirmed] = useState(false);
 
-  const initialText = page.lines.map(({ text }) => text).join("\n");
+  const lines = page.lines.map(({ text }) => text.trim() ? text : unreadableMarker);
+  if (!lines.includes(unreadableMarker) && (page.notices?.includes("unreadable_lines")
+      || page.structure?.notices?.includes("unreadableRegion"))) lines.push(unreadableMarker);
+  const initialText = page.pageKind === "native" && page.structure?.coverage === "verifiedNative"
+    ? page.structure.text ?? lines.join("\n") : lines.join("\n");
   const cached = drafts[page.page];
   const draft = cached?.pageVersion === page.pageVersion ? cached : undefined;
   const text = draft?.text ?? initialText;
   const resolution = draft?.resolution;
-  const update = (nextText: string, nextResolution?: OcrApprovalPage["resolution"]) =>
-    setDrafts((all) => ({ ...all, [page.page]: { page: page.page, pageVersion: page.pageVersion, text: nextText, resolution: nextResolution } }));
-  const verified = Object.values(drafts).filter((entry) =>
-    entry.page >= 0 && entry.page < page.pageCount && (entry.page !== page.page || entry.pageVersion === page.pageVersion) && entry.resolution !== undefined);
-  const allVerified = verified.length === page.pageCount && page.pageCount > 0;
-  const omissionCount = verified.filter((entry) => entry.resolution === "omitted").length;
-  const hasText = verified.some((entry) => entry.resolution === "transcribed" && entry.text.trim());
-  const ready = allVerified && hasText;
+  const update = (nextText: string, nextResolution: OcrApprovalPage["resolution"] = "transcribed") =>
+    setDrafts((all) => {
+      const updated = { ...all };
+      if (nextText === initialText && nextResolution !== "omitted") delete updated[page.page];
+      else updated[page.page] = { page: page.page, pageVersion: page.pageVersion, text: nextText, resolution: nextResolution };
+      return updated;
+    });
+  const overrides = Object.values(drafts);
+  const omissions = overrides.filter((entry) => entry.resolution === "omitted").length;
+  const invalid = overrides.some((entry) => entry.resolution === "transcribed" && !entry.text.trim());
+  const ready = !invalid && omissions !== page.pageCount &&
+    (resolution === "omitted" || Boolean(page.image && (draft ? text.trim() : page.lines.some(({ text }) => text.trim()))));
+  const tabKeys = ["comparison", "options"] as const;
+  const selectTab = (next: typeof tabKeys[number]) => setTab(next);
+  const keyboardTab = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? "comparison" : event.key === "End" ? "options"
+      : tab === "comparison" ? "options" : "comparison";
+    selectTab(next);
+    document.getElementById(`${tabsId}-${next}`)?.focus();
+  };
   const warnings = usefulWarnings(page);
   const zones = page.lines.filter(({ text, bounds: [left, top, right, bottom] }) =>
     !text.trim() && [left, top, right, bottom].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
@@ -84,7 +100,7 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
     : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
   const canRotate = onRotation && page.image && page.orientation &&
     (page.pageKind !== "native" || page.notices?.includes("native_unverified"));
-  const changed = Boolean(draft && (draft.text !== initialText || draft.resolution));
+  const changed = Boolean(draft);
   const canTranscribe = Boolean(page.image);
   const revisit = (to: number) => {
     setChoice(null);
@@ -106,7 +122,8 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
         + (start < text.length && text[start] !== "\n" ? "\n" : "")
       : label;
     update(text.slice(0, start) + marker + text.slice(end));
-    field.focus();
+    selectTab("comparison");
+    requestAnimationFrame(() => field.focus());
   }
 
   return <section className="ocr-preview" aria-label="Vérifier le texte du document" aria-busy={busy}>
@@ -114,13 +131,27 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
       <div>
         <p className="eyebrow">01 / Préparer le document</p>
         <h3 ref={title} tabIndex={-1}>Vérifier le texte du document</h3>
-        <p>Comparez les deux versions et corrigez le texte avant de passer à la pseudonymisation. L’original ne change pas.</p>
+        <p>Vous pouvez comparer et corriger le texte, ou utiliser directement la lecture proposée. L’original ne change pas.</p>
       </div>
       <button type="button" className="button" disabled={busy} onClick={() => {
         if (Object.keys(drafts).length && !closeConfirmed) setCloseConfirmed(true);
         else onClose();
       }}>{closeConfirmed ? "Quitter et perdre les corrections" : "Fermer la vérification"}</button>
     </header>
+
+    <div className="ocr-command-bar">
+      <div className="work-nav ocr-tabs" role="tablist" aria-label="Vue du document">
+        {tabKeys.map((key) => <button key={key} type="button" role="tab" id={`${tabsId}-${key}`}
+          aria-controls={`${tabsId}-${key}-panel`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
+          onClick={() => selectTab(key)} onKeyDown={keyboardTab}>
+          {key === "comparison" ? "Comparaison" : "Détails et options"}
+        </button>)}
+      </div>
+      {onContinue && <button type="button" className="button primary" disabled={busy || !ready}
+        onClick={() => onContinue(overrides.map((entry) => entry.resolution === "omitted" ? { ...entry, text: "" } : entry))}>
+        Pseudonymiser le document
+      </button>}
+    </div>
 
     <nav className="ocr-toolbar ocr-pagination" aria-label="Pages du document">
       <button type="button" className="button" disabled={busy || !onPage || page.page === 0} onClick={() => revisit(page.page - 1)}>Page précédente</button>
@@ -130,14 +161,14 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
         {Array.from({ length: page.pageCount }, (_, index) => {
           const status = index === page.page ? resolution : drafts[index]?.resolution;
           return <option key={index} value={index}>
-            Page {index + 1}{status === "omitted" ? " · écartée" : status === "transcribed" ? " · vérifiée" : ""}
+            Page {index + 1}{status === "omitted" ? " · écartée" : status === "transcribed" ? " · corrigée" : ""}
           </option>;
         })}
       </select>
       <button type="button" className="button" disabled={busy || !onPage || page.page + 1 >= page.pageCount} onClick={() => revisit(page.page + 1)}>Page suivante</button>
       <div className="ocr-page-status" role="status">
-        Page {page.page + 1} sur {page.pageCount} · {verified.length - omissionCount}/{page.pageCount} vérifiées
-        {omissionCount > 0 && ` · ${omissionCount} écartée${omissionCount > 1 ? "s" : ""}`}
+        Page {page.page + 1} sur {page.pageCount}
+        {omissions > 0 && ` · ${omissions} écartée${omissions > 1 ? "s" : ""}`}
       </div>
     </nav>
 
@@ -146,10 +177,12 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
       <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
     </aside>}
 
+    {invalid && <p className="feedback error" role="status">Une correction a laissé une page vide. Complétez cette page ou laissez-la explicitement de côté.</p>}
+    <div role="tabpanel" id={`${tabsId}-comparison-panel`} aria-labelledby={`${tabsId}-comparison`} hidden={tab !== "comparison"}>
     <div className="ocr-columns">
       <div className="ocr-pane">
         <h4>Document original</h4>
-        <div className="ocr-image">
+        <div className="ocr-image-scroll"><div className="ocr-image">
           {page.image ? <>
             <img src={"data:image/png;base64," + page.image} alt={`Vue d’origine de la page ${page.page + 1}`} />
             {showZones && zones.length > 0 && <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
@@ -157,10 +190,22 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
                 fill="rgba(169, 80, 29, .17)" stroke="#ad4223" strokeWidth="2" vectorEffect="non-scaling-stroke" />)}
             </svg>}
           </> : <p>Aucune image disponible pour cette page.</p>}
-        </div>
+        </div></div>
         {page.image && zones.length > 0 && <button type="button" className="text-button" aria-pressed={showZones} onClick={() => setShowZones(!showZones)}>
           {showZones ? "Masquer les zones à vérifier" : `Afficher les zones à vérifier (${zones.length})`}
         </button>}
+      </div>
+      <div className="ocr-pane ocr-text-pane">
+        <h4><label htmlFor={editorId}>Texte reconnu</label></h4>
+        <textarea id={editorId} ref={editor} rows={16} disabled={busy || !onContinue || !canTranscribe || resolution === "omitted"}
+          value={resolution === "omitted" ? pageOmittedMarker : text}
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          placeholder="Saisissez le texte que vous voyez dans l’original."
+          onChange={(event) => update(event.currentTarget.value)} />
+      </div>
+    </div>
+    </div>
+    <div role="tabpanel" id={`${tabsId}-options-panel`} aria-labelledby={`${tabsId}-options`} hidden={tab !== "options"} className="ocr-options">
         {canRotate && <details className="ocr-disclosure">
           <summary>Tourner la page</summary>
           <div className="ocr-toolbar ocr-rotation">
@@ -188,53 +233,25 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
           </div>
           <small>La rotation change la lecture, pas le fichier original.</small>
         </details>}
-      </div>
-      <div className="ocr-pane ocr-text-pane">
-        <h4><label htmlFor={editorId}>Texte reconnu</label></h4>
-        <textarea id={editorId} ref={editor} rows={16} disabled={busy || !onContinue || !canTranscribe || resolution === "omitted"}
-          value={resolution === "omitted" ? pageOmittedMarker : text}
-          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-          placeholder="Saisissez le texte que vous voyez dans l’original."
-          onChange={(event) => update(event.currentTarget.value)} />
-        {onContinue && canTranscribe && resolution !== "omitted" && <>
-          <div className="ocr-marker-tools">
-            <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(handwrittenMarker)}>Signaler un passage manuscrit non transcrit</button>
-            {warnings.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(unreadableMarker)}>Signaler un passage illisible</button>}
-          </div>
-          <small>Sélectionnez un passage à remplacer, ou placez le curseur où insérer le signalement.</small>
-        </>}
-      </div>
-    </div>
-
-    {onContinue && <div className="ocr-review-actions">
-      {resolution === "omitted" ? <>
+      {onContinue && canTranscribe && resolution !== "omitted" && <>
+        <div className="ocr-marker-tools">
+          <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(handwrittenMarker)}>Signaler un passage manuscrit non transcrit</button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(unreadableMarker)}>Signaler un passage illisible</button>
+        </div>
+        <small>Dans Comparaison, sélectionnez le passage à remplacer, ou placez le curseur où insérer le signalement.</small>
+      </>}
+      {onContinue && (resolution === "omitted" ? <>
         <p role="status">Page laissée de côté. Le document final indiquera qu’elle n’a pas été transcrite.</p>
         <button type="button" className="button" disabled={busy} onClick={() => update(text)}>Reprendre cette page</button>
-      </> : <>
-        {canTranscribe && <label className="ocr-attestation">
-          <input type="checkbox" checked={resolution === "transcribed"} disabled={busy || !text.trim()}
-            onChange={(event) => update(text, event.currentTarget.checked ? "transcribed" : undefined)} />
-          <span>J’ai comparé cette page à l’original. Le texte est corrigé, et les passages non transcrits sont signalés.</span>
-        </label>}
-        {canTranscribe && !text.trim() && <small>Ajoutez le texte de la page ou signalez qu’elle n’est pas transcrite.</small>}
-        <details className="ocr-disclosure">
-          <summary>Laisser cette page de côté</summary>
-          <p>Si la page ne peut pas être vérifiée, remplacez-la par un signalement. Son texte et son image ne seront pas exportés.</p>
-          <button type="button" className="button" disabled={busy} onClick={() => {
-            if (omitConfirmed !== page.pageVersion) { setOmitConfirmed(page.pageVersion); return; }
-            update(text, "omitted");
-            setOmitConfirmed(null);
-          }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
-        </details>
-      </>}
-      <button type="button" className="button primary" disabled={busy || !ready}
-        onClick={() => onContinue(verified.sort((a, b) => a.page - b.page).map(({ page, pageVersion, text, resolution }) => ({
-          page, pageVersion, text: resolution === "omitted" ? "" : text, resolution: resolution!,
-        })))}>Continuer vers la pseudonymisation</button>
-      {!allVerified && <small>Vérifiez chaque page ou signalez explicitement celles à laisser de côté.</small>}
-      {allVerified && !hasText && <small>Il faut au moins une page avec du texte vérifié pour continuer.</small>}
-    </div>}
-
+      </> : <details className="ocr-disclosure">
+        <summary>Laisser cette page de côté</summary>
+        <p>Son texte et son image ne seront pas exportés. Seul un signalement sera conservé.</p>
+        <button type="button" className="button" disabled={busy} onClick={() => {
+          if (omitConfirmed !== page.pageVersion) { setOmitConfirmed(page.pageVersion); return; }
+          update(text, "omitted");
+          setOmitConfirmed(null);
+        }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
+      </details>)}
     <details className="ocr-disclosure ocr-diagnostics">
       <summary>Diagnostic de lecture</summary>
       <dl>
@@ -247,5 +264,6 @@ export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose
         {page.structure?.notices && page.structure.notices.length > 0 && <><dt>Alertes de mise en page</dt><dd>{page.structure.notices.join(", ")}</dd></>}
       </dl>
     </details>
+    </div>
   </section>;
 }

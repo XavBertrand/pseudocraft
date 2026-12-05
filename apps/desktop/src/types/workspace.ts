@@ -72,7 +72,7 @@ export const categories = {
   email: "Courriel", phone_number: "Téléphone", date: "Date", iban: "IBAN", nir: "Numéro de sécurité sociale",
   siren: "SIREN", siret: "SIRET", username: "Identifiant de connexion", case_id: "Référence de dossier",
   credit_card: "Carte bancaire", bank_account: "Compte bancaire", license_plate: "Immatriculation",
-  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", driving_licence: "Permis de conduire",
+  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", student_id: "Identifiant élève", driving_licence: "Permis de conduire",
 } as const;
 
 export interface ManualSpan {
@@ -221,6 +221,8 @@ export interface OcrPreviewPage {
   structure?: {
     // The Rust response projects this array to lines in the same order.
     lines: { source: "native" | "ocr" }[];
+    text?: string;
+    coverage?: "verifiedNative" | "unverified" | "needsReview";
     layout?: "lines" | "columns" | "tableCandidate" | "ambiguous";
     notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit")[];
   } | null;

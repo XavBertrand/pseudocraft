@@ -387,7 +387,18 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setOcr(null);
         showReview(review);
       } catch (error) {
-        failure(error, "Impossible de préparer la pseudonymisation. Vos corrections sont conservées.");
+        const page = error && typeof error === "object" && "ocr_page_blocked" in error
+          && error.ocr_page_blocked && typeof error.ocr_page_blocked === "object"
+          && "page" in error.ocr_page_blocked ? error.ocr_page_blocked.page : undefined;
+        if (typeof page === "number" && Number.isInteger(page) && page >= 0 && page < ocr.pageCount) {
+          if (page !== ocr.page && backend.ocrPreviewPage) {
+            const blockedPage = await backend.ocrPreviewPage(selection, page, undefined, ocr.sessionId).catch(() => null);
+            if (blockedPage?.sessionId === ocr.sessionId && sameSelection(selectionRef.current, selection)) setOcr(blockedPage);
+          }
+          setNotice({ error: true, text: `Page ${page + 1} non transcrite : complétez le texte ou laissez la page de côté dans Détails et options.` });
+        } else {
+          failure(error, "Impossible de préparer la pseudonymisation. Vos corrections sont conservées.");
+        }
       }
     });
   }
@@ -625,15 +636,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           <WorkspaceNavigation current={destination} disabled={Boolean(work || dropping || deleting || ocr)} onSelect={setDestination} />
           <Feedback notice={notice} />
           <div id="section-protect" hidden={destination !== "protect"}>
-            <section className="document-panel protect-panel" aria-labelledby="protect">
+            <section className="document-panel protect-panel" aria-labelledby={ocr ? undefined : "protect"}>
+              {!ocr && <>
               <p className="eyebrow">01 / Préparer le document</p>
               <h2 id="protect">Pseudonymiser un document</h2>
               <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie pseudonymisée. L’original ne change pas.</p>
-              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted)}
+              <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || deleting || hasInterrupted)}
                 onClick={() => void pick()}>
                 {importInProgress ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> {stageLabel}</>
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
-              </button>
+              </button></>}
               {importInProgress && importStage && <div role="status" className="feedback">
                 {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>

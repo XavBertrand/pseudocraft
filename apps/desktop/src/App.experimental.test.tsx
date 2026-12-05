@@ -151,7 +151,53 @@ describe("persistent TXT desktop workspace", () => {
     expect((screen.getByLabelText("Nom du dossier") as HTMLInputElement).value).toBe("");
   });
 
-  it("reviews every page and sends the corrected projection to the existing entity review and PDF export", async () => {
+  it("accepts a multipage OCR document in one click without visiting any other page", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    service.ocrPreviewPage = vi.fn();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 95, pageVersion: 1, page: 0, pageCount: 12, image: "AA==", coverage: "needs_review",
+      notices: ["rotation_uncertain"], lines: [{ text: "Texte synthétique", bounds: [0, 0, 1, 1] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole("tab", { name: "Comparaison", selected: true })).toBeTruthy();
+    expect(review.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Glisser un fichier TXT/ })).toBeNull();
+    fireEvent.click(review.getByRole("button", { name: "Pseudonymiser le document" }));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(service.approveOcrReview).toHaveBeenCalledExactlyOnceWith(selection, 95, []);
+    expect(service.ocrPreviewPage).not.toHaveBeenCalled();
+  });
+
+  it("locates a technical OCR blocker on a later page without losing edits", async () => {
+    const service = backend();
+    const page: OcrPreviewPage = {
+      sessionId: 96, pageVersion: 1, page: 0, pageCount: 2, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Texte synthétique", bounds: [0, 0, 1, 1] }],
+    };
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult(page));
+    service.approveOcrReview = vi.fn().mockRejectedValue({ ocr_page_blocked: { page: 1 } });
+    service.ocrPreviewPage = vi.fn(async (_, index) => index === 1 ? ({
+      ...page, page: 1, pageVersion: 2, coverage: "not_processed" as const, image: "", lines: [],
+    }) : page);
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = () => review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor(), { target: { value: "Texte corrigé" } });
+    fireEvent.click(button("Pseudonymiser le document"));
+    await screen.findByText(/Page 2 non transcrite/);
+    await screen.findByText(/Page 2 sur 2/);
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.click(button("Page précédente"));
+    await screen.findByText(/Page 1 sur 2/);
+    expect(editor().value).toBe("Texte corrigé");
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("sends only corrections to the existing entity review and preserves PDF export", async () => {
     const service = backend();
     const page: OcrPreviewPage = {
       sessionId: 7, pageVersion: 10, page: 0, pageCount: 2, image: "AA==", coverage: "needs_review",
@@ -162,7 +208,7 @@ describe("persistent TXT desktop workspace", () => {
       notices: ["unreadable_lines"],
     };
     const next = {
-      ...page, page: 1, pageVersion: 11, pageKind: "mixed", notices: ["recognition_unavailable", "mixed_raster_only"],
+      ...page, page: 1, pageVersion: 11, pageKind: "mixed", notices: ["unreadable_lines", "mixed_raster_only"],
       lines: [{ text: "Suite imprimée", bounds: [0, 0, 1, 1] }],
     } satisfies OcrPreviewPage;
     const correctedText = "Alice Exemple\nReste du texte";
@@ -184,35 +230,32 @@ describe("persistent TXT desktop workspace", () => {
     expect(button(second.name).disabled).toBe(false);
     expect(button("Nouveau dossier").disabled).toBe(true);
     const editor = () => within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
-    const confirmPage = () => within(review).getByRole<HTMLInputElement>("checkbox", { name: /J’ai comparé cette page/ });
-    const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Continuer vers la pseudonymisation" });
+    const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Pseudonymiser le document" });
     expect(within(review).getByRole("img").getAttribute("alt")).toBe("Vue d’origine de la page 1");
-    expect(editor().value).toBe("A1ice Exemple\n");
+    expect(editor().value).toBe("A1ice Exemple\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
     expect((within(review).getByText("Diagnostic de lecture").parentElement as HTMLDetailsElement).open).toBe(false);
     expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
     fireEvent.click(within(review).getByRole("button", { name: "Afficher les zones à vérifier (1)" }));
     expect(review.querySelectorAll(".ocr-image rect")).toHaveLength(1);
-    expect(proceed().disabled).toBe(true);
+    expect(proceed().disabled).toBe(false);
     fireEvent.change(editor(), { target: { value: correctedText } });
-    fireEvent.click(confirmPage());
-    expect(proceed().disabled).toBe(true);
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
+    expect(within(review).queryByRole("textbox", { name: "Texte reconnu" })).toBeNull();
+    fireEvent.click(within(review).getByRole("tab", { name: "Comparaison" }));
+    expect(editor().value).toBe(correctedText);
 
     fireEvent.click(button("Page suivante"));
     await screen.findByText(/Page 2 sur 2/);
     expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 1, undefined, page.sessionId);
-    expect(editor().value).toBe("Suite imprimée");
+    expect(editor().value).toBe("Suite imprimée\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
     expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
     expect(within(review).getByText(/y compris le texte présent dans les images/)).toBeTruthy();
-    fireEvent.click(confirmPage());
     fireEvent.click(button("Page précédente"));
     await screen.findByText(/Page 1 sur 2/);
     expect(editor().value).toBe(correctedText);
-    expect(confirmPage().checked).toBe(true);
     fireEvent.change(editor(), { target: { value: correctedText + "." } });
-    expect(confirmPage().checked).toBe(false);
-    expect(proceed().disabled).toBe(true);
+    expect(proceed().disabled).toBe(false);
     fireEvent.change(editor(), { target: { value: correctedText } });
-    fireEvent.click(confirmPage());
     fireEvent.click(proceed());
     await screen.findByText(/Modèle GLiNER ou moteur local manquant/);
     expect(editor().value).toBe(correctedText);
@@ -224,7 +267,6 @@ describe("persistent TXT desktop workspace", () => {
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
     expect(service.approveOcrReview).toHaveBeenLastCalledWith(selection, page.sessionId, [
       { page: 0, pageVersion: 10, text: correctedText, resolution: "transcribed" },
-      { page: 1, pageVersion: 11, text: "Suite imprimée", resolution: "transcribed" },
     ]);
     expect(service.pickDocument).toHaveBeenCalledOnce();
     expect(service.exportFile).not.toHaveBeenCalled();
@@ -354,10 +396,9 @@ describe("persistent TXT desktop workspace", () => {
     expect(within(review).getByText(/Vérifiez le sens de lecture/)).toBeTruthy();
     expect(within(review).getByText(/ordre des colonnes/)).toBeTruthy();
     const editor = within(review).getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
-    expect(editor.value).toBe("Titre d’origine\nTexte simulé");
+    expect(editor.value).toBe("Titre d’origine\nTexte simulé\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
     fireEvent.change(editor, { target: { value: "Correction" } });
-    const check = within(review).getByRole<HTMLInputElement>("checkbox");
-    fireEvent.click(check);
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
     const turn = within(review).getByText("Tourner la page");
     fireEvent.click(turn);
     const rotation = within(review).getByRole<HTMLSelectElement>("combobox", { name: "Rotation de lecture" });
@@ -366,10 +407,9 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Relancer la lecture"));
     expect(service.ocrPreviewPage).not.toHaveBeenCalled();
     fireEvent.click(button("Relire et perdre les corrections de cette page"));
-    await waitFor(() => expect(editor.value).toBe("Titre d’origine\nTexte simulé"));
-    expect(check.checked).toBe(false);
+    await waitFor(() => expect(editor.value).toBe("Titre d’origine\nTexte simulé\n[PASSAGE ILLISIBLE NON TRANSCRIT]"));
     expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, 270, 3, false);
-    expect(within(review).getByRole("img").getAttribute("src")).toBe("data:image/png;base64,AA==");
+    expect(review.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AA==");
 
     fireEvent.change(rotation, { target: { value: "auto" } });
     fireEvent.click(button("Relancer la lecture"));
@@ -393,8 +433,9 @@ describe("persistent TXT desktop workspace", () => {
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
     editor.setSelectionRange("Imprimé intact\n".length, "Imprimé intact\nLecture douteuse".length);
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
     fireEvent.click(review.getByRole("button", { name: "Signaler un passage manuscrit non transcrit" }));
-    expect(editor.value).toBe("Imprimé intact\n[ZONE MANUSCRITE NON TRANSCRITE]\n");
+    expect(editor.value).toBe("Imprimé intact\n[ZONE MANUSCRITE NON TRANSCRITE]\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
     expect(service.approveOcrReview).not.toHaveBeenCalled();
     expect(service.exportFile).not.toHaveBeenCalled();
   });
@@ -417,21 +458,20 @@ describe("persistent TXT desktop workspace", () => {
     expect(within(review).getByText(/L’original ne peut pas être affiché/)).toBeTruthy();
     expect(within(review).queryByRole("img")).toBeNull();
     expect(within(review).queryByRole("checkbox")).toBeNull();
-    expect(button("Continuer vers la pseudonymisation").disabled).toBe(true);
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.click(within(review).getByRole("tab", { name: "Détails et options" }));
     fireEvent.click(within(review).getByText("Laisser cette page de côté"));
     fireEvent.click(button("Omettre cette page du résultat"));
     expect(within(review).queryByText(/Page laissée de côté/)).toBeNull();
     fireEvent.click(button("Confirmer l’omission de cette page"));
     expect(within(review).getByText(/Page laissée de côté/)).toBeTruthy();
-    expect(button("Continuer vers la pseudonymisation").disabled).toBe(true);
+    expect(button("Pseudonymiser le document").disabled).toBe(false);
     fireEvent.click(button("Page suivante"));
     await screen.findByText(/Page 2 sur 2/);
-    fireEvent.click(within(review).getByRole("checkbox"));
-    fireEvent.click(button("Continuer vers la pseudonymisation"));
+    fireEvent.click(button("Pseudonymiser le document"));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.approveOcrReview).toHaveBeenCalledWith(selection, 6, [
       { page: 0, pageVersion: 1, text: "", resolution: "omitted" },
-      { page: 1, pageVersion: 2, text: "Texte natif exemple", resolution: "transcribed" },
     ]);
   });
 

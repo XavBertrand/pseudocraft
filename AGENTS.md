@@ -16,14 +16,16 @@ PseudoCraft is a Windows 11 x64 standalone desktop application for reversible ps
   cancellation. Do not select an untrusted file's processing path only from its
   name or browser MIME type. Keep case selection/revision validation and
   operation guards on the native side; reject stale results.
-- Keep OCR extraction separate from consent and export. PDF/PDFium admission,
-  recognition, page verification by the user, and an approved export are
-  different claims. Require the current reviewed projection of every page
-  (or an explicit, visible omission) before opening entity review. A failed
-  worker or an unreviewed zone must not silently become exportable or run
-  with weaker confinement. Build OCR-derived PDFs from approved text only;
-  never reuse original images, metadata or hidden layers. Preserve DPAPI,
-  producing dictionary revisions, source identity and existing resource limits.
+- Keep OCR extraction separate from consent and export. A single explicit
+  document-wide action accepts the generated projection and any user edits;
+  inspecting individual pages is optional. Recheck the session, source and
+  current version of every override on the native side. Block technical gaps
+  unless the user supplies a correction or explicitly omits that page; retain
+  neutral markers for unreadable passages. A failed worker must not silently
+  become exportable or run with weaker confinement. Build OCR-derived PDFs
+  from accepted text only; never reuse original images, metadata or hidden
+  layers. Preserve DPAPI, producing dictionary revisions, source identity and
+  existing resource limits.
 - Separate UI orchestration, runtime/model lifecycle, parsing/rendering, OCR
   structure, and worker transport/security. Follow [ARCHITECTURE.md](ARCHITECTURE.md).
   Keep research scripts/results and qualification-only probes out of runtime

@@ -83,7 +83,11 @@ body { min-width: 320px; }
 .drop-zone:disabled { opacity: .72; }
 .drop-zone svg, .drop-zone small { color: var(--muted); }
 .drop-zone .drop-arrow { margin-left: auto; }
-.ocr-preview { display: grid; gap: 16px; margin-top: 20px; }
+.ocr-preview { display: grid; gap: 12px; }
+.ocr-command-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--surface); padding-block: 4px; }
+.ocr-tabs { margin: 0; }
+.ocr-tabs button[aria-selected="true"] { color: var(--forest); border-color: var(--forest); }
+.ocr-options:not([hidden]) { display: grid; gap: 12px; }
 .ocr-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; }
 .ocr-header h3 { font-family: var(--display); font-size: clamp(24px, 3vw, 32px); color: var(--forest-dark); margin: 0 0 6px; }
 .ocr-header > div { max-width: 62ch; }
@@ -99,23 +103,18 @@ body { min-width: 320px; }
 .ocr-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 14px; align-items: start; }
 .ocr-pane { min-width: 0; display: grid; gap: 8px; }
 .ocr-pane h4 { font-size: 15px; margin: 0; }
+.ocr-image-scroll { max-height: clamp(20rem, calc(100dvh - 19rem), 100rem); overflow: auto; }
 .ocr-image { position: relative; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--paper); }
 .ocr-image p { margin: 12px; color: var(--muted); }
 .ocr-image img { display: block; width: 100%; }
 .ocr-image svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .ocr-text-pane textarea {
-  width: 100%; min-height: 19rem; max-height: 75vh; resize: vertical; padding: 13px 15px; line-height: 1.55;
+  width: 100%; height: clamp(20rem, calc(100dvh - 19rem), 100rem); resize: vertical; padding: 13px 15px; line-height: 1.55;
   background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 8px;
 }
 .ocr-text-pane textarea:disabled { background: var(--paper); color: var(--muted); }
 .ocr-pane .text-button { justify-self: start; }
 .ocr-marker-tools { display: flex; flex-wrap: wrap; gap: 5px 12px; text-align: left; }
-.ocr-review-actions {
-  padding: 12px 14px; display: grid; gap: 10px; justify-items: start;
-  border: 1px solid var(--rule); border-radius: 8px; background: var(--paper);
-}
-.ocr-attestation { display: flex; align-items: start; gap: 10px; }
-.ocr-attestation input { margin-top: 5px; flex: none; accent-color: var(--forest); }
 .ocr-disclosure { color: var(--muted); width: 100%; }
 .ocr-disclosure summary { cursor: pointer; font-weight: 650; }
 .ocr-disclosure[open] > :is(p, dl, div, button) { margin-top: 7px; }

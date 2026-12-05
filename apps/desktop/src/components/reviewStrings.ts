@@ -15,7 +15,7 @@ const fr = {
   occurrences: (count: number) => count === 1 ? "1 occurrence" : `${count} occurrences`,
   line: (line: number) => `Ligne ${line}`,
   page: (page: number) => `Page ${page}`,
-  ocrLayout: "Le résultat sera reconstruit à partir du texte vérifié. Ni la mise en page originale ni les images ne sont reprises.",
+  ocrLayout: "Le résultat sera reconstruit à partir du texte accepté. Les images et la mise en page originale ne sont pas reprises.",
   exportFormat: "Format d’export",
   textPdf: "PDF texte (sans images)",
   exportPdf: "Exporter le PDF",
@@ -88,7 +88,7 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
   occurrences: (count) => count === 1 ? "1 occurrence" : `${count} occurrences`,
   line: (line) => `Line ${line}`,
   page: (page) => `Page ${page}`,
-  ocrLayout: "The result is rebuilt from the reviewed text. It does not include the original layout or images.",
+  ocrLayout: "The result is rebuilt from the accepted text. It does not include the original layout or images.",
   exportFormat: "Export format",
   textPdf: "Text PDF (no images)",
   exportPdf: "Export PDF",
@@ -148,7 +148,7 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
     email: "Email", phone_number: "Phone", date: "Date", iban: "IBAN", nir: "Social security number",
     siren: "SIREN", siret: "SIRET", username: "Username", case_id: "Case reference",
     credit_card: "Payment card", bank_account: "Bank account", license_plate: "License plate",
-    passport: "Passport", url: "Web link", employee_id: "Employee ID", driving_licence: "Driving licence",
+    passport: "Passport", url: "Web link", employee_id: "Employee ID", student_id: "Student ID", driving_licence: "Driving licence",
   },
 };
 
