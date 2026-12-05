@@ -94,6 +94,9 @@ jobs:
           $url = "https://github.com/$($pin.repository)/releases/download/$($pin.tag)/$($pin.file)"
           curl.exe -q --head --location --fail --silent --show-error --output NUL --retry 2 --max-time 60 --proto '=https' $url
           if ($LASTEXITCODE -ne 0) { throw 'The pinned GLiNER release asset must be published and downloadable without authentication.' }
+      - name: Install and verify the three pinned OCR models from GitHub
+        if: ${{ github.event.repository.private == false }}
+        run: cargo test --locked -p anonym-service --features ocr-preview --target x86_64-pc-windows-msvc --lib ocr_preview::cache::tests::fetches_the_pinned_models_by_https -- --ignored
       - name: Fetch and validate the pinned ONNX Runtime
         run: |
           $ErrorActionPreference = 'Stop'
