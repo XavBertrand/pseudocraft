@@ -656,3 +656,20 @@ du binaire.
   conformité du **dernier Setup** n’est déclarée qu’après lecture
   du relevé de son build ; une commercialisation ajoute la décision
   de l’éditeur au titre du §4. Le verrou de diffusion reste fermé.
+
+### Premier résultat du nouveau relevé CRT
+
+Le [run 47399517080, commit `82b44cd`](https://github.com/XavBertrand/pseudocraft/actions/runs/47399517080/job/145273846266)
+confirme **172 entrées bibliothèque:membre distinctes** visibles dans
+la carte de liens du worker `5317c8a1eab817d8910ec1fbb120d9b32a144dd9022a8151b6e39ba348f00e6a`,
+attribuées à **`libcmt`, `libucrt` et `libvcruntime`**. Aucun membre
+`libcpmt` n’a été relevé. Le test IPC du véritable worker confiné, les
+tests du diagnostic, les téléchargements OCR et le contrôle PE ont réussi.
+Le ZIP et le Setup ont été produits (Tauri indique **15,94 Mio** pour le
+Setup, valeur arrondie), mais une erreur de syntaxe du vérificateur a
+empêché le relevé exact et la validation finale des deux charges. Ne pas
+présenter ce run comme une preuve de conformité ni de bon fonctionnement
+du Setup. Le contrôle de syntaxe s’exécute désormais avant compilation ;
+les tailles, empreintes et rapports intermédiaires sont collectés à
+part de la validation complète. Seules ces preuves, jamais les binaires
+sous blocage, peuvent être publiées par ce chemin.

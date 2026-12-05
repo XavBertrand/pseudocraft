@@ -37,6 +37,14 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: Parse packaging verification scripts
+        run: |
+          foreach ($script in 'tools/m3b/inspect-windows-imports.ps1', 'tools/m3b/verify-distribution-notices.ps1') {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $script), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -ne 0) { throw "Invalid packaging script ${script}: $errors" }
+          }
       - name: Select native Rust MSVC toolchain
         run: |
           rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
@@ -149,6 +157,16 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw 'Expected one Windows NSIS setup executable.' }
           Copy-Item -LiteralPath $installers[0].FullName -Destination 'target/PseudoCraft-Windows-x64-Setup.exe'
+      - name: Record generated package sizes and hashes
+        run: |
+          $files = foreach ($name in 'PseudoCraft-Windows-x64-Portable.zip', 'PseudoCraft-Windows-x64-Setup.exe') {
+            $file = Get-Item -LiteralPath (Join-Path 'target' $name)
+            $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            [ordered]@{ name = $name; bytes = $file.Length; sha256 = $sha }
+            Write-Host "Generated ${name}: $($file.Length) bytes (SHA-256 $sha)"
+          }
+          [ordered]@{ source_commit = $env:GITHUB_SHA; status = 'assembled_only'; packages = @($files) } |
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/windows-package-measurements.json -Encoding utf8
       - name: Verify the notices inside the generated ZIP and Setup
         id: notice-audit
         run: |
@@ -159,6 +177,7 @@ jobs:
             -PrerequisiteEvidence target/prerequisites/prerequisite-verification.json `
             -Evidence target/windows-notice-verification.json
       - name: Upload the notice verification evidence (no executables)
+        if: ${{ !cancelled() && hashFiles('target/windows-worker-crt-evidence.json') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: PseudoCraft-Windows-notice-verification
@@ -166,6 +185,8 @@ jobs:
             target/windows-notice-verification.json
             target/windows-pe-imports.json
             target/windows-worker-crt-evidence.json
+            target/windows-package-measurements.json
+            target/prerequisites/prerequisite-verification.json
           if-no-files-found: error
       - name: Upload the portable ZIP
         if: steps.notice-audit.outputs.publish == 'true'
