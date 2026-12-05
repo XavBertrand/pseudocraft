@@ -101,22 +101,19 @@ jobs:
           $result = $verdict | ConvertFrom-Json
           if ($result.schema -ne 2 -or $result.status -ne 'synthetic_boundary_attested' -or $result.scope -ne 'lpac_job_and_pdfium_fixture') { throw 'Synthetic LPAC boundary was not attested' }
           $verdict | Set-Content -Encoding utf8 "$dir/CI-synthetic.json"
-      - name: Upload qualification kit (synthetic only)
-        uses: actions/upload-artifact@v7
-        with:
-          name: PseudoCraft-PDFium-Synthetic-Boundary-Attestation-Windows-x64-${{ matrix.runner }}
-          path: target-pdfium/kit/
-          if-no-files-found: error
       - name: Mark diagnostic kit as unqualified
         if: ${{ failure() && steps.smoke.outcome == 'success' && steps.isolation.outcome == 'failure' }}
         shell: pwsh
         run: |
           '{"schema":2,"status":"unqualified","scope":"synthetic_only"}' | Set-Content -Encoding ascii 'target-pdfium/kit/CI-synthetic.json'
           'Diagnostic uniquement. Le test de confinement CI a echoue. Aucun document utilisateur.' | Set-Content -Encoding ascii 'target-pdfium/kit/ISOLATION-NON-QUALIFIEE.txt'
-      - name: Upload separate synthetic diagnostic kit (not qualified)
-        if: ${{ failure() && steps.smoke.outcome == 'success' && steps.isolation.outcome == 'failure' }}
+      - name: Upload PDFium qualification evidence (no executables)
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
-          name: PseudoCraft-PDFium-Synthetic-Diagnostic-NOT-QUALIFIED-${{ matrix.runner }}
-          path: target-pdfium/kit/
+          name: PseudoCraft-PDFium-Windows-evidence-${{ matrix.runner }}
+          path: |
+            target-pdfium/kit/CI-synthetic.json
+            target-pdfium/kit/SHA256SUMS.txt
+            target-pdfium/kit/ISOLATION-NON-QUALIFIEE.txt
           if-no-files-found: error

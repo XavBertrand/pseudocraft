@@ -188,17 +188,3 @@ jobs:
             target/windows-package-measurements.json
             target/prerequisites/prerequisite-verification.json
           if-no-files-found: error
-      - name: Upload the portable ZIP
-        if: steps.notice-audit.outputs.publish == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          path: target/PseudoCraft-Windows-x64-Portable.zip
-          archive: false
-          if-no-files-found: error
-      - name: Upload the setup executable
-        if: steps.notice-audit.outputs.publish == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          path: target/PseudoCraft-Windows-x64-Setup.exe
-          archive: false
-          if-no-files-found: error
