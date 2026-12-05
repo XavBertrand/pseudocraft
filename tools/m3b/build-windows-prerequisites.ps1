@@ -1,22 +1,28 @@
-param([Parameter(Mandatory = $true)][string] $Destination)
+param(
+    [Parameter(Mandatory = $true)][string] $Destination,
+    [string] $Csc = (Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+    [string] $CrtDirectory
+)
 $ErrorActionPreference = 'Stop'
 # The diagnostic is compiled using the inbox .NET Framework compiler.
 # It does not import the VC Redistributable or WebView2.
-$csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-$vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
-if (!$vs) { throw 'Cannot identify Visual Studio for the minimum CRT version.' }
-$crt = Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Redist/MSVC') -Directory |
-    Where-Object Name -Match '^\d+(\.\d+)+$' |
-    Sort-Object { [version]$_.Name } -Descending |
-    ForEach-Object { Join-Path $_.FullName 'x64/Microsoft.VC143.CRT' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
-    Select-Object -First 1
-if (!$crt) { throw 'Missing compiler-associated VC143 version data.' }
+if (!$CrtDirectory) {
+    # Keep the existing windows-2022 CI runner discovery.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
+    if (!$vs) { throw 'Cannot identify Visual Studio for the minimum CRT version.' }
+    $CrtDirectory = Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Redist/MSVC') -Directory |
+        Where-Object Name -Match '^\d+(\.\d+)+$' |
+        Sort-Object { [version]$_.Name } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'x64/Microsoft.VC143.CRT' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
+        Select-Object -First 1
+    if (!$CrtDirectory) { throw 'Missing compiler-associated VC143 version data.' }
+}
 
 $versions = @{}
 foreach ($name in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
-    $file = Get-Item -LiteralPath (Join-Path $crt $name)
+    $file = Get-Item -LiteralPath (Join-Path $CrtDirectory $name)
     $info = $file.VersionInfo
     if ($info.FileMajorPart -ne 14 -or $info.FileMinorPart -le 0) { throw "Invalid VC143 version: $name" }
     $versions[$name] = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart)

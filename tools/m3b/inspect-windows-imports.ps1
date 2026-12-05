@@ -1,18 +1,22 @@
 param(
     [Parameter(Mandatory = $true)][string] $Stage,
-    [Parameter(Mandatory = $true)][string] $Evidence
+    [Parameter(Mandatory = $true)][string] $Evidence,
+    [string] $Dumpbin
 )
 $ErrorActionPreference = 'Stop'
-$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-$vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
-if (!$vs) { throw 'MSVC is required for PE import inspection.' }
-$dumpbin = Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Tools/MSVC') -Directory |
-    Where-Object Name -Match '^\d+(\.\d+)+$' |
-    Sort-Object { [version]$_.Name } -Descending |
-    ForEach-Object { Join-Path $_.FullName 'bin/Hostx64/x64/dumpbin.exe' } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-    Select-Object -First 1
-if (!$dumpbin) { throw 'Cannot locate dumpbin from the build toolset.' }
+if (!$Dumpbin) {
+    # Keep the existing windows-2022 CI runner discovery.
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
+    if (!$vs) { throw 'MSVC is required for PE import inspection.' }
+    $Dumpbin = Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Tools/MSVC') -Directory |
+        Where-Object Name -Match '^\d+(\.\d+)+$' |
+        Sort-Object { [version]$_.Name } -Descending |
+        ForEach-Object { Join-Path $_.FullName 'bin/Hostx64/x64/dumpbin.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if (!$Dumpbin) { throw 'Cannot locate dumpbin from the build toolset.' }
+}
 $result = [ordered]@{}
 foreach ($name in 'PseudoCraft-TXT-EXPERIMENTAL.exe', 'PseudoCraft-Prerequisites.exe',
                   'assets/onnxruntime.dll', 'assets/onnxruntime_providers_shared.dll',

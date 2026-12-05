@@ -1,0 +1,180 @@
+param(
+    [string] $PythonExe = 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe',
+    [switch] $AllowPythonLauncherFallback
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+
+function Invoke-Checked([string] $Label, [string] $Tool, [string[]] $Arguments) {
+    Write-Host $Label
+    & $Tool @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Label (code $LASTEXITCODE)." }
+}
+
+function Get-PinnedArchive([string] $Url, [string] $Path, [string] $Sha256) {
+    if ($Url -notlike 'https://*' -or $Sha256 -notmatch '^[0-9a-f]{64}$') {
+        throw 'URL HTTPS ou empreinte SHA-256 invalide dans la configuration du build.'
+    }
+    Invoke-WebRequest -Uri $Url -OutFile $Path -TimeoutSec 120 -AllowInsecureRedirect:$false
+    if ((Get-FileHash -LiteralPath $Path).Hash -ne $Sha256) {
+        throw "Empreinte SHA-256 incorrecte pour $([IO.Path]::GetFileName($Path))."
+    }
+}
+
+function Test-PortableZip([string] $Zip, [string] $Stage) {
+    $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($file in Get-ChildItem -LiteralPath $Stage -File -Recurse -Force) {
+        if ($file.Name -match '^(msvcp|vcruntime|concrt|vcomp|ucrtbase|api-ms-win-crt-).*\.dll$' -or
+            $file.Name -match '^(MicrosoftEdgeWebView2.*|msedgewebview2|vc_redist.*)\.exe$|^WebView2Loader\.dll$') {
+            throw "Runtime Microsoft inattendu dans le paquet : $($file.Name)."
+        }
+        $relative = [IO.Path]::GetRelativePath($Stage, $file.FullName).Replace('\', '/')
+        $expected.Add("_application/$relative", $file.FullName)
+    }
+    $expected.Add('PseudoCraft.exe', (Join-Path $Stage 'PseudoCraft-Prerequisites.exe'))
+    $expected.Add('LISEZ-MOI-READ-ME.md', (Join-Path $root 'docs/windows-light-validation.md'))
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $name = $entry.FullName.Replace('\', '/')
+            if ($name.EndsWith('/')) { continue }
+            if (!$expected.ContainsKey($name)) {
+                throw "Entrée inattendue ou en double dans le ZIP : $($entry.FullName)."
+            }
+            $stream = $entry.Open()
+            try {
+                $actual = (Get-FileHash -InputStream $stream).Hash
+            } finally { $stream.Dispose() }
+            if ($actual -cne (Get-FileHash -LiteralPath $expected[$name]).Hash) {
+                throw "Contenu différent de l’assemblage vérifié : $($entry.FullName)."
+            }
+            [void]$expected.Remove($name)
+        }
+        if ($expected.Count) { throw "Fichiers manquants dans le ZIP : $($expected.Keys -join ', ')." }
+    } finally { $archive.Dispose() }
+}
+
+$step = 'Vérification des prérequis'
+try {
+    $root = Split-Path -Parent $PSScriptRoot
+    Set-Location -LiteralPath $root
+    if (!$IsWindows -or $PSVersionTable.PSVersion -lt [version]'7.4' -or
+        [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64' -or
+        [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64' -or
+        [Environment]::OSVersion.Version.Build -lt 22000 -or $root -notmatch '^[a-z]:\\') {
+        throw "Utilisez Windows 11 x64 et PowerShell 7.4+ x64, avec l’instantané sur un lecteur Windows local."
+    }
+    foreach ($tool in 'node.exe', 'npm.cmd', 'rustup.exe', 'cargo.exe') {
+        if (!(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "Outil Windows absent du PATH : $tool. Vérifiez Node.js 24 x64 avec npm et Rustup."
+        }
+    }
+    $node = & node.exe -p 'process.platform + " " + process.arch + " " + process.versions.node'
+    if ($LASTEXITCODE -ne 0 -or $node -notmatch '^win32 x64 24\.') {
+        throw 'Installez Node.js 24 x64 pour Windows et vérifiez le PATH Windows.'
+    }
+    $allowFallback = $AllowPythonLauncherFallback -or !$PSBoundParameters.ContainsKey('PythonExe')
+    if ([string]::IsNullOrWhiteSpace($PythonExe) -or ![IO.Path]::IsPathFullyQualified($PythonExe)) {
+        throw 'Indiquez un chemin Windows absolu pour Python avec --python-exe.'
+    }
+    $pythonCommand = $PythonExe
+    $pythonPrefix = @()
+    if (!(Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
+        if (!$allowFallback) {
+            throw "Exécutable Python introuvable : $PythonExe"
+        }
+        $launcher = Get-Command 'py.exe' -CommandType Application -ErrorAction SilentlyContinue
+        if (!$launcher) {
+            throw "Python introuvable à $PythonExe et py.exe absent du PATH Windows. Indiquez un chemin avec --python-exe."
+        }
+        $pythonCommand = $launcher.Source
+        $pythonPrefix = @('-3')
+    }
+    Invoke-Checked 'Vérification de Python 3.11 ou supérieur' $pythonCommand ($pythonPrefix + @(
+        '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11 ou superieur est requis.")'
+    ))
+    $target = 'x86_64-pc-windows-msvc'
+    $env:RUSTUP_TOOLCHAIN = "1.95.0-$target"
+    $rust = & rustup.exe toolchain list
+    if ($LASTEXITCODE -ne 0 -or !($rust -match "^$($env:RUSTUP_TOOLCHAIN)(\s|$)")) {
+        throw "Installez le toolchain Windows avec rustup toolchain install $($env:RUSTUP_TOOLCHAIN) --profile minimal."
+    }
+    Invoke-Checked 'Vérification de Cargo MSVC' 'cargo.exe' @('--version')
+
+    $buildTools = & (Join-Path $PSScriptRoot 'select-windows-build-tools.ps1')
+
+    $env:CARGO_TARGET_DIR = Join-Path $root 'target'
+    Remove-Item Env:RUSTFLAGS, Env:CARGO_ENCODED_RUSTFLAGS, Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS -ErrorAction SilentlyContinue
+    $out = (New-Item -ItemType Directory -Path $env:CARGO_TARGET_DIR).FullName
+    $desktop = Join-Path $root 'apps/desktop'
+    $step = 'Installation des dépendances npm et vérification de Tauri'
+    Push-Location -LiteralPath $desktop
+    try {
+        Invoke-Checked 'Installation npm depuis le verrou' 'npm.cmd' @('ci')
+        Invoke-Checked 'Vérification des versions Tauri' 'npm.cmd' @('run', 'check:tauri')
+    } finally { Pop-Location }
+
+    $step = 'Préparation vérifiée de PDFium et compilation du worker confiné'
+    $pdfium = Join-Path $out 'pdfium'
+    $wheel = Join-Path $out 'pypdfium2-5.15.2-py3-none-win_amd64.whl'
+    $wheelUrl = 'https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/'
+    Get-PinnedArchive ($wheelUrl + (Split-Path -Leaf $wheel)) $wheel '74d1bace34fb01c660d0b64344d5a4b7d276942b7c6623c88ab59ea21c5acfbd'
+    Invoke-Checked 'Extraction de la DLL PDFium épinglée' $pythonCommand ($pythonPrefix + @(
+        'research/pdf-compat/pdfium-worker/windows_asset.py', $wheel, $pdfium
+    ))
+    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    $workerTarget = Join-Path $out 'production-pdfium'
+    $linkMap = Join-Path $out 'worker.map'
+    try {
+        Invoke-Checked 'Compilation MSVC du worker PDFium avec CRT statique' 'cargo.exe' @(
+            'rustc', '--locked', '--release', '--target-dir', $workerTarget, '--target', $target,
+            '--manifest-path', 'crates/pdfium-worker/Cargo.toml', '--features', 'windows-confined',
+            '--', '-C', "link-arg=/MAP:$linkMap"
+        )
+    } finally { Remove-Item Env:RUSTFLAGS }
+    $worker = Join-Path $pdfium 'pseudocraft-pdfium-worker.exe'
+    Copy-Item -LiteralPath (Join-Path $workerTarget "$target/release/pseudocraft-pdfium-worker.exe") -Destination $worker
+    $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
+
+    $step = "Compilation de l’application Tauri Windows x64"
+    Push-Location -LiteralPath $desktop
+    try {
+        Invoke-Checked $step 'npm.cmd' @(
+            'run', 'tauri', '--', 'build', '--target', $target, '--features', 'experimental',
+            '--config', 'src-tauri/tauri.m3b-experimental.conf.json', '--no-bundle', '--ci', '--', '--locked'
+        )
+    } finally { Pop-Location }
+
+    $step = "Préparation vérifiée d’ONNX Runtime et collecte des notices"
+    $runtime = (Get-Content -LiteralPath 'tools/m2/runtime-assets.json' -Raw | ConvertFrom-Json -AsHashtable).windows
+    $ortZip = Join-Path $out 'ort.zip'
+    $ortExpanded = Join-Path $out 'ort-expanded'
+    $ort = (New-Item -ItemType Directory -Path (Join-Path $out 'ort')).FullName
+    Get-PinnedArchive $runtime.url $ortZip $runtime.archive_sha256
+    Expand-Archive -LiteralPath $ortZip -DestinationPath $ortExpanded
+    foreach ($name in $runtime.files.Keys) {
+        Copy-Item -LiteralPath (Join-Path $ortExpanded $name) -Destination $ort
+    }
+    $notices = Join-Path $out 'distribution-notices'
+    Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand ($pythonPrefix + @(
+        'tools/m3b/collect-distribution-notices.py', $notices
+    ))
+
+    $step = 'Assemblage et contrôle du ZIP portable léger'
+    $prerequisites = Join-Path $out 'prerequisites'
+    $stage = Join-Path $out 'experimental-package'
+    $zip = Join-Path $out 'PseudoCraft-Windows-x64-Portable-DEV.zip'
+    & ./tools/m3b/build-windows-prerequisites.ps1 -Destination $prerequisites -Csc $buildTools.Csc -CrtDirectory $buildTools.CrtDirectory
+    & ./tools/m3b/assemble-experimental.ps1 `
+        -Executable (Join-Path $out "$target/release/pseudocraft.exe") `
+        -RuntimeDirectory $ort -Destination $stage -NoticeDirectory $notices `
+        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium
+    & ./tools/m3b/inspect-windows-imports.ps1 -Stage $stage -Evidence (Join-Path $out 'windows-pe-imports.json') -Dumpbin $buildTools.Dumpbin
+    & ./tools/m3b/pack-windows-portable.ps1 -Stage $stage -Portable $zip
+    Test-PortableZip $zip $stage
+} catch {
+    [Console]::Error.WriteLine("Échec — ${step} : $($_.Exception.Message)")
+    exit 1
+}
