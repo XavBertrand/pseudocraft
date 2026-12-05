@@ -35,7 +35,7 @@ export type ServiceError =
   | "unsupported_file"
   | "pdf_image_content" | "pdf_encrypted" | "pdf_unreliable_text" | "pdf_unsupported" | "pdf_invalid" | "pdf_limit"
   | "import_cancelled"
-  | "ocr_assets_missing" | "ocr_preview_failed"
+  | "ocr_assets_missing" | "ocr_preview_failed" | "ocr_unresolved"
   | "ocr_model_missing"
   | "ocr_model_download" | "ocr_model_invalid" | "ocr_model_cache"
   | "invalid_selection"
@@ -102,6 +102,7 @@ export interface ReviewDraft {
   token: string;
   filename: string;
   format?: "txt" | "pdf";
+  ocrReviewed?: boolean;
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
@@ -208,6 +209,8 @@ export interface RestoreTarget {
 export type OcrRotation = 0 | 90 | 180 | 270;
 
 export interface OcrPreviewPage {
+  sessionId: number;
+  pageVersion: number;
   page: number;
   pageCount: number;
   image: string;
@@ -229,6 +232,13 @@ export interface OcrPreviewPage {
   } | null;
 }
 
+export interface OcrApprovalPage {
+  page: number;
+  pageVersion: number;
+  text: string;
+  resolution: "transcribed" | "omitted";
+}
+
 export interface CaseBackend {
   initialize(recover: boolean): Promise<CaseStartup>;
   create(name: string): Promise<CaseView>;
@@ -239,8 +249,9 @@ export interface CaseBackend {
   modelStatus(): Promise<ModelStatus>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;
-  ocrPreviewPage?(selection: CaseSelection, page: number, rotation?: OcrRotation): Promise<OcrPreviewPage>;
-  closeOcrPreview?(selection: CaseSelection): Promise<void>;
+  ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
+  closeOcrPreview?(selection: CaseSelection, sessionId: number): Promise<void>;
+  approveOcrReview?(selection: CaseSelection, sessionId: number, pages: OcrApprovalPage[]): Promise<CaseReview>;
   pickDocument(selection: CaseSelection): Promise<ImportedDocument | null>;
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;

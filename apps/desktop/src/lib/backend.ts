@@ -16,6 +16,7 @@ const messages: Record<ServiceError, string> = {
   ocr_model_download: "Le téléchargement des modèles OCR a échoué. Vérifiez la connexion, puis réessayez.",
   ocr_model_invalid: "Un modèle OCR n’a pas pu être vérifié. Réessayez le chargement.",
   ocr_model_cache: "Impossible de lire ou d’écrire le cache OCR dans votre dossier personnel. Vérifiez les droits d’accès et l’espace disque.",
+  ocr_unresolved: "Toutes les pages doivent être vérifiées. Rouvrez les pages à vérifier, corrigez le texte et confirmez votre choix.",
   ocr_preview_failed: "L’aperçu OCR a échoué. Vérifiez les ressources du moteur ou essayez un autre PDF.",
   invalid_selection: "Sélectionnez un seul fichier valide.",
   session_not_found: "Ce dossier n’est plus disponible. Sélectionnez un autre dossier.",
@@ -68,6 +69,7 @@ const messages: Record<ServiceError, string> = {
 };
 
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
+  ocr_unresolved: "Review every page, correct the text and confirm how to handle any untranscribed content.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
   ocr_model_download: "The OCR model download failed. Check your connection and try again.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
@@ -115,9 +117,10 @@ export async function connectBackend(): Promise<BackendConnection> {
           modelStatus: () => invoke("get_model_status"),
           downloadModels: (kind) => invoke("download_models", { kind }),
           importModelPack: (kind) => invoke("import_model_pack", { kind }),
-          ocrPreviewPage: (selection, page, rotation) => invoke("get_ocr_preview_page",
-            rotation === undefined ? { selection, page } : { selection, page, rotation }),
-          closeOcrPreview: (selection) => invoke("close_ocr_preview", { selection }),
+          ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
+            { selection, page, rotation, sessionId, resetRotation }),
+          closeOcrPreview: (selection, sessionId) => invoke("close_ocr_preview", { selection, sessionId }),
+          approveOcrReview: (selection, sessionId, pages) => invoke("approve_ocr_review", { selection, sessionId, pages }),
           pickDocument: (selection) => invoke("pick_document", { selection }),
           cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
           onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),

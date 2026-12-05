@@ -219,6 +219,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   onResolveIssue(): void;
 }) {
   const copy = reviewStrings[language];
+  const pdfOutput = draft.ocrReviewed && /\.pdf$/i.test(filename.trim());
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const source = useRef<HTMLPreElement>(null);
@@ -385,7 +386,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <FileText size={23} aria-hidden="true" />
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
-              {draft.format === "pdf" && <p>{copy.pdfLayout}</p>}
+              {draft.format === "pdf" && <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>}
               {draft.format === "pdf" && !!draft.wrappedTablePages?.length &&
                 <p>{copy.pdfWrap} {draft.wrappedTablePages.join(", ")}.</p>}
             </div>
@@ -419,6 +420,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         {approved ? <>
           <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
+            {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={pdfOutput ? "pdf" : "txt"}
+              onChange={(event) => {
+                const stem = filename.trim().replace(/\.(?:pdf|txt)$/i, "");
+                onFilename(`${stem}.${event.currentTarget.value}`);
+              }}>
+              <option value="pdf">{copy.textPdf}</option><option value="txt">TXT</option>
+            </select></label>}
             <label>{copy.filename}<input required autoComplete="off" spellCheck={false} value={filename} disabled={busy}
               onChange={(event) => onFilename(event.target.value)} /></label>
             <p>{copy.destination}</p>
@@ -514,7 +522,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <p className="review-meta">{!approved && unresolved.length === 0 && active.length === 0
               ? copy.needSubstitution : copy.experimental}</p>
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
-              {exporting ? copy.exporting : copy.export}
+              {exporting ? copy.exporting : pdfOutput ? copy.exportPdf : copy.export}
             </button> : <button key="preview" className="button primary" type="button" disabled={busy || Boolean(showIssue) || unresolved.length > 0 || active.length === 0} onClick={(event) => { event.preventDefault(); submit(); }}>
               {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
             </button>}

@@ -1,192 +1,251 @@
-import { useId, useState } from "react";
-import type { OcrPreviewPage, OcrRotation } from "../types/workspace";
+import { useEffect, useId, useRef, useState } from "react";
+import type { OcrApprovalPage, OcrPreviewPage, OcrRotation } from "../types/workspace";
 
 const pageLabels: Record<NonNullable<OcrPreviewPage["pageKind"]>, string> = {
-  native: "Texte natif",
-  scanned: "Page scannée",
-  mixed: "Texte natif et image",
-  indeterminate: "Type indéterminé",
+  native: "Texte natif", scanned: "Page scannée", mixed: "Texte natif et image", indeterminate: "Type indéterminé",
+};
+const rotationOptions: ReadonlyArray<["auto" | OcrRotation, string]> = [
+  ["auto", "Automatique"], [0, "0° (sans rotation)"], [90, "90° vers la gauche"],
+  [180, "180°"], [270, "90° vers la droite (270°)"],
+];
+const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
+const unreadableMarker = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+const pageOmittedMarker = "[PAGE NON TRANSCRITE]";
+
+type PageDraft = Omit<OcrApprovalPage, "resolution"> & {
+  resolution?: OcrApprovalPage["resolution"];
 };
 
-const noticeLabels: Readonly<Record<string, string>> = {
-  pdfium_raster_review: "Lecture de l’image de la page avec PDFium. Le texte natif et la couverture ne sont pas vérifiés.",
-  raster_reduced_resolution: "Page rendue à résolution réduite. Vérifiez la lisibilité des petits caractères.",
-  render_unavailable: "L’image d’origine n’a pas pu être affichée.",
-  raster_budget: "La page dépasse les limites de lecture de l’aperçu.",
-  recognition_unavailable: "Le moteur n’a pas pu lire cette page.",
-  empty_transcript: "Le moteur n’a renvoyé aucun texte.",
-  empty_raster_transcript: "Aucun texte n’a été lu dans la zone d’image.",
-  unreadable_lines: "Certaines zones repérées n’ont pas pu être lues.",
-  mixed_raster_only: "Aucune lecture combinée vérifiée du texte natif et de l’image n’est disponible.",
-  rotation_uncertain: "L’orientation n’a pas pu être déterminée avec assez de confiance.",
-  native_unverified: "Le texte natif n’a pas pu être vérifié.",
-  page_not_admitted: "Ce type de page n’est pas pris en charge par l’aperçu.",
-};
-
-const layoutLabels = {
-  lines: null,
-  columns: "Colonnes repérées : vérifiez l’ordre de lecture.",
-  tableCandidate: "Tableau possible : l’association des valeurs aux cellules n’est pas vérifiée.",
-  ambiguous: "Mise en page ambiguë : vérifiez l’ordre de lecture et les regroupements.",
-};
-
-function rotationMessage(orientation: NonNullable<OcrPreviewPage["orientation"]>) {
-  if (orientation.status === "manual") return `Rotation manuelle appliquée à la lecture : ${orientation.applied}°.`;
-  if (orientation.status === "uncertain") return "Orientation incertaine : aucune rotation appliquée à la lecture.";
-  if (orientation.status === "unavailable") return "Détection automatique de l’orientation indisponible.";
-  return orientation.applied === 0
-    ? "Aucune rotation appliquée à la lecture."
-    : `Rotation automatique appliquée à la lecture : ${orientation.applied}°.`;
+function usefulWarnings(page: OcrPreviewPage) {
+  const has = (code: string) => page.notices?.includes(code);
+  const structure = page.structure?.notices ?? [];
+  const warnings: string[] = [];
+  if (!page.image) warnings.push("L’original ne peut pas être affiché. Cette page ne peut pas être confirmée comme transcrite.");
+  else if (page.coverage === "not_processed" || !page.lines.some(({ text }) => text.trim())) {
+    warnings.push("Aucun texte exploitable n’a été lu. Vérifiez la page et complétez le texte à la main.");
+  } else if (has("unreadable_lines") || has("empty_raster_transcript") || has("recognition_unavailable")
+    || has("raster_budget") || has("page_not_admitted") || structure.includes("unreadableRegion")) {
+    warnings.push("Des passages n’ont pas été lus. Complétez-les ou signalez-les dans le texte.");
+  }
+  if (page.image && (has("mixed_raster_only") || has("native_unverified"))) {
+    warnings.push("Comparez aussi le texte imprimé à l’original, y compris le texte présent dans les images.");
+  }
+  if (page.orientation?.status === "uncertain" || has("rotation_uncertain")) {
+    warnings.push("Vérifiez le sens de lecture. Si besoin, tournez la page et relancez la lecture.");
+  }
+  if ((page.structure?.layout && page.structure.layout !== "lines") || structure.includes("ambiguousLayout")) {
+    warnings.push("Vérifiez l’ordre des colonnes et à quelle ligne appartiennent les valeurs des tableaux.");
+  }
+  if (page.image && (has("raster_reduced_resolution") || structure.includes("analysisLimit") || structure.includes("invalidGeometry"))) {
+    warnings.push("Certains détails peuvent manquer. Comparez les petits caractères à l’original.");
+  }
+  return warnings;
 }
 
-const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
-type RotationOption = "auto" | OcrRotation;
-const rotationOptions: ReadonlyArray<[RotationOption, string]> = [
-  ["auto", "Automatique"],
-  [0, "0° (sans rotation)"],
-  [90, "90° vers la gauche"],
-  [180, "180°"],
-  [270, "90° vers la droite (270°)"],
-];
-
-export function OcrPreview({ page, busy, onPage, onRotation, onClose }: {
+export function OcrPreview({ page, busy, onPage, onRotation, onContinue, onClose }: {
   page: OcrPreviewPage;
   busy: boolean;
   onPage?: (page: number) => void;
-  onRotation?: (rotation?: OcrRotation) => void;
+  onRotation?: (rotation: "auto" | OcrRotation) => Promise<boolean>;
+  onContinue?: (pages: OcrApprovalPage[]) => void;
   onClose: () => void;
 }) {
+  const editorId = useId();
+  const pageId = useId();
   const rotationId = useId();
-  const correctionId = useId();
-  const [selected, setSelected] = useState<{ page: OcrPreviewPage; line: number } | null>(null);
-  const [choice, setChoice] = useState<{ page: OcrPreviewPage; rotation: RotationOption } | null>(null);
-  const [corrections, setCorrections] = useState<{ page: OcrPreviewPage; lines: Map<number, string> } | null>(null);
-  const [handwritten, setHandwritten] = useState<{ page: OcrPreviewPage; lines: Set<number>; unlocated: boolean } | null>(null);
-  const localHandwritten = handwritten?.page === page ? handwritten : null;
-  if (handwritten && !localHandwritten) setHandwritten(null);
-  const selectedLine = selected?.page === page ? selected.line : null;
-  const bounds = selectedLine === null ? null : page.lines[selectedLine]?.bounds;
-  const currentCorrections = corrections?.page === page ? corrections.lines : undefined;
-  if (corrections && !currentCorrections) setCorrections(null);
-  const editableLine = selectedLine !== null && page.structure?.lines[selectedLine]?.source === "ocr"
-    ? page.lines[selectedLine] : null;
-  const selectedAsHandwritten = selectedLine !== null && localHandwritten?.lines.has(selectedLine);
-  const updateHandwritten = (line: number | null) => {
-    setHandwritten((current) => {
-      const prior = current?.page === page ? current : null;
-      const lines = new Set(prior?.lines);
-      const unlocated = line === null ? !(prior?.unlocated ?? false) : (prior?.unlocated ?? false);
-      if (line !== null) {
-        if (lines.has(line)) lines.delete(line);
-        else lines.add(line);
-      }
-      return lines.size || unlocated ? { page, lines, unlocated } : null;
-    });
-  };
-  const pendingRotation = choice?.page === page ? choice.rotation
-    : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
-  const showsOrientation = page.image && page.orientation &&
-    (page.pageKind !== "native" || page.notices?.includes("native_unverified"));
-  const canRotate = onRotation && showsOrientation;
-  const notices = [...new Set((page.notices ?? []).filter((code) =>
-    code !== "rotation_uncertain" || page.orientation?.status !== "uncertain"
-  ).map((code) =>
-    Object.hasOwn(noticeLabels, code) ? noticeLabels[code] : "Une limite de lecture a été signalée sur cette page."
-  ))];
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { title.current?.focus(); }, []);
+  const [drafts, setDrafts] = useState<Record<number, PageDraft>>({});
+  const [showZones, setShowZones] = useState(false);
+  const [choice, setChoice] = useState<{ pageVersion: number; rotation: "auto" | OcrRotation } | null>(null);
+  const [rerunConfirmed, setRerunConfirmed] = useState<number | null>(null);
+  const [omitConfirmed, setOmitConfirmed] = useState<number | null>(null);
+  const [closeConfirmed, setCloseConfirmed] = useState(false);
 
-  return <section className="ocr-preview" aria-label="Aperçu OCR local" aria-busy={busy}>
-    <h3>Aperçu OCR local</h3>
-    <p>Le texte peut être incomplet ou erroné, même si la lecture paraît correcte.
-      Comparez-le à la page d’origine. Aucun export ni pseudonymisation n’est disponible depuis cet aperçu.</p>
-    <div className="ocr-toolbar">
-      <button type="button" className="button" disabled={busy || !onPage || page.page === 0} onClick={() => onPage?.(page.page - 1)}>Page précédente</button>
-      <span role="status">Page {page.page + 1} sur {page.pageCount}</span>
-      <button type="button" className="button" disabled={busy || !onPage || page.page + 1 >= page.pageCount} onClick={() => onPage?.(page.page + 1)}>Page suivante</button>
-      <button type="button" className="button" disabled={busy} onClick={onClose}>Fermer l’aperçu OCR</button>
-    </div>
-    <div aria-live="polite">
-      {page.pageKind && <p>Type de page : {pageLabels[page.pageKind] ?? pageLabels.indeterminate}.</p>}
-      {page.coverage === "not_processed" ? <p><strong>Page non traitée.</strong> L’aperçu ne fournit pas de transcription exploitable.</p>
-        : page.coverage === "needs_review" && <p><strong>Lecture à vérifier.</strong> Des lignes ou des données sensibles peuvent manquer.</p>}
-      {page.structure?.layout && layoutLabels[page.structure.layout] && <p>{layoutLabels[page.structure.layout]}</p>}
-      {page.structure?.notices?.includes("analysisLimit") && <p>L’analyse de la mise en page a atteint une limite.</p>}
-      {page.structure?.notices?.includes("invalidGeometry") && <p>Certaines zones n’ont pas pu être localisées.</p>}
-      {showsOrientation && page.orientation && <p>{rotationMessage(page.orientation)}</p>}
-      {notices.length > 0 && <ul aria-label="Limites de lecture">{notices.map((notice) => <li key={notice}>{notice}</li>)}</ul>}
-    </div>
-    {canRotate && <div className="ocr-toolbar ocr-rotation">
-      <label htmlFor={rotationId}>Rotation de lecture</label>
-      <select id={rotationId} value={String(pendingRotation)} disabled={busy} aria-describedby={rotationId + "-help"}
-        onChange={(event) => {
-          const option = rotationOptions.find(([value]) => String(value) === event.target.value);
-          if (option) setChoice({ page, rotation: option[0] });
-        }}>
-        {rotationOptions.map(([value, name]) => <option key={value} value={String(value)}>{name}</option>)}
-      </select>
-      <button type="button" className="button" disabled={busy}
-        onClick={() => {
-          setCorrections(null);
-          setHandwritten(null);
-          onRotation(pendingRotation === "auto" ? undefined : pendingRotation);
-        }}>Relancer la lecture</button>
-    </div>}
-    {canRotate && <p id={rotationId + "-help"}>La rotation modifie la lecture, pas l’image affichée.</p>}
-    <div className="ocr-columns">
-      <div className="ocr-image">
-        {page.image ? <>
-          <img src={"data:image/png;base64," + page.image} alt={`Vue d’origine de la page ${page.page + 1}`} />
-          {bounds && <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
-            <rect x={bounds[0]} y={bounds[1]} width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]}
-              fill="none" stroke="#ad4223" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-          </svg>}
-        </> : <p>Aucune image disponible pour cette page.</p>}
+  const initialText = page.lines.map(({ text }) => text).join("\n");
+  const cached = drafts[page.page];
+  const draft = cached?.pageVersion === page.pageVersion ? cached : undefined;
+  const text = draft?.text ?? initialText;
+  const resolution = draft?.resolution;
+  const update = (nextText: string, nextResolution?: OcrApprovalPage["resolution"]) =>
+    setDrafts((all) => ({ ...all, [page.page]: { page: page.page, pageVersion: page.pageVersion, text: nextText, resolution: nextResolution } }));
+  const verified = Object.values(drafts).filter((entry) =>
+    entry.page >= 0 && entry.page < page.pageCount && (entry.page !== page.page || entry.pageVersion === page.pageVersion) && entry.resolution !== undefined);
+  const allVerified = verified.length === page.pageCount && page.pageCount > 0;
+  const omissionCount = verified.filter((entry) => entry.resolution === "omitted").length;
+  const hasText = verified.some((entry) => entry.resolution === "transcribed" && entry.text.trim());
+  const ready = allVerified && hasText;
+  const warnings = usefulWarnings(page);
+  const zones = page.lines.filter(({ text, bounds: [left, top, right, bottom] }) =>
+    !text.trim() && [left, top, right, bottom].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)
+    && left < right && top < bottom);
+  const rotation = choice?.pageVersion === page.pageVersion ? choice.rotation
+    : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
+  const canRotate = onRotation && page.image && page.orientation &&
+    (page.pageKind !== "native" || page.notices?.includes("native_unverified"));
+  const changed = Boolean(draft && (draft.text !== initialText || draft.resolution));
+  const canTranscribe = Boolean(page.image);
+  const revisit = (to: number) => {
+    setChoice(null);
+    setRerunConfirmed(null);
+    setOmitConfirmed(null);
+    setCloseConfirmed(false);
+    onPage?.(to);
+  };
+
+  function markPassage(label: string) {
+    const field = editor.current;
+    if (!field) return;
+    const start = field.selectionStart;
+    const end = field.selectionEnd;
+    // Replace only what the person explicitly selected. For a caret-only
+    // action, put a neutral marker on a new line without removing print.
+    const marker = start === end
+      ? (start && text[start - 1] !== "\n" ? "\n" : "") + label
+        + (start < text.length && text[start] !== "\n" ? "\n" : "")
+      : label;
+    update(text.slice(0, start) + marker + text.slice(end));
+    field.focus();
+  }
+
+  return <section className="ocr-preview" aria-label="Vérifier le texte du document" aria-busy={busy}>
+    <header className="ocr-header">
+      <div>
+        <p className="eyebrow">01 / Préparer le document</p>
+        <h3 ref={title} tabIndex={-1}>Vérifier le texte du document</h3>
+        <p>Comparez les deux versions et corrigez le texte avant de passer à la pseudonymisation. L’original ne change pas.</p>
       </div>
-      <div className="ocr-lines" aria-label="Lignes reconnues">
-        {page.lines.length === 0 && page.coverage !== "not_processed" &&
-          <p role="status">Aucune ligne repérée. Cela ne veut pas dire que la page est vide.</p>}
-        {page.lines.map(({ text }, i) => {
-          const source = page.structure?.lines[i]?.source;
-          return <button key={i} type="button" className="button"
-            disabled={busy} aria-pressed={i === selectedLine}
-            onClick={() => setSelected(i === selectedLine ? null : { page, line: i })}>
-            {localHandwritten?.lines.has(i) ? handwrittenMarker : (text.trim() || "Zone repérée, lecture impossible")}
-            {source && <>{" "}<small className="ocr-line-source">{source === "native" ? "Texte natif" : "Lu par OCR"}</small></>}
-          </button>;
+      <button type="button" className="button" disabled={busy} onClick={() => {
+        if (Object.keys(drafts).length && !closeConfirmed) setCloseConfirmed(true);
+        else onClose();
+      }}>{closeConfirmed ? "Quitter et perdre les corrections" : "Fermer la vérification"}</button>
+    </header>
+
+    <nav className="ocr-toolbar ocr-pagination" aria-label="Pages du document">
+      <button type="button" className="button" disabled={busy || !onPage || page.page === 0} onClick={() => revisit(page.page - 1)}>Page précédente</button>
+      <label htmlFor={pageId} className="sr-only">Choisir une page</label>
+      <select id={pageId} value={page.page} disabled={busy || !onPage || page.pageCount < 2}
+        onChange={(event) => revisit(Number(event.currentTarget.value))}>
+        {Array.from({ length: page.pageCount }, (_, index) => {
+          const status = index === page.page ? resolution : drafts[index]?.resolution;
+          return <option key={index} value={index}>
+            Page {index + 1}{status === "omitted" ? " · écartée" : status === "transcribed" ? " · vérifiée" : ""}
+          </option>;
         })}
+      </select>
+      <button type="button" className="button" disabled={busy || !onPage || page.page + 1 >= page.pageCount} onClick={() => revisit(page.page + 1)}>Page suivante</button>
+      <div className="ocr-page-status" role="status">
+        Page {page.page + 1} sur {page.pageCount} · {verified.length - omissionCount}/{page.pageCount} vérifiées
+        {omissionCount > 0 && ` · ${omissionCount} écartée${omissionCount > 1 ? "s" : ""}`}
+      </div>
+    </nav>
+
+    {warnings.length > 0 && <aside className="ocr-warnings" aria-label="Points à vérifier sur cette page">
+      <strong>Points à vérifier</strong>
+      <ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+    </aside>}
+
+    <div className="ocr-columns">
+      <div className="ocr-pane">
+        <h4>Document original</h4>
+        <div className="ocr-image">
+          {page.image ? <>
+            <img src={"data:image/png;base64," + page.image} alt={`Vue d’origine de la page ${page.page + 1}`} />
+            {showZones && zones.length > 0 && <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+              {zones.map(({ bounds: [x, y, x1, y1] }, i) => <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y}
+                fill="rgba(169, 80, 29, .17)" stroke="#ad4223" strokeWidth="2" vectorEffect="non-scaling-stroke" />)}
+            </svg>}
+          </> : <p>Aucune image disponible pour cette page.</p>}
+        </div>
+        {page.image && zones.length > 0 && <button type="button" className="text-button" aria-pressed={showZones} onClick={() => setShowZones(!showZones)}>
+          {showZones ? "Masquer les zones à vérifier" : `Afficher les zones à vérifier (${zones.length})`}
+        </button>}
+        {canRotate && <details className="ocr-disclosure">
+          <summary>Tourner la page</summary>
+          <div className="ocr-toolbar ocr-rotation">
+            <label htmlFor={rotationId}>Rotation de lecture</label>
+            <select id={rotationId} value={String(rotation)} disabled={busy}
+              onChange={(event) => {
+                const option = rotationOptions.find(([value]) => String(value) === event.currentTarget.value);
+                if (option) setChoice({ pageVersion: page.pageVersion, rotation: option[0] });
+                setRerunConfirmed(null);
+              }}>
+              {rotationOptions.map(([value, name]) => <option key={value} value={String(value)}>{name}</option>)}
+            </select>
+            <button type="button" className="button" disabled={busy} onClick={() => {
+              if (changed && rerunConfirmed !== page.pageVersion) { setRerunConfirmed(page.pageVersion); return; }
+              setRerunConfirmed(null);
+              void onRotation(rotation).then((success) => {
+                if (!success) return;
+                setDrafts((all) => {
+                  const rest = { ...all };
+                  delete rest[page.page];
+                  return rest;
+                });
+              });
+            }}>{rerunConfirmed === page.pageVersion ? "Relire et perdre les corrections de cette page" : "Relancer la lecture"}</button>
+          </div>
+          <small>La rotation change la lecture, pas le fichier original.</small>
+        </details>}
+      </div>
+      <div className="ocr-pane ocr-text-pane">
+        <h4><label htmlFor={editorId}>Texte reconnu</label></h4>
+        <textarea id={editorId} ref={editor} rows={16} disabled={busy || !onContinue || !canTranscribe || resolution === "omitted"}
+          value={resolution === "omitted" ? pageOmittedMarker : text}
+          autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+          placeholder="Saisissez le texte que vous voyez dans l’original."
+          onChange={(event) => update(event.currentTarget.value)} />
+        {onContinue && canTranscribe && resolution !== "omitted" && <>
+          <div className="ocr-marker-tools">
+            <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(handwrittenMarker)}>Signaler un passage manuscrit non transcrit</button>
+            {warnings.length > 0 && <button type="button" className="text-button" disabled={busy} onClick={() => markPassage(unreadableMarker)}>Signaler un passage illisible</button>}
+          </div>
+          <small>Sélectionnez un passage à remplacer, ou placez le curseur où insérer le signalement.</small>
+        </>}
       </div>
     </div>
-    {editableLine && selectedLine !== null && <div className="ocr-local-correction">
-      <button type="button" className="button" disabled={busy}
-        onClick={() => updateHandwritten(selectedLine)}>
-        {selectedAsHandwritten ? "Rétablir la lecture OCR" : "Marquer cette zone comme manuscrite"}
-      </button>
-      {selectedAsHandwritten ? <p role="status">Zone manuscrite non transcrite. L’original reste visible pour vérification.</p> : <>
-      <label htmlFor={correctionId}>Correction temporaire de la ligne OCR</label>
-      <p>Texte lu : {editableLine.text.trim() || "aucun texte reconnu"}</p>
-      <textarea id={correctionId} aria-describedby={correctionId + "-help"} rows={2}
-        disabled={busy} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-        value={currentCorrections?.get(selectedLine) ?? editableLine.text}
-        onChange={(event) => {
-          const value = event.target.value;
-          setCorrections((current) => {
-            const lines = new Map(current?.page === page ? current.lines : undefined);
-            if (value === editableLine.text) lines.delete(selectedLine);
-            else lines.set(selectedLine, value);
-            return lines.size ? { page, lines } : null;
-          });
-        }} />
-      <p id={correctionId + "-help"}>Ce brouillon reste dans cet aperçu. Il est effacé quand vous changez de page,
-        relancez la lecture ou fermez l’aperçu. Il n’est ni enregistré ni exporté.</p>
+
+    {onContinue && <div className="ocr-review-actions">
+      {resolution === "omitted" ? <>
+        <p role="status">Page laissée de côté. Le document final indiquera qu’elle n’a pas été transcrite.</p>
+        <button type="button" className="button" disabled={busy} onClick={() => update(text)}>Reprendre cette page</button>
+      </> : <>
+        {canTranscribe && <label className="ocr-attestation">
+          <input type="checkbox" checked={resolution === "transcribed"} disabled={busy || !text.trim()}
+            onChange={(event) => update(text, event.currentTarget.checked ? "transcribed" : undefined)} />
+          <span>J’ai comparé cette page à l’original. Le texte est corrigé, et les passages non transcrits sont signalés.</span>
+        </label>}
+        {canTranscribe && !text.trim() && <small>Ajoutez le texte de la page ou signalez qu’elle n’est pas transcrite.</small>}
+        <details className="ocr-disclosure">
+          <summary>Laisser cette page de côté</summary>
+          <p>Si la page ne peut pas être vérifiée, remplacez-la par un signalement. Son texte et son image ne seront pas exportés.</p>
+          <button type="button" className="button" disabled={busy} onClick={() => {
+            if (omitConfirmed !== page.pageVersion) { setOmitConfirmed(page.pageVersion); return; }
+            update(text, "omitted");
+            setOmitConfirmed(null);
+          }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
+        </details>
       </>}
+      <button type="button" className="button primary" disabled={busy || !ready}
+        onClick={() => onContinue(verified.sort((a, b) => a.page - b.page).map(({ page, pageVersion, text, resolution }) => ({
+          page, pageVersion, text: resolution === "omitted" ? "" : text, resolution: resolution!,
+        })))}>Continuer vers la pseudonymisation</button>
+      {!allVerified && <small>Vérifiez chaque page ou signalez explicitement celles à laisser de côté.</small>}
+      {allVerified && !hasText && <small>Il faut au moins une page avec du texte vérifié pour continuer.</small>}
     </div>}
-    {page.image && page.pageKind !== "native" && page.coverage !== "not_processed" &&
-      <div className="ocr-local-correction">
-        <button type="button" className="button" disabled={busy}
-          onClick={() => updateHandwritten(null)}>
-          {localHandwritten?.unlocated ? "Retirer le signalement de la page" : "Signaler du manuscrit non repéré"}
-        </button>
-        {localHandwritten?.unlocated && <p role="status">{handwrittenMarker} Page {page.page + 1}, emplacement à vérifier.</p>}
-        {localHandwritten && <p>Les signalements sont temporaires. Rien n’est modifié, enregistré ou exporté.</p>}
-      </div>}
+
+    <details className="ocr-disclosure ocr-diagnostics">
+      <summary>Diagnostic de lecture</summary>
+      <dl>
+        {page.pageKind && <><dt>Type de page</dt><dd>{pageLabels[page.pageKind]}</dd></>}
+        {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
+        {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
+        {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
+        {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}
+        {page.notices && page.notices.length > 0 && <><dt>Alertes de lecture</dt><dd>{page.notices.join(", ")}</dd></>}
+        {page.structure?.notices && page.structure.notices.length > 0 && <><dt>Alertes de mise en page</dt><dd>{page.structure.notices.join(", ")}</dd></>}
+      </dl>
+    </details>
   </section>;
 }

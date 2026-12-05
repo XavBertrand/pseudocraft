@@ -12,7 +12,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrPreviewPage, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -87,6 +87,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }, [destination]);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
+  const caseNavigationBlocked = !storageReady || blocked || Boolean(draft || deleting || ocr);
   const selection = active?.selection;
   const hasInterrupted = active?.documents.some(({ state }) => state === "pending" || state === "ready");
 
@@ -173,6 +174,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     if (!sameSelection(selectionRef.current, scope)) return;
     if (result.kind === "review") showReview(result.review);
     else {
+      setNameForm(null);
       setDestination("protect");
       setOcr(result.page);
     }
@@ -314,13 +316,32 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }
 
   async function updateOcr(action: (scope: CaseSelection) => Promise<OcrPreviewPage | null>) {
-    if (!selection) return;
+    if (!selection || !ocr) return false;
+    let updated = false;
     await run("ocr", async () => {
       try {
         const page = await action(selection);
-        if (sameSelection(selectionRef.current, selection)) setOcr(page);
+        if (!sameSelection(selectionRef.current, selection) || (page && page.sessionId !== ocr.sessionId)) return;
+        setOcr(page);
+        updated = true;
       } catch (error) {
-        failure(error, "Impossible de charger l’aperçu OCR.");
+        failure(error, "Impossible de charger cette page.");
+      }
+    });
+    return updated;
+  }
+
+  async function approveOcr(pages: OcrApprovalPage[]) {
+    if (!selection || !ocr || !backend.approveOcrReview) return;
+    const approve = backend.approveOcrReview;
+    await run("ocr", async () => {
+      try {
+        const review = await approve(selection, ocr.sessionId, pages);
+        if (!sameSelection(selectionRef.current, selection) || !sameSelection(selection, review.selection)) return;
+        setOcr(null);
+        showReview(review);
+      } catch (error) {
+        failure(error, "Impossible de préparer la pseudonymisation. Vos corrections sont conservées.");
       }
     });
   }
@@ -420,11 +441,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setDraft(null);
         if (record.state !== "published") throw "recovery_required";
         setDestination("history");
-        setNotice({ text: "Fichier TXT exporté." });
+        const format = record.format === "pdf" ? "PDF" : "TXT";
+        setNotice({ text: `Fichier ${format} exporté.` });
         try {
           await refreshHistory(selection);
         } catch {
-          setNotice({ text: "Fichier TXT exporté. L’historique n’a pas pu être actualisé.", error: true });
+          setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
         }
       } catch (error) {
         if (expired(error) || error === "recovery_required" || error === "intervention_required") {
@@ -445,7 +467,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       let text: string;
       try {
         await backend[action](selection, id);
-        text = action === "verify" ? "Fichier vérifié." : action === "reveal" ? "Dossier d’export ouvert." : "Fichier TXT copié dans le presse-papiers.";
+        const record = active?.documents.find(({ id: operationId }) => operationId === id);
+        const format = record?.error === null && record.format === "pdf" ? "PDF" : "TXT";
+        text = action === "verify" ? "Fichier vérifié." : action === "reveal" ? "Dossier d’export ouvert." : `Fichier ${format} copié dans le presse-papiers.`;
       } catch (error) {
         text = messageFor(error, "Le fichier exporté n’a pas pu être vérifié.", true);
       }
@@ -467,7 +491,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   const importInProgress = dropping || work === "import";
   const stageLabel = cancellingImport ? "Annulation en cours…"
-    : importStage?.stage === "ocr" ? "Lecture OCR locale…"
+    : importStage?.stage === "ocr" ? "Lecture du document…"
     : importStage?.stage === "review" ? "Préparation de la revue…"
     : "Ouverture et identification du document…";
   if (draft) return <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
@@ -482,7 +506,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       <Sidebar entries={(startup?.cases ?? []).map((item) => ({
         id: item.id, name: item.name, date: item.lastUsedAt, kind: "folder",
       }))} selectedId={active?.case.id ?? ""} info={info}
-        disabled={blocked || Boolean(draft || deleting) || !storageReady}
+        disabled={caseNavigationBlocked}
         onSelect={(id) => void open(id)} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
@@ -501,14 +525,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               {storageReady && <ModelTools model={model} disabled={blocked}
                 onDownload={(kind) => void provision(kind, "download")}
                 onImport={(kind) => void provision(kind, "local")} />}
-              <button className="button" disabled={blocked || !storageReady || Boolean(deleting)}
+              <button className="button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button>
             </div>
           </details>
         </div>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
         {storageReady && model.state === "failed" && <p className="feedback">
-          GLiNER n’est pas disponible pour les TXT et PDF textuels vérifiés.{" "}
+          Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
           <button type="button" className="text-button" onClick={() => {
             if (options.current) { options.current.open = true; options.current.querySelector("summary")?.focus(); }
           }}>Gérer les modèles locaux</button>
@@ -521,8 +545,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
               <span aria-hidden="true"> · </span>{active.mappingCount} {active.mappingCount === 1 ? "correspondance" : "correspondances"} dans le dictionnaire local</p>}
           </div>
           {active && <div className="result-actions">
-            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
-            <button className="button" disabled={blocked || !storageReady || Boolean(draft || deleting)} onClick={() => void open(null)}>Fermer le dossier</button>
+            <button className="button" disabled={caseNavigationBlocked} onClick={() => setNameForm({ mode: "rename", value: active.case.name })}>Renommer</button>
+            <button className="button" disabled={caseNavigationBlocked} onClick={() => void open(null)}>Fermer le dossier</button>
           </div>}</div>
           {nameForm && <form className="case-name-form" onSubmit={(event) => { event.preventDefault(); void saveName(); }}>
             <label>Nom du dossier <input autoComplete="off" spellCheck={false} required maxLength={200} disabled={blocked || !storageReady}
@@ -557,7 +581,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <section className="document-panel protect-panel" aria-labelledby="protect">
               <p className="eyebrow">01 / Préparer le document</p>
               <h2 id="protect">Pseudonymiser un document</h2>
-              <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie en TXT. L’original ne change pas.</p>
+              <p className="panel-lead">Ouvrez un fichier, vérifiez les passages à remplacer, puis exportez une copie pseudonymisée. L’original ne change pas.</p>
               <button className="drop-zone" disabled={!storageReady || blocked || Boolean(draft || approved || ocr || deleting || hasInterrupted)}
                 onClick={() => void pick()}>
                 {importInProgress ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> {stageLabel}</>
@@ -567,15 +591,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
               </div>}
-              {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={blocked}
+              {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
                 onClick={() => void initialize(true)}>Vérifier les exports interrompus</button></p>}
-              {ocr && <OcrPreview key={ocr.page} page={ocr} busy={blocked}
+              {ocr && <OcrPreview key={ocr.sessionId} page={ocr} busy={blocked}
                 onPage={backend.ocrPreviewPage
-                  ? (page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page)) : undefined}
+                  ? (page) => void updateOcr((scope) => backend.ocrPreviewPage!(scope, page, undefined, ocr.sessionId)) : undefined}
                 onRotation={backend.ocrPreviewPage
-                  ? (rotation) => void updateOcr((scope) => rotation === undefined
-                    ? backend.ocrPreviewPage!(scope, ocr.page) : backend.ocrPreviewPage!(scope, ocr.page, rotation)) : undefined}
-                onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope); return null; })} />}
+                  ? (rotation) => updateOcr((scope) => backend.ocrPreviewPage!(scope, ocr.page,
+                    rotation === "auto" ? undefined : rotation, ocr.sessionId, rotation === "auto")) : undefined}
+                onContinue={backend.approveOcrReview ? (pages) => void approveOcr(pages) : undefined}
+                onClose={() => void updateOcr(async (scope) => { await backend.closeOcrPreview?.(scope, ocr.sessionId); return null; })} />}
             </section>
           </div>
           <div id="section-history" hidden={destination !== "history"}>
