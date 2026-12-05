@@ -104,6 +104,25 @@ impl std::fmt::Display for Failure {
             Self::Child(0xC000_0142) => {
                 out.write_str("worker_exit:0xc0000142:status_dll_init_failed")
             }
+            Self::Child(code @ (130..=138 | 160..=168)) => {
+                let (kind, base) = if *code >= 160 {
+                    ("panic", 160)
+                } else {
+                    ("refused", 130)
+                };
+                let step = [
+                    "initialization",
+                    "allowed_file",
+                    "host_file_and_worker_write",
+                    "ipv4",
+                    "ipv6",
+                    "foreign_pipe",
+                    "child_creation",
+                    "commit_limit",
+                    "verdict_pipe",
+                ][(*code - base) as usize];
+                write!(out, "restriction_probe:{step}:{kind}")
+            }
             Self::Child(code) => write!(out, "worker_exit:{code}"),
             Self::Stage(stage, error) => write!(out, "{stage}:{error}"),
         }
