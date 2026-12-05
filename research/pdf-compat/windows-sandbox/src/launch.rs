@@ -36,6 +36,9 @@ use windows_sys::Win32::{
     Storage::FileSystem::PIPE_ACCESS_DUPLEX,
     System::{
         Com::CoTaskMemFree,
+        Diagnostics::Debug::{
+            GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+        },
         JobObjects::{
             AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
             JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
@@ -48,9 +51,9 @@ use windows_sys::Win32::{
         SystemInformation::GetWindowsDirectoryW,
         Threading::{
             CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
-            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-            PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+            DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+            OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
             PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
             STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
@@ -78,6 +81,7 @@ pub(crate) enum Failure {
     LpacAcl(&'static str),
     PipeLimit,
     Timeout,
+    PipeDrainTimeout,
     Protocol,
     Child(u32),
     Stage(&'static str, Box<Failure>),
@@ -94,7 +98,8 @@ impl std::fmt::Display for Failure {
             Self::Token => out.write_str("unexpected_token"),
             Self::LpacAcl(which) => write!(out, "lpac_acl_proof:{which}"),
             Self::PipeLimit => out.write_str("output_limit"),
-            Self::Timeout => out.write_str("timeout"),
+            Self::Timeout => out.write_str("execution_timeout"),
+            Self::PipeDrainTimeout => out.write_str("pipe_drain_timeout"),
             Self::Protocol => out.write_str("protocol"),
             Self::Child(0xC000_0142) => {
                 out.write_str("worker_exit:0xc0000142:status_dll_init_failed")
@@ -571,7 +576,29 @@ fn access_probe(token: HANDLE, sddl: &str, stage: &'static str) -> Result<Access
     }
 }
 
-fn token_flags(process: HANDLE, profile: &Profile) -> Result<(), Failure> {
+// The process-local mode is inherited by children created without
+// CREATE_DEFAULT_ERROR_MODE. This standalone synthetic launcher owns the mode;
+// it never changes the host registry, system policy or the application process.
+pub(crate) fn suppress_critical_error_ui() -> Result<(), Failure> {
+    let desired = SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX;
+    unsafe {
+        SetErrorMode(GetErrorMode() | desired);
+        if GetErrorMode() & desired != desired {
+            return Err(Failure::Io("error_mode_unverified"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BootstrapVariant {
+    Strict,
+    AppContainer,
+    Detached,
+    NoHandles,
+}
+
+fn token_flags(process: HANDLE, profile: &Profile, lpac: bool) -> Result<(), Failure> {
     let mut token = null_mut();
     ok(
         unsafe { OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &mut token) },
@@ -618,9 +645,15 @@ fn token_flags(process: HANDLE, profile: &Profile) -> Result<(), Failure> {
         return Err(Failure::LpacAcl("container_control_denied"));
     }
     let probe = "O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;S-1-15-2-1)";
-    if access_probe(duplicate.0, probe, "access_check_all_application_packages")? != Access::Denied
-    {
-        return Err(Failure::LpacAcl("all_application_packages_granted"));
+    let access = access_probe(duplicate.0, probe, "access_check_all_application_packages")?;
+    match (lpac, access) {
+        (true, Access::Denied) | (false, Access::Granted) => (),
+        (true, Access::Granted) => {
+            return Err(Failure::LpacAcl("all_application_packages_granted"));
+        }
+        (false, Access::Denied) => {
+            return Err(Failure::LpacAcl("standard_container_control_denied"));
+        }
     }
     Ok(())
 }
@@ -674,11 +707,50 @@ pub(crate) fn run(
     input: &[u8],
     timeout: Duration,
 ) -> Result<Vec<u8>, Failure> {
+    run_inner(
+        profile,
+        exe,
+        argv,
+        stage,
+        input,
+        timeout,
+        BootstrapVariant::Strict,
+    )
+}
+
+/// Alternate profiles are only reachable through the zero-input synthetic
+/// bootstrap matrix, never through the PDFium qualification invocation.
+pub(crate) fn run_bootstrap(
+    profile: &Profile,
+    exe: &Path,
+    stage: &Path,
+    timeout: Duration,
+    variant: BootstrapVariant,
+) -> Result<Vec<u8>, Failure> {
+    run_inner(profile, exe, &[], stage, b"", timeout, variant)
+}
+
+fn run_inner(
+    profile: &Profile,
+    exe: &Path,
+    argv: &[OsString],
+    stage: &Path,
+    input: &[u8],
+    timeout: Duration,
+    variant: BootstrapVariant,
+) -> Result<Vec<u8>, Failure> {
     // All exposed callers are analytical tests; buffer fits in a write before
     // resume even when a negative probe deliberately does not read.
     if input.len() > 1024 {
         return Err(Failure::Protocol);
     }
+    let lpac_required = variant != BootstrapVariant::AppContainer;
+    let use_handles = variant != BootstrapVariant::NoHandles;
+    let console = if variant == BootstrapVariant::Detached {
+        DETACHED_PROCESS
+    } else {
+        CREATE_NO_WINDOW
+    };
     let job = job()?;
     let (stdin_r, stdin_w) = pipe(false)?;
     let (stdout_r, stdout_w) = pipe(true)?;
@@ -694,19 +766,23 @@ pub(crate) fn run(
     let restrict_children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
     let attrs = Attr::new()?;
     attrs.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
-    attrs.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lpac)?;
+    if lpac_required {
+        attrs.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lpac)?;
+    }
     attrs.set(
         PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
         &restrict_children,
     )?;
-    attrs.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+    if use_handles {
+        attrs.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+    }
     let startup = STARTUPINFOEXW {
         StartupInfo: windows_sys::Win32::System::Threading::STARTUPINFOW {
             cb: size_of::<STARTUPINFOEXW>() as u32,
-            dwFlags: STARTF_USESTDHANDLES,
-            hStdInput: handles[0],
-            hStdOutput: handles[1],
-            hStdError: handles[2],
+            dwFlags: if use_handles { STARTF_USESTDHANDLES } else { 0 },
+            hStdInput: if use_handles { handles[0] } else { null_mut() },
+            hStdOutput: if use_handles { handles[1] } else { null_mut() },
+            hStdError: if use_handles { handles[2] } else { null_mut() },
             ..Default::default()
         },
         lpAttributeList: attrs.ptr,
@@ -723,10 +799,10 @@ pub(crate) fn run(
                 cmd.as_mut_ptr(),
                 null(),
                 null(),
-                1,
+                i32::from(use_handles),
                 EXTENDED_STARTUPINFO_PRESENT
                     | CREATE_SUSPENDED
-                    | CREATE_NO_WINDOW
+                    | console
                     | CREATE_UNICODE_ENVIRONMENT,
                 env.as_ptr().cast(),
                 cwd.as_ptr(),
@@ -734,7 +810,11 @@ pub(crate) fn run(
                 &mut proc,
             )
         },
-        "create_suspended_lpac",
+        if lpac_required {
+            "create_suspended_lpac"
+        } else {
+            "create_suspended_appcontainer"
+        },
     )?;
     let process = KillGuard(Handle::new(proc.hProcess, "process")?);
     let primary_thread = Handle::new(proc.hThread, "primary_thread")?;
@@ -750,7 +830,7 @@ pub(crate) fn run(
     if in_job == 0 {
         return Err(Failure::Protocol);
     }
-    token_flags(process.0.0, profile)?;
+    token_flags(process.0.0, profile, lpac_required)?;
     drop(stdin_r);
     drop(stdout_w);
     drop(stderr_w);
@@ -782,23 +862,20 @@ pub(crate) fn run(
             }
             packets[index] = Some(data?);
         }
-        if Instant::now() >= deadline {
-            stop(&job, &process)?;
-            return Err(Failure::Timeout);
-        }
-        match unsafe { WaitForSingleObject(process.0.0, 15) } {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let wait_ms = remaining.as_millis().min(15) as u32;
+        // Prefer a signalled process over a simultaneously expiring deadline.
+        match unsafe { WaitForSingleObject(process.0.0, wait_ms) } {
+            WAIT_TIMEOUT if remaining.is_zero() => {
+                stop(&job, &process)?;
+                return Err(Failure::Timeout);
+            }
             WAIT_TIMEOUT => continue,
             WAIT_OBJECT_0 => break,
             _ => return Err(last("wait_process")),
         }
     }
-    while packets.iter().any(Option::is_none) {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let (index, data) = receive
-            .recv_timeout(remaining)
-            .map_err(|_| Failure::Timeout)?;
-        packets[index] = Some(data?);
-    }
+    // A loader exit is authoritative even when a pipe has not reached EOF.
     let mut exit = 0;
     ok(
         unsafe { GetExitCodeProcess(process.0.0, &mut exit) },
@@ -806,6 +883,13 @@ pub(crate) fn run(
     )?;
     if exit != 0 {
         return Err(Failure::Child(exit));
+    }
+    while packets.iter().any(Option::is_none) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (index, data) = receive
+            .recv_timeout(remaining)
+            .map_err(|_| Failure::PipeDrainTimeout)?;
+        packets[index] = Some(data?);
     }
     if packets[1].as_ref().is_none_or(|v| !v.is_empty()) {
         return Err(Failure::Protocol);

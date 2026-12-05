@@ -56,11 +56,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kit", type=Path)
     args = parser.parse_args()
-    for name in ("pseudocraft-lpac-bootstrap.exe", "pseudocraft-windows-sandbox-probe.exe",
+    for name in ("pseudocraft-lpac-bootstrap.exe", "pseudocraft-lpac-bootstrap-exit.exe",
+                 "pseudocraft-windows-sandbox-probe.exe",
                  "pseudocraft-pdfium-worker.exe", "pdfium.dll"):
         libs, delay = imports(args.kit / name)
         print(f"{name}: {','.join(libs)}; delay_imports={int(delay)}")
-        if name == "pseudocraft-lpac-bootstrap.exe" and (libs != ["kernel32.dll"] or delay):
+        if name.startswith("pseudocraft-lpac-bootstrap") and (libs != ["kernel32.dll"] or delay):
             raise SystemExit("bootstrap is not Kernel32-only")
 
 

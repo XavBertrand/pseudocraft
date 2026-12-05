@@ -172,3 +172,38 @@ diagnostique ne remplace jamais l'ensemble des épreuves d'isolation.
 mérite qualification si la cause tient au lancement desktop non empaqueté.
 Cela ne résout pas à lui seul la distribution ZIP sans installation ; ni Job
 Object seul, ni ACL assouplies, ni exécution non confinée ne constituent un repli.
+
+### Reproduction sur Windows 11 standard
+
+Sur un poste Windows 11 standard, les trois sondes restent bloquées, avec
+une boîte de dialogue d'erreur d'initialisation. Cela reproduit l'échec de
+démarrage, pas un code NTSTATUS : le kit précédent appelait indistinctement
+`timeout` un processus encore actif et une attente de fin de pipe expirée.
+Sur les deux runners, Windows avait renvoyé directement `0xc0000142`.
+
+Le courtier de **diagnostic autonome** active le [mode d'erreur hérité](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode)
+pour éviter les boîtes de dialogue lorsque Windows respecte ce mode, sans
+toucher au registre, à Tauri, au pare-feu, aux ACL, aux DLL ou aux capacités.
+Cela ne garantit pas la suppression de toute fenêtre de chargement. Après
+signalisation de l'enfant, son code est lu avant de drainer les pipes.
+`execution_timeout` signifie « processus encore actif à l'échéance » ;
+`pipe_drain_timeout` signifie « processus terminé avec succès, pipe sans fin
+observée ». Un crash ne devient pas un délai de pipe.
+
+Sur le bootstrap synthétique, trois comparaisons supplémentaires changent
+une dimension observable à la fois :
+
+- `lpac_no_handles` : pas de handles standard hérités ; l'enfant minimal émet
+  seulement un code de sortie fixe, sans écrire, lire ou appeler PDFium ;
+- `lpac_detached_console` : autre mode de console documenté, sans toucher
+  aux ACL de la station de fenêtres ni au bureau du compte ;
+- `standard_appcontainer` : opt-out LPAC absent, zéro capacité et même Job,
+  avec preuve d'accès attendue différente sur l'ACL témoin ALL APPLICATION
+  PACKAGES. Ce cas ne reçoit aucun document. Un succès ne constitue pas un
+  mécanisme compensatoire ni une autorisation de livrer ce profil.
+
+La qualification PDFium continue d'utiliser exclusivement le profil LPAC
+strict et son protocole antérieur. Toute évolution livrable doit prouver
+l'absence d'accès hôte, réseau et écritures et les limites de processus,
+temps et mémoire, sous Windows 11 standard, indépendamment du choix du
+bac à sable.
