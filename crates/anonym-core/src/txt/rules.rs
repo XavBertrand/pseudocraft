@@ -31,7 +31,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
             (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
             (Siren, r"(?i)\bSIREN[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2})"),
-            (Date, r"(?i)\b(?:date de naissance[ \t]*:?|né(?:e)?[ \t]+le)[ \t]+(?<v>[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[ \t\x{a0}\x{202f}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[ \t\x{a0}\x{202f}]+)[0-9]{4})"),
+            (Date, r"(?i)\b(?:date[\p{Zs}]+de[\p{Zs}]+naissance[\p{Zs}]*:?|né(?:e)?[\p{Zs}]+le)[\p{Zs}\t]+(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})"),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
             (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
@@ -75,6 +75,21 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
+    let fields = school_fields(text);
+    let address_fields: Vec<_> = fields
+        .iter()
+        .filter(|field| field.category == Category::Address)
+        .map(|field| field.span)
+        .collect();
+    result.retain(|candidate| {
+        candidate.category != Category::Address
+            || address_fields
+                .get(address_fields.partition_point(|field| field.end <= candidate.span.start))
+                .is_none_or(|field| {
+                    field.start > candidate.span.start || field.end < candidate.span.end
+                })
+    });
+    result.extend(fields);
     result.extend(wrapped_phone_values(text));
     result.extend(typed_table_values(text));
     result
@@ -110,6 +125,120 @@ fn wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
             identity: None,
         })
     })
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum SchoolPersonRole {
+    Student,
+    Teacher,
+}
+
+pub(super) fn school_person_role(before: &str) -> Option<SchoolPersonRole> {
+    let last = before.rsplit(['\t', '\r', '\n']).next()?.trim();
+    let label = last.strip_suffix(':')?;
+    match canonical(label.trim()).as_str() {
+        "élève" | "nom de l'élève" => Some(SchoolPersonRole::Student),
+        "professeur principal" | "professeure principale" => Some(SchoolPersonRole::Teacher),
+        _ => None,
+    }
+}
+
+fn school_fields(text: &str) -> Vec<Detection> {
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+        r"(?imx)^[\p{Zs}]*(?:adresse(?:[\p{Zs}]+(?:postale|du[\p{Zs}]+domicile))?)",
+        r"[\p{Zs}]*:[\p{Zs}]*(?<v>[0-9]{1,5}(?:[\p{Zs}]*(?:bis|ter|quater))?[\p{Zs}]+",
+        r"(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
+        r"[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,8}?",
+        r"(?:[\p{Zs}]*,[\p{Zs}]*|[\p{Zs}]*\r?\n[\p{Zs}]*|[\p{Zs}]+)",
+        r"[0-9]{5}[\p{Zs}]+[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,4})",
+        r"[\p{Zs}]*(?:\t|\r?$)",
+    )).unwrap()
+    });
+    static STUDENT_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?im)(?:^|\t)[\p{Zs}]*(?:ine|(?:identifiant|matricule)(?:[\p{Zs}]+national)?",
+            r"(?:[\p{Zs}]+de[\p{Zs}]+l['’]|[\p{Zs}]+)élève(?:[\p{Zs}]+\(ine\))?)",
+            r"[\p{Zs}]*:[\p{Zs}]*(?<v>[a-z0-9](?:[a-z0-9._/-]{1,22})[a-z0-9])",
+            r"[\p{Zs}]*(?:\t|\r?$)",
+        ))
+        .unwrap()
+    });
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?m)(?:^|\t)[\p{Zs}]*(?i:élève|nom de l['’]élève|professeur principal|professeure principale)[\p{Zs}]*:[\p{Zs}]*(?<v>[^\r\n\t:]{1,110}?)[\p{Zs}]*(?:\t|\r?$)"
+    ).unwrap()
+    });
+    static INSTITUTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?m)(?:^|\t)[\p{Zs}]*(?i:établissement(?: scolaire)?)[\p{Zs}]*:[\p{Zs}]*(?<v>(?i:école|collège|lycée|université)[\p{Zs}]+[^\r\n\t:]{2,100}?)[\p{Zs}]*(?:\t|\r?$)"
+    ).unwrap()
+    });
+    let mut result = Vec::new();
+    for (rule, category) in [
+        (&*ADDRESS, Category::Address),
+        (&*STUDENT_ID, Category::StudentId),
+        (&*NAME, Category::Person),
+        (&*INSTITUTION, Category::Organization),
+    ] {
+        for captures in rule.captures_iter(text) {
+            let value = captures.name("v").expect("value");
+            let term = value.as_str();
+            let accepted = match category {
+                Category::StudentId => student_id_value(term),
+                Category::Person => person_name(term).is_some_and(|parts| {
+                    [parts.given, parts.surname].into_iter().all(|part| {
+                        part.split_whitespace().next_back().is_some_and(|word| {
+                            word.starts_with(char::is_uppercase) && word.chars().count() >= 2
+                        })
+                    }) && !term.split_whitespace().any(|word| {
+                        matches!(
+                            canonical(word).as_str(),
+                            "et" | "ou" | "absent" | "non" | "renseigné" | "scolarisé"
+                        )
+                    })
+                }),
+                Category::Organization => {
+                    term.chars().all(|ch| {
+                        ch.is_alphabetic() || ch.is_whitespace() || matches!(ch, '-' | '’' | '\'')
+                    }) && term
+                        .split_whitespace()
+                        .skip(1)
+                        .any(|word| word.starts_with(char::is_uppercase))
+                }
+                _ => true,
+            };
+            if accepted {
+                result.push(Detection {
+                    span: ByteSpan {
+                        start: value.start(),
+                        end: value.end(),
+                    },
+                    category,
+                    confidence: Confidence(1.0),
+                    source: DetectionSource::Rule,
+                    identity: None,
+                });
+            }
+        }
+    }
+    result
+}
+
+fn student_id_value(value: &str) -> bool {
+    (3..=24).contains(&value.len())
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value.bytes().any(|byte| byte.is_ascii_digit())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'/'))
 }
 
 /// Deterministic account and personal identifier candidates. A checksum can
@@ -432,6 +561,14 @@ pub(super) fn luhn(digits: impl DoubleEndedIterator<Item = u8>) -> bool {
 }
 
 pub(super) fn parse_date(value: &str) -> Option<Date> {
+    if let Some((year, month, day)) = iso_date_fields(value) {
+        return Date::from_calendar_date(
+            year.parse().ok().filter(|year| (1..=9999).contains(year))?,
+            Month::try_from(month.parse::<u8>().ok()?).ok()?,
+            day.parse().ok()?,
+        )
+        .ok();
+    }
     let mut fields = value
         .split(|c: char| c.is_whitespace() || matches!(c, '/' | '-'))
         .filter(|field| !field.is_empty());
@@ -448,6 +585,18 @@ pub(super) fn parse_date(value: &str) -> Option<Date> {
         return None;
     }
     Date::from_calendar_date(year, Month::try_from(number).ok()?, day).ok()
+}
+
+pub(super) fn iso_date_fields(value: &str) -> Option<(&str, &str, &str)> {
+    let (year, tail) = value.split_once('-')?;
+    let (month, day) = tail.split_once('-')?;
+    (year.len() == 4
+        && month.len() == 2
+        && day.len() == 2
+        && [year, month, day]
+            .into_iter()
+            .all(|field| field.bytes().all(|b| b.is_ascii_digit())))
+    .then_some((year, month, day))
 }
 
 fn typed_table_values(text: &str) -> Vec<Detection> {
@@ -497,6 +646,10 @@ fn typed_table_values(text: &str) -> Vec<Detection> {
                         Some(Category::Organization)
                     }
                     "nom complet" | "conducteur" => Some(Category::Person),
+                    "ine"
+                    | "identifiant élève"
+                    | "identifiant national élève"
+                    | "identifiant national de l'élève" => Some(Category::StudentId),
                     _ => None,
                 })
                 .collect();
@@ -523,6 +676,7 @@ fn typed_table_values(text: &str) -> Vec<Detection> {
                 let value = part.trim();
                 let accepted = match category {
                     Category::LicensePlate => PLATE.is_match(value),
+                    Category::StudentId => student_id_value(value),
                     Category::Location => title_words(value),
                     Category::Person => title_words(value) && person_name(value).is_some(),
                     Category::Organization => {
