@@ -51,6 +51,11 @@ def main():
         + run(48, 630, "Montant : 420 500 €")
     )
     make("identifier-review.pdf", [(b"", identifiers)], flate=True)
+    partial = (
+        run(48, 746, "Contact : controle@example.invalid")
+        + run(48, 694, "IBAN : FR00 0000 0000")
+    )
+    make("identifier-partial.pdf", [(b"", partial)], flate=True)
 
 
 
