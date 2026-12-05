@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - '.github/workflows/pdfium-windows-qualification.yml'
+      - 'crates/pdfium-worker/**'
+      - 'crates/windows-sandbox/**'
       - 'research/pdf-compat/pdfium-worker/**'
       - 'research/pdf-compat/windows-sandbox/**'
       - 'research/pdf-compat/Verifier-PDFium.cmd'
@@ -31,12 +33,13 @@ jobs:
           rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($crate in 'pdfium-worker','windows-sandbox') {
-            $manifest = "research/pdf-compat/$crate/Cargo.toml"
-            cargo +1.95.0-x86_64-pc-windows-msvc clippy --locked --target x86_64-pc-windows-msvc --manifest-path $manifest --all-targets -- -D warnings
+            $manifest = "crates/$crate/Cargo.toml"
+            $features = if ($crate -eq "windows-sandbox") { @("--features", "probe") } else { @() }
+            cargo +1.95.0-x86_64-pc-windows-msvc clippy --locked --target x86_64-pc-windows-msvc --manifest-path $manifest @features --all-targets -- -D warnings
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo +1.95.0-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --manifest-path $manifest
+            cargo +1.95.0-x86_64-pc-windows-msvc test --locked --target x86_64-pc-windows-msvc --manifest-path $manifest @features
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cargo +1.95.0-x86_64-pc-windows-msvc build --locked --release --target x86_64-pc-windows-msvc --manifest-path $manifest
+            cargo +1.95.0-x86_64-pc-windows-msvc build --locked --release --target x86_64-pc-windows-msvc --manifest-path $manifest @features
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: Build the Kernel32-only bootstrap and report runner context

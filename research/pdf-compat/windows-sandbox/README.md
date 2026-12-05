@@ -4,8 +4,25 @@ L’attestation actuelle est décrite dans [NETWORK-BOUNDARY.md](NETWORK-BOUNDAR
 Les essais de connexion documentés plus bas sont historiques et ne font plus
 partie du verdict par défaut.
 
-Ce projet séparé ne reçoit **aucun PDF utilisateur**, ne modifie pas
-PseudoCraft et n'active aucun chemin de compatibilité. Son seul mode
+## Hôte réutilisable et qualification
+
+La bibliothèque par défaut expose le lanceur isolé utilisé par PseudoCraft,
+sans activer le binaire de qualification. Le mode de lancement production
+est le seul compilé par défaut. Les sondes synthétiques DPAPI, Winsock,
+WinHTTP et la collecte historique d’événements WFP ne sont compilées
+que pour la qualification explicite (`--features probe`). Le contrôle
+production en lecture seule de BFE, des exemptions et des règles WFP liées
+au SID reste en place dans la bibliothèque.
+
+Le chemin production est découpé par responsabilité : profil et
+environnement minimal (`launch/profile.rs`), preuve du jeton suspendu
+(`launch/token.rs`), identité des handles et transfert borné
+(`launch/ipc.rs`), création du processus et Job (`launch.rs`).
+Les variantes de lancement synthétiques sont séparées dans
+`launch/probe.rs`, avec les cas de qualification dans `probe/`.
+Les variantes historiques ne sont pas un mode de secours.
+
+Le binaire synthétique ne reçoit **aucun PDF utilisateur**. Son mode
 superviseur `qualify` copie au besoin deux binaires **de confiance** dans
 une zone temporaire dont il donne lecture/exécution au SID isolé. Le
 profil AppContainer et cette zone appartiennent à cet essai. Ils ne sont
@@ -16,8 +33,8 @@ pas réutilisés pour des traitements ultérieurs.
 Sur Windows x64, en compte bureautique (pas d'élévation), exécuter :
 
 ```powershell
-cargo build --locked --release --manifest-path research/pdf-compat/windows-sandbox/Cargo.toml
-$probe = 'research/pdf-compat/windows-sandbox/target/release/pseudocraft-windows-sandbox-probe.exe'
+cargo build --locked --release --features probe --manifest-path crates/windows-sandbox/Cargo.toml
+$probe = 'crates/windows-sandbox/target/release/pseudocraft-windows-sandbox-probe.exe'
 & $probe qualify
 if ($LASTEXITCODE -ne 0) { throw 'Qualification synthétique refusée' }
 
@@ -56,9 +73,11 @@ strict n'est proposée. Le Job a une seule place de processus et
 aucune autorisation de s'en détacher, ferme les processus restants quand
 le handle est fermé, limite la validation à 512 Mio de mémoire
 engagée et 4 s CPU utilisateur. Le temps mural est aussi limité. Les
-seules données enfants conservées sont des pipes bornés à 16 Kio en
-sortie standard et 4 Kio en canal d'erreur, puis jetés (seuls les statuts
-prédéfinis remontent). Une sortie excessive et le délai se vérifient
+pipes sont bornés : 16 Kio en sortie standard pour les sondes,
+6 000 064 octets pour le rendu de production, et 4 Kio en erreur
+(une erreur écrite par l’enfant entraîne un refus). Le PDF de production
+est transmis en mémoire via stdin (au plus 16 Mio). Une sortie excessive
+et le délai se vérifient
 sur des cas distincts, avec récupération du processus par le Job.
 
 Le programme synthétique vérifie effectivement, lorsqu'il s'exécute :

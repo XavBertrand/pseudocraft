@@ -12,9 +12,8 @@ use std::{
 
 use windows_sys::Win32::{
     Foundation::{
-        CompareObjectHandles, DuplicateHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE,
-        ERROR_NOT_SAME_OBJECT, FreeLibrary, GetHandleInformation, GetLastError, HANDLE,
-        HANDLE_FLAG_INHERIT, HMODULE, LocalFree, SetLastError,
+        ERROR_ACCESS_DENIED, FreeLibrary, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
+        HMODULE, LocalFree,
     },
     Security::{
         Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_PROMPTSTRUCT, CRYPTPROTECT_UI_FORBIDDEN},
@@ -23,9 +22,11 @@ use windows_sys::Win32::{
     System::{
         LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
         SystemInformation::GetSystemDirectoryW,
-        Threading::{CreateEventW, GetCurrentProcess},
+        Threading::CreateEventW,
     },
 };
+
+use crate::launch::ipc::child_handle_matches;
 
 const NAME: &str = "pseudocraft-dpapi-synthetic-canary.bin";
 const MARKER: &[u8] = b"PseudoCraft sandbox: public synthetic DPAPI marker";
@@ -261,59 +262,6 @@ impl BrokerCanaries {
     /// handle to prove the cross-process identity check is functioning.
     pub(crate) fn handle_not_inherited(&self, child_process: HANDLE) -> io::Result<bool> {
         child_handle_matches(child_process, self.event.as_raw_handle()).map(|same| !same)
-    }
-}
-
-/// Observe the child's corresponding numeric handle slot while suspended,
-/// via the broker's own PROCESS_DUP_HANDLE creation handle. CreateProcessW
-/// preserves an inherited handle's value. A reused slot is not evidence of
-/// inheritance: CompareObjectHandles compares the actual kernel object.
-/// No object contents are read and no handle is created/closed in the child.
-pub(crate) fn child_handle_matches(
-    child_process: HANDLE,
-    expected_parent_handle: HANDLE,
-) -> io::Result<bool> {
-    let mut duplicate: HANDLE = null_mut();
-    // SAFETY: both supplied handles are live in the broker (the expected
-    // handle number is intentionally interpreted in the child handle table).
-    // Only the broker gets a duplicate, with no desired access or inheritance.
-    // Options=0: never close the child's source or copy its access rights.
-    if unsafe {
-        DuplicateHandle(
-            child_process,
-            expected_parent_handle,
-            GetCurrentProcess(),
-            &mut duplicate,
-            0,
-            0,
-            0,
-        )
-    } == 0
-    {
-        let code = unsafe { GetLastError() };
-        return if code == ERROR_INVALID_HANDLE {
-            Ok(false)
-        } else {
-            Err(io::Error::from_raw_os_error(code as i32))
-        };
-    }
-    if duplicate.is_null() {
-        return Err(io::Error::other("missing child handle duplicate"));
-    }
-    // SAFETY: DuplicateHandle successfully returned a new local owned handle.
-    let duplicate = unsafe { OwnedHandle::from_raw_handle(duplicate) };
-    // SAFETY: both handle objects are live in the broker.
-    let (same, status) = unsafe {
-        SetLastError(0);
-        let same = CompareObjectHandles(expected_parent_handle, duplicate.as_raw_handle());
-        (same != 0, GetLastError())
-    };
-    if same {
-        Ok(true)
-    } else if status == ERROR_NOT_SAME_OBJECT {
-        Ok(false)
-    } else {
-        Err(io::Error::other("inconclusive child handle identity"))
     }
 }
 

@@ -40,7 +40,7 @@ zeroize = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-pseudocraft-windows-sandbox-probe = { path = "../../research/pdf-compat/windows-sandbox", optional = true }
+pseudocraft-windows-sandbox-probe = { path = "../windows-sandbox", optional = true }
 dirs = "6"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Globalization"] }
 

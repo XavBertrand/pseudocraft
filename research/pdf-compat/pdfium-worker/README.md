@@ -41,12 +41,12 @@ fichier. Le chemin de bibliothèque est absolu et fourni par le superviseur,
 jamais par un PDF ou ses métadonnées.
 
 ```sh
-cargo build --locked --release
-worker=target/release/pseudocraft-pdfium-worker
+cargo build --locked --release --manifest-path crates/pdfium-worker/Cargo.toml
+worker=crates/pdfium-worker/target/release/pseudocraft-pdfium-worker
 "$worker" --self-test
 "$worker" --library /absolute/trusted/libpdfium.so inspect < synthetic.pdf
 "$worker" --library /absolute/trusted/libpdfium.so render 0 200 < synthetic.pdf > synthetic.pgm
-python3 smoke.py --worker "$worker" --library /absolute/trusted/libpdfium.so
+python3 research/pdf-compat/pdfium-worker/smoke.py --worker "$worker" --library /absolute/trusted/libpdfium.so
 ```
 
 - `inspect`: un JSON UTF-8 d’une ligne, `schema=1`, `status=opened`,
@@ -158,10 +158,10 @@ fait aucun accès réseau et n’installe pas le paquet Python. Créer une
 destination nouvelle et inaccessible aux autres comptes sur cette VM. Exemple :
 
 ```powershell
-cargo test --locked --target x86_64-pc-windows-msvc
-cargo build --locked --release --target x86_64-pc-windows-msvc
-py -3 windows_asset.py .\pypdfium2-5.15.2-py3-none-win_amd64.whl .\runtime-smoke
-py -3 smoke.py --worker .\target\x86_64-pc-windows-msvc\release\pseudocraft-pdfium-worker.exe --library .\runtime-smoke\pdfium.dll
+cargo test --locked --manifest-path crates/pdfium-worker/Cargo.toml --target x86_64-pc-windows-msvc
+cargo build --locked --release --manifest-path crates/pdfium-worker/Cargo.toml --target x86_64-pc-windows-msvc
+py -3 research/pdf-compat/pdfium-worker/windows_asset.py .\pypdfium2-5.15.2-py3-none-win_amd64.whl .\runtime-smoke
+py -3 research/pdf-compat/pdfium-worker/smoke.py --worker .\crates\pdfium-worker\target\x86_64-pc-windows-msvc\release\pseudocraft-pdfium-worker.exe --library .\runtime-smoke\pdfium.dll
 ```
 
 Le test vérifie P5 et dimensions, preuve noir/blanc, rotation déclarée,

@@ -465,9 +465,11 @@ fn inspect(doc: &Document<'_>, count: c_int, mut out: impl Write) -> io::Result<
             write!(out, ",")?;
         }
         match doc.page(index).and_then(|page| page.size()) {
+            // Preserve f32 round-trip precision. Three decimal places
+            // could cross a raster pixel boundary after outward rounding.
             Ok((w, h)) => write!(
                 out,
-                "{{\"index\":{index},\"status\":\"geometry_read\",\"width_pt\":{w:.3},\"height_pt\":{h:.3},\"render_budget_200dpi\":{}}}",
+                "{{\"index\":{index},\"status\":\"geometry_read\",\"width_pt\":{w},\"height_pt\":{h},\"render_budget_200dpi\":{}}}",
                 dimensions(w, h, DEFAULT_DPI).is_ok()
             )?,
             Err(err) => write!(out, "{{\"index\":{index},\"status\":\"{}\"}}", err.code())?,

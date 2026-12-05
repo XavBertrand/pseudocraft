@@ -11,7 +11,8 @@ on:
       - 'crates/anonym-core/**'
       - 'crates/anonym-service/**'
       - 'research/pdf-compat/pdfium-worker/**'
-      - 'research/pdf-compat/windows-sandbox/**'
+      - 'crates/pdfium-worker/**'
+      - 'crates/windows-sandbox/**'
       - 'crates/gliner-bench/Cargo.toml'
       - 'tests/fixtures/**'
       - 'tools/m2/*.json'
@@ -60,7 +61,7 @@ jobs:
           py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel $files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:RUSTFLAGS = '-C target-feature=+crt-static'
-          cargo build --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path research/pdf-compat/pdfium-worker/Cargo.toml --features windows-confined
+          cargo build --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path crates/pdfium-worker/Cargo.toml --features windows-confined
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $worker = Join-Path $files 'pseudocraft-pdfium-worker.exe'
           Copy-Item 'target/production-pdfium/x86_64-pc-windows-msvc/release/pseudocraft-pdfium-worker.exe' $worker
