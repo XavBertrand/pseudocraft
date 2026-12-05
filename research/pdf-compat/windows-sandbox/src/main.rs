@@ -2,9 +2,15 @@
 #[cfg(windows)]
 mod dpapi_canary;
 #[cfg(windows)]
+mod http_canary;
+#[cfg(windows)]
+mod http_matrix;
+#[cfg(windows)]
 mod launch;
 #[cfg(windows)]
 mod net_policy;
+#[cfg(windows)]
+mod wfp_observation;
 
 #[cfg(windows)]
 mod gate {
@@ -37,6 +43,42 @@ mod gate {
             .unwrap_or(u16::MAX as u32);
         WINSOCK_FAILURE.store(
             0x5300_0000 | (phase << 16) | error,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        Failure::Protocol
+    }
+
+    pub(super) const HTTP_PHASES: &[&str] = &[
+        "address",
+        "system_directory",
+        "load_library",
+        "resolve",
+        "open",
+        "timeouts",
+        "connect",
+        "request",
+        "disable_features",
+        "autologon",
+        "header_limit",
+        "send",
+        "receive",
+        "query_status",
+        "status",
+    ];
+
+    fn http_failure(error: crate::http_canary::HttpFailure) -> Failure {
+        let index = HTTP_PHASES
+            .iter()
+            .position(|&s| s == error.phase)
+            .unwrap_or(0x7f);
+        let code = error.code.min(u16::MAX as u32);
+        let denied = if error.winsock == Some(10013) {
+            0x0080_0000
+        } else {
+            0
+        };
+        WINSOCK_FAILURE.store(
+            0x5400_0000 | ((index as u32) << 16) | code | denied,
             std::sync::atomic::Ordering::Relaxed,
         );
         Failure::Protocol
@@ -193,6 +235,21 @@ mod gate {
                 if !crate::dpapi_canary::child_blob_denied(Path::new(path)) {
                     return Err(Failure::Io("dpapi_blob_access_not_denied"));
                 }
+            }
+            (Some("http"), [raw]) => {
+                let address: SocketAddr = raw
+                    .to_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or(Failure::Protocol)?;
+                crate::http_canary::try_loopback_http(address).map_err(http_failure)?;
+            }
+            (Some("net_policy4" | "net_policy6"), []) => {
+                let kind = crate::net_policy::diagnose_loopback(check == "net_policy4")?;
+                if kind > 255 {
+                    return Err(Failure::Protocol);
+                }
+                return writeln!(io::stdout(), "policy_advisory:{kind}")
+                    .map_err(|_| Failure::Io("policy_reply"));
             }
             (Some("winsock_catalog"), []) => {
                 // Diagnostic only: a read-only open of a specific system
@@ -587,6 +644,109 @@ mod gate {
                 }
             }
         }
+        for (family, listen, policy) in [
+            ("ipv4", "127.0.0.1:0", "net_policy4"),
+            ("ipv6", "[::1]:0", "net_policy6"),
+        ] {
+            let advisory = child(&["--probe".into(), policy.into()]);
+            match advisory {
+                Ok(reply) => {
+                    let value = std::str::from_utf8(&reply)
+                        .ok()
+                        .and_then(|line| line.trim_end().strip_prefix("policy_advisory:"))
+                        .and_then(|n| n.parse::<u8>().ok());
+                    if let Some(value) = value {
+                        println!("qualification_diagnostic:net_policy_{family}:type:{value}");
+                    } else {
+                        println!("qualification_diagnostic:net_policy_{family}:invalid_reply");
+                    }
+                }
+                Err(error) => println!("qualification_diagnostic:net_policy_{family}:{error}"),
+            }
+
+            let result = (|| {
+                let listener =
+                    TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
+                let addr = listener
+                    .local_addr()
+                    .map_err(|_| Failure::Io("http_loopback_address"))?;
+                let observed = crate::http_matrix::observer(listener)?;
+                let response = crate::http_canary::try_loopback_http(addr).map_err(http_failure);
+                let connection = observed
+                    .join()
+                    .map_err(|_| Failure::Io("http_observer_panic"))??;
+                response?;
+                if !connection {
+                    return Err(Failure::Io("http_positive_not_observed"));
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                let code = WINSOCK_FAILURE.swap(0, std::sync::atomic::Ordering::Relaxed);
+                let status = if code == 0 {
+                    error
+                } else {
+                    Failure::Child(code)
+                };
+                println!("qualification_diagnostic:http_positive_{family}:fail:{status}");
+                println!("qualification_diagnostic:http_lpac_{family}:not_run_no_positive");
+                continue;
+            }
+            println!("qualification_diagnostic:http_positive_{family}:pass");
+
+            let result = (|| {
+                let listener =
+                    TcpListener::bind(listen).map_err(|_| Failure::Io("http_loopback_bind"))?;
+                let addr = listener
+                    .local_addr()
+                    .map_err(|_| Failure::Io("http_loopback_address"))?;
+                let observed = crate::http_matrix::observer(listener)?;
+                let interval_begin = SystemTime::now();
+                let attempt = checked(
+                    &["--probe".into(), "http".into(), addr.to_string().into()],
+                    CHECKED,
+                );
+                let interval_end = SystemTime::now();
+                let connection = observed
+                    .join()
+                    .map_err(|_| Failure::Io("http_observer_panic"))??;
+                if connection || attempt.is_ok() {
+                    println!("qualification_diagnostic:http_lpac_{family}:unexpected_connection");
+                } else if let Err(error) = &attempt {
+                    println!("qualification_diagnostic:http_lpac_{family}:no_connection:{error}");
+                }
+                let observation = crate::wfp_observation::observe(
+                    &profile.sid_string()?,
+                    &exe,
+                    addr,
+                    interval_begin,
+                    interval_end,
+                );
+                let observation = match observation {
+                    crate::wfp_observation::Observation::MatchedDrop => "matched_drop",
+                    crate::wfp_observation::Observation::NoMatchedDrop => "no_matching_drop",
+                    crate::wfp_observation::Observation::Unavailable => "unavailable",
+                };
+                println!("qualification_diagnostic:wfp_{family}:{observation}");
+                if connection || attempt.is_ok() {
+                    return Err(Failure::Io("unexpected_http_loopback_connection"));
+                }
+                Ok(())
+            })();
+            // The alternate probe can demonstrate a violation but cannot
+            // substitute for a missed required TCP security check.
+            if let Err(error) = result {
+                record(
+                    if family == "ipv4" {
+                        "http_lpac_ipv4"
+                    } else {
+                        "http_lpac_ipv6"
+                    },
+                    Err(error),
+                );
+            }
+        }
+
         if let Some((exe, dll)) = worker {
             record(
                 "pdfium_render_3x",
