@@ -1,0 +1,89 @@
+# Qualification synthétique du bac à sable Windows (recherche)
+
+Ce projet séparé ne reçoit **aucun PDF utilisateur**, ne modifie pas
+PseudoCraft et n'active aucun chemin de compatibilité. Son seul mode
+superviseur `qualify` copie au besoin deux binaires **de confiance** dans
+une zone temporaire dont il donne lecture/exécution au SID isolé. Le
+profil AppContainer et cette zone appartiennent à cet essai. Ils ne sont
+pas réutilisés pour des traitements ultérieurs.
+
+## Protocole et vérifications
+
+Sur Windows x64, en compte bureautique (pas d'élévation), exécuter :
+
+```powershell
+cargo build --locked --release --manifest-path research/pdf-compat/windows-sandbox/Cargo.toml
+$probe = 'research/pdf-compat/windows-sandbox/target/release/pseudocraft-windows-sandbox-probe.exe'
+& $probe qualify
+if ($LASTEXITCODE -ne 0) { throw 'Qualification synthétique refusée' }
+
+# Variante en présence du worker et de la DLL épinglée, issus du banc PDFium.
+& $probe qualify --worker $workerAbsolutePath --library $verifiedPdfiumDllAbsolutePath
+if ($LASTEXITCODE -ne 0) { throw 'Qualification synthétique PDFium refusée' }
+```
+
+Le superviseur utilise des tuyaux anonymes (stdin, stdout et stderr) et
+la liste explicite de handles héritable. Aucun fichier PDF n'est mis à
+disposition de l'enfant ; le seul document possible est un PDF vectoriel
+minuscule généré par le code avec un rectangle noir. Le mode complet
+passe cette fixture exacte à la CLI Rust PDFium et vérifie l'en-tête
+et la longueur du raster P5 ainsi que deux pixels attendus. La DLL
+est vérifiée par le worker avant chargement ; ce superviseur ne doit
+recevoir que des binaires de compilation que l'opérateur a sélectionnés.
+
+Avant de reprendre le thread suspendu, le superviseur exige le jeton
+AppContainer **et** LPAC, vérifie zéro capacités et confirme l'attachement
+au Job. Aucune rétrogradation vers un jeton de bureau ou un AppContainer
+moins strict n'est proposée. Le Job a une seule place de processus et
+aucune autorisation de s'en détacher, ferme les processus restants quand
+le handle est fermé, limite la validation à 512 Mio de mémoire
+engagée et 4 s CPU utilisateur. Le temps mural est aussi limité. Les
+seules données enfants conservées sont des pipes bornés à 16 Kio en
+sortie standard et 4 Kio en canal d'erreur, puis jetés (seuls les statuts
+prédéfinis remontent). Une sortie excessive et le délai se vérifient
+sur des cas distincts, avec récupération du processus par le Job.
+
+Le programme synthétique vérifie effectivement, lorsqu'il s'exécute :
+
+- lecture accordée au fichier factice du répertoire réservé et refus
+  de lire et modifier le fichier sentinelle (en dehors de ce répertoire) ;
+- refus de créer un fichier dans la zone lecture/exécution ;
+- refus de joindre deux serveurs **actifs** appartenant au superviseur,
+  sur IPv4 et IPv6 locales, sans envoyer de requête à un service externe ;
+- absence d'accès au canal nommé local du superviseur ;
+- refus d'un processus enfant et de dépasser la mémoire engagée ;
+- échec géré pour un dépassement de délai, un dépassement de sortie
+  et un arrêt brutal sur des processus séparés.
+
+La qualification est atomique : une incapacité à établir l'une de
+ces preuves est un échec. Pas d'exemption boucle locale ni de capacité
+réseau à ajouter pour « faire passer » le test. Un succès sur un runner
+Windows Server ne qualifie pas Windows 11 x64 ni le poste cible à 8 Go.
+
+## Périmètre et limites
+
+L'assurance porte sur les ressources et sondes **précises** ci-dessus.
+LPAC dépend du système et des ACL réellement en place. DLL et polices
+peuvent encore avoir des accès d'exécution ou lecture du système ; un
+AppContainer dispose notamment d'un espace privé à lui. Ce programme
+ne prétend pas interdire toute écriture dans cet espace privé ni mesurer
+toutes les connexions réseau possibles. Il n'utilise pas Win32k lockdown,
+ni une politique de signatures globale, ni une interception WFP.
+Le worker PDFium et le superviseur doivent rester désactivés pour
+les documents réels tant que la qualification Windows complète n'est
+pas obtenue. Si le test est lancé dans un Job existant qui interdit un Job
+imbriqué, l'affectation échoue **avant** toute exécution de l'enfant.
+
+Les API et arguments reposent sur les documentations Microsoft de
+[lancement AppContainer / LPAC](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer),
+[attributs de création](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
+[descripteurs héritables](https://learn.microsoft.com/en-us/windows/win32/procthread/inheritance)
+et [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
+
+### Vérifications réellement effectuées
+
+Type-check et Clippy strict ciblant `x86_64-pc-windows-msvc` depuis Linux
+avec Rust 1.95 (dépendances épinglées). Ce contrôle ne lance aucun appel
+Win32. L'exécution du test sur un Windows réel et le passage de la
+fixture PDFium sous le jeton LPAC restent à démontrer. Aucun PDF ni
+binaire de distribution n'est inclus dans ce dossier.
