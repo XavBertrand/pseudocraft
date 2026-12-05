@@ -60,6 +60,22 @@ ces preuves est un échec. Pas d'exemption boucle locale ni de capacité
 réseau à ajouter pour « faire passer » le test. Un succès sur un runner
 Windows Server ne qualifie pas Windows 11 x64 ni le poste cible à 8 Go.
 
+### Environnement explicite de l’enfant
+
+Le premier lancement de qualification sur le runner Windows a retourné
+`ERROR_ENVVAR_NOT_FOUND (203)` avec un bloc limité à `SystemRoot`.
+Le lanceur transmet désormais exactement quatre variables : `SystemRoot`
+obtenu via Windows, `LOCALAPPDATA` issu de
+[GetAppContainerFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getappcontainerfolderpath)
+sur le SID du profil éphémère, et `TEMP`/`TMP` dans son sous-dossier
+`Temp`, comme décrit dans la
+[documentation AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer).
+Il exige un chemin de volume local `Packages/<nouveau profil>/AC` et
+n’hérite ni du `PATH`, ni du `USERPROFILE`, ni des autres variables du
+parent. Une résolution invalide interdit le lancement, sans repli. Cette
+correction ne change ni les ACL, ni les capacités, ni le Job ; son effet
+sur l’erreur 203 est à vérifier par exécution Windows.
+
 ## Périmètre et limites
 
 L'assurance porte sur les ressources et sondes **précises** ci-dessus.
