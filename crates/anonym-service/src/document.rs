@@ -59,7 +59,7 @@ impl OcrInput {
     ) -> Result<(crate::ocr_preview::Document, OcrReviewSource), crate::ocr_preview::Error> {
         let digest = Sha256::digest(&self.bytes).into();
         let document = if self.confined_only {
-            crate::ocr_preview::Document::open_confined_desktop_bytes(self.bytes, assets)?
+            crate::ocr_preview::Document::open_confined_desktop_bytes(self.bytes, assets, false)?
         } else {
             crate::ocr_preview::Document::open_desktop_bytes(self.bytes, assets)?
         };

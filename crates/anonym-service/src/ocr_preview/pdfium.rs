@@ -177,10 +177,11 @@ pub(super) struct Document {
     stage: tempfile::TempDir,
     pdf: Vec<u8>,
     pages: Vec<InventoryPage>,
+    hybrid: Option<HybridDocument>,
 }
 
 impl Document {
-    pub(super) fn open(pdf: Vec<u8>, assets: &Path) -> Result<Self, Error> {
+    pub(super) fn open(pdf: Vec<u8>, assets: &Path, allow_hybrid: bool) -> Result<Self, Error> {
         let pin = option_env!("PSEUDOCRAFT_PDFIUM_WORKER_SHA256").ok_or(Error::Render)?;
         let temp = std::env::temp_dir();
         files::validate_local(&temp, false).map_err(Error::File)?;
@@ -202,12 +203,18 @@ impl Document {
             .request(stage.path(), &pdf, Request::Inspect)
             .map_err(|_| Error::Render)?;
         let pages = read_inventory(&response)?;
+        // Do not parse again when the native route had rejected validity. No
+        // alternative renderer is ever substituted for the confined worker.
+        let hybrid = allow_hybrid
+            .then(|| HybridDocument::new(&pdf, pages.len()))
+            .flatten();
         Ok(Self {
             sandbox,
             _pinned_files: pinned,
             stage,
             pdf,
             pages,
+            hybrid,
         })
     }
 
@@ -237,9 +244,8 @@ impl Document {
         manual: Option<QuarterTurn>,
     ) -> Result<Page, Error> {
         let meta = self.pages.get(page).ok_or(Error::OutOfRange)?;
-        // The fallback broker offers geometry and pixels only. Never infer
-        // Native or Mixed from OCR agreement or a painted text candidate.
-        // Verified native text stays in the ordinary PDFCraft import path.
+        // The broker offers geometry and pixels only; native evidence, if
+        // any, comes from the independently bounded PDFCraft text proof.
         let mut result = Page {
             page,
             page_count: self.page_count(),
@@ -276,37 +282,102 @@ impl Document {
         let mut png = Vec::new();
         frame.write_png(&mut png)?;
         result.image = STANDARD.encode(png);
-        match engine.recognize_worker_frame(frame, manual) {
-            Ok(read) => {
-                result.orientation = read.orientation;
-                if matches!(
-                    result.orientation.status,
-                    orientation::Status::Unavailable | orientation::Status::Uncertain
-                ) {
-                    result.notices.push("rotation_uncertain");
-                }
-                result.structure = read.structure;
-                result.lines = result
-                    .structure
-                    .lines
-                    .iter()
-                    .map(|line| Line {
-                        text: line.text.clone(),
-                        bounds: line.bounds,
-                        pdf_bounds: None,
-                    })
-                    .collect();
-                if result.lines.is_empty() {
-                    result.notices.push("empty_transcript");
-                } else if result.lines.iter().any(|line| line.text.trim().is_empty()) {
-                    result.notices.push("unreadable_lines");
-                }
-                result.coverage = Coverage::NeedsReview;
+        let dimensions = frame.dimensions();
+        let selection = self.hybrid.as_ref().and_then(|hybrid| {
+            hybrid.page(page, [geometry.width_pt, geometry.height_pt], dimensions)
+        });
+        match selection {
+            Some(HybridPage::Native {
+                admission,
+                structure,
+            }) => {
+                result.notices.remove(0);
+                result.notices.push("verified_native_preserved");
+                let decision = manual.map_or_else(Decision::unavailable, Decision::manual);
+                finish(&mut result, decision, structure, Some(admission));
+                return Ok(result);
             }
+            Some(HybridPage::Targeted {
+                admission,
+                lines,
+                region,
+            }) => {
+                if let Some(cropped) = frame.crop(region)
+                    && let Ok((decision, raster_lines)) =
+                        engine.recognize_worker_lines(cropped, manual)
+                {
+                    result.notices.remove(0);
+                    result.notices.push("verified_native_preserved");
+                    if raster_lines.is_empty() {
+                        result.notices.push("empty_raster_transcript");
+                    }
+                    let orderable = lines
+                        .into_iter()
+                        .map(|line| {
+                            let bounds = line.bounds;
+                            (line, bounds)
+                        })
+                        .chain(map_ocr_lines(
+                            raster_lines,
+                            decision.applied,
+                            Some(region.normalized(dimensions[0], dimensions[1])),
+                        ))
+                        .collect();
+                    let structure =
+                        structure::analyze_with_order_bounds(orderable, PageKind::Mixed);
+                    finish(&mut result, decision, structure, Some(admission));
+                    return Ok(result);
+                }
+                // Failed targeted recognition must not silently return only
+                // the native text while leaving the image unprocessed.
+                result.notices.push("mixed_raster_only");
+            }
+            None => (),
+        }
+        match engine.recognize_worker_frame(frame, manual) {
+            Ok(read) => finish(&mut result, read.orientation, read.structure, None),
             Err(_) => result.notices.push("recognition_unavailable"),
         }
         Ok(result)
     }
+}
+
+fn finish(
+    page: &mut Page,
+    decision: Decision,
+    structure: structure::PageStructure,
+    admission: Option<pdf::OcrPageAdmission>,
+) {
+    page.orientation = decision;
+    if admission.is_none_or(|a| a.kind != pdf::OcrPageKind::Native)
+        && matches!(
+            decision.status,
+            orientation::Status::Unavailable | orientation::Status::Uncertain
+        )
+    {
+        page.notices.push("rotation_uncertain");
+    }
+    if let Some(admission) = admission {
+        page.page_kind = admission.kind;
+        page.pdf_crop = admission.crop;
+        page.pdf_rotation = admission.pdf_rotation;
+    }
+    page.lines = structure
+        .lines
+        .iter()
+        .map(|line| Line {
+            text: line.text.clone(),
+            bounds: line.bounds,
+            pdf_bounds: admission.and_then(|a| pdf_bounds(line.bounds, a)),
+        })
+        .collect();
+    if page.lines.is_empty() {
+        page.notices.push("empty_transcript");
+    } else if page.lines.iter().any(|line| line.text.trim().is_empty()) {
+        page.notices.push("unreadable_lines");
+    }
+    page.structure = structure;
+    page.coverage = Coverage::NeedsReview;
 }
 
 #[cfg(test)]
@@ -450,6 +521,34 @@ mod tests {
         assert_eq!(image.dark_pixels([0., 0.8, 0.2, 1.], 32, 4), Some(4));
         assert_eq!(image.dark_pixels([0.8, 0., 1., 0.2], 32, 4), Some(0));
         assert!(opened.raster(1, 72).is_err());
-        assert!(Document::open(b"%PDF-1.4\n".to_vec(), assets).is_err());
+        let mixed_path = temp.path().join("mixed.pdf");
+        std::fs::write(
+            &mixed_path,
+            include_bytes!("../../tests/fixtures/ocr-review/mixed.pdf"),
+        )
+        .unwrap();
+        let crate::document::Loaded::Ocr(mixed) =
+            crate::document::load(&mixed_path).expect("desktop mixed intake")
+        else {
+            panic!("image text cannot bypass the OCR path");
+        };
+        let PreviewSource::Confined(mut mixed) = mixed.open(assets).expect("LPAC mixed intake").0
+        else {
+            panic!("the hybrid path must still use LPAC");
+        };
+        let geometry = mixed.pages[0].geometry().expect("display geometry");
+        let frame = mixed
+            .raster(0, 72)
+            .expect("worker renders same verified snapshot");
+        let plan = mixed.hybrid.as_ref().expect("strict hybrid plan");
+        assert!(matches!(
+            plan.page(
+                0,
+                [geometry.width_pt, geometry.height_pt],
+                frame.dimensions()
+            ),
+            Some(HybridPage::Targeted { .. })
+        ));
+        assert!(Document::open(b"%PDF-1.4\n".to_vec(), assets, true).is_err());
     }
 }

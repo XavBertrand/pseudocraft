@@ -211,6 +211,34 @@ pub fn extract(bytes: Vec<u8>) -> Result<Projection, Refusal> {
 #[cfg(feature = "ocr-preview")]
 pub(crate) fn verified_ocr_text(bytes: &[u8], renderer: &mut PageRenderer) -> Option<Projection> {
     let (pages, warnings) = preflight::check_ocr_evidence(bytes).ok()?;
+    verified_ocr_projection(renderer, pages, warnings)
+}
+
+/// Optional text-only evidence for the original snapshot already accepted by
+/// the confined worker. We use exactly the existing strict OCR preflight; it
+/// does not repair or synthesize the input and does not render pixels here.
+#[cfg(all(feature = "ocr-preview", any(windows, test)))]
+pub(crate) fn confined_hybrid_evidence(
+    bytes: &[u8],
+) -> Option<(Vec<OcrPageAdmission>, Projection)> {
+    // Stay within the existing native input size and the existing strict
+    // OCR decoder and operator budgets. Unproven cases keep full-page OCR.
+    if bytes.len() > MAX_INPUT {
+        return None;
+    }
+    let (pages, warnings) = preflight::check_ocr_evidence(bytes).ok()?;
+    let admissions = pages.iter().map(|evidence| evidence.admission).collect();
+    let mut renderer = PageRenderer::new(Arc::new(bytes.to_vec()), RenderConfig::default());
+    let projection = verified_ocr_projection(&mut renderer, pages, warnings)?;
+    Some((admissions, projection))
+}
+
+#[cfg(feature = "ocr-preview")]
+fn verified_ocr_projection(
+    renderer: &mut PageRenderer,
+    pages: Vec<preflight::Evidence>,
+    warnings: Vec<Warning>,
+) -> Option<Projection> {
     if pages.len() != renderer.page_count() {
         return None;
     }

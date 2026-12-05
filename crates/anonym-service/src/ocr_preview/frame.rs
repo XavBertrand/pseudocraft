@@ -80,6 +80,22 @@ impl Frame {
             .map_err(|_| Error::Render)
     }
 
+    #[cfg(any(windows, test))]
+    pub(super) fn crop(&self, region: RasterRegion) -> Option<Self> {
+        if region.left >= region.right
+            || region.top >= region.bottom
+            || region.right > self.width
+            || region.bottom > self.height
+        {
+            return None;
+        }
+        Some(Self {
+            width: region.w(),
+            height: region.h(),
+            pixels: region.copy(&self.pixels, self.width, 1),
+        })
+    }
+
     pub fn dimensions(&self) -> [u32; 2] {
         [self.width, self.height]
     }
@@ -128,6 +144,22 @@ impl Reader {
         frame: Frame,
         manual: Option<QuarterTurn>,
     ) -> Result<ResultPage, Error> {
+        let (decision, lines) = self.recognize_worker_lines(frame, manual)?;
+        let structure = structure::analyze_with_order_bounds(
+            map_ocr_lines(lines, decision.applied, None).collect(),
+            PageKind::Unknown,
+        );
+        Ok(ResultPage {
+            orientation: decision,
+            structure,
+        })
+    }
+
+    pub(super) fn recognize_worker_lines(
+        &mut self,
+        frame: Frame,
+        manual: Option<QuarterTurn>,
+    ) -> Result<(Decision, Vec<Line>), Error> {
         let Frame {
             width,
             height,
@@ -148,21 +180,29 @@ impl Reader {
             .applied
             .rotate_gray(pixels, width, height)
             .map_err(|_| Error::Render)?;
-        let lines = self.read(&gray, w, h)?;
-        let structure = structure::analyze_with_order_bounds(
-            map_ocr_lines(lines, decision.applied, None).collect(),
-            PageKind::Unknown,
-        );
-        Ok(ResultPage {
-            orientation: decision,
-            structure,
-        })
+        Ok((decision, self.read(&gray, w, h)?))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn targeted_crop_copies_only_its_validated_worker_pixels() {
+        let frame = Frame::read(b"P5\n3 2\n255\nABCDEF".as_slice()).unwrap();
+        let region = RasterRegion {
+            left: 1,
+            top: 0,
+            right: 3,
+            bottom: 2,
+        };
+        let cropped = frame.crop(region).unwrap();
+        assert_eq!(cropped.dimensions(), [2, 2]);
+        assert_eq!(cropped.pixels, b"BCEF");
+        assert!(frame.crop(RasterRegion { right: 4, ..region }).is_none());
+        assert!(frame.crop(RasterRegion { right: 1, ..region }).is_none());
+    }
 
     #[test]
     fn canonical_frame_preserves_payload_whitespace() {

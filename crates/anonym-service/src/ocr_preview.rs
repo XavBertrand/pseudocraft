@@ -116,6 +116,7 @@ fn native_lines(
     projection: &pdf::Projection,
     index: usize,
     page: pdf::OcrPageAdmission,
+    keep_cells: bool,
 ) -> Option<Vec<SourceLine>> {
     // Do not assume that native glyph coordinates and the visual viewport
     // agree under an unverified crop or rotation.
@@ -166,8 +167,10 @@ fn native_lines(
                     bbox[3] = bbox[3].max(*y);
                 }
             }
-            pdf::Origin::WordBreak => text.push(' '),
-            pdf::Origin::CellBreak => flush(&mut text, &mut bbox, &mut lines),
+            pdf::Origin::WordBreak => text.push_str(projection.text.get(span.start..span.end)?),
+            pdf::Origin::CellBreak if keep_cells => {
+                text.push_str(projection.text.get(span.start..span.end)?);
+            }
             _ => flush(&mut text, &mut bbox, &mut lines),
         }
     }
@@ -178,6 +181,105 @@ fn native_lines(
             .iter()
             .all(|l| l.bounds[0] < l.bounds[2] && l.bounds[1] < l.bounds[3]))
     .then_some(lines)
+}
+
+#[cfg(any(windows, test))]
+struct HybridDocument {
+    admissions: Vec<pdf::OcrPageAdmission>,
+    native: pdf::Projection,
+}
+
+#[cfg(any(windows, test))]
+enum HybridPage {
+    Native {
+        admission: pdf::OcrPageAdmission,
+        structure: structure::PageStructure,
+    },
+    Targeted {
+        admission: pdf::OcrPageAdmission,
+        lines: Vec<SourceLine>,
+        region: RasterRegion,
+    },
+}
+
+#[cfg(any(windows, test))]
+fn viewport_matches(admission: pdf::OcrPageAdmission, display_size: [f32; 2]) -> bool {
+    // The deployed worker reports only display width/height, not a crop
+    // origin or transform. Do not equate equal dimensions with coordinates
+    // on a rotated or offset page.
+    let [x0, y0, x1, y1] = admission.crop;
+    admission.eligible
+        && admission.pdf_rotation == 0
+        && x0 == 0.
+        && y0 == 0.
+        && [x1, y1]
+            .into_iter()
+            .zip(display_size)
+            .all(|(proved, actual)| {
+                actual.is_finite() && actual > 0. && (proved - actual).abs() <= 0.001
+            })
+}
+
+#[cfg(any(windows, test))]
+impl HybridDocument {
+    fn new(snapshot: &[u8], worker_page_count: usize) -> Option<Self> {
+        let (admissions, native) = pdf::confined_hybrid_evidence(snapshot)?;
+        (!native.text.is_empty() && admissions.len() == worker_page_count)
+            .then_some(Self { admissions, native })
+    }
+
+    fn page(
+        &self,
+        index: usize,
+        display_size: [f32; 2],
+        [width, height]: [u32; 2],
+    ) -> Option<HybridPage> {
+        let admission = *self.admissions.get(index)?;
+        if !viewport_matches(admission, display_size) {
+            return None;
+        }
+        let lines = native_lines(
+            &self.native,
+            index,
+            admission,
+            admission.kind == pdf::OcrPageKind::Native,
+        )?;
+        match admission.kind {
+            pdf::OcrPageKind::Native => {
+                let mut structure = structure::analyze(lines, PageKind::Native);
+                // Keep PDFCraft's verified separators and exact reading order
+                // (including tab-separated inferred cells) on native pages.
+                let mut text = String::new();
+                for span in self.native.spans.iter().filter(|span| {
+                    span.page == index && !matches!(span.origin, pdf::Origin::PageBreak)
+                }) {
+                    text.push_str(self.native.text.get(span.start..span.end)?);
+                }
+                let mut cursor = 0;
+                for line in &mut structure.lines {
+                    let start = cursor + text.get(cursor..)?.find(&line.text)?;
+                    let end = start + line.text.len();
+                    line.start = start;
+                    line.end = end;
+                    cursor = end;
+                }
+                structure.text = text;
+                Some(HybridPage::Native {
+                    admission,
+                    structure,
+                })
+            }
+            pdf::OcrPageKind::Mixed => {
+                let region = RasterRegion::disjoint(admission, &lines, width, height)?;
+                Some(HybridPage::Targeted {
+                    admission,
+                    lines,
+                    region,
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Document {
@@ -195,24 +297,28 @@ impl Document {
 
     pub(crate) fn open_desktop_bytes(bytes: Vec<u8>, assets: &Path) -> Result<Self, Error> {
         if Self::desktop_confinement_configured() {
-            return Self::open_confined_desktop_bytes(bytes, assets);
+            return Self::open_confined_desktop_bytes(bytes, assets, true);
         }
         Self::open_bytes(bytes)
     }
 
-    /// The caller elected to try a strictly confined broker. Do not retry
-    /// in-process, even when the expected files or containment are unavailable.
+    /// The caller elected to try a strictly confined broker. Never retry
+    /// open/render in-process. Optional native evidence uses strict preflight
+    /// only after the broker accepts the original snapshot.
     pub(crate) fn open_confined_desktop_bytes(
         bytes: Vec<u8>,
         assets: &Path,
+        allow_hybrid: bool,
     ) -> Result<Self, Error> {
         #[cfg(windows)]
         if Self::desktop_confinement_configured() {
             return Ok(Self(PreviewSource::Confined(pdfium::Document::open(
-                bytes, assets,
+                bytes,
+                assets,
+                allow_hybrid,
             )?)));
         }
-        let _ = (bytes, assets);
+        let _ = (bytes, assets, allow_hybrid);
         Err(Error::Pdf(pdf::Refusal::InvalidPdf))
     }
 
@@ -335,7 +441,7 @@ impl PdfCraftPreview {
         let native = self
             .native
             .as_ref()
-            .and_then(|p| native_lines(p, page, admission));
+            .and_then(|p| native_lines(p, page, admission, false));
         let source_lines = if matches!(page_kind, pdf::OcrPageKind::Native) && native.is_some() {
             if let Some(turn) = manual {
                 result.orientation = Decision::manual(turn);
@@ -558,8 +664,122 @@ pub mod compat_research {
 }
 
 #[cfg(test)]
+#[path = "../tests/fixtures/school-report/programmatic.rs"]
+mod school_test_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confined_layout_uses_only_proved_disjoint_regions_of_the_same_viewport() {
+        let bytes = include_bytes!("../tests/fixtures/ocr-review/mixed.pdf");
+        assert!(HybridDocument::new(bytes, 2).is_none());
+        let plan = HybridDocument::new(bytes, 1).expect("strict mixed evidence");
+        let [_, _, width, height] = plan.admissions[0].crop;
+        let [pixels_x, pixels_y] = [width as u32, height as u32];
+        assert!(
+            plan.page(0, [width + 1., height], [pixels_x, pixels_y])
+                .is_none()
+        );
+        let HybridPage::Targeted {
+            admission,
+            lines,
+            region,
+        } = plan
+            .page(0, [width, height], [pixels_x, pixels_y])
+            .expect("exact worker geometry")
+        else {
+            panic!("must keep the verified native lines and crop only the image")
+        };
+        assert_eq!(admission.kind, pdf::OcrPageKind::Mixed);
+        assert!(lines.iter().all(|line| line.source == Source::Native));
+        assert_eq!(lines.len(), 2);
+        assert!(region.w() * region.h() < pixels_x * pixels_y);
+        assert!(!viewport_matches(
+            pdf::OcrPageAdmission {
+                pdf_rotation: 180,
+                ..admission
+            },
+            [width, height]
+        ));
+        assert!(!viewport_matches(
+            pdf::OcrPageAdmission {
+                crop: [2., 0., width + 2., height],
+                ..admission
+            },
+            [width, height]
+        ));
+        assert!(
+            HybridDocument::new(
+                include_bytes!("../tests/fixtures/ocr-review/printed.pdf"),
+                1
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn certified_native_pages_keep_exact_projection_and_byte_offsets() {
+        let bytes = include_bytes!("../tests/fixtures/legal.pdf");
+        let source = pdf::extract(bytes.to_vec()).expect("verified native fixture");
+        let count = source.spans.last().unwrap().page + 1;
+        let hybrid = HybridDocument::new(bytes, count).expect("strict native profile");
+        for (page, admission) in hybrid.admissions.iter().enumerate() {
+            let [_, _, width, height] = admission.crop;
+            let HybridPage::Native {
+                structure,
+                admission,
+            } = hybrid
+                .page(page, [width, height], [width as u32, height as u32])
+                .unwrap()
+            else {
+                panic!("native page should not use OCR")
+            };
+            assert_eq!(admission.kind, pdf::OcrPageKind::Native);
+            let expected: String = source
+                .spans
+                .iter()
+                .filter(|s| s.page == page && !matches!(s.origin, pdf::Origin::PageBreak))
+                .map(|s| &source.text[s.start..s.end])
+                .collect();
+            assert_eq!(structure.text, expected);
+            for line in structure.lines {
+                assert_eq!(line.text, structure.text[line.start..line.end]);
+            }
+        }
+    }
+
+    #[test]
+    fn school_strict_hybrid_plans_keep_native_cells_and_scope_ocr_to_raster() {
+        let control =
+            pdf::extract(school_test_fixture::bulletin(false)).expect("native school report");
+        let decorated = school_test_fixture::bulletin(true);
+        assert!(pdf::extract(decorated.clone()).is_err());
+        let plan = HybridDocument::new(&decorated, 3).expect("strict decorative JPEG profile");
+        assert_eq!(plan.native.text, control.text);
+        let mut matched = 0;
+        for (page, expected) in school_test_fixture::CELLS.iter().enumerate() {
+            let Some(HybridPage::Targeted { lines, region, .. }) =
+                plan.page(page, [600., 800.], [600, 800])
+            else {
+                panic!("decorative JPEG must not replace verified native text with full OCR");
+            };
+            assert_eq!([region.w(), region.h()], [42, 42]);
+            let layout = structure::analyze(lines, PageKind::Mixed);
+            let cells = layout.table_candidate.expect("aligned native rows");
+            assert_eq!([cells.rows, cells.columns], [3, 3]);
+            for cell in cells.cells {
+                assert_eq!(
+                    layout.lines[cell.line].text,
+                    expected[cell.row][cell.column]
+                );
+                assert_eq!(layout.lines[cell.line].source, Source::Native);
+                matched += 1;
+            }
+        }
+        assert_eq!(matched, 27);
+    }
 
     #[test]
     fn preview_components_can_live_in_the_shared_desktop_state() {
