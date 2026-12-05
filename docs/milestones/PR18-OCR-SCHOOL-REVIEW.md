@@ -101,7 +101,7 @@ OCR de secours reste utilisée : ce document n’est pas corrigé par ce jalon.
    enregistré est incompatible, remonter le conflit plutôt que toucher à
    une révision existante ou réécrire silencieusement l’âge.
 
-Validation locale : 54 tests frontend, build TypeScript/Vite, 178 tests Rust
+Validation locale : 54 tests frontend, build TypeScript/Vite, 179 tests Rust
 Linux headless (`pdf-compat-research`) et Clippy strict sur le même périmètre.
 Validation native Tauri Windows et essais interactifs sur le poste cible non
 établis par ces tests.
