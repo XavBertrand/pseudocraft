@@ -216,7 +216,7 @@ fn rect<T: Copy + PartialOrd>([x, y]: [T; 2], [u, v]: [T; 2]) -> [T; 4] {
 }
 
 fn displayed_rect([l, t, r, b]: [f32; 4], rotation: u16, [w, h]: [f32; 2]) -> [f32; 4] {
-    let display = |[x, y]| match rotation {
+    let display = |[x, y]: [f32; 2]| match rotation {
         90 => [w - y, x],
         180 => [w - x, h - y],
         270 => [y, h - x],
