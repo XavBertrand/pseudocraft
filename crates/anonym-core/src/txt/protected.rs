@@ -1,5 +1,5 @@
 use super::{
-    ByteSpan,
+    ByteSpan, rules,
     surface::{boundary, canonical},
 };
 use regex::Regex;
@@ -46,9 +46,28 @@ impl ProtectedRanges {
             Regex::new(r"(?i)[—–][\p{Zs}]*(?<v>Compte)[\p{Zs}]+[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9][\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b").unwrap()
         });
         let mut spans = Vec::new();
+        // An explicitly labelled dotted mobile with a verified dash-only
+        // continuation can end as "29." on its own line. Keep the final dot,
+        // but do not mistake those two digits for a numbered heading.
+        let dash_phone_ends: Vec<_> = rules::dash_wrapped_phone_values(text)
+            .map(|value| value.span.end)
+            .collect();
         for pattern in [&*ORDINAL, &*LABEL] {
             for capture in pattern.captures_iter(text) {
                 let value = capture.name("v").expect("protected range");
+                if value.as_str().len() == 3
+                    && value.as_str().ends_with('.')
+                    && value.as_str().as_bytes()[..2]
+                        .iter()
+                        .all(u8::is_ascii_digit)
+                    && dash_phone_ends.binary_search(&(value.end() - 1)).is_ok()
+                    && text[value.end()..]
+                        .split(['\r', '\n'])
+                        .next()
+                        .is_some_and(|tail| tail.trim().is_empty())
+                {
+                    continue;
+                }
                 // A bare cabinet role at the start of a line needs a following name.
                 if value.as_str().eq_ignore_ascii_case("cabinet") {
                     let tail = &text[value.end()..];

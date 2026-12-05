@@ -124,6 +124,21 @@ pub(super) fn detect_with_history(
             Some(*end)
         })
         .collect();
+    let reserved_overlaps = |span: ByteSpan| {
+        reserved
+            .partition_point(|item| item.span.start < span.end)
+            .checked_sub(1)
+            .is_some_and(|index| reserved_ends[index] > span.start)
+    };
+    let mut rule_phones: Vec<_> = candidates
+        .iter()
+        .filter(|item| {
+            item.category == Category::PhoneNumber && item.source == DetectionSource::Rule
+        })
+        .map(Detection::span)
+        .collect();
+    rule_phones.sort_unstable();
+    rule_phones.dedup();
     for span in model.infer(InferenceInput {
         text,
         labels: &labels,
@@ -154,12 +169,28 @@ pub(super) fn detect_with_history(
         {
             detection.span.start += prefix;
         }
+        if category == Category::PhoneNumber {
+            let at = rule_phones.partition_point(|phone| phone.start < detection.span.start);
+            if let Some(prefix) = rule_phones.get(at).copied()
+                && prefix.start == detection.span.start
+                && rule_phones
+                    .get(at + 1)
+                    .is_none_or(|next| next.start != prefix.start)
+                && rules::separate_phone_tail(text, prefix, detection.span.end)
+            {
+                continue;
+            }
+        }
+        let completed_organization = (category == Category::Organization)
+            .then(|| complete_organization_word(text, detection.span))
+            .flatten()
+            .filter(|span| !protected.overlaps(*span) && !reserved_overlaps(*span));
+        if let Some(completed) = completed_organization {
+            detection.span = completed;
+        }
         if let Ok(surface) = detection.span.slice(text)
             && !protected.overlaps(detection.span)
-            && reserved
-                .partition_point(|item| item.span.start < detection.span.end)
-                .checked_sub(1)
-                .is_none_or(|index| reserved_ends[index] <= detection.span.start)
+            && !reserved_overlaps(detection.span)
             && surface.chars().any(char::is_alphanumeric)
             && (category != Category::Person || !person_coordination(surface))
             && !(category == Category::Person
@@ -175,7 +206,12 @@ pub(super) fn detect_with_history(
                 ))
         {
             let ByteSpan { start, end } = detection.span;
-            match rules::validate_model(category, surface, &text[..start], &text[end..]) {
+            let validation = if completed_organization.is_some() {
+                rules::ModelValidation::Review
+            } else {
+                rules::validate_model(category, surface, &text[..start], &text[end..])
+            };
+            match validation {
                 rules::ModelValidation::Accept => candidates.push(detection),
                 rules::ModelValidation::Review => identifier_reviews.push(detection),
                 rules::ModelValidation::Reject => {}
@@ -205,6 +241,44 @@ pub(super) fn detect_with_history(
         review_prepared: false,
         source_digest: Sha256::digest(input).into(),
         dictionary_digest: None,
+    })
+}
+
+// A model span can end inside a word. Offer the completed span for review,
+// without auto-assigning its identity or changing restoration boundaries.
+fn complete_organization_word(text: &str, span: ByteSpan) -> Option<ByteSpan> {
+    let raw = &text[span.start..span.end];
+    let tail = &text[span.end..];
+    let uppercase_piece = |value: &str| {
+        (2..=12).contains(&value.chars().count()) && value.chars().all(char::is_uppercase)
+    };
+    // A clipped uppercase OCR fragment can also stop on an internal '!' that
+    // separates two uppercase pieces on the continued line. It is an
+    // ambiguous name range to review, not a basis for changing the source.
+    let noisy_uppercase = raw
+        .rsplit_once('\n')
+        .and_then(|(_, line)| line.trim_start().strip_suffix('!'))
+        .is_some_and(uppercase_piece);
+    let ordinary_cut = raw.chars().next_back().is_some_and(word);
+    if (!ordinary_cut && !noisy_uppercase) || !tail.starts_with(char::is_alphabetic) {
+        return None;
+    }
+    let extension = tail
+        .char_indices()
+        .take_while(|(i, ch)| {
+            *i < 128
+                && (ch.is_alphabetic()
+                    || unicode_normalization_alignments::char::is_combining_mark(*ch))
+        })
+        .last()
+        .map(|(i, ch)| i + ch.len_utf8())?;
+    if noisy_uppercase && !uppercase_piece(&tail[..extension]) {
+        return None;
+    }
+    let end = span.end + extension;
+    restoration_boundary(text, span.start, end).then_some(ByteSpan {
+        start: span.start,
+        end,
     })
 }
 

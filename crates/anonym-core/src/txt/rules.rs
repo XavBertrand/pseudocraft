@@ -91,6 +91,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
     });
     result.extend(fields);
     result.extend(wrapped_phone_values(text));
+    result.extend(dash_wrapped_phone_values(text));
     result.extend(typed_table_values(text));
     result
 }
@@ -125,6 +126,60 @@ fn wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
             identity: None,
         })
     })
+}
+
+/// A short line containing only a dash can be an extraction artifact inside
+/// a labelled mobile. Accept the split only before the final two digits.
+pub(super) fn dash_wrapped_phone_values(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    static SPLIT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?im)\b(?:t[ée]l(?:[ée]phone)?\.?|mobile|portable)(?:[\p{Zs}]+(?:professionnel|personnel|mobile|fixe))?",
+            r"[\p{Zs}]{0,8}[:=][\p{Zs}]{0,8}",
+            r"(?<v>0[1-9](?:[\p{Zs}.\-]{0,3}[0-9]{2}){3}",
+            r"[\p{Zs}]{0,8}\r?\n[\p{Zs}]{0,12}[-‐‑–—][\p{Zs}]{0,12}\r?\n[\p{Zs}]{0,24}[0-9]{2})"
+        )).unwrap()
+    });
+    SPLIT.captures_iter(text).filter_map(|capture| {
+        let value = capture.name("v")?;
+        let after = text[value.end()..].trim_start_matches(|c: char| {
+            (c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t')) || matches!(c, '.' | '-')
+        });
+        (boundary(text, value.start(), value.end(), false)
+            && !after.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '€' | '%' | '$')))
+        .then_some(Detection {
+            span: ByteSpan {
+                start: value.start(),
+                end: value.end(),
+            },
+            category: Category::PhoneNumber,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
+}
+
+/// The rule has already found a complete labelled number. A short naked
+/// numeric line beyond a blank line is not part of that number.
+pub(super) fn separate_phone_tail(text: &str, prefix: ByteSpan, guess_end: usize) -> bool {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:t[ée]l(?:[ée]phone)?\.?|mobile|portable)(?:[\p{Zs}]+[\p{L}’'\-]+){0,5}[\p{Zs}]{0,8}[:=][\p{Zs}]{0,8}$").unwrap()
+    });
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[\p{Zs}]{0,8}\r?\n[\p{Zs}]{0,24}\r?\n[\p{Zs}]{0,24}[0-9]{1,4}$").unwrap()
+    });
+    prefix.end < guess_end
+        && LABEL.is_match(
+            text[..prefix.start]
+                .rsplit(['\r', '\n', '\t'])
+                .next()
+                .unwrap_or(""),
+        )
+        && TAIL.is_match(&text[prefix.end..guess_end])
+        && text[guess_end..]
+            .split(['\r', '\n'])
+            .next()
+            .is_some_and(|rest| rest.trim().is_empty())
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
