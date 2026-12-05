@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "repository": "XavBertrand/pseudocraft",
+  "tag": "models-ocr-v1",
+  "assets": [
+    {
+      "pack": "ocr",
+      "file": "text-detection.onnx",
+      "model": "OCRS text detector",
+      "version": "OCRS official S3 ONNX export; object identity pinned by SHA-256",
+      "bytes": 2499479,
+      "sha256": "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
+      "license": "CC-BY-SA-4.0",
+      "attribution": "Ocrs project / Robert Knight; HierText by Google Research",
+      "source": "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
+      "license_evidence": "https://github.com/robertknight/ocrs-models/blob/11352e8/LICENSE.md#pre-trained-models"
+    },
+    {
+      "pack": "ocr",
+      "file": "latin_PP-OCRv5_rec_mobile.onnx",
+      "model": "PP-OCRv5 Latin mobile recognition",
+      "version": "RapidOCR v3.10.0",
+      "bytes": 7904513,
+      "sha256": "b20bd37c168a570f583afbc8cd7925603890efbcdc000a59e22c269d160b5f5a",
+      "license": "Apache-2.0",
+      "attribution": "PaddlePaddle / PaddleOCR; ONNX export by RapidAI / RapidOCR",
+      "source": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/latin_PP-OCRv5_rec_mobile.onnx",
+      "license_evidence": "https://github.com/RapidAI/RapidOCR/blob/14d12ff9cc7f7c8354871e49811bd9fbde4860b0/python/MODEL_LICENSES.md"
+    },
+    {
+      "pack": "orientation",
+      "file": "PP-LCNet_x1_0_doc_ori.onnx",
+      "model": "PP-LCNet x1.0 document orientation",
+      "version": "PaddlePaddle 7330ab7039123e46af2dc03154b9969aa412c61d",
+      "bytes": 6788069,
+      "sha256": "af9a0a4f317ff0709ce752067807f819cb15d883f8ecad89f28df1c6ee2d9c92",
+      "license": "Apache-2.0",
+      "attribution": "PaddlePaddle / PaddleOCR",
+      "source": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve/7330ab7039123e46af2dc03154b9969aa412c61d/inference.onnx",
+      "license_evidence": "https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/blob/7330ab7039123e46af2dc03154b9969aa412c61d/README.md"
+    }
+  ]
+}
