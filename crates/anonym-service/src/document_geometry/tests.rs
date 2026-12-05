@@ -29,6 +29,7 @@ fn native_ligatures_combining_marks_duplicate_quads_and_pages_keep_exact_byte_sp
         .collect(),
         warnings: vec![],
         viewports: Vec::new(),
+        native_rules: Vec::new(),
     };
     let doc = Document::from_pdfcraft(&input).unwrap();
     assert!(doc.matches(text));
@@ -173,4 +174,35 @@ fn rectified_pixel_edges_map_to_non_square_source_crop_on_all_turns() {
         assert_eq!(frame.ocr_edge_to_display([f32::NAN, 0.]), None);
     }
     assert_eq!(Frame::default().ocr_edge_to_display([0., 0.]), None);
+}
+
+#[test]
+fn spaced_digits_cannot_be_split_across_cells_or_used_as_merge_evidence() {
+    let t = "-3\u{202f}019,47";
+    let quad = |l, r| [[l, 10.], [r, 10.], [r, 15.], [l, 15.]];
+    let elems = [
+        Element {
+            bytes: span(0, 2),
+            page: 0,
+            origin: Origin::NativeGlyph,
+            shape: Some(Shape::NativeQuad(quad(8., 14.))),
+        },
+        Element {
+            bytes: span(2, 5),
+            page: 0,
+            origin: Origin::Separator(Separator::Word),
+            shape: None,
+        },
+        Element {
+            bytes: span(5, t.len()),
+            page: 0,
+            origin: Origin::NativeGlyph,
+            shape: Some(Shape::NativeQuad(quad(24., 37.))),
+        },
+    ];
+    let runs = native_runs(t, &elems, 0..elems.len()).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].elements, [0, 1, 2]);
+    assert!(!runs[0].merge_witness);
+    assert_eq!(runs[0].bounds, [8., 10., 37., 15.]);
 }

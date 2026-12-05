@@ -5,13 +5,14 @@ use anonym_core::txt::ByteSpan;
 use sha2::{Digest, Sha256};
 
 mod mapping;
+pub mod native_table;
 #[cfg(feature = "ocr-preview")]
 mod ocr;
 pub use mapping::{Placement, map_replacements};
 #[cfg(feature = "ocr-preview")]
 pub use ocr::GeneratedPage;
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Shape {
@@ -106,6 +107,7 @@ pub enum Anomaly {
     CoverageUnknown,
     UnreadableRegion,
     LayoutUnverified,
+    TableUnverified,
     ConflictingSources,
     GeometryUnavailable,
     UserEdited,
@@ -134,10 +136,11 @@ pub struct Block {
     pub elements: std::ops::Range<usize>,
 }
 
-/// Reserved for future qualified table reconstruction. Neither tabs nor
-/// aligned OCR lines are considered proof of cell ownership in V1.
+/// Qualified grid in the same display point frame as its native glyphs.
+/// Neither tabs nor OCR line alignments prove a grid.
 #[derive(Clone, PartialEq)]
 pub struct Table {
+    pub bounds: [f32; 4],
     pub rows: u32,
     pub columns: u32,
     pub cells: Vec<Cell>,
@@ -145,6 +148,7 @@ pub struct Table {
 
 #[derive(Clone, PartialEq)]
 pub struct Cell {
+    pub bounds: [f32; 4],
     pub row: u32,
     pub column: u32,
     pub row_span: u32,
@@ -249,6 +253,7 @@ impl Document {
             &projection.spans,
             &projection.warnings,
             &projection.viewports,
+            &projection.native_rules,
         )
     }
 
@@ -257,12 +262,16 @@ impl Document {
         spans: &[crate::pdf::Span],
         warnings: &[crate::pdf::Warning],
         viewports: &[([f32; 4], u16)],
+        native_rules: &[crate::pdf::PageRules],
     ) -> Result<Self, InvalidEvidence> {
         let count = spans
             .last()
             .and_then(|span| span.page.checked_add(1))
             .ok_or(InvalidEvidence)?;
-        if count > 1024 || (!viewports.is_empty() && count != viewports.len()) {
+        if count > 1024
+            || (!viewports.is_empty() && count != viewports.len())
+            || (!native_rules.is_empty() && count != native_rules.len())
+        {
             return Err(InvalidEvidence);
         }
         let mut pages = vec![Page::default(); count];
@@ -279,15 +288,116 @@ impl Document {
                 page.anomalies.push(Anomaly::LayoutUnverified);
             }
         }
-        Self::new(
+        let mut document = Self::new(
             text,
             pages,
             spans
                 .iter()
                 .map(|span| native_element(span, span.page))
                 .collect(),
-        )
+        )?;
+        populate_native_tables(&mut document, text, native_rules);
+        Ok(document)
     }
+}
+
+fn populate_native_tables(document: &mut Document, text: &str, strokes: &[crate::pdf::PageRules]) {
+    for (index, page) in document.pages.iter_mut().enumerate() {
+        let Some(Some(observed)) = strokes.get(index) else {
+            continue;
+        };
+        if observed.is_empty() {
+            continue;
+        }
+        let edges: Vec<_> = observed
+            .iter()
+            .map(|&[from, to]| native_table::Stroke { from, to })
+            .collect();
+        let indices = page.blocks.iter().flat_map(|b| b.elements.clone());
+        let Some(runs) = native_runs(text, &document.elements, indices) else {
+            page.anomalies.push(Anomaly::TableUnverified);
+            continue;
+        };
+        let result = native_table::reconstruct(&edges, &runs, true);
+        if result.abstained
+            || (result.tables.is_empty() && page.anomalies.contains(&Anomaly::LayoutUnverified))
+        {
+            page.anomalies.push(Anomaly::TableUnverified);
+        }
+        page.tables = result.tables;
+    }
+}
+
+fn native_runs(
+    text: &str,
+    elements: &[Element],
+    indices: impl Iterator<Item = usize>,
+) -> Option<Vec<native_table::Run>> {
+    let mut runs = Vec::new();
+    let mut current: Option<native_table::Run> = None;
+    let mut pending = Vec::new();
+    let mut ends_in_digit = false;
+    for id in indices {
+        let e = elements.get(id)?;
+        let s = text.get(e.bytes.start..e.bytes.end)?;
+        if e.origin != Origin::NativeGlyph || s.chars().all(char::is_whitespace) {
+            // A word space between digit runs may be a thousands separator.
+            // Keep the entire value under one owner rather than splitting it
+            // across a visible rule; this does not prove a missing divider.
+            if ends_in_digit
+                && matches!(
+                    e.origin,
+                    Origin::NativeGlyph | Origin::Separator(Separator::Word)
+                )
+                && s.chars()
+                    .all(|c| c.is_whitespace() && !matches!(c, '\n' | '\r' | '\t'))
+            {
+                pending.push(id);
+            } else {
+                runs.extend(current.take());
+                pending.clear();
+                ends_in_digit = false;
+            }
+            continue;
+        }
+        let Some(Shape::NativeQuad(quad)) = e.shape else {
+            return None;
+        };
+        let [mut l, mut t] = quad[0];
+        let (mut r, mut b) = (l, t);
+        for [x, y] in quad {
+            l = l.min(x);
+            t = t.min(y);
+            r = r.max(x);
+            b = b.max(y);
+        }
+        if !pending.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) {
+            runs.extend(current.take());
+            pending.clear();
+        }
+        if let Some(run) = &mut current {
+            run.bounds = [
+                run.bounds[0].min(l),
+                run.bounds[1].min(t),
+                run.bounds[2].max(r),
+                run.bounds[3].max(b),
+            ];
+            if !pending.is_empty() {
+                run.merge_witness = false;
+                run.elements.append(&mut pending);
+            }
+            run.elements.push(id);
+        } else {
+            current = Some(native_table::Run {
+                bounds: [l, t, r, b],
+                elements: vec![id],
+                merge_witness: true,
+            });
+        }
+        ends_in_digit = s.ends_with(|c: char| c.is_ascii_digit());
+    }
+    runs.extend(current);
+    Some(runs)
 }
 
 pub(crate) fn native_element(span: &crate::pdf::Span, page: usize) -> Element {

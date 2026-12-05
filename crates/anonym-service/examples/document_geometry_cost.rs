@@ -12,6 +12,7 @@ fn projection(pages: usize) -> Projection {
         spans: Vec::new(),
         warnings: Vec::new(),
         viewports: Vec::new(),
+        native_rules: Vec::new(),
     };
     let mut push = |page, text: &str, origin| {
         let start = result.text.len();

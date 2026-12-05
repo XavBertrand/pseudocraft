@@ -1232,6 +1232,8 @@ impl TextEvidence {
                     }
                     if op.operator == "rg" {
                         local.state.fill = color.map(|x| x.unwrap_or_default());
+                    } else {
+                        local.state.stroke_color = color.map(|x| x.unwrap_or_default());
                     }
                 }
                 ("g" | "G", [gray])

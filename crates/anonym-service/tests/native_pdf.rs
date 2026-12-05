@@ -597,3 +597,71 @@ fn standard_font_profile_refuses_wrong_widths_and_non_eol_padding() {
         );
     }
 }
+
+const EXTRA_RULES: &str = "
+    45 605 m 330 605 l S
+    45 737 m 330 737 l S
+    45 605 m 45 737 l S
+    180 605 m 180 737 l S
+    330 605 m 330 737 l S
+";
+
+#[test]
+fn skia_ruled_geometry_groups_the_native_text_without_changing_projection() {
+    use anonym_service::document_geometry::{CellContent, Document};
+    let projection = extract(skia_table(EXTRA_RULES, 130)).unwrap();
+    let baseline = extract(skia_table("", 130)).unwrap();
+    assert_eq!(projection.text, baseline.text);
+    assert_eq!(projection.spans, baseline.spans);
+    assert_eq!(projection.warnings, baseline.warnings);
+    assert_eq!(
+        serde_json::to_value(&projection).unwrap(),
+        serde_json::to_value(&baseline).unwrap()
+    );
+    let geometry = Document::from_pdfcraft(&projection).unwrap();
+    assert!(geometry.matches("Élodie\tCo\nÉ"));
+    let [table] = geometry.pages()[0].tables.as_slice() else {
+        panic!("one grid expected");
+    };
+    assert_eq!((table.rows, table.columns), (2, 2));
+    let fragments: Vec<_> = table
+        .cells
+        .iter()
+        .map(|c| match &c.content {
+            CellContent::Elements(ids) => ids
+                .iter()
+                .map(|&i| {
+                    let bytes = geometry.elements()[i].bytes;
+                    &projection.text[bytes.start..bytes.end]
+                })
+                .collect(),
+            CellContent::Empty => String::new(),
+            CellContent::Uncertain => panic!("all native text is accounted for in this fixture"),
+        })
+        .collect();
+    assert_eq!(fragments, ["Élodie", "Co", "É", ""]);
+}
+
+#[test]
+fn an_unproved_rule_or_alignment_never_promotes_a_native_table() {
+    use anonym_service::document_geometry::{Anomaly, Document};
+    let white = EXTRA_RULES.replace(
+        "180 605 m 180 737 l S",
+        "q 1 1 1 RG 180 605 m 180 737 l S Q",
+    );
+    let broken = EXTRA_RULES.replace(
+        "180 605 m 180 737 l S",
+        "180 605 m 180 645 l S 180 648 m 180 737 l S",
+    );
+    for extra in ["", white.as_str(), broken.as_str()] {
+        let projection = extract(skia_table(extra, 130)).unwrap();
+        let geometry = Document::from_pdfcraft(&projection).unwrap();
+        assert_eq!(projection.text, "Élodie\tCo\nÉ");
+        assert!(geometry.pages()[0].tables.is_empty());
+        assert!(
+            geometry.pages()[0]
+                .anomalies
+                .contains(&Anomaly::LayoutUnverified)
+        );
+    }
+}

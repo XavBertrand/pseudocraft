@@ -258,10 +258,18 @@ impl TxtInspection {
                 spans,
                 warnings,
                 viewports,
+                native_rules,
             }) => {
                 let evidence = PdfEvidence {
                     projection_sha256: Sha256::digest(text.as_bytes()).into(),
-                    geometry: geometry::Document::native(&text, &spans, &warnings, &viewports).ok(),
+                    geometry: geometry::Document::native(
+                        &text,
+                        &spans,
+                        &warnings,
+                        &viewports,
+                        &native_rules,
+                    )
+                    .ok(),
                     spans,
                     warnings,
                     ocr_pages: None,
@@ -451,10 +459,18 @@ impl TxtInspection {
             spans,
             warnings,
             viewports,
+            native_rules,
         } = pdf::extract(bytes).map_err(PdfInspectionError::Refused)?;
         let evidence = Arc::new(PdfEvidence {
             projection_sha256: Sha256::digest(text.as_bytes()).into(),
-            geometry: geometry::Document::native(&text, &spans, &warnings, &viewports).ok(),
+            geometry: geometry::Document::native(
+                &text,
+                &spans,
+                &warnings,
+                &viewports,
+                &native_rules,
+            )
+            .ok(),
             spans,
             warnings,
             ocr_pages: None,
