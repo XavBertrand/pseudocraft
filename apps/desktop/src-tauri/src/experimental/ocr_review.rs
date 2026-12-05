@@ -1,6 +1,9 @@
 //! A per-import ledger of the exact source pages offered for transcription.
 use anonym_service::{
-    MAX_OCR_REVIEW_TEXT, OcrReviewedPage, document::OcrReviewSource, ocr_preview,
+    MAX_OCR_REVIEW_TEXT, OcrReviewedPage,
+    document::OcrReviewSource,
+    document_geometry::{Frame, GeneratedPage},
+    ocr_preview,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -77,6 +80,9 @@ impl OcrSession {
         let version =
             self.ledger
                 .visit(index, fingerprint(&page)?, manual, !page.image.is_empty())?;
+        if let Some(stamp) = &mut self.ledger.pages[index] {
+            stamp.frame = Frame::from(&page.evidence);
+        }
         Ok(Preview {
             session_id: self.id,
             page_version: version,
@@ -122,7 +128,7 @@ fn fingerprint(page: &ocr_preview::Page) -> Result<[u8; 32], Error> {
 
 const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 
-fn generated_text(page: ocr_preview::Page) -> Result<String, Error> {
+fn generated_text(page: &ocr_preview::Page) -> Result<String, Error> {
     use ocr_preview::structure::{Coverage, Notice};
     let blocked = Error::OcrPageBlocked { page: page.page };
     if page.image.is_empty()
@@ -153,7 +159,7 @@ fn generated_text(page: ocr_preview::Page) -> Result<String, Error> {
         return if page.structure.text.trim().is_empty() {
             Err(blocked)
         } else {
-            Ok(page.structure.text)
+            Ok(page.structure.text.clone())
         };
     }
     let has_text = page.lines.iter().any(|line| !line.text.trim().is_empty());
@@ -186,6 +192,7 @@ struct PageStamp {
     fingerprint: [u8; 32],
     manual: Option<u16>,
     has_image: bool,
+    frame: Frame,
 }
 
 struct PageLedger {
@@ -214,6 +221,7 @@ impl PageLedger {
             fingerprint,
             manual,
             has_image,
+            frame: Frame::default(),
         });
         Ok(self.version)
     }
@@ -221,7 +229,7 @@ impl PageLedger {
     fn approve(
         &self,
         pages: Vec<PageApproval>,
-        mut generated: impl FnMut(usize, Option<PageStamp>) -> Result<String, Error>,
+        mut generated: impl FnMut(usize, Option<PageStamp>) -> Result<OcrReviewedPage, Error>,
     ) -> Result<Vec<OcrReviewedPage>, Error> {
         if self.pages.is_empty() {
             return Err(Error::OcrUnresolved);
@@ -246,7 +254,10 @@ impl PageLedger {
             }
             *slot = Some(match page.resolution {
                 Resolution::Transcribed if actual.has_image && !page.text.trim().is_empty() => {
-                    OcrReviewedPage::Transcribed(page.text)
+                    OcrReviewedPage::Corrected {
+                        text: page.text,
+                        frame: actual.frame,
+                    }
                 }
                 Resolution::Omitted if page.text.is_empty() => OcrReviewedPage::Omitted,
                 _ => return Err(Error::OcrPageBlocked { page: page.page }),
@@ -258,24 +269,21 @@ impl PageLedger {
         for (index, edited) in overrides.into_iter().enumerate() {
             let page = match edited {
                 Some(page) => page,
-                None => OcrReviewedPage::Transcribed(generated(index, self.pages[index])?),
+                None => generated(index, self.pages[index])?,
             };
             // Include the existing page separators and fixed omission marker
             // so work stops once the eventual projection exceeds its budget.
             if index != 0 {
                 text_size += 2;
             }
-            match &page {
-                OcrReviewedPage::Transcribed(text) => {
-                    if text.trim().is_empty() {
-                        return Err(Error::OcrPageBlocked { page: index });
-                    }
-                    text_size = text_size.saturating_add(text.len());
-                    transcribed = true;
+            if let Some(text) = page.transcription() {
+                if text.trim().is_empty() {
+                    return Err(Error::OcrPageBlocked { page: index });
                 }
-                OcrReviewedPage::Omitted => {
-                    text_size += "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]".len();
-                }
+                text_size = text_size.saturating_add(text.len());
+                transcribed = true;
+            } else {
+                text_size += "[PAGE NON TRANSCRITE / PAGE NOT TRANSCRIBED]".len();
             }
             if text_size > MAX_OCR_REVIEW_TEXT {
                 return Err(Error::TextTooLarge);
@@ -328,13 +336,21 @@ pub(super) async fn approve_ocr_review(
         let source = &mut session.source;
         let reader = &mut session.reader;
         let pages = session.ledger.approve(pages, |index, visited| {
-            let page = render(source, reader, index, visited.and_then(|stamp| stamp.manual))?;
+            let page = render(
+                source,
+                reader,
+                index,
+                visited.and_then(|stamp| stamp.manual),
+            )?;
             if let Some(stamp) = visited
                 && stamp.fingerprint != fingerprint(&page)?
             {
                 return Err(Error::ReviewExpired);
             }
-            generated_text(page)
+            let text = generated_text(&page)?;
+            Ok(OcrReviewedPage::Generated(GeneratedPage::from_preview(
+                text, &page,
+            )))
         })?;
         match state.status() {
             ModelStatus::Idle => state.prepare_model()?,
@@ -384,7 +400,7 @@ mod tests {
             .approve(Vec::new(), |index, stamp| {
                 assert!(stamp.is_none());
                 visited.push(index);
-                Ok(format!("page {index}"))
+                Ok(OcrReviewedPage::Transcribed(format!("page {index}")))
             })
             .unwrap();
         assert_eq!(visited, [0, 1]);
@@ -403,11 +419,13 @@ mod tests {
                 |index, stamp| {
                     let stamp = stamp.unwrap();
                     assert_eq!((index, stamp.version, stamp.manual), (1, y, Some(90)));
-                    Ok("two rerendered".into())
+                    Ok(OcrReviewedPage::Transcribed("two rerendered".into()))
                 },
             )
             .unwrap();
-        assert!(matches!(&approved[0], OcrReviewedPage::Transcribed(t) if t == "one corrected"));
+        assert!(
+            matches!(&approved[0], OcrReviewedPage::Corrected { text, .. } if text == "one corrected")
+        );
         assert!(matches!(&approved[1], OcrReviewedPage::Transcribed(t) if t == "two rerendered"));
     }
 
@@ -449,7 +467,9 @@ mod tests {
         let x = ledger.visit(0, [0; 32], None, false).unwrap();
         let y = ledger.visit(1, [1; 32], None, true).unwrap();
         assert!(matches!(
-            ledger.approve(Vec::new(), |_, _| Ok(" ".into())),
+            ledger.approve(Vec::new(), |_, _| Ok(OcrReviewedPage::Transcribed(
+                " ".into()
+            ))),
             Err(Error::OcrPageBlocked { page: 0 })
         ));
         assert!(matches!(
@@ -477,7 +497,7 @@ mod tests {
         let approved = ledger
             .approve(vec![page(0, x, "", Resolution::Omitted)], |index, _| {
                 assert_eq!(index, 1);
-                Ok("two".into())
+                Ok(OcrReviewedPage::Transcribed("two".into()))
             })
             .unwrap();
         assert!(matches!(&approved[0], OcrReviewedPage::Omitted));
@@ -489,7 +509,9 @@ mod tests {
         let x = ledger.visit(0, [0; 32], None, true).unwrap();
         assert!(matches!(
             ledger.approve(vec![page(0, x, "", Resolution::Omitted)], |_, _| {
-                Ok("x".repeat(MAX_OCR_REVIEW_TEXT - 2))
+                Ok(OcrReviewedPage::Transcribed(
+                    "x".repeat(MAX_OCR_REVIEW_TEXT - 2),
+                ))
             }),
             Err(Error::TextTooLarge)
         ));
@@ -518,6 +540,7 @@ mod tests {
             structure,
             pdf_crop: [0.0, 0.0, 200.0, 200.0],
             pdf_rotation: 0,
+            evidence: Default::default(),
         }
     }
 
@@ -527,7 +550,7 @@ mod tests {
         page.structure.coverage = ocr_preview::structure::Coverage::VerifiedNative;
         page.structure.notices.clear();
         page.structure.text = "Titre\nCase A\tCase B".into();
-        assert_eq!(generated_text(page).unwrap(), "Titre\nCase A\tCase B");
+        assert_eq!(generated_text(&page).unwrap(), "Titre\nCase A\tCase B");
     }
 
     #[test]
@@ -535,25 +558,25 @@ mod tests {
         let mut page = preview_fixture();
         page.notices.push("rotation_uncertain");
         assert_eq!(
-            generated_text(page).unwrap(),
+            generated_text(&page).unwrap(),
             format!("Une ligne imprimée\n{UNREADABLE}\nLigne suivante"),
         );
         let mut page = preview_fixture();
         page.notices.push("recognition_unavailable");
         assert!(matches!(
-            generated_text(page),
+            generated_text(&page),
             Err(Error::OcrPageBlocked { page: 3 })
         ));
         let mut page = preview_fixture();
         page.image.clear();
         assert!(matches!(
-            generated_text(page),
+            generated_text(&page),
             Err(Error::OcrPageBlocked { page: 3 })
         ));
         let mut page = preview_fixture();
         page.lines.clear();
         assert!(matches!(
-            generated_text(page),
+            generated_text(&page),
             Err(Error::OcrPageBlocked { page: 3 })
         ));
     }

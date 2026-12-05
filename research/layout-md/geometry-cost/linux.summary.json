@@ -1,0 +1,240 @@
+{
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "logical_cpu_count": 9,
+  "memory_note": "On Linux, prefer self VmHWM over wait4 (possible launcher high-water floor). On Windows, peak working set. Do not compare across OS.",
+  "wall_note": "Includes process creation and all iterations. Linux exit is observed on a 1 ms polling interval.",
+  "measurements": [
+    {
+      "pages": 1,
+      "projection_sha256": "c348ab6ccba46b513392ad58070df7973847c92ff756245fae02e4e8c8a86858",
+      "summary": {
+        "baseline": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 2794.0,
+            "p95_nearest_rank": 4146,
+            "max": 60098
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 2435118,
+            "p95_nearest_rank": 2569725,
+            "max": 2569725
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 1359000,
+            "p95_nearest_rank": 1818000,
+            "max": 1818000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 1318912,
+            "p95_nearest_rank": 1380352,
+            "max": 1380352
+          }
+        },
+        "candidate": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 5809.0,
+            "p95_nearest_rank": 7370,
+            "max": 64584
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 2439975,
+            "p95_nearest_rank": 2491841,
+            "max": 2491841
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 1779000,
+            "p95_nearest_rank": 2369000,
+            "max": 2369000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 1343488,
+            "p95_nearest_rank": 1409024,
+            "max": 1409024
+          }
+        }
+      }
+    },
+    {
+      "pages": 10,
+      "projection_sha256": "6e6b52435e20f3602887811f1197d647d66f0141788036427355bc67ebea0c9e",
+      "summary": {
+        "baseline": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 24636.0,
+            "p95_nearest_rank": 40159,
+            "max": 318388
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 5572395,
+            "p95_nearest_rank": 5844425,
+            "max": 5844425
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 4536000,
+            "p95_nearest_rank": 5430000,
+            "max": 5430000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 1593344,
+            "p95_nearest_rank": 1609728,
+            "max": 1609728
+          }
+        },
+        "candidate": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 55331.0,
+            "p95_nearest_rank": 143491,
+            "max": 344636
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 11054016,
+            "p95_nearest_rank": 11986197,
+            "max": 11986197
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 10189000,
+            "p95_nearest_rank": 11103000,
+            "max": 11103000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 1798144,
+            "p95_nearest_rank": 1871872,
+            "max": 1871872
+          }
+        }
+      }
+    },
+    {
+      "pages": 35,
+      "projection_sha256": "4b3588bd5b3ec9481bdf23486812c376e15f33f9f8c146807bd96b4d96f53d37",
+      "summary": {
+        "baseline": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 99065.0,
+            "p95_nearest_rank": 206234,
+            "max": 7782285
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 15407147,
+            "p95_nearest_rank": 45167829,
+            "max": 45167829
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 14839000,
+            "p95_nearest_rank": 42086000,
+            "max": 42086000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 2781184,
+            "p95_nearest_rank": 2797568,
+            "max": 2797568
+          }
+        },
+        "candidate": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 589507.0,
+            "p95_nearest_rank": 1092486,
+            "max": 14317595
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 80803815,
+            "p95_nearest_rank": 151015462,
+            "max": 151015462
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 79827000,
+            "p95_nearest_rank": 148493000,
+            "max": 148493000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 3698688,
+            "p95_nearest_rank": 3756032,
+            "max": 3756032
+          }
+        }
+      }
+    },
+    {
+      "pages": 100,
+      "projection_sha256": "fe2feb0e66efff97236b63a0908ce0b70d4b22bde68d26270cd12018c5c5af2e",
+      "summary": {
+        "baseline": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 253282.5,
+            "p95_nearest_rank": 297308,
+            "max": 1395302
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 36970269,
+            "p95_nearest_rank": 50979079,
+            "max": 50979079
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 36485000,
+            "p95_nearest_rank": 48744000,
+            "max": 48744000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 4935680,
+            "p95_nearest_rank": 5001216,
+            "max": 5001216
+          }
+        },
+        "candidate": {
+          "warm_ns_per_document": {
+            "n": 1152,
+            "p50": 1827257.0,
+            "p95_nearest_rank": 2306041,
+            "max": 52036004
+          },
+          "wall_ns_start_to_observed_exit": {
+            "n": 9,
+            "p50": 250627631,
+            "p95_nearest_rank": 492498975,
+            "max": 492498975
+          },
+          "cpu_ns": {
+            "n": 9,
+            "p50": 249855000,
+            "p95_nearest_rank": 479727000,
+            "max": 479727000
+          },
+          "peak_resident_bytes": {
+            "n": 9,
+            "p50": 10088448,
+            "p95_nearest_rank": 10149888,
+            "max": 10149888
+          }
+        }
+      }
+    }
+  ]
+}

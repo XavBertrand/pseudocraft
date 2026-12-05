@@ -139,6 +139,15 @@ pub fn analyze_with_order_bounds(
     lines: Vec<(SourceLine, Bounds)>,
     kind: PageKind,
 ) -> PageStructure {
+    analyze_with_line_order(lines, kind).0
+}
+
+/// Returns the source line index for each emitted line. This is identity
+/// evidence even when two lines have equal text and overlapping bounds.
+pub(super) fn analyze_with_line_order(
+    lines: Vec<(SourceLine, Bounds)>,
+    kind: PageKind,
+) -> (PageStructure, Vec<usize>) {
     let count = lines.len();
     let mut invalid = false;
     let mut unreadable = false;
@@ -216,7 +225,7 @@ pub fn analyze_with_order_bounds(
     let mut text = String::new();
     let mut lines = Vec::with_capacity(count);
     let mut line_at = vec![0; count];
-    for index in order {
+    for &index in &order {
         let line = regions[index].take().expect("each region is emitted once");
         if !lines.is_empty() {
             text.push('\n');
@@ -254,15 +263,18 @@ pub fn analyze_with_order_bounds(
     } else {
         Coverage::Unverified
     };
-    PageStructure {
-        kind,
-        lines,
-        text,
-        layout,
-        coverage,
-        notices,
-        table_candidate,
-    }
+    (
+        PageStructure {
+            kind,
+            lines,
+            text,
+            layout,
+            coverage,
+            notices,
+            table_candidate,
+        },
+        order,
+    )
 }
 
 fn valid([l, t, r, b]: Bounds) -> bool {

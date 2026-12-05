@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     document::{ReviewInput, ReviewText},
-    files, pdf,
+    document_geometry as geometry, files, pdf,
 };
 use anonym_core::{
     inference::InferenceEngine,
@@ -105,12 +105,29 @@ pub struct PdfEvidence {
     pub warnings: Vec<pdf::Warning>,
     // Set only for a human-reviewed OCR projection, never for native extraction.
     ocr_pages: Option<(usize, usize)>,
+    geometry: Option<geometry::Document>,
 }
 
 #[cfg(feature = "ocr-preview")]
 pub enum OcrReviewedPage {
+    Generated(geometry::GeneratedPage),
+    Corrected {
+        text: String,
+        frame: geometry::Frame,
+    },
     Transcribed(String),
     Omitted,
+}
+
+#[cfg(feature = "ocr-preview")]
+impl OcrReviewedPage {
+    pub fn transcription(&self) -> Option<&str> {
+        match self {
+            Self::Generated(page) => Some(&page.text),
+            Self::Transcribed(text) | Self::Corrected { text, .. } => Some(text),
+            Self::Omitted => None,
+        }
+    }
 }
 
 /// Limit edited OCR projections to the same budget as verified native text.
@@ -154,6 +171,12 @@ impl TxtDraft {
 
     pub fn report(&self) -> &DetectionReport {
         &self.report
+    }
+
+    /// Geometry is tied to this draft's exact projection and inspecting revision.
+    /// No source text, digest or geometry is copied to logs or the UI.
+    pub fn document_geometry(&self) -> Option<&geometry::Document> {
+        self.pdf.as_ref()?.geometry.as_ref()
     }
 
     pub fn pdf_evidence(&self) -> Option<&PdfEvidence> {
@@ -234,9 +257,11 @@ impl TxtInspection {
                 text,
                 spans,
                 warnings,
+                viewports,
             }) => {
                 let evidence = PdfEvidence {
                     projection_sha256: Sha256::digest(text.as_bytes()).into(),
+                    geometry: geometry::Document::native(&text, &spans, &warnings, &viewports).ok(),
                     spans,
                     warnings,
                     ocr_pages: None,
@@ -264,10 +289,21 @@ impl TxtInspection {
         let mut omitted = 0;
         let mut text = Zeroizing::new(String::new());
         let mut spans = Vec::new();
+        let mut geometry_pages = Vec::with_capacity(count);
+        let mut geometry_elements = Vec::new();
         for (page, review) in pages.into_iter().enumerate() {
             if page != 0 {
                 let start = text.len();
                 text.push_str("\n\n");
+                geometry_elements.push(geometry::Element {
+                    bytes: ByteSpan {
+                        start,
+                        end: text.len(),
+                    },
+                    page,
+                    origin: geometry::Origin::Separator(geometry::Separator::Page),
+                    shape: None,
+                });
                 spans.push(pdf::Span {
                     start,
                     end: text.len(),
@@ -275,28 +311,77 @@ impl TxtInspection {
                     origin: pdf::Origin::PageBreak,
                 });
             }
-            match review {
-                OcrReviewedPage::Transcribed(value) => {
-                    let value = Zeroizing::new(value);
-                    if value.trim().is_empty()
-                        || value
-                            .chars()
-                            .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{feff}')
-                    {
-                        return Err(TxtError::InvalidEncoding.into());
-                    }
-                    if value.len() > MAX_OCR_REVIEW_TEXT.saturating_sub(text.len()) {
-                        return Err(TxtError::Inference(
-                            anonym_core::inference::InferenceError::InputLimit,
-                        )
-                        .into());
-                    }
-                    text.push_str(&value);
+            let mut retained_frame = geometry::Frame::default();
+            let (value, evidence, origin, anomaly) = match review {
+                OcrReviewedPage::Generated(generated) => (
+                    generated.text,
+                    Some((generated.page, generated.elements)),
+                    geometry::Origin::Unassociated,
+                    geometry::Anomaly::GeometryUnavailable,
+                ),
+                OcrReviewedPage::Corrected { text, frame } => {
+                    retained_frame = frame;
+                    (
+                        Zeroizing::new(text),
+                        None,
+                        geometry::Origin::UserCorrection,
+                        geometry::Anomaly::UserEdited,
+                    )
                 }
+                OcrReviewedPage::Transcribed(value) => (
+                    Zeroizing::new(value),
+                    None,
+                    geometry::Origin::UserCorrection,
+                    geometry::Anomaly::UserEdited,
+                ),
                 OcrReviewedPage::Omitted => {
-                    text.push_str(OCR_OMITTED_PAGE);
                     omitted += 1;
+                    (
+                        Zeroizing::new(OCR_OMITTED_PAGE.to_owned()),
+                        None,
+                        geometry::Origin::Omitted,
+                        geometry::Anomaly::PageOmitted,
+                    )
                 }
+            };
+            if value.trim().is_empty()
+                || value
+                    .chars()
+                    .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{feff}')
+            {
+                return Err(TxtError::InvalidEncoding.into());
+            }
+            if value.len() > MAX_OCR_REVIEW_TEXT.saturating_sub(text.len()) {
+                return Err(TxtError::Inference(
+                    anonym_core::inference::InferenceError::InputLimit,
+                )
+                .into());
+            }
+            let start = text.len();
+            text.push_str(&value);
+            if let Some((frame, elements)) = evidence {
+                geometry_pages.push(frame);
+                geometry_elements.extend(elements.into_iter().map(|mut element| {
+                    element.page = page;
+                    element.bytes.start += start;
+                    element.bytes.end += start;
+                    element
+                }));
+            } else {
+                geometry_pages.push(geometry::Page {
+                    frame: retained_frame,
+                    anomalies: vec![anomaly],
+                    ..geometry::Page::default()
+                });
+                geometry_elements.push(geometry::Element {
+                    bytes: ByteSpan {
+                        start,
+                        end: text.len(),
+                    },
+                    page,
+                    origin,
+                    shape: None,
+                });
             }
             if text.len() > MAX_OCR_REVIEW_TEXT {
                 return Err(TxtError::Inference(
@@ -316,6 +401,7 @@ impl TxtInspection {
             spans,
             warnings: Vec::new(),
             ocr_pages: Some((count, omitted)),
+            geometry: geometry::Document::new(&text, geometry_pages, geometry_elements).ok(),
         });
         self.inspect_projection(
             original.source,
@@ -364,9 +450,11 @@ impl TxtInspection {
             text,
             spans,
             warnings,
+            viewports,
         } = pdf::extract(bytes).map_err(PdfInspectionError::Refused)?;
         let evidence = Arc::new(PdfEvidence {
             projection_sha256: Sha256::digest(text.as_bytes()).into(),
+            geometry: geometry::Document::native(&text, &spans, &warnings, &viewports).ok(),
             spans,
             warnings,
             ocr_pages: None,
@@ -424,6 +512,13 @@ impl TxtInspection {
 pub struct TxtPreview {
     pub substitutions: usize,
     pub text: String,
+    geometry_placements: Option<Vec<geometry::Placement>>,
+}
+
+impl TxtPreview {
+    pub fn geometry_placements(&self) -> Option<&[geometry::Placement]> {
+        self.geometry_placements.as_deref()
+    }
 }
 
 impl Store {
@@ -528,11 +623,22 @@ impl Store {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, draft)?;
         draft.verify_source()?;
         let (_, output) = draft.rewrite_txt_at(dictionary, conflict)?;
+        let geometry_placements = draft.document_geometry().and_then(|document| {
+            let output_body = std::str::from_utf8(&output.bytes).ok()?;
+            geometry::map_replacements(
+                document,
+                draft.text(),
+                output_body,
+                output.replacement_spans(),
+            )
+            .ok()
+        });
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
             substitutions: output.substitution_count,
             text,
+            geometry_placements,
         })
     }
 

@@ -2075,3 +2075,56 @@ fn explicit_passport_fields_mask_a_bounded_shape_without_touching_references() {
     assert!(output.contains("Numéro de passeport ou référence : ZQ0000010"));
     assert_eq!(result.restore(output).plain_text, source);
 }
+
+#[test]
+fn replacement_ranges_track_bom_free_unicode_and_repeated_values() {
+    let source = "Réf. 📎 : a@fictif.invalid\r\nÀ : b@fictif.invalid ; a@fictif.invalid\nFin.";
+    let original = [b"\xef\xbb\xbf".as_slice(), source.as_bytes()].concat();
+    let result = process(&original, &mut Fixture(&[]), &mut session(42)).unwrap();
+    let output_with_bom = std::str::from_utf8(&result.bytes).unwrap();
+    let output = output_with_bom.strip_prefix('\u{feff}').unwrap();
+    let ranges = result.replacement_spans();
+    assert_eq!(ranges.len(), result.substitution_count);
+    assert_eq!(ranges.len(), 3);
+
+    let mut previous_source = 0;
+    let mut previous_output = 0;
+    let mut aliases = Vec::new();
+    for (range, original_address) in
+        ranges
+            .iter()
+            .zip(["a@fictif.invalid", "b@fictif.invalid", "a@fictif.invalid"])
+    {
+        assert_eq!(
+            source.get(previous_source..range.source.start).unwrap(),
+            output.get(previous_output..range.output.start).unwrap(),
+        );
+        assert_eq!(
+            source.get(range.source.start..range.source.end),
+            Some(original_address),
+        );
+        let alias = output.get(range.output.start..range.output.end).unwrap();
+        assert_ne!(alias, original_address);
+        aliases.push(alias);
+        previous_source = range.source.end;
+        previous_output = range.output.end;
+    }
+    assert_eq!(source[previous_source..], output[previous_output..]);
+    assert_eq!(aliases[0], aliases[2]);
+    assert_ne!(aliases[0], aliases[1]);
+    assert!(ranges.iter().any(
+        |range| range.source.end - range.source.start != range.output.end - range.output.start
+    ));
+    assert_eq!(
+        result.restore(output_with_bom).plain_text.as_bytes(),
+        original
+    );
+}
+
+#[test]
+fn unchanged_text_has_no_replacement_ranges() {
+    let source = "Texte neutre. 📎";
+    let result = process(source.as_bytes(), &mut Fixture(&[]), &mut session(42)).unwrap();
+    assert!(result.replacement_spans().is_empty());
+    assert_eq!(result.bytes, source.as_bytes());
+}

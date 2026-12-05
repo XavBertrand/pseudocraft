@@ -36,6 +36,12 @@ pub enum QuarterTurn {
     Deg270 = 270,
 }
 
+impl From<QuarterTurn> for u16 {
+    fn from(turn: QuarterTurn) -> Self {
+        turn as Self
+    }
+}
+
 impl TryFrom<u16> for QuarterTurn {
     type Error = &'static str;
 
