@@ -592,7 +592,7 @@ pub(crate) fn suppress_critical_error_ui() -> Result<(), Failure> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BootstrapVariant {
-    Strict,
+    NoWindow,
     AppContainer,
     Detached,
     NoHandles,
@@ -714,7 +714,28 @@ pub(crate) fn run(
         stage,
         input,
         timeout,
-        BootstrapVariant::Strict,
+        // No console inheritance. Unlike CREATE_NO_WINDOW, this mode
+        // does not request the console initialization path seen to fail
+        // for even a Kernel32-only executable with this AppContainer.
+        BootstrapVariant::Detached,
+    )
+}
+
+pub(crate) fn run_no_window_diagnostic(
+    profile: &Profile,
+    exe: &Path,
+    argv: &[OsString],
+    stage: &Path,
+    timeout: Duration,
+) -> Result<Vec<u8>, Failure> {
+    run_inner(
+        profile,
+        exe,
+        argv,
+        stage,
+        b"",
+        timeout,
+        BootstrapVariant::NoWindow,
     )
 }
 

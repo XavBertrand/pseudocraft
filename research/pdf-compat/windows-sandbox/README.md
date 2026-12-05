@@ -207,3 +207,16 @@ strict et son protocole antérieur. Toute évolution livrable doit prouver
 l'absence d'accès hôte, réseau et écritures et les limites de processus,
 temps et mémoire, sous Windows 11 standard, indépendamment du choix du
 bac à sable.
+
+### Résultat de la matrice et changement de lancement
+
+Le [run 47308686256](https://github.com/XavBertrand/pseudocraft/actions/runs/47308686256)
+isole le déclencheur sur les deux Windows Server : le bootstrap échoue avec
+`CREATE_NO_WINDOW`, y compris sans handles hérités et sous AppContainer
+standard. Le même bootstrap démarre dans la même politique LPAC et le même
+Job avec [`DETACHED_PROCESS`](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags).
+Cette variation ne change ni les ACL ni le jeton ni les capacités, et ne
+donne pas accès à la console du parent. L'ancienne variante est conservée
+uniquement dans la matrice zéro document. Toute la qualification de
+confinement et le rendu de la fixture PDFium doivent encore passer dans
+le mode détaché ; le démarrage du bootstrap seul ne suffit pas.
