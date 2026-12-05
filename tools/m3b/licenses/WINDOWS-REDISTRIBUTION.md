@@ -18,15 +18,20 @@ disclaimers supplied with the respective component. No endorsement is implied.
   source-code access information. For Eigen MPL-2.0, see the exact Windows
   build pin and verified public source link in WINDOWS-NATIVE-SOURCES.md.
 - PDFium source notices and licenses are supplied under `../pdfium/`.
-  The Visual C++ app-local DLLs are Microsoft's redistributable code, under
-  [Visual Studio redistribution terms](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution),
-  and remain separately licensed. See `../Microsoft-CRT.txt`.
-- The Setup, not the portable ZIP, bundles Microsoft's original WebView2
-  Evergreen Standalone Installer under separate Microsoft terms. See
-  [Microsoft's distribution documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment).
+  VC++ runtime DLLs are not distributed. The worker's static CRT remains
+  Microsoft code under the applicable REDIST terms. See
+  `../Microsoft-CRT.txt`.
+- The system Evergreen runtime is not bundled or installed by PseudoCraft.
+  The MSVC build links the separate Microsoft WebView2 SDK static loader.
+  Its original BSD-3-Clause license and third-party notice are in
+  `native/webview2-sdk-1.0.3650.58/`.
+  If SmartScreen is enabled, WebView2 uses Microsoft Defender SmartScreen
+  and sends information to Microsoft as described in the
+  [Microsoft Privacy Statement](https://aka.ms/privacy) and
+  [Edge SmartScreen privacy documentation](https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen).
 - The Setup uses [NSIS](https://nsis.sourceforge.io/License) (including the
   LZMA exception) and [Tauri's NSIS plugin](https://github.com/tauri-apps/nsis-tauri-utils).
-  These are distinct from the installed application.
+  See also `NSIS-System-x86-MIT.txt` for System.dll's assembly source notice.
 - Model weights are not enclosed. Their releases have separate licenses and notices.
 
 Read `windows-redistribution.json` for the release status. A candidate built

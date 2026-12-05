@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import tomllib
 import urllib.request
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 DESKTOP = ROOT / "apps/desktop"
@@ -143,6 +145,18 @@ def install_mpl_source(out):
     )
 
 
+def install_webview_loader_notices(out):
+    # The Microsoft SDK loader is linked into the app by webview2-com-sys.
+    # Only the two original SDK notices, never the runtime or a DLL, are staged.
+    url = ("https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3650.58/"
+           "microsoft.web.webview2.1.0.3650.58.nupkg")
+    expected = "911a472128c82ac8baa0c486c23342cc9dd6e7dc50d754e676726642ca065c60"
+    out.mkdir(parents=True)
+    with ZipFile(io.BytesIO(pinned_bytes(url, expected, 32 * 1024 * 1024))) as sdk:
+        for name in ("LICENSE.txt", "NOTICE.txt"):
+            (out / name).write_bytes(sdk.read(name))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
@@ -190,8 +204,9 @@ def main():
         if not pinned_notices(name, out / "native" / name, pins):
             raise RuntimeError(f"No installer notice pinned for {name}")
     install_mpl_source(out / "sources")
+    install_webview_loader_notices(out / "native" / "webview2-sdk-1.0.3650.58")
     for name in ("WINDOWS-REDISTRIBUTION.md", "windows-redistribution.json", "HAYRO-ASSET-ATTRIBUTION.txt",
-                 "WINDOWS-NATIVE-SOURCES.md"):
+                 "WINDOWS-NATIVE-SOURCES.md", "NSIS-System-x86-MIT.txt"):
         shutil.copyfile(ROOT / "tools/m3b/licenses" / name, out / name)
     (out / "index.json").write_text(json.dumps({"packages": rows, "without_notice_file": missing},
                                               indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

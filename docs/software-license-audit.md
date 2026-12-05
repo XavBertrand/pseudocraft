@@ -464,3 +464,51 @@ pour NSIS** : c'est une obligation de conserver les notices, les sources
 accessibles et la preuve de correspondance. Elle ne vaut pas levée
 automatique du verrou de publication. Aucun code, packaging, moteur ni
 choix de licence de PseudoCraft n'est changé par cette qualification.
+
+## 7. Mise en œuvre du candidat Windows léger
+
+- **Graphe du candidat précédent vérifié sur l’artefact exact** (run
+  47383991187) : les imports PE de l’application demandent
+  VCRUNTIME140 et VCRUNTIME140_1 avant tout code de l’interface ;
+  ONNX Runtime demande ces deux DLL plus MSVCP140 et MSVCP140_1.
+  Le worker PDFium et la DLL PDFium n’ont pas d’import direct VC.
+  La qualification est rejouée sur les nouveaux PE. L’absence d’import
+  direct du worker n’efface pas le CRT statique déjà lié.
+- Le ZIP démarre un diagnostic indépendant des deux runtimes et
+  l’indication FR/EN précède l’application. Le Setup utilise le même
+  diagnostic avant de copier l’application. Les paquets ne contiennent
+  plus ni les quatre DLL app-local ni un installateur Microsoft ;
+  aucun bootstrapper, téléchargement ou installation de runtime.
+  Les liens ouverts par l’utilisateur mènent à la documentation Microsoft.
+  Les paquets conservent les DLL locales épinglées PDFium et ONNX Runtime,
+  leurs chemins de chargement, le worker LPAC et les notices.
+- **Chargeur WebView2 qualifié :** le x64 statique verrouillé par
+  webview2-com-sys 0.38.2 correspond octet pour octet au
+  [SDK 1.0.3650.58 officiel](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3650.58).
+  Ses conditions BSD-3-Clause et ses notices originales (non traduites)
+  sont ajoutées aux deux paquets. Le chargeur livré ne nécessite pas
+  l’assentiment ni l’indemnisation du contrat distinct de redistribution
+  de l’installateur Evergreen. Le runtime système et SmartScreen restent
+  soumis à leurs propres conditions et avis.
+- **NSIS :** le paquet de notices ajoute la notice MIT complète de la
+  routine x86 de System.dll, séparément de COPYING, du lien vers la
+  source LZMA et des notices du plugin Tauri. La provenance du stub
+  et la correspondance avec les plugins de la version effectivement
+  utilisée restent des éléments du dossier de diffusion.
+- **Outillage et CRT statique : blocage conservé.** Le contrat
+  d’utilisation GitHub Actions et le fait que Visual Studio soit
+  préinstallé ne prouvent pas les droits de cet éditeur sur le code
+  objet Microsoft déjà incorporé au worker, ni une acceptation des
+  conditions REDIST. Faire confirmer le montage par le titulaire des
+  droits ou choisir une machine de release admissible et documenter
+  les termes acceptés ; il ne s’agit pas d’une obligation nouvelle
+  imposée aux modèles. Aucun droit n’est présumé, aucun code propre
+  n’est relicencié. La CI génère les deux paquets pour vérification
+  interne et n’en publie que le relevé lorsque ce blocage subsiste.
+
+[Procédure FR/EN et matrice Windows propre / hors ligne](windows-light-validation.md).
+Les tests synthétiques du diagnostic et un contrôle sur le runner Windows
+n’équivalent pas aux deux VM Windows 11 vierges, avec et sans prérequis, ni
+à l’essai interactif déconnecté de l’application. La CI publie un relevé
+des tailles et des notices réellement extraites, sans assimiler ce résultat
+à l’autorisation de distribuer les exécutables.

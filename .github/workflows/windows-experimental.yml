@@ -114,6 +114,8 @@ jobs:
           }
       - name: Collect notices for the exact Windows dependency graph
         run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
+      - name: Build and test the independent Windows prerequisite diagnostic
+        run: ./tools/m3b/build-windows-prerequisites.ps1 -Destination target/prerequisites
       - name: Assemble and validate the Windows runtime package
         run: |
           ./tools/m3b/assemble-experimental.ps1 `
@@ -121,12 +123,15 @@ jobs:
             -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
             -Destination target/experimental-package `
             -NoticeDirectory target/distribution-notices `
+            -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Verify the actual Windows PE dependency inventory
+        run: ./tools/m3b/inspect-windows-imports.ps1 -Stage target/experimental-package -Evidence target/windows-pe-imports.json
       - name: Create the portable ZIP
-        run: Compress-Archive -Path 'target/experimental-package/*' -DestinationPath 'target/PseudoCraft-Windows-x64-Portable.zip'
+        run: ./tools/m3b/pack-windows-portable.ps1 -Stage target/experimental-package -Portable target/PseudoCraft-Windows-x64-Portable.zip
       - name: Build the NSIS installer from the same verified runtime files
         working-directory: apps/desktop
-        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --config src-tauri/tauri.m1-demo.conf.json --config src-tauri/tauri.m4-runtime.conf.json --no-binary-patching --ci
+        run: npm run tauri -- bundle --target x86_64-pc-windows-msvc --bundles nsis --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --config src-tauri/tauri.light-windows.conf.json --config src-tauri/tauri.m4-runtime.conf.json --no-binary-patching --ci
       - name: Stage the single Windows setup executable
         run: |
           $installers = @(Get-ChildItem -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis" -Filter '*-setup.exe' -File)
@@ -139,12 +144,15 @@ jobs:
             -Stage target/experimental-package `
             -Portable target/PseudoCraft-Windows-x64-Portable.zip `
             -Setup target/PseudoCraft-Windows-x64-Setup.exe `
+            -PrerequisiteEvidence target/prerequisites/prerequisite-verification.json `
             -Evidence target/windows-notice-verification.json
       - name: Upload the notice verification evidence (no executables)
         uses: actions/upload-artifact@v7
         with:
           name: PseudoCraft-Windows-notice-verification
-          path: target/windows-notice-verification.json
+          path: |
+            target/windows-notice-verification.json
+            target/windows-pe-imports.json
           if-no-files-found: error
       - name: Upload the portable ZIP
         if: steps.notice-audit.outputs.publish == 'true'

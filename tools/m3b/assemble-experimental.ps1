@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory = $true)][string] $Executable,
     [Parameter(Mandatory = $true)][string] $RuntimeDirectory,
     [Parameter(Mandatory = $true)][string] $Destination,
-    [string] $CrtDirectory,
+    [Parameter(Mandatory = $true)][string] $PrerequisiteChecker,
     [string] $PdfiumDirectory,
     [Parameter(Mandatory = $true)][string] $NoticeDirectory
 )
@@ -13,18 +13,6 @@ if ($exe.VersionInfo.ProductName -notlike 'PseudoCraft TXT*') {
 }
 $m2 = Join-Path $PSScriptRoot '../m2'
 $runtimeManifest = (Get-Content (Join-Path $m2 'runtime-assets.json') -Raw | ConvertFrom-Json).windows
-if (!$CrtDirectory) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
-    if (!$vs) { throw 'Visual Studio 2022 x64 redistributable components are required for packaging.' }
-    $CrtDirectory = Get-ChildItem -LiteralPath (Join-Path $vs 'VC/Redist/MSVC') -Directory |
-        Where-Object Name -Match '^\d+(\.\d+)+$' |
-        Sort-Object { [version]$_.Name } -Descending |
-        ForEach-Object { Join-Path $_.FullName 'x64/Microsoft.VC143.CRT' } |
-        Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
-        Select-Object -First 1
-    if (!$CrtDirectory) { throw 'Visual Studio 2022 x64 app-local CRT directory is missing.' }
-}
 $dest = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 if (Test-Path -LiteralPath $dest) { throw 'The destination must be new.' }
 $stage = Join-Path (Split-Path -Parent $dest) ('.pseudocraft-' + [Guid]::NewGuid().ToString('N'))
@@ -60,14 +48,8 @@ try {
         $leaf = Split-Path -Leaf $entry.Name
         Copy-Verified (Join-Path $RuntimeDirectory $leaf) "assets/$leaf" $entry.Value
     }
-    foreach ($name in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
-        $source = Join-Path $CrtDirectory $name
-        $signature = Get-AuthenticodeSignature -LiteralPath $source
-        if (!(Test-X64Pe $source) -or $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)(?:O|CN)=Microsoft Corporation(?:,|$)') {
-            throw "Expected a Microsoft-signed x64 redistributable: $name"
-        }
-        Copy-Verified $source $name
-    }
+    if (!(Test-X64Pe $PrerequisiteChecker)) { throw 'Expected an x64 prerequisite checker.' }
+    Copy-Verified $PrerequisiteChecker 'PseudoCraft-Prerequisites.exe'
     foreach ($name in 'DeBERTa-MIT.txt', 'GLiNER-Apache-2.0.txt', 'MODEL-NOTICE.txt', 'Microsoft-CRT.txt') {
         Copy-Verified (Join-Path $PSScriptRoot "licenses/$name") "licenses/$name"
     }

@@ -21,7 +21,7 @@ identifies commit 3a728b75062256951b6e19ce718907cf1a1d4cf0, matching the
 Microsoft’s separately listed native notices and source route are preserved.
 The non-vcpkg s390x Eigen patches are not part of this Windows build path.
 
-## Setup build tools and WebView2
+## Setup build tools and WebView2 loader
 
 - [NSIS license and LZMA linking exception](https://nsis.sourceforge.io/License).
   [NSIS 3.10 corresponding source and release](https://sourceforge.net/projects/nsis/files/NSIS%203/3.10/) and
@@ -33,11 +33,12 @@ The non-vcpkg s390x Eigen patches are not part of this Windows build path.
 - [Tauri CLI 2.13.0 bundler source](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.0/crates/tauri-bundler/src/bundle/windows/nsis/mod.rs)
   identifies its NSIS utility plugin and how the installer is selected.
   [Utility plugin 0.6.1 source and licenses](https://github.com/tauri-apps/nsis-tauri-utils/tree/0e7fc3e4bb8abef88a58c2f8a0644c75bf4334ab).
-- Microsoft publishes the standalone Evergreen installer for offline
-  deployment with an application. The executable, loader, and corresponding
-  proprietary terms are separate from PseudoCraft. See [distribution](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment)
+- [Microsoft.Web.WebView2 SDK 1.0.3650.58](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3650.58)
+  is the origin of the static loader linked by `webview2-com-sys 0.38.2`.
+  The x64 `WebView2LoaderStatic.lib` from the locked crate and the official
+  NuGet SDK match at SHA-256
+  `0659b741bde6348d4c4a6ec4ceb9af50e3d0048ed9cd3c8659bccbb61fde55ee`.
+  We ship the SDK's BSD-3-Clause terms and notice, not the installer or an
+  independent DLL. The separately installed Evergreen runtime has its own
+  Microsoft terms. See [distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
   and [data and privacy](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/data-privacy).
-  When SmartScreen is enabled, Microsoft says that WebView2 uses it and
-  sends information to Microsoft to check potentially unsafe URLs and
-  downloads; see the linked Microsoft privacy documentation. This statement
-  does not imply that PseudoCraft sends local documents to an OCR service.

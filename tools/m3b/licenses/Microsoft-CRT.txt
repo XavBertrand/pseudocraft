@@ -1,5 +1,13 @@
-Microsoft Visual C++ x64 app-local runtime
-Copyright Microsoft Corporation. The DLLs retain their original Microsoft
-signatures and are redistributed as Visual Studio 2022 Distributable Code.
-The Visual Studio license terms govern redistribution.
+Microsoft Visual C++ runtime
+
+PseudoCraft uses the Microsoft Visual C++ v14 x64 runtime installed on the
+computer. This package does not copy, install, or redistribute app-local
+Visual C++ runtime DLLs. Obtain the runtime separately under Microsoft's
+terms; see the Microsoft documentation:
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+
+The PDFium worker is compiled with the static CRT. Microsoft retains its
+rights in Microsoft code linked into the executable; this notice is not
+a grant or evidence of the distributor's eligibility. Review the applicable
+Visual Studio license and Microsoft REDIST terms before distribution:
 https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
