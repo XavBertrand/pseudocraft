@@ -1,14 +1,21 @@
-//! Live metrics for the immutable synthetic M4E sample. Standard output contains counts and offsets only.
+//! Live metrics for the immutable synthetic M4E sample. Standard output may include synthetic anchor text.
 use anonym_core::{
     inference::{
         EntitySpan, InferenceEngine, InferenceError, InferenceInput, direct::ProductionModel,
     },
-    txt::{ByteSpan, Category, DetectionReport, TxtSession},
+    txt::{
+        ByteSpan, Category, DetectionReport, ReviewDecision, ReviewPlan, ReviewReason, TxtSession,
+    },
 };
 use regex::Regex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::OpenOptions,
+    io::Write,
+    path::Path,
+};
 
 const A: &str = include_str!("../../../tests/fixtures/m4e/document_A.txt");
 const B: &str = include_str!("../../../tests/fixtures/m4e/document_B.txt");
@@ -131,12 +138,73 @@ impl InferenceEngine for RecordingModel {
     }
 }
 
+/// Matches the desktop's grouping of structurally French IBANs and NIRs.
+fn review_metrics(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> serde_json::Value {
+    let iban = Regex::new(r"^FR[0-9]{12}[A-Z0-9]{11}[0-9]{2}$").unwrap();
+    let nir = Regex::new(r"^[1-8][0-9]{4}(?:2[AB]|[0-9]{2})[0-9]{8}$").unwrap();
+    let mut groups = BTreeSet::new();
+    let mut individually = 0;
+    let mut reasons = BTreeMap::<&str, usize>::new();
+    let mut pending = Vec::new();
+    assert_eq!(report.identifier_reviews().len(), plan.pending.len());
+    for (item, proposed) in report.identifier_reviews().iter().zip(&plan.pending) {
+        let span = item.span();
+        let value = &text[span.start..span.end];
+        let key = value
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_uppercase();
+        let category = item.category();
+        let group = matches!(proposed.reason, ReviewReason::Identifier)
+            && ((category == Category::Iban && iban.is_match(&key))
+                || (category == Category::Nir && nir.is_match(&key)));
+        if group {
+            groups.insert((category, key));
+        } else {
+            individually += 1;
+        }
+        let reason = match proposed.reason {
+            ReviewReason::Identifier => "identifier",
+            ReviewReason::AmbiguousIdentity => "ambiguous_identity",
+            ReviewReason::IdentityConflict => "identity_conflict",
+        };
+        *reasons.entry(reason).or_default() += 1;
+        pending.push(json!({
+            "line": 1 + text[..span.start].bytes().filter(|&b| b == b'\n').count(),
+            "start": span.start, "end": span.end, "category": category,
+            "reason": reason, "candidate_count": proposed.candidates.len(),
+        }));
+    }
+    let decisions = individually + groups.len();
+    json!({
+        "automatic_proposals": plan.proposed.len(),
+        "review_occurrences": report.identifier_reviews().len(),
+        "total_proposals_including_review": plan.proposed.len() + report.identifier_reviews().len(),
+        "decision_actions_after_identifier_grouping": decisions,
+        "review_reasons": reasons,
+        "pending": pending,
+        // Analytic counts, excluding import, scrolling, optional identity bulk
+        // linking and export; the old method needed one Next between cards.
+        "decision_plus_preview_clicks_with_manual_next": decisions + decisions.saturating_sub(1) + 1,
+        "decision_plus_preview_clicks_with_auto_next": decisions + 1,
+    })
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let desktop = args.first().is_some_and(|arg| arg == "--desktop-review");
+    if desktop {
+        args.remove(0);
+    }
     let (root, runtime, output) = match &args[..] {
         [root, runtime] => (root, runtime, None),
         [root, runtime, dir] => (root, runtime, Some(Path::new(dir))),
-        _ => return Err("usage: m4e_identity MODEL_DIR RUNTIME [OUTPUT_DIR]".into()),
+        _ => {
+            return Err(
+                "usage: m4e_identity [--desktop-review] MODEL_DIR RUNTIME [OUTPUT_DIR]".into(),
+            );
+        }
     };
     let mut model = RecordingModel {
         model: ProductionModel::load(Path::new(root), Path::new(runtime))?,
@@ -152,9 +220,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut structures = Vec::new();
     let mut alias_spans = Vec::new();
     let mut versions = Vec::new();
+    let mut desktop_reviews = Vec::new();
     for (input, file) in [(A, "document_A.anon.txt"), (B, "document_B.anon.txt")] {
         let mut report = active.detect(input.as_bytes(), &mut model)?;
         model_spans.push(std::mem::take(&mut model.spans));
+        let plan = if desktop {
+            let plan = active.prepare_review(input.as_bytes(), &mut report)?;
+            desktop_reviews.push(review_metrics(input, &report, &plan));
+            Some(plan)
+        } else {
+            None
+        };
         let flagged: Vec<_> = report
             .identifier_reviews()
             .iter()
@@ -174,7 +250,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         reviews.push(report.identifier_reviews().len() - flagged.len());
         alias_spans.push(flagged);
         // Keep flagged ranges literal to measure automatic recovery before manual intervention.
-        report.resolve_identifier_reviews(&vec![false; report.identifier_reviews().len()])?;
+        if let Some(plan) = plan {
+            report.resolve_review(&plan, &vec![ReviewDecision::Keep; plan.pending.len()])?;
+        } else {
+            report.resolve_identifier_reviews(&vec![false; report.identifier_reviews().len()])?;
+        }
         let result = active.rewrite(input.as_bytes(), report)?;
         let emitted_text = std::str::from_utf8(&result.bytes)?;
         assert_eq!(
@@ -263,13 +343,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         (B, b, 171, "petit complément"),
         (B, b, 173, "fontaine de nettoyage"),
     ];
-    let wrong = negatives
+    let negative_hits: Vec<bool> = negatives
         .iter()
-        .filter(|&&(text, report, line, value)| {
+        .map(|&(text, report, line, value)| {
             let span = range(text, line, value);
             (span.start..span.end).any(|at| replaced(report, at))
         })
-        .count();
+        .collect();
+    let wrong = negative_hits.iter().filter(|&&hit| hit).count();
 
     let cross = [
         (7, 3, "Valmont & Associés"),
@@ -338,9 +419,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ))
         })
         .collect();
+    // Additional user-reported target, separate from the frozen denominator.
+    let doctor = emitted(A, a, &mappings, 218, "Hélène Marchand");
+    let full_surname = doctor.and_then(|name| name.split_whitespace().last());
+    let medical_aliases = [222, 234].map(|line| {
+        let short = emitted(A, a, &mappings, line, "Marchand");
+        json!({
+            "line": line,
+            "automatic_replacement": short.is_some(),
+            "surname_consistent": full_surname.zip(short).map(|(full, short)| full == short),
+        })
+    });
+    // Bounded structured controls, separate from the M4E alias annotations.
+    let bad_ibans = [(A, a, 480), (B, b, 145)].map(|(input, report, line)| {
+        let span = range(input, line, "FR00 00000 00000 00000000000 00");
+        report
+            .entities
+            .iter()
+            .any(|item| item.category() == Category::Iban && item.span() == span)
+    });
     println!(
         "{}",
         json!({
+            "desktop_reviews": desktop.then_some(desktop_reviews),
             "verified_round_trip": [true, true],
             "restored_from_final_dictionary": [true, true],
             "snapshot_versions": versions,
@@ -354,11 +455,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "mentions_full_partial_residual": residual,
             "annotated_mentions": mentions,
             "incorrect_substitution_anchors": wrong, "negative_anchors": negatives.len(),
+            "negative_hits_by_document": [negative_hits[..2].iter().filter(|&&hit| hit).count(), negative_hits[2..].iter().filter(|&&hit| hit).count()],
             "cross_document": {
                 "consistent": cross_pairs.iter().filter(|(left, right)| left == right).count(),
                 "evaluable": cross_pairs.len(), "pairs": cross.len(),
             },
             "cross_document_boundaries": cross_boundaries,
+            "medical_alias_anchor": medical_aliases,
+            "invalid_iban_exact_replacement": bad_ibans,
             "titled_surnames": {
                 "consistent": within_pairs.iter().filter(|(full, surname)| full.split_whitespace().last() == Some(*surname)).count(),
                 "evaluable": within_pairs.len(), "pairs": within.len(),
