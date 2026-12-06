@@ -75,7 +75,9 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
-    let fields = school_fields(text);
+    let mut fields = school_fields(text);
+    fields.extend(school_report_ocr_fields(text));
+    fields.sort_by_key(|field| field.span.start);
     let address_fields: Vec<_> = fields
         .iter()
         .filter(|field| field.category == Category::Address)
@@ -278,6 +280,68 @@ fn school_fields(text: &str) -> Vec<Detection> {
         }
     }
     result
+}
+
+// Printed school reports can put the INE on its own line, with no label.
+// Require independent document and neighbouring-field evidence rather than
+// treating every similar serial number as an identifier.
+fn school_report_ocr_fields(text: &str) -> Vec<Detection> {
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)^[\p{Zs}]*(?:livret|bulletin)[\p{Zs}]+scolaire\b").unwrap()
+    });
+    static ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^[\p{Zs}]*[\p{Lu}\p{M}'’\-]+(?:[\p{Zs}]+[\p{Lu}\p{M}'’\-]+){0,3}",
+            r"[\p{Zs}]+\p{Lu}[\p{L}\p{M}'’\-]{1,39}(?:[\p{Zs}]+\p{Lu}[\p{L}\p{M}'’\-]{1,39}){0,2}",
+            r"[\p{Zs}]+\([0-9][A-Z0-9]{0,4}\)[\p{Zs}]*\r?\n",
+            r"[\p{Zs}]*(?<v>[0-9]{9}[A-Z]{2})[\p{Zs}]*\r?\n",
+            r"[\p{Zs}]*(?i:née?[\p{Zs}]+le)[\p{Zs}]+",
+            r"(?:[0-9]{1,2}[/-][0-9]{1,2}[/-][0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2})\b",
+        ))
+        .unwrap()
+    });
+    // The tight, lowercase prefix stuck to a postcode is typical OCR noise.
+    // Only use this fallback in a nearby school header and keep the match
+    // inside the two complete address lines.
+    static NOISY_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^[\p{Zs}]*(?<v>[0-9]{1,5}(?:[\p{Zs}]*(?i:bis|ter))?[\p{Zs}]+",
+            r"(?i:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
+            r"[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,7}[\p{Zs}]*\r?\n[\p{Zs}]*",
+            r"\p{Ll}[\p{Ll}\p{M}]{0,7}[0-9]{5}[\p{Zs}]+",
+            r"\p{Lu}[\p{Lu}\p{M}'’\-]{1,35}(?:[\p{Zs}]+\p{Lu}[\p{Lu}\p{M}'’\-]{1,35}){0,3}",
+            r"(?:[\p{Zs}]+(?i:cedex)(?:[\p{Zs}]+[0-9]{1,2})?)?)[\p{Zs}]*\r?$",
+        )).unwrap()
+    });
+    let nearby =
+        |lines: &mut dyn Iterator<Item = &str>| lines.take(12).any(|line| TITLE.is_match(line));
+    [
+        (&*ID, Category::StudentId),
+        (&*NOISY_ADDRESS, Category::Address),
+    ]
+    .into_iter()
+    .flat_map(|(rule, category)| {
+        rule.captures_iter(text).filter_map(move |capture| {
+            let whole = capture.get(0)?;
+            let justified = match category {
+                Category::StudentId => nearby(&mut text[..whole.start()].lines().rev()),
+                Category::Address => nearby(&mut text[whole.end()..].lines()),
+                _ => false,
+            };
+            let value = capture.name("v")?;
+            justified.then_some(Detection {
+                span: ByteSpan {
+                    start: value.start(),
+                    end: value.end(),
+                },
+                category,
+                confidence: Confidence(1.0),
+                source: DetectionSource::Rule,
+                identity: None,
+            })
+        })
+    })
+    .collect()
 }
 
 fn student_id_value(value: &str) -> bool {

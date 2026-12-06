@@ -293,3 +293,24 @@ reste disponible sans grille forcée. Le fichier ne contient ni pixels
 du PDF source, ni texte brut recopié depuis l'aperçu. Vérifier le résultat
 avant tout partage : la pseudonymisation n'est pas une garantie
 d'anonymat et un OCR peut manquer des informations.
+
+### Quand une grille est proposée mais non corroborée
+
+Le diagnostic indique la cause : région en conflit, structure incohérente,
+texte sans cellule unique, bordures non corroborées ou cellule sans texte
+dont l’image n’est pas blanche. Les raisons sont limitées à des libellés ;
+le diagnostic ne recopie aucun contenu du PDF.
+
+Dans l’aperçu seulement, le texte natif positionné est préféré à une
+relecture locale. Si aucun fragment natif ne peut être rattaché à une cellule
+et que ses quatre bordures sont visibles, l’application peut relire l’intérieur
+avec le moteur OCR existant. Le travail est borné à 24 essais par page. Cette
+lecture ne modifie pas le texte à pseudonymiser et n’établit pas à elle seule une
+preuve pour l’export Markdown. En cas de doute, l’export conserve le texte
+pseudonymisé sans inventer d’association.
+
+Deux régressions synthétiques couvrent le matricule non libellé et l’adresse
+dont le code postal est collé à un résidu OCR dans un en-tête scolaire. Le test
+vérifie aussi la restauration à l’identique et l’absence de ces détections sans
+le contexte attendu. Ces règles ne démontrent ni la couverture de tous les
+identifiants ni la cohérence de tous les alias sur un document réel.

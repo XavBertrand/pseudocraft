@@ -12,6 +12,19 @@ const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
 const unreadableMarker = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 const pageOmittedMarker = "[PAGE NON TRANSCRITE]";
 
+const tatrIssues: Record<string, string> = {
+  overlappingRegions: "Plusieurs régions se chevauchent.",
+  invalidCrop: "Impossible de recadrer la région.",
+  structureUnavailable: "Le modèle n’a pas pu lire la structure.",
+  invalidGrid: "Lignes, colonnes ou fusions incohérentes.",
+  textCrossesCells: "Des lignes de texte traversent plusieurs cellules.",
+  unreadableText: "Une ligne de texte est illisible.",
+  uncoveredRows: "Le texte ne couvre pas toutes les lignes du tableau.",
+  unverifiedBorders: "Certaines bordures détectées ne concordent pas avec l’image.",
+  unverifiedEmptyCell: "Une cellule sans texte attribué contient des marques visibles.",
+  noCellText: "Aucun texte n’a pu être attribué à cette proposition.",
+};
+
 function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
   switch (result.status) {
     case "notNeeded": return "Non sollicité";
@@ -337,7 +350,12 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.tatr && <><dt>Table Transformer</dt><dd>{page.tatr.status === "modelsUnavailable" ? "Modèles locaux absents ou non vérifiés"
           : page.tatr.status === "inferenceUnavailable" ? "Reconnaissance indisponible"
           : page.tatr.status === "budget" ? "Trop de régions à examiner"
-          : `${page.tatr.detected} région(s), ${page.tatr.proposals} proposition(s), ${page.tatr.corroborated} grille(s) corroborée(s)`}</dd></>}
+          : `${page.tatr.detected} région(s), ${page.tatr.proposals} proposition(s), ${page.tatr.corroborated} grille(s) corroborée(s)`}
+          {page.tatr.issues?.length ? <ul>{page.tatr.issues.map((issue) =>
+            <li key={issue}>{tatrIssues[issue] ?? "Vérification incomplète."}</li>
+          )}</ul> : null}
+          {Boolean(page.tatr.previewOcrCells) && <p>{page.tatr.previewOcrCells} cellule(s) relue(s) pour l’aperçu uniquement.</p>}
+        </dd></>}
         {page.tableReview && <><dt>SLANet+</dt><dd>{tableReviewLabel(page.tableReview)}</dd>
           {page.tableReview.details?.filter((attempt) => attempt !== null).map((attempt, i) => <Fragment key={i}>
             <dt>Essai {i + 1} : {tableAttemptRegions[attempt.region]}</dt>

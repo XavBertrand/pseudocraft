@@ -16,6 +16,7 @@ use super::{
 
 type Bounds = [f32; 4];
 const MAX_TABLES: usize = 6;
+const MAX_PREVIEW_OCR_CELLS: usize = 24;
 
 #[derive(Clone, Debug)]
 pub(crate) struct LocatedCell {
@@ -42,6 +43,16 @@ pub struct Report {
     pub detected: usize,
     pub proposals: usize,
     pub corroborated: usize,
+    pub issues: Vec<&'static str>,
+    pub preview_ocr_cells: usize,
+}
+
+impl Report {
+    fn issue(&mut self, reason: &'static str) {
+        if !self.issues.contains(&reason) {
+            self.issues.push(reason);
+        }
+    }
 }
 
 fn valid([l, t, r, b]: Bounds) -> bool {
@@ -199,24 +210,27 @@ fn owner(table: &LocatedTable, b: Bounds) -> Option<usize> {
     (matches.next().is_none() && shared(c.bounds, b) >= 0.7 * area(b)).then_some(i)
 }
 
-fn associate(table: &mut LocatedTable, lines: &[StructuredLine]) -> bool {
+fn associate(table: &mut LocatedTable, lines: &[StructuredLine]) -> Result<(), &'static str> {
     let mut occupied = vec![false; table.rows];
     for (i, line) in lines.iter().enumerate() {
         if !valid(line.bounds) || shared(table.bounds, line.bounds) < 0.2 * area(line.bounds) {
             continue;
         }
         let Some(cell) = owner(table, line.bounds) else {
-            return false;
+            return Err("textCrossesCells");
         };
         if line.text.trim().is_empty() {
-            return false;
+            return Err("unreadableText");
         }
         let c = &mut table.cells[cell];
         occupied[c.row..c.row + c.rs].fill(true);
         c.lines.push(i);
     }
     let filled = table.cells.iter().filter(|c| !c.lines.is_empty()).count();
-    filled >= table.rows && occupied.into_iter().all(|x| x)
+    if filled < table.rows || !occupied.into_iter().all(|x| x) {
+        return Err("uncoveredRows");
+    }
+    Ok(())
 }
 
 fn affine(b: Bounds, within: Bounds) -> Bounds {
@@ -299,6 +313,7 @@ pub(super) fn analyze(
     frame: &super::frame::Frame,
     page: &PageStructure,
     native: &[Text],
+    mut read_cell: impl FnMut(Bounds) -> Option<String>,
 ) -> (Vec<Hint>, Vec<LocatedTable>, Report) {
     let dims = frame.dimensions();
     let Some(boxes) = models.detect(frame.pixels(), dims) else {
@@ -328,24 +343,29 @@ pub(super) fn analyze(
         info.status = "budget";
         return (hints, verified, info);
     }
+    let mut preview_ocr_remaining = MAX_PREVIEW_OCR_CELLS;
     for (i, candidate) in candidates.iter().enumerate() {
         if candidates
             .iter()
             .enumerate()
             .any(|(j, o)| i != j && shared(candidate.bounds, o.bounds) > 0.)
         {
+            info.issue("overlappingRegions");
             continue;
         }
-        let Some(region) = crop(candidate.bounds, dims) else {
+        let Some(raster) = crop(candidate.bounds, dims)
+            .and_then(|region| frame.crop(region).map(|raster| (region, raster)))
+        else {
+            info.issue("invalidCrop");
             continue;
         };
-        let Some(raster) = frame.crop(region) else {
-            continue;
-        };
+        let (region, raster) = raster;
         let Some(raw) = models.structure(raster.pixels(), raster.dimensions()) else {
+            info.issue("structureUnavailable");
             continue;
         };
         let Some(mut table) = topology(&raw) else {
+            info.issue("invalidGrid");
             continue;
         };
         let n = region.normalized(dims[0], dims[1]);
@@ -354,14 +374,32 @@ pub(super) fn analyze(
             c.bounds = affine(c.bounds, n);
         }
         if !valid(table.bounds) {
+            info.issue("invalidGrid");
             continue;
         }
-        let associated = associate(&mut table, &page.lines);
-        let trusted = associated
-            && table.cells.iter().all(|c| {
-                bordered(c.bounds, frame.pixels(), dims)
-                    && (!c.lines.is_empty() || blank_cell(c.bounds, frame.pixels(), dims))
-            });
+        let association = associate(&mut table, &page.lines);
+        if let Err(reason) = association {
+            info.issue(reason);
+        }
+        let borders = table
+            .cells
+            .iter()
+            .map(|c| bordered(c.bounds, frame.pixels(), dims))
+            .collect::<Vec<_>>();
+        let has_borders = borders.iter().all(|&b| b);
+        if !has_borders {
+            info.issue("unverifiedBorders");
+        }
+        let associated = association.is_ok();
+        let hidden_ink = associated
+            && table
+                .cells
+                .iter()
+                .any(|c| c.lines.is_empty() && !blank_cell(c.bounds, frame.pixels(), dims));
+        if hidden_ink {
+            info.issue("unverifiedEmptyCell");
+        }
+        let trusted = associated && has_borders && !hidden_ink;
         let mut cells = vec![Vec::new(); table.rows];
         let mut spans = vec![Vec::new(); table.rows];
         for (i, c) in table.cells.iter().enumerate() {
@@ -385,18 +423,33 @@ pub(super) fn analyze(
                         .total_cmp(&b.bounds[1])
                         .then(a.bounds[0].total_cmp(&b.bounds[0]))
                 });
-                (!lines.is_empty()).then(|| {
-                    lines
-                        .iter()
-                        .map(|n| n.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
+                if !lines.is_empty() {
+                    Some(
+                        lines
+                            .iter()
+                            .map(|n| n.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    )
+                } else if borders[i]
+                    && preview_ocr_remaining > 0
+                    && !blank_cell(c.bounds, frame.pixels(), dims)
+                {
+                    // This is a separate preview reading, never an offset
+                    // or source for export, and never an inferred blank.
+                    preview_ocr_remaining -= 1;
+                    let content = read_cell(c.bounds);
+                    info.preview_ocr_cells += usize::from(content.is_some());
+                    content
+                } else {
+                    None
+                }
             };
             cells[c.row].push(content);
             spans[c.row].push([c.rs, c.cs]);
         }
         if cells.iter().flatten().all(Option::is_none) {
+            info.issue("noCellText");
             continue;
         }
         info.proposals += 1;
@@ -445,6 +498,44 @@ mod tests {
         merged.push(object(Class::SpanningCell, [0.1, 0.1, 0.5, 0.9]));
         assert!(topology(&merged).is_none());
     }
+    #[test]
+    fn text_that_crosses_cell_borders_keeps_the_proposal_unverified() {
+        let grid = [
+            object(Class::Table, [0.1, 0.1, 0.9, 0.9]),
+            object(Class::Row, [0.1, 0.1, 0.9, 0.5]),
+            object(Class::Row, [0.1, 0.5, 0.9, 0.9]),
+            object(Class::Column, [0.1, 0.1, 0.5, 0.9]),
+            object(Class::Column, [0.5, 0.1, 0.9, 0.9]),
+        ];
+        let line = |bounds| StructuredLine {
+            text: "77".to_owned(),
+            bounds,
+            source: super::super::structure::Source::Ocr,
+            start: 0,
+            end: 2,
+        };
+        let ambiguous = line([0.3, 0.2, 0.7, 0.3]);
+        assert_eq!(
+            associate(&mut topology(&grid).unwrap(), &[ambiguous]),
+            Err("textCrossesCells")
+        );
+        let upper = line([0.2, 0.2, 0.4, 0.3]);
+        assert_eq!(
+            associate(&mut topology(&grid).unwrap(), &[upper]),
+            Err("uncoveredRows")
+        );
+        let mut verified = topology(&grid).unwrap();
+        assert_eq!(
+            associate(
+                &mut verified,
+                &[line([0.2, 0.2, 0.4, 0.3]), line([0.55, 0.6, 0.7, 0.7])]
+            ),
+            Ok(())
+        );
+        assert_eq!(verified.cells[0].lines, vec![0]);
+        assert_eq!(verified.cells[3].lines, vec![1]);
+    }
+
     #[test]
     fn visible_rails_not_just_intersections_corroborate_a_border() {
         let mut img = vec![255; 100 * 100];
@@ -498,7 +589,7 @@ mod tests {
                 bounds: n.bounds,
             })
             .collect::<Vec<_>>();
-        let (_, _, report) = analyze(&mut models, &frame, &page.structure, &native);
+        let (_, _, report) = analyze(&mut models, &frame, &page.structure, &native, |_| None);
         println!("{}", serde_json::to_string(&report).unwrap());
         assert_ne!(report.status, "inferenceUnavailable");
     }

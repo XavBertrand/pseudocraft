@@ -20,7 +20,7 @@ pub struct Reader {
     #[cfg(windows)]
     tatr_cache: Option<std::path::PathBuf>,
     #[cfg(windows)]
-    tatr: Option<super::tatr_runtime::Models>,
+    pub(super) tatr: Option<super::tatr_runtime::Models>,
     pub(super) orientation: Option<Classifier>,
 }
 
@@ -105,11 +105,11 @@ impl Reader {
     }
 
     #[cfg(windows)]
-    pub(super) fn table_transformer(&mut self) -> Option<&mut super::tatr_runtime::Models> {
+    pub(super) fn take_table_transformer(&mut self) -> Option<super::tatr_runtime::Models> {
         if let Some(dir) = self.tatr_cache.take() {
             self.tatr = super::tatr_runtime::Models::load(&dir);
         }
-        self.tatr.as_mut()
+        self.tatr.take()
     }
 
     pub(super) fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Vec<Line>, Error> {

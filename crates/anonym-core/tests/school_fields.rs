@@ -111,3 +111,56 @@ fn explicit_ine_table_does_not_consume_adjacent_cells() {
     ));
     assert_eq!(result.restore(&output).plain_text, source);
 }
+
+#[test]
+fn ocr_school_report_redacts_unlabelled_id_and_noisy_address_with_exact_restoration() {
+    let source = concat!(
+        "Collège fictif\n",
+        "47 avenue des Vents Bleus\n",
+        " erré99000 VALDORÉ Cedex\n",
+        "Bulletin scolaire\n",
+        "Cycle 3\n",
+        "BORDENEUVE Soline (6C)\n",
+        "000000137ZZ\n",
+        "née le 21/08/2014\n",
+        "Commande : 000000501ZZ\n",
+    );
+    let mut session = TxtSession::with_seed([45; 32]);
+    let report = session.detect(source.as_bytes(), &mut NoModel).unwrap();
+    let classified = |kind, value| {
+        report.entities.iter().any(|e| {
+            let span = e.span();
+            e.category() == kind && &source[span.start..span.end] == value
+        })
+    };
+    assert!(classified(Category::StudentId, "000000137ZZ"));
+    assert!(classified(
+        Category::Address,
+        "47 avenue des Vents Bleus\n erré99000 VALDORÉ Cedex"
+    ));
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = String::from_utf8(result.bytes.clone()).unwrap();
+    assert!(!output.contains("000000137ZZ"));
+    assert!(!output.contains("avenue des Vents Bleus"));
+    assert!(output.contains("Commande : 000000501ZZ"));
+    assert_eq!(result.restore(&output).plain_text, source);
+}
+
+#[test]
+fn serial_number_and_corrupted_text_without_school_context_are_not_classified() {
+    let source = concat!(
+        "47 avenue des Vents Bleus\n",
+        " erré99000 VALDORÉ Cedex\n",
+        "BORDENEUVE Soline (6C)\n",
+        "000000137ZZ\n",
+        "née le 21/08/2014\n",
+    );
+    let session = TxtSession::with_seed([46; 32]);
+    let report = session.detect(source.as_bytes(), &mut NoModel).unwrap();
+    assert!(
+        !report
+            .entities
+            .iter()
+            .any(|e| { matches!(e.category(), Category::StudentId | Category::Address) })
+    );
+}

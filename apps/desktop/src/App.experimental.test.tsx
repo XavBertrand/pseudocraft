@@ -463,6 +463,28 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("explains rejected Table Transformer proposals without replacing the approved text", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Projection originale", bounds: [0.1, 0.1, 0.8, 0.2] }],
+      tableHints: [{ method: "tatrCandidate", rows: [], cells: [["Lecture locale"]], spans: [[[1, 1]]] }],
+      tatr: { status: "reviewOnly", detected: 1, proposals: 1, corroborated: 0,
+        issues: ["textCrossesCells", "unverifiedBorders"], previewOcrCells: 1 },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Projection originale");
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    review.getByText("Diagnostic de lecture").closest("details")!.open = true;
+    review.getByText("Aperçu du tableau").closest("details")!.open = true;
+    expect(review.getByText("Des lignes de texte traversent plusieurs cellules.")).toBeTruthy();
+    expect(review.getByText("Certaines bordures détectées ne concordent pas avec l’image.")).toBeTruthy();
+    expect(review.getByText(/1 cellule.*relue.*aperçu uniquement/)).toBeTruthy();
+    expect(review.getByText(/Elle n’est pas utilisée pour l’export/)).toBeTruthy();
+  });
+
   it("renders three disjoint table previews without changing the transcript", async () => {
     const service = backend();
     vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
