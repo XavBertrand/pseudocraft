@@ -4,7 +4,7 @@ Dans PseudoCraft sous Windows, importer le PDF et ouvrir **Détails et
 options**. Le **Diagnostic de lecture** indique si SLANet+ a été sollicité :
 modèle absent ou invalide, exécution sans grille exploitable, associations
 non vérifiées, ou grille proposée avec le nombre de cellules renseignées.
-Chaque essai indique la région (zone de contenu, zone de texte ou page entière),
+Chaque essai indique la région (zone de contenu, zone de texte, page entière ou tableau proposé),
 ses dimensions en pixels, la partie redimensionnée dans l'entrée 488 × 488,
 le nombre de cellules et de fusions avant filtrage, le nombre de boîtes
 valides, et la cause du rejet ou de l'acceptation. Le diagnostic n'expose
@@ -46,6 +46,12 @@ n'empêche jamais la lecture du document.
    boîtes, même sur une page déclarée ambiguë ou sans grille de départ.
    Jusqu'à deux recadrages sont déduits des positions disponibles (bande
    de contenu, puis zone de texte si différente), avant le repli pleine page.
+   Si la page entière échoue mais fournit au moins trois boîtes valides,
+   une seule nouvelle inférence peut être lancée sur leur enveloppe avec
+   marge, à condition que ce recadrage soit nettement plus petit et ne
+   répète pas un essai précédent. Les boîtes du premier essai ne servent
+   qu'à localiser le recadrage, jamais à attribuer un texte. Si le recadrage
+   est écarté, le diagnostic explique pourquoi.
    Aucun gabarit ni position annotée à l'entrée.
    Le décodage suit le repère du [décodeur PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR/blob/main/ppocr/postprocess/table_postprocess.py).
 3. Le texte natif positionné est préféré lorsqu'il concorde à la même
@@ -62,7 +68,11 @@ n'empêche jamais la lecture du document.
    horizontales et verticales sont conservées si elles forment une grille
    cohérente et que les positions les corroborent ; elles ne sont jamais
    décomposées en cellules fictives. Les hauteurs ne sont pas supposées
-   constantes. Les tableaux multiples et les rotations OCR non nulles
+   constantes. Le diagnostic distingue notamment une structure interrompue,
+   une grille hors des limites prises en charge (32 × 12), des rangées
+   incomplètes, une fusion invalide et des boîtes insuffisantes pour prouver
+   une fusion ou placer une rangée ou colonne. La présence d'un jeton de
+   cellule ne prouve pas qu'elle est vide ou lisible. Les tableaux multiples et les rotations OCR non nulles
    restent hors qualification. Le modèle ne produit aucun texte.
 5. Le calcul de structure reste dans l'aperçu. Il n'est pas relancé lors
    de l'approbation de la transcription et n'entre pas dans l'empreinte

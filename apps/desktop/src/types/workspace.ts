@@ -226,8 +226,9 @@ export interface OcrPreviewPage {
     assigned: number;
     native: number;
     rechecks: number;
+    recropSkipped?: "noReliableExtent" | "notUsefulSize" | "alreadyTried";
     details?: ({
-      region: "contentBand" | "textExtent" | "fullPage";
+      region: "contentBand" | "textExtent" | "fullPage" | "predictedTable";
       sourcePixels: [number, number];
       fittedPixels: [number, number];
       paddedPixels: [number, number];

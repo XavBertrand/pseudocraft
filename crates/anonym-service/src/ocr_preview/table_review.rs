@@ -60,7 +60,15 @@ pub enum Reason {
     RuntimeFailure,
     InvalidOutput,
     NoCellTokens,
-    UnsupportedTopology,
+    UnexpectedTableToken,
+    TruncatedStructure,
+    GridLimit,
+    TableTooSmall,
+    IncompleteRows,
+    InvalidSpan,
+    MissingMergedBox,
+    MissingRowBox,
+    MissingColumnBox,
     WeakTokens,
     InvalidCellBoxes,
     RowOrder,
@@ -84,6 +92,16 @@ pub struct Attempt {
     pub predicted_spans: Option<usize>,
     pub usable_boxes: Option<usize>,
     pub reason: Option<Reason>,
+    #[serde(skip)]
+    predicted_extent: Option<[u32; 4]>,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecropSkipped {
+    NoReliableExtent,
+    NotUsefulSize,
+    AlreadyTried,
 }
 
 #[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
@@ -96,7 +114,9 @@ pub struct Report {
     pub assigned: usize,
     pub native: usize,
     pub rechecks: usize,
-    pub details: [Option<Attempt>; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recrop_skipped: Option<RecropSkipped>,
+    pub details: [Option<Attempt>; 4],
 }
 
 pub(super) struct Fallback {
@@ -197,7 +217,7 @@ struct Grid {
 /// Decode only a closed rectangular tiling. Pinned vocabulary 10..=28
 /// means colspan 2..20, and 29..=47 rowspan 2..20. Do not repair holes,
 /// collisions, out-of-range spans, or rows that end before their merges.
-fn topology(tokens: &[usize]) -> Option<Grid> {
+fn topology(tokens: &[usize]) -> Result<Grid, Reason> {
     let mut t = tokens.iter().copied().enumerate().peekable();
     if t.peek().is_some_and(|&(_, x)| x == START) {
         t.next();
@@ -213,36 +233,37 @@ fn topology(tokens: &[usize]) -> Option<Grid> {
             ROW_OPEN if rows < MAX_ROWS => {
                 let mut col = 0;
                 loop {
-                    let (step, token) = t.next()?;
+                    let (step, token) = t.next().ok_or(Reason::TruncatedStructure)?;
                     let (mut h, mut w) = (1, 1);
                     match token {
                         CELL => (),
                         7 => {
                             loop {
-                                match t.next()?.1 {
+                                match t.next().ok_or(Reason::TruncatedStructure)?.1 {
                                     8 => break,
                                     c @ 10..=28 if w == 1 => w = c - 8,
                                     r @ 29..=47 if h == 1 => h = r - 27,
-                                    _ => return None,
+                                    _ => return Err(Reason::InvalidSpan),
                                 }
                             }
-                            if t.next()?.1 != 9 {
-                                return None;
+                            if t.next().ok_or(Reason::TruncatedStructure)?.1 != 9 {
+                                return Err(Reason::InvalidSpan);
                             }
                         }
                         ROW_CLOSE => break,
-                        _ => return None,
+                        END => return Err(Reason::TruncatedStructure),
+                        _ => return Err(Reason::UnexpectedTableToken),
                     }
                     while col < MAX_COLS && occupied[rows][col] {
                         col += 1;
                     }
                     if rows + h > MAX_ROWS || col + w > MAX_COLS {
-                        return None;
+                        return Err(Reason::GridLimit);
                     }
                     for row in &mut occupied[rows..rows + h] {
                         for slot in &mut row[col..col + w] {
                             if std::mem::replace(slot, true) {
-                                return None;
+                                return Err(Reason::InvalidSpan);
                             }
                         }
                     }
@@ -257,30 +278,36 @@ fn topology(tokens: &[usize]) -> Option<Grid> {
                 }
                 rows += 1;
             }
-            END if section.is_none() && rows >= 3 && t.peek().is_none() => {
+            ROW_OPEN => return Err(Reason::GridLimit),
+            END if section.is_none() && t.peek().is_none() => {
                 let cols = occupied[..rows]
                     .iter()
                     .filter_map(|row| row.iter().rposition(|&x| x))
                     .max()
-                    .map(|last| last + 1)?;
-                if cols < 2
-                    || occupied[..rows]
-                        .iter()
-                        .any(|row| !row[..cols].iter().all(|&x| x))
-                    || occupied[rows..].iter().flatten().any(|&x| x)
-                {
-                    return None;
+                    .map_or(0, |last| last + 1);
+                if occupied[rows..].iter().flatten().any(|&x| x) {
+                    return Err(Reason::InvalidSpan);
                 }
-                return Some(Grid {
+                if rows < 3 || cols < 2 {
+                    return Err(Reason::TableTooSmall);
+                }
+                if occupied[..rows]
+                    .iter()
+                    .any(|row| !row[..cols].iter().all(|&x| x))
+                {
+                    return Err(Reason::IncompleteRows);
+                }
+                return Ok(Grid {
                     rows,
                     cols,
                     anchors,
                 });
             }
-            _ => return None,
+            END => return Err(Reason::TruncatedStructure),
+            _ => return Err(Reason::UnexpectedTableToken),
         }
     }
-    None
+    Err(Reason::TruncatedStructure)
 }
 
 #[derive(Debug)]
@@ -372,17 +399,31 @@ fn recognize(
         return Err(Status::NoTable);
     }
     let usable = |index: usize| decode_box(&boxes[8 * index..8 * index + 8], rw, rh);
-    detail.usable_boxes = Some(
-        tokens
-            .iter()
-            .enumerate()
-            .filter(|&(i, &t)| matches!(t, 7 | CELL) && usable(i).is_some())
-            .count(),
-    );
-    let Some(grid) = topology(&tokens) else {
-        detail.reason = Some(Reason::UnsupportedTopology);
-        return Err(Status::NoTable);
-    };
+    let mut count = 0;
+    let extent = tokens
+        .iter()
+        .enumerate()
+        .filter(|&(_, &t)| matches!(t, 7 | CELL))
+        .filter_map(|(i, _)| usable(i))
+        .inspect(|_| count += 1)
+        .reduce(union);
+    detail.usable_boxes = Some(count);
+    // Geometry from a failed decode is a crop proposal only. The new
+    // inference must pass the complete topology and text checks itself.
+    if count >= 3 {
+        detail.predicted_extent = extent.map(|[l, t, r, b]| {
+            [
+                (l * w as f32).floor() as u32,
+                (t * h as f32).floor() as u32,
+                (r * w as f32).ceil() as u32,
+                (b * h as f32).ceil() as u32,
+            ]
+        });
+    }
+    let grid = topology(&tokens).map_err(|reason| {
+        detail.reason = Some(reason);
+        Status::NoTable
+    })?;
     if minimum < 0.75 {
         detail.reason = Some(Reason::WeakTokens);
         return Err(Status::NoTable);
@@ -576,6 +617,43 @@ fn text_extent(
     region(bounds, dims, [0.035, 0.02])
 }
 
+// Keep one bounded retry with padding around all usable predictions.
+// Reject near-identical crops; the full-page bounds are not evidence of
+// table membership and never participate in assigning text.
+fn prediction_crop(
+    [left, top, right, bottom]: [u32; 4],
+    dims: [u32; 2],
+    previous: [Option<RasterRegion>; 2],
+) -> Result<RasterRegion, RecropSkipped> {
+    let [l, t, r, b] = RasterRegion {
+        left,
+        top,
+        right,
+        bottom,
+    }
+    .normalized(dims[0], dims[1]);
+    let candidate = region(
+        [l, t, r, b],
+        dims,
+        [
+            ((r - l) * 0.08).clamp(0.02, 0.06),
+            ((b - t) * 0.08).clamp(0.02, 0.06),
+        ],
+    )
+    .ok_or(RecropSkipped::NotUsefulSize)?;
+    let rect = candidate.normalized(dims[0], dims[1]);
+    previous
+        .into_iter()
+        .flatten()
+        .all(|p| {
+            let other = p.normalized(dims[0], dims[1]);
+            let shared = overlap(rect, other);
+            shared < 0.95 * (area(rect) + area(other) - shared)
+        })
+        .then_some(candidate)
+        .ok_or(RecropSkipped::AlreadyTried)
+}
+
 fn solve(
     page: &structure::PageStructure,
     native: &[Text],
@@ -590,12 +668,16 @@ fn solve(
             [e.left, e.top, e.right, e.bottom] != [b.left, b.top, b.right, b.bottom]
         })
     });
-    for (name, region) in band
-        .into_iter()
-        .map(|r| ("contentBand", r))
-        .chain(extent.into_iter().map(|r| ("textExtent", r)))
-        .chain([("fullPage", full(dims))])
-    {
+    let mut candidates = [
+        band.map(|r| ("contentBand", r)),
+        extent.map(|r| ("textExtent", r)),
+        Some(("fullPage", full(dims))),
+        None,
+    ];
+    for slot in 0..candidates.len() {
+        let Some((name, region)) = candidates[slot] else {
+            continue;
+        };
         let mut detail = Attempt {
             region: name,
             source_pixels: [region.w(), region.h()],
@@ -664,6 +746,16 @@ fn solve(
                 if report.status != Status::UnverifiedCells {
                     report.status = error;
                 }
+            }
+        }
+        if name == "fullPage" {
+            match detail
+                .predicted_extent
+                .ok_or(RecropSkipped::NoReliableExtent)
+                .and_then(|b| prediction_crop(b, dims, [band, extent]))
+            {
+                Ok(crop) => candidates[3] = Some(("predictedTable", crop)),
+                Err(reason) => report.recrop_skipped = Some(reason),
             }
         }
         report.details[index] = Some(detail);
@@ -735,15 +827,23 @@ fn associate(
         }
         extent = Some(extent.map_or(b, |e| union(e, b)));
     }
+    if boxes
+        .iter()
+        .zip(&grid.anchors)
+        .any(|(b, a)| b.is_none() && (a.row_span > 1 || a.col_span > 1))
+    {
+        return Err(Reason::MissingMergedBox);
+    }
     if min_y.iter().zip(&max_y).any(|(l, r)| l > r) {
-        return Err(Reason::InvalidCellBoxes);
+        return Err(Reason::MissingRowBox);
     }
     if max_y.iter().zip(min_y.iter().skip(1)).any(|(l, r)| l >= r) {
         return Err(Reason::RowOrder);
     }
-    if min_x.iter().zip(&max_x).any(|(l, r)| l > r)
-        || max_x.iter().zip(min_x.iter().skip(1)).any(|(l, r)| l >= r)
-    {
+    if min_x.iter().zip(&max_x).any(|(l, r)| l > r) {
+        return Err(Reason::MissingColumnBox);
+    }
+    if max_x.iter().zip(min_x.iter().skip(1)).any(|(l, r)| l >= r) {
         return Err(Reason::ColumnOrder);
     }
     if page.layout == structure::Layout::Columns {
@@ -752,12 +852,7 @@ fn associate(
     // A proposed merged cell cannot claim overlapping neighbors. Its
     // geometry must intersect each logical row/column centre that it spans.
     for (b, a) in boxes.iter().zip(&grid.anchors) {
-        let Some(b) = *b else {
-            if a.row_span > 1 || a.col_span > 1 {
-                return Err(Reason::InvalidCellBoxes);
-            }
-            continue;
-        };
+        let Some(b) = *b else { continue };
         for row in a.row..a.row + a.row_span {
             let at = (min_y[row] + max_y[row]) * 0.5;
             if a.row_span > 1 && !(b[1] < at && at < b[3]) {
@@ -871,10 +966,10 @@ mod tests {
             p.anchors.iter().map(|a| a.step).collect::<Vec<_>>(),
             [2, 3, 6, 7, 10, 11]
         );
-        assert!(topology(&grid[..grid.len() - 1]).is_none());
+        assert!(topology(&grid[..grid.len() - 1]).is_err());
         let mut bad = grid;
         bad[3] = 10;
-        assert!(topology(&bad).is_none());
+        assert!(topology(&bad).is_err());
     }
 
     fn regular() -> Grid {
@@ -914,7 +1009,7 @@ mod tests {
         let rowspan = topology(&[5, 7, 29, 8, 9, 48, 6, 5, 48, 6, 5, 48, 48, 6, 49]).unwrap();
         assert_eq!(rowspan.anchors[0].row_span, 2);
         assert_eq!(rowspan.anchors[2].col, 1);
-        assert!(topology(&[5, 7, 29, 8, 9, 48, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).is_none());
+        assert!(topology(&[5, 7, 29, 8, 9, 48, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).is_err());
     }
 
     fn scenario() -> (structure::PageStructure, Vec<Text>, Vec<Option<[f32; 4]>>) {
@@ -961,7 +1056,7 @@ mod tests {
             |region, detail| {
                 if region.w() != 1000 {
                     detail.predicted_cells = Some(8);
-                    detail.reason = Some(Reason::UnsupportedTopology);
+                    detail.reason = Some(Reason::IncompleteRows);
                     return Err(Status::NoTable);
                 }
                 detail.predicted_cells = Some(6);
@@ -976,7 +1071,7 @@ mod tests {
         assert!(report.attempts >= 2);
         assert_eq!(
             report.details[0].unwrap().reason,
-            Some(Reason::UnsupportedTopology)
+            Some(Reason::IncompleteRows)
         );
         assert_eq!(report.details[0].unwrap().predicted_cells, Some(8));
         assert_eq!(
@@ -996,6 +1091,129 @@ mod tests {
         assert_eq!(
             (missing.status, missing.attempts),
             (Status::ModelMissing, 0)
+        );
+    }
+
+    #[test]
+    fn retries_a_rejected_full_page_on_its_predicted_region() {
+        let (_, native, boxes) = scenario();
+        let mut lines = native
+            .iter()
+            .map(|n| SourceLine {
+                text: n.text.clone(),
+                bounds: n.bounds,
+                source: Source::Ocr,
+            })
+            .collect::<Vec<_>>();
+        lines.extend([
+            SourceLine {
+                text: "En-tête hors tableau".into(),
+                bounds: [0., 0., 1., 0.02],
+                source: Source::Ocr,
+            },
+            SourceLine {
+                text: "Pied hors tableau".into(),
+                bounds: [0., 0.98, 1., 1.],
+                source: Source::Ocr,
+            },
+        ]);
+        let mut page = structure::analyze(lines, PageKind::Unknown);
+        page.layout = structure::Layout::Ambiguous;
+        let before = page.text.clone();
+        let (hint, report) = solve(
+            &page,
+            &[],
+            [1000, 1000],
+            |region, detail| {
+                if detail.region == "fullPage" {
+                    detail.predicted_extent = Some([120, 100, 680, 560]);
+                    detail.reason = Some(Reason::IncompleteRows);
+                    return Err(Status::NoTable);
+                }
+                assert_eq!(detail.region, "predictedTable");
+                let [l, t, r, b] = region.normalized(1000, 1000);
+                assert!(l < 0.12 && t < 0.1 && r > 0.68 && b > 0.56);
+                assert!(t > 0.02 && b < 0.98);
+                Ok(Prediction {
+                    grid: regular(),
+                    boxes: boxes
+                        .iter()
+                        .map(|bb| {
+                            bb.map(|[x, y, x1, y1]| {
+                                [
+                                    (x - l) / (r - l),
+                                    (y - t) / (b - t),
+                                    (x1 - l) / (r - l),
+                                    (y1 - t) / (b - t),
+                                ]
+                            })
+                        })
+                        .collect(),
+                })
+            },
+            &mut |_, _| false,
+        );
+        assert_eq!(report.attempts, 2);
+        assert_eq!(report.status, Status::Reconstructed);
+        assert_eq!(
+            report.details[0].unwrap().reason,
+            Some(Reason::IncompleteRows)
+        );
+        assert_eq!(report.assigned, 6);
+        assert_eq!(hint.unwrap().cells[1][1].as_deref(), Some("1,75"));
+        assert_eq!(page.text, before);
+        assert!(
+            !serde_json::to_string(&report)
+                .unwrap()
+                .contains("predictedExtent")
+        );
+    }
+
+    #[test]
+    fn does_not_repeat_an_equivalent_crop_or_retry_an_entire_page() {
+        let dims = [1000, 1000];
+        let bounds = [120, 100, 680, 560];
+        let crop = prediction_crop(bounds, dims, [None; 2]).unwrap();
+        assert_eq!(
+            prediction_crop(bounds, dims, [None, Some(crop)]).err(),
+            Some(RecropSkipped::AlreadyTried)
+        );
+        assert_eq!(
+            prediction_crop([20, 20, 980, 980], dims, [None; 2]).err(),
+            Some(RecropSkipped::NotUsefulSize)
+        );
+    }
+
+    #[test]
+    fn diagnoses_rejected_topologies_without_repairing_them() {
+        assert_eq!(
+            topology(&[5, 48, 48, 6, 5, 48, 6, 5, 48, 48, 6, 49]).unwrap_err(),
+            Reason::IncompleteRows
+        );
+        assert_eq!(
+            topology(&[5, 7, 29, 29, 8, 9, 6, 49]).unwrap_err(),
+            Reason::InvalidSpan
+        );
+        assert_eq!(
+            topology(&[5, 7, 31, 8, 9, 48, 6, 5, 48, 6, 5, 48, 6, 49]).unwrap_err(),
+            Reason::InvalidSpan
+        );
+        assert_eq!(
+            topology(&[5, 48, 49]).unwrap_err(),
+            Reason::TruncatedStructure
+        );
+        let mut wide = vec![ROW_OPEN];
+        wide.extend([CELL; MAX_COLS + 1]);
+        assert_eq!(topology(&wide).unwrap_err(), Reason::GridLimit);
+        let grid = topology(&[5, 7, 10, 8, 9, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).unwrap();
+        let (page, _, _) = scenario();
+        assert_eq!(
+            associate(&page, &[], &[None; 5], &grid, &mut |_, _| false).unwrap_err(),
+            Reason::MissingMergedBox
+        );
+        assert_eq!(
+            associate(&page, &[], &[None; 6], &regular(), &mut |_, _| false).unwrap_err(),
+            Reason::MissingRowBox
         );
     }
 

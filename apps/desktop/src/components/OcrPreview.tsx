@@ -28,6 +28,7 @@ function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
 
 const tableAttemptRegions: Record<string, string> = {
   contentBand: "zone de contenu", textExtent: "zone de texte", fullPage: "page entière",
+  predictedTable: "recadrage du tableau proposé",
 };
 
 const tableAttemptReasons: Record<string, string> = {
@@ -35,7 +36,15 @@ const tableAttemptReasons: Record<string, string> = {
   runtimeFailure: "échec de l’inférence",
   invalidOutput: "sortie du modèle invalide",
   noCellTokens: "le modèle ne propose aucune cellule",
-  unsupportedTopology: "structure incomplète ou fusions incohérentes",
+  unexpectedTableToken: "séquence de structure inattendue",
+  truncatedStructure: "structure interrompue avant sa fermeture",
+  gridLimit: "grille au-delà des limites prises en charge (32 lignes, 12 colonnes)",
+  tableTooSmall: "grille trop petite pour être vérifiée (moins de 3 lignes ou 2 colonnes)",
+  incompleteRows: "rangées de largeurs incompatibles après prise en compte des fusions",
+  invalidSpan: "fusion mal formée, superposée ou au-delà de la dernière rangée",
+  missingMergedBox: "boîte manquante pour une cellule fusionnée",
+  missingRowBox: "pas de boîte indépendante pour établir la position d’une rangée",
+  missingColumnBox: "pas de boîte indépendante pour établir la position d’une colonne",
   weakTokens: "structure proposée avec une confiance insuffisante",
   invalidCellBoxes: "coordonnées de cellules absentes ou incompatibles",
   rowOrder: "ordre des lignes incohérent",
@@ -325,6 +334,11 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
               {Boolean(attempt.predictedSpans) && <> ; {attempt.predictedSpans} fusions proposées</>}
               {" ; "}{attempt.reason ? tableAttemptReasons[attempt.reason] ?? "rejet non classé" : "grille retenue"}</dd>
           </Fragment>)}
+          {page.tableReview.recropSkipped && <><dt>Recadrage du tableau</dt><dd>{{
+            noReliableExtent: "Pas assez de boîtes valides pour localiser la zone.",
+            notUsefulSize: "La zone proposée est trop petite ou trop proche de la page entière.",
+            alreadyTried: "Une zone équivalente a déjà été essayée.",
+          }[page.tableReview.recropSkipped]}</dd></>}
           {page.tableReview.rechecks > 0 && <><dt>Relectures OCR ciblées</dt><dd>{page.tableReview.rechecks}</dd></>}
         </>}
         {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}
