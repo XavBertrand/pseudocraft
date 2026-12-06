@@ -164,3 +164,100 @@ fn serial_number_and_corrupted_text_without_school_context_are_not_classified() 
             .any(|e| { matches!(e.category(), Category::StudentId | Category::Address) })
     );
 }
+
+const STUDENT_REPORT: &str = concat!(
+    "Livret scolaire\n",
+    "Année scolaire 2022 / 2023\n",
+    "BORDENEUVE Soline (6C)\n",
+    "000000137ZZ\n",
+    "née le 21/08/2014\n",
+    "Suivi des acquis scolaires de l’élève\n",
+    "Travail de qualité. Soline participe en classe.\n",
+    "Soline obtient de bons résultats.\n",
+    "Toujours attentive en cours, Soline\nfournit un travail sérieux.\n",
+    "Vie scolaire\n",
+);
+
+#[test]
+fn student_first_name_model_hit_does_not_create_a_second_person() {
+    let source = STUDENT_REPORT;
+    let mut session = TxtSession::with_seed([48; 32]);
+    // Simulate the model returning just the ambiguous first name in
+    // commentary, not the longer evidence phrase used to locate it.
+    struct Short;
+    impl InferenceEngine for Short {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find("Soline participe").unwrap();
+            Ok(vec![EntitySpan {
+                start,
+                end: start + "Soline".len(),
+                score: 0.97,
+                label: "person".into(),
+            }])
+        }
+    }
+    let mut report = session.detect(source.as_bytes(), &mut Short).unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 0);
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    let names = result
+        .replacement_spans()
+        .iter()
+        .filter_map(|s| {
+            let v = &source[s.source.start..s.source.end];
+            matches!(v, "BORDENEUVE Soline" | "Soline")
+                .then(|| &output[s.output.start..s.output.end])
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 4);
+    let first = names[0].split_whitespace().next().unwrap();
+    assert_eq!(&names[1..], &[first, first, first]);
+    assert!(!output.contains("Soline"));
+    assert_eq!(result.restore(output).plain_text, source);
+}
+
+#[test]
+fn an_independent_same_given_name_preserves_the_review() {
+    let source = format!("{STUDENT_REPORT}Correspondance : Soline Hautefeuille confirme.\n");
+    struct Two;
+    impl InferenceEngine for Two {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let start = input.text.find("Soline participe").unwrap();
+            let other = input.text.find("Soline Hautefeuille").unwrap();
+            Ok([(start, "Soline"), (other, "Soline Hautefeuille")]
+                .into_iter()
+                .map(|(start, name)| EntitySpan {
+                    start,
+                    end: start + name.len(),
+                    score: 0.98,
+                    label: "person".into(),
+                })
+                .collect())
+        }
+    }
+    let session = TxtSession::with_seed([49; 32]);
+    let report = session.detect(source.as_bytes(), &mut Two).unwrap();
+    assert!(report.identifier_reviews().iter().any(|e| {
+        let span = e.span();
+        &source[span.start..span.end] == "Soline"
+    }));
+}
+
+#[test]
+fn school_address_with_noisy_prefatory_lines_stays_masked() {
+    let source = format!(
+        "32 avenue des Buis\n faux99000 VALDORÉ Cedex\n{}{}",
+        "Débris OCR\n".repeat(12),
+        STUDENT_REPORT
+    );
+    let mut session = TxtSession::with_seed([50; 32]);
+    let report = session.detect(source.as_bytes(), &mut NoModel).unwrap();
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains("avenue des Buis"));
+    assert!(!output.contains("99000 VALDORÉ"));
+    assert_eq!(result.restore(output).plain_text, source);
+}
