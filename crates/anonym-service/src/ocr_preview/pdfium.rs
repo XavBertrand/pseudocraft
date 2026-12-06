@@ -242,6 +242,7 @@ impl Document {
         engine: &mut Reader,
         page: usize,
         manual: Option<QuarterTurn>,
+        table_review: bool,
     ) -> Result<Page, Error> {
         let meta = self.pages.get(page).ok_or(Error::OutOfRange)?;
         // The broker offers geometry and pixels only; native evidence, if
@@ -255,6 +256,7 @@ impl Document {
             coverage: Coverage::NotProcessed,
             notices: vec!["pdfium_raster_review"],
             table_hint: None,
+            table_review: Default::default(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
             // Coordinates for this route are fractions of the rendered frame
@@ -301,7 +303,9 @@ impl Document {
                 result.notices.push("verified_native_preserved");
                 let decision = manual.map_or_else(Decision::unavailable, Decision::manual);
                 finish(&mut result, decision, structure, Some(admission));
-                self.add_table_review(engine, &frame, &mut result);
+                if table_review {
+                    self.add_table_review(engine, &frame, &mut result);
+                }
                 return Ok(result);
             }
             Some(HybridPage::Targeted {
@@ -340,7 +344,9 @@ impl Document {
                         structure::analyze_with_line_order(orderable, PageKind::Mixed);
                     result.evidence.native_glyphs = place_native_glyphs(glyphs, order, &structure);
                     finish(&mut result, decision, structure, Some(admission));
-                    self.add_table_review(engine, &frame, &mut result);
+                    if table_review {
+                        self.add_table_review(engine, &frame, &mut result);
+                    }
                     return Ok(result);
                 }
                 // Failed targeted recognition must not silently return only
@@ -349,7 +355,8 @@ impl Document {
             }
             None => (),
         }
-        match engine.recognize_worker_frame(frame.clone(), manual) {
+        let review_frame = table_review.then(|| frame.clone());
+        match engine.recognize_worker_frame(frame, manual) {
             Ok(read) => {
                 result.evidence.ocr = Some(OcrTransform::new(
                     dimensions,
@@ -357,62 +364,94 @@ impl Document {
                     read.orientation.applied,
                 ));
                 finish(&mut result, read.orientation, read.structure, None);
-                self.add_table_review(engine, &frame, &mut result);
             }
             Err(_) => result.notices.push("recognition_unavailable"),
+        }
+        if let Some(frame) = review_frame {
+            self.add_table_review(engine, &frame, &mut result);
         }
         Ok(result)
     }
     fn add_table_review(&mut self, engine: &mut Reader, frame: &Frame, page: &mut Page) {
-        if page.orientation.applied != QuarterTurn::Deg0 || page.structure.lines.is_empty() {
+        use self::diagnostic::{geometry_frame, native_frame, page_metrics};
+        use super::table_review::Status;
+
+        if page.orientation.applied != QuarterTurn::Deg0 {
+            page.table_review.status = Status::UnsupportedOrientation;
             return;
         }
         let Some(g) = self.pages[page.page].geometry() else {
             return;
         };
-        let geometrical = if page
-            .structure
-            .lines
-            .iter()
-            .any(|line| line.source == structure::Source::Native)
-            || page.structure.table_candidate.is_some()
-        {
-            self.vector_hint(page, [g.width_pt, g.height_pt])
-        } else {
-            None
-        };
-        page.table_hint =
-            geometrical.or_else(|| engine.table_fallback.suggest(frame, &page.structure));
-        if page.table_hint.is_none() && page.structure.table_candidate.is_some() {
-            page.notices.push("table_review_uncertain");
-        }
-    }
-
-    fn vector_hint(&mut self, page: &Page, dims: [f32; 2]) -> Option<table_review::Hint> {
-        use self::diagnostic::{geometry_frame, native_frame, page_metrics};
-
-        let geometry = self
+        let dims = [g.width_pt, g.height_pt];
+        let native = self
             .sandbox
             .request(
                 self.stage.path(),
                 &self.pdf,
+                Request::NativeV1 { page: page.page },
+            )
+            .ok()
+            .map(zeroize::Zeroizing::new)
+            .and_then(|bytes| native_frame(&bytes, page.page, dims).ok());
+        let positioned = native
+            .as_ref()
+            .map_or_else(Vec::new, diagnostic::NativeV1::positioned);
+        if let Some(native) = native
+            && let Ok(raw) = self.sandbox.request(
+                self.stage.path(),
+                &self.pdf,
                 Request::GeometryV1 { page: page.page },
             )
-            .ok()?;
-        let geometry = geometry_frame(&geometry, page.page, dims).ok()?;
-        let native = zeroize::Zeroizing::new(
-            self.sandbox
-                .request(
-                    self.stage.path(),
-                    &self.pdf,
-                    Request::NativeV1 { page: page.page },
-                )
-                .ok()?,
-        );
-        let native = native_frame(&native, page.page, dims).ok()?;
-        let (geometry, _, bounds) = page_metrics(geometry, native);
-        table_review::vector(&page.structure, &geometry, &bounds, dims)
+            && let Ok(geometry) = geometry_frame(&raw, page.page, dims)
+        {
+            let (geometry, _, bounds) = page_metrics(geometry, native);
+            if let Some(hint) = table_review::vector(&page.structure, &geometry, &bounds, dims) {
+                page.table_hint = Some(hint);
+                page.table_review.status = Status::Geometry;
+                return;
+            }
+        }
+        // Do not require aligned rows, native eligibility, or a previous
+        // text-only candidate. Layout::Ambiguous is a normal fallback input.
+        if let Some(mut fallback) = engine.table_fallback.take() {
+            (page.table_hint, page.table_review) =
+                fallback.suggest(frame, &page.structure, &positioned, |bounds, expected| {
+                    corroborate_crop(engine, frame, bounds, expected)
+                });
+            engine.table_fallback = Some(fallback);
+        }
     }
+}
+
+fn corroborate_crop(
+    engine: &mut Reader,
+    frame: &Frame,
+    [l, t, r, b]: [f32; 4],
+    expected: &str,
+) -> bool {
+    let [w, h] = frame.dimensions();
+    let region = RasterRegion {
+        left: ((l * w as f32).floor() as u32).saturating_sub(2),
+        top: ((t * h as f32).floor() as u32).saturating_sub(2),
+        right: ((r * w as f32).ceil() as u32).saturating_add(2).min(w),
+        bottom: ((b * h as f32).ceil() as u32).saturating_add(2).min(h),
+    };
+    if region.w() > 900 || region.h() > 180 {
+        return false;
+    }
+    let Some(crop) = frame.crop(region) else {
+        return false;
+    };
+    let [w, h] = crop.dimensions();
+    let Ok(lines) = engine.read(crop.pixels(), w, h) else {
+        return false;
+    };
+    matches!(
+        lines.as_slice(),
+        [line] if !line.text.trim().is_empty()
+            && line.text.split_whitespace().eq(expected.split_whitespace())
+    )
 }
 
 fn finish(

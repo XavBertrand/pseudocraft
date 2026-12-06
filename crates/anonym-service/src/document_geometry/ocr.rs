@@ -222,6 +222,7 @@ mod tests {
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
             table_hint: None,
+            table_review: Default::default(),
             evidence: PageEvidence {
                 native_glyphs: vec![crate::ocr_preview::NativeGlyph {
                     start: 2,

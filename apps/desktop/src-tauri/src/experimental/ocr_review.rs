@@ -118,7 +118,6 @@ fn fingerprint(page: &ocr_preview::Page) -> Result<[u8; 32], Error> {
             &page.notices,
             &page.orientation,
             &page.structure,
-            &page.table_hint,
             &page.pdf_crop,
             page.pdf_rotation,
         ))
@@ -337,12 +336,12 @@ pub(super) async fn approve_ocr_review(
         let source = &mut session.source;
         let reader = &mut session.reader;
         let pages = session.ledger.approve(pages, |index, visited| {
-            let page = render(
-                source,
-                reader,
-                index,
-                visited.and_then(|stamp| stamp.manual),
-            )?;
+            let manual = visited
+                .and_then(|stamp| stamp.manual)
+                .map(ocr_preview::orientation::QuarterTurn::try_from)
+                .transpose()
+                .map_err(|_| Error::InvalidSelection)?;
+            let page = source.transcript_with_rotation(reader, index, manual)?;
             if let Some(stamp) = visited
                 && stamp.fingerprint != fingerprint(&page)?
             {
@@ -542,6 +541,7 @@ mod tests {
             pdf_crop: [0.0, 0.0, 200.0, 200.0],
             pdf_rotation: 0,
             table_hint: None,
+            table_review: Default::default(),
             evidence: Default::default(),
         }
     }

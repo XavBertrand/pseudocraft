@@ -216,7 +216,17 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
-  tableHint?: { method: "vector" | "slanet"; rows: number[][] } | null;
+  tableHint?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][] } | null;
+  tableReview?: {
+    status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"
+      | "noTable" | "inferenceFailed" | "unverifiedCells" | "reconstructed";
+    attempts: number;
+    rows: number;
+    columns: number;
+    assigned: number;
+    native: number;
+    rechecks: number;
+  };
   pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
   coverage?: "needs_review" | "not_processed";
   notices?: string[];

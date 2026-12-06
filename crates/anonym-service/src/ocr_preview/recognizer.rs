@@ -16,7 +16,7 @@ pub struct Reader {
     latin: Session,
     alphabet: Vec<String>,
     #[cfg(windows)]
-    pub(super) table_fallback: super::table_review::Fallback,
+    pub(super) table_fallback: Option<super::table_review::Fallback>,
     pub(super) orientation: Option<Classifier>,
 }
 
@@ -85,7 +85,7 @@ impl Reader {
             latin,
             alphabet,
             #[cfg(windows)]
-            table_fallback: super::table_review::Fallback::new(dir),
+            table_fallback: Some(super::table_review::Fallback::new(dir)),
             orientation: asset(
                 &dir.join(cache::ORIENTATION.name),
                 cache::ORIENTATION.sha256,

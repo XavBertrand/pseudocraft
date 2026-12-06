@@ -426,7 +426,8 @@ describe("persistent TXT desktop workspace", () => {
         { text: "74,54", bounds: [0.6, 0.1, 0.8, 0.2] },
         { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
       ],
-      tableHint: { method: "slanet", rows: [[0, 1]] },
+      tableHint: { method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]] },
+      tableReview: { status: "reconstructed", attempts: 1, rows: 1, columns: 3, assigned: 2, native: 1, rechecks: 1 },
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
@@ -435,7 +436,9 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
     review.getByText("Aperçu du tableau").closest("details")!.open = true;
     const grid = review.getByRole("table", { name: "Proposition de structure du tableau" });
-    expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54"]);
+    expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54", "Non renseignée"]);
+    review.getByText("Diagnostic de lecture").closest("details")!.open = true;
+    expect(review.getByText(/1 × 3.*2 cellules renseignées.*1 avec texte natif/)).toBeTruthy();
     expect(editor.value).toBe("Ligne A\n74,54\nHors tableau");
     fireEvent.change(editor, { target: { value: "Texte corrigé" } });
     expect(review.queryByText("Aperçu du tableau")).toBeNull();

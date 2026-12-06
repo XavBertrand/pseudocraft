@@ -80,6 +80,7 @@ pub struct Page {
     pub structure: structure::PageStructure,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table_hint: Option<table_review::Hint>,
+    pub table_review: table_review::Report,
     /// Unrotated PDF crop in points, and the PDF-declared clockwise turn.
     pub pdf_crop: [f32; 4],
     pub pdf_rotation: u16,
@@ -478,10 +479,30 @@ impl Document {
         page: usize,
         manual: Option<QuarterTurn>,
     ) -> Result<Page, Error> {
+        self.read_page(engine, page, manual, true)
+    }
+
+    /// Recompute only the canonical review transcript during approval.
+    pub fn transcript_with_rotation(
+        &mut self,
+        engine: &mut Reader,
+        page: usize,
+        manual: Option<QuarterTurn>,
+    ) -> Result<Page, Error> {
+        self.read_page(engine, page, manual, false)
+    }
+
+    fn read_page(
+        &mut self,
+        engine: &mut Reader,
+        page: usize,
+        manual: Option<QuarterTurn>,
+        #[cfg_attr(not(windows), allow(unused_variables))] table_review: bool,
+    ) -> Result<Page, Error> {
         match &mut self.0 {
             PreviewSource::Strict(preview) => preview.preview(engine, page, manual),
             #[cfg(windows)]
-            PreviewSource::Confined(preview) => preview.preview(engine, page, manual),
+            PreviewSource::Confined(preview) => preview.preview(engine, page, manual, table_review),
         }
     }
 }
@@ -506,6 +527,7 @@ impl PdfCraftPreview {
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), kind(page_kind)),
             table_hint: None,
+            table_review: Default::default(),
             pdf_crop: admission.crop,
             pdf_rotation: admission.pdf_rotation,
             evidence: PageEvidence {
@@ -1036,6 +1058,7 @@ mod document_tests {
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
             table_hint: None,
+            table_review: Default::default(),
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
             evidence: PageEvidence {

@@ -112,6 +112,17 @@ struct Candidate {
 
 impl NativeV1 {
     #[cfg(windows)]
+    pub(super) fn positioned(&self) -> Vec<super::table_review::Text> {
+        self.lines
+            .iter()
+            .map(|line| super::table_review::Text {
+                text: line.text.clone(),
+                bounds: line.bounds.map(|coord| coord as f32 / GRID as f32),
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
     pub(super) fn text_bytes(&self) -> usize {
         self.lines.iter().map(|l| l.text.len()).sum()
     }

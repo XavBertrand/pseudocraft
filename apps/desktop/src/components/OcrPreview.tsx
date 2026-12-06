@@ -12,6 +12,20 @@ const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
 const unreadableMarker = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 const pageOmittedMarker = "[PAGE NON TRANSCRITE]";
 
+function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
+  switch (result.status) {
+    case "notNeeded": return "Non sollicité";
+    case "geometry": return "Non sollicité : grille géométrique retenue";
+    case "unsupportedOrientation": return "Non sollicité pour cette orientation";
+    case "modelMissing": return "Modèle local absent";
+    case "modelInvalid": return "Modèle local invalide ou non chargeable";
+    case "noTable": return `Exécuté (${result.attempts} essai(s)) : aucune grille exploitable`;
+    case "inferenceFailed": return `Échec du moteur (${result.attempts} essai(s))`;
+    case "unverifiedCells": return `Grille proposée (${result.rows} × ${result.columns}), associations non vérifiées`;
+    case "reconstructed": return `Grille proposée (${result.rows} × ${result.columns}) : ${result.assigned} cellules renseignées, dont ${result.native} avec texte natif`;
+  }
+}
+
 function usefulWarnings(page: OcrPreviewPage) {
   const has = (code: string) => page.notices?.includes(code);
   const structure = page.structure?.notices ?? [];
@@ -31,6 +45,9 @@ function usefulWarnings(page: OcrPreviewPage) {
   }
   if ((page.structure?.layout && page.structure.layout !== "lines") || structure.includes("ambiguousLayout")) {
     warnings.push("Vérifiez l’ordre des colonnes et à quelle ligne appartiennent les valeurs des tableaux.");
+  }
+  if (page.tableReview?.status === "unverifiedCells") {
+    warnings.push("Le tableau n’a pas pu être reconstitué de façon fiable. Son texte reste disponible sans grille.");
   }
   if (page.image && (has("raster_reduced_resolution") || structure.includes("analysisLimit") || structure.includes("invalidGeometry"))) {
     warnings.push("Certains détails peuvent manquer. Comparez les petits caractères à l’original.");
@@ -260,9 +277,9 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         <p>Structure proposée, à comparer avec l’original. Le texte de la revue et les exports ne changent pas.</p>
         <div style={{ overflowX: "auto" }}>
           <table aria-label="Proposition de structure du tableau">
-            <tbody>{page.tableHint.rows.map((row, i) => <tr key={i}>
+            <tbody>{(page.tableHint.cells ?? page.tableHint.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
               {row.map((line, j) => <td key={j} style={{ border: "1px solid currentColor", padding: "0.35rem" }}>
-                {page.lines[line]?.text}
+                {line ?? "Non renseignée"}
               </td>)}
             </tr>)}</tbody>
           </table>
@@ -276,6 +293,9 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
+        {page.tableReview && <><dt>SLANet+</dt><dd>{tableReviewLabel(page.tableReview)}</dd>
+          {page.tableReview.rechecks > 0 && <><dt>Relectures OCR ciblées</dt><dd>{page.tableReview.rechecks}</dd></>}
+        </>}
         {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}
         {page.notices && page.notices.length > 0 && <><dt>Alertes de lecture</dt><dd>{page.notices.join(", ")}</dd></>}
         {page.structure?.notices && page.structure.notices.length > 0 && <><dt>Alertes de mise en page</dt><dd>{page.structure.notices.join(", ")}</dd></>}
