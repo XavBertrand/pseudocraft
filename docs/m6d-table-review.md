@@ -1,7 +1,7 @@
 # M6D : aperçu hybride des tableaux dans la revue PDF
 
 Dans PseudoCraft sous Windows, importer un PDF qui ouvre la revue de lecture.
-Si une proposition de grille est disponible, ouvrir **Aperçu du tableau**.
+Si une proposition de grille est disponible, ouvrir **Détails et options**, puis **Aperçu du tableau**.
 Les valeurs proviennent du texte affiché, jamais du modèle. La grille
 est une aide de lecture et ne fait pas partie du texte exporté. Dès que
 le texte est corrigé, la proposition n'est plus affichée. Une page sans

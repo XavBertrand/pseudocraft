@@ -432,7 +432,8 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button(/Glisser un fichier TXT/));
     const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
     const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
-    fireEvent.click(review.getByText("Aperçu du tableau"));
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    review.getByText("Aperçu du tableau").closest("details")!.open = true;
     const grid = review.getByRole("table", { name: "Proposition de structure du tableau" });
     expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54"]);
     expect(editor.value).toBe("Ligne A\n74,54\nHors tableau");
