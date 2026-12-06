@@ -153,6 +153,7 @@ export type DocumentRecord =
     destinationPath: string;
     processedAt: number;
     format: string;
+    outputFormat?: string;
     substitutions: number | null;
   };
 
@@ -216,7 +217,8 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
-  tableHints?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] }[];
+  tatr?: { status: string; detected: number; proposals: number; corroborated: number };
+  tableHints?: { method: "vector" | "slanet" | "tatrVerified" | "tatrCandidate"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] }[];
   tableReview?: {
     status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"
       | "noTable" | "inferenceFailed" | "unverifiedCells" | "reconstructed";

@@ -46,9 +46,7 @@ enum Error {
     OcrModelCache,
     OcrPreviewFailed,
     OcrUnresolved,
-    OcrPageBlocked {
-        page: usize,
-    },
+    OcrPageBlocked { page: usize },
     InvalidSelection,
     CaseNotFound,
     RevisionNotFound,
@@ -559,7 +557,11 @@ async fn export_txt(
         let (directory, extension) = state
             .workspace()?
             .export_dialog_options(&selection, &token, &filename)?;
-        let filter = if extension == "pdf" { "PDF" } else { "TXT" };
+        let filter = match extension {
+            "pdf" => "PDF",
+            "md" => "Markdown",
+            _ => "TXT",
+        };
         let Some(file) = handle
             .dialog()
             .file()

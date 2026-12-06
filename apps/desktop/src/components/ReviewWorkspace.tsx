@@ -222,6 +222,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
 }) {
   const copy = reviewStrings[language];
   const pdfOutput = draft.ocrReviewed && /\.pdf$/i.test(filename.trim());
+  const markdownOutput = draft.ocrReviewed && /\.md$/i.test(filename.trim());
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const source = useRef<HTMLPreElement>(null);
@@ -477,15 +478,18 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         {approved ? <>
           <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
-            {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={pdfOutput ? "pdf" : "txt"}
+            {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={markdownOutput ? "md" : pdfOutput ? "pdf" : "txt"}
               onChange={(event) => {
-                const stem = filename.trim().replace(/\.(?:pdf|txt)$/i, "");
+                const stem = filename.trim().replace(/\.(?:md|pdf|txt)$/i, "");
                 onFilename(`${stem}.${event.currentTarget.value}`);
               }}>
-              <option value="pdf">{copy.textPdf}</option><option value="txt">TXT</option>
+              <option value="pdf">{copy.textPdf}</option><option value="md">Markdown (.md)</option><option value="txt">TXT</option>
             </select></label>}
             <p><strong>{copy.filename}</strong> <bdi>{filename}</bdi></p>
             <p>{copy.destination}</p>
+            {markdownOutput && <p>{language === "fr"
+              ? "Seuls les tableaux dont les cellules ont pu être vérifiées sont structurés. Le reste est conservé en texte."
+              : "Only tables whose cells could be verified are structured. Other content is kept as text."}</p>}
           </form>
           <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
         </> : view === "text" ? <>
@@ -576,7 +580,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           <div className="review-controls">
             <p className="review-meta">{copy.experimental}</p>
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
-              {exporting ? copy.exporting : pdfOutput ? copy.exportPdf : copy.export}
+              {exporting ? copy.exporting : markdownOutput
+                ? (language === "fr" ? "Exporter le Markdown" : "Export Markdown")
+                : pdfOutput ? copy.exportPdf : copy.export}
             </button> : null}
           </div>
         </div>

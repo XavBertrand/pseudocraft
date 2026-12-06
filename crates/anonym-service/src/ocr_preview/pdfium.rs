@@ -257,6 +257,7 @@ impl Document {
             notices: vec!["pdfium_raster_review"],
             table_hints: Vec::new(),
             table_review: Default::default(),
+            tatr: None,
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
             // Coordinates for this route are fractions of the rendered frame
@@ -448,6 +449,21 @@ impl Document {
                 page.table_review.status = Status::Geometry;
                 return;
             }
+        }
+        if let Some(models) = engine.table_transformer() {
+            let (hints, tables, report) =
+                tatr_review::analyze(models, frame, &page.structure, &positioned);
+            page.tatr = Some(report);
+            if !hints.is_empty() {
+                page.table_hints = hints;
+                page.evidence.tatr_tables = tables;
+                return;
+            }
+        } else {
+            page.tatr = Some(TatrReport {
+                status: "modelsUnavailable",
+                ..Default::default()
+            });
         }
         // Do not require aligned rows, native eligibility, or a previous
         // text-only candidate. Layout::Ambiguous is a normal fallback input.

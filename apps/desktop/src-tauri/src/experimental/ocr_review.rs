@@ -341,7 +341,7 @@ pub(super) async fn approve_ocr_review(
                 .map(ocr_preview::orientation::QuarterTurn::try_from)
                 .transpose()
                 .map_err(|_| Error::InvalidSelection)?;
-            let page = source.transcript_with_rotation(reader, index, manual)?;
+            let page = source.preview_with_rotation(reader, index, manual)?;
             if let Some(stamp) = visited
                 && stamp.fingerprint != fingerprint(&page)?
             {
@@ -542,6 +542,8 @@ mod tests {
             pdf_rotation: 0,
             table_hints: Vec::new(),
             table_review: Default::default(),
+            #[cfg(windows)]
+            tatr: None,
             evidence: Default::default(),
         }
     }

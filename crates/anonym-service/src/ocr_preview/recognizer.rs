@@ -17,6 +17,10 @@ pub struct Reader {
     alphabet: Vec<String>,
     #[cfg(windows)]
     pub(super) table_fallback: Option<super::table_review::Fallback>,
+    #[cfg(windows)]
+    tatr_cache: Option<std::path::PathBuf>,
+    #[cfg(windows)]
+    tatr: Option<super::tatr_runtime::Models>,
     pub(super) orientation: Option<Classifier>,
 }
 
@@ -86,6 +90,10 @@ impl Reader {
             alphabet,
             #[cfg(windows)]
             table_fallback: Some(super::table_review::Fallback::new(dir)),
+            #[cfg(windows)]
+            tatr_cache: Some(dir.to_path_buf()),
+            #[cfg(windows)]
+            tatr: None,
             orientation: asset(
                 &dir.join(cache::ORIENTATION.name),
                 cache::ORIENTATION.sha256,
@@ -94,6 +102,14 @@ impl Reader {
             .ok()
             .and_then(|bytes| Classifier::load(&bytes).ok()),
         })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn table_transformer(&mut self) -> Option<&mut super::tatr_runtime::Models> {
+        if let Some(dir) = self.tatr_cache.take() {
+            self.tatr = super::tatr_runtime::Models::load(&dir);
+        }
+        self.tatr.as_mut()
     }
 
     pub(super) fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Vec<Line>, Error> {

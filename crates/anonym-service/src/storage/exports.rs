@@ -12,6 +12,8 @@ use std::path::Path;
 use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
+mod markdown;
+#[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -367,7 +369,17 @@ impl TxtInspection {
             }
             let start = text.len();
             text.push_str(&value);
-            if let Some((frame, elements)) = evidence {
+            if let Some((mut frame, elements)) = evidence {
+                let base = geometry_elements.len();
+                for table in &mut frame.tables {
+                    for cell in &mut table.cells {
+                        if let geometry::CellContent::Elements(ids) = &mut cell.content {
+                            for id in ids {
+                                *id = id.checked_add(base).ok_or(TxtError::Integrity)?;
+                            }
+                        }
+                    }
+                }
                 geometry_pages.push(frame);
                 geometry_elements.extend(elements.into_iter().map(|mut element| {
                     element.page = page;
@@ -792,6 +804,8 @@ pub struct DocumentDetails {
     pub output_format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_sha256: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    markdown_snapshot: Option<MarkdownSnapshot>,
     pub source_name: String,
     pub source_path: PathBuf,
     pub source_sha256: [u8; 32],
@@ -806,6 +820,21 @@ pub struct DocumentDetails {
     pub adapter_version: u32,
     pub engine_version: u32,
     pub statistics: std::collections::BTreeMap<String, u64>,
+}
+
+/// Exact approved pseudonymized transcript, only inside the protected journal.
+/// The version is independent of the envelope and of the source geometry.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MarkdownSnapshot {
+    version: u8,
+    transcript: String,
+}
+
+impl Drop for MarkdownSnapshot {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.transcript);
+    }
 }
 
 pub struct ExportRecord {
@@ -872,6 +901,24 @@ impl Store {
     }
 
     pub fn read_pdf_export(&self, _: &str) -> Result<String, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn export_ocr_markdown(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: TxtDraft,
+        _: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn original_markdown_projection(
+        &self,
+        _: &ExportRecord,
+        _: &str,
+    ) -> Result<Option<Zeroizing<String>>, ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
 

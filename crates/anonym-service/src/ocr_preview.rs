@@ -29,6 +29,12 @@ pub mod orientation;
 mod pdfium;
 pub mod structure;
 pub mod table_review;
+#[cfg(any(windows, test))]
+pub(crate) mod tatr_review;
+#[cfg(windows)]
+pub use tatr_review::Report as TatrReport;
+#[cfg(any(windows, test))]
+mod tatr_runtime;
 
 use orientation::{Decision, QuarterTurn};
 use structure::{PageKind, Source, SourceLine};
@@ -83,6 +89,9 @@ pub struct Page {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub table_hints: Vec<table_review::Hint>,
     pub table_review: table_review::Report,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tatr: Option<TatrReport>,
     /// Unrotated PDF crop in points, and the PDF-declared clockwise turn.
     pub pdf_crop: [f32; 4],
     pub pdf_rotation: u16,
@@ -104,6 +113,8 @@ pub struct PageEvidence {
     pub ocr: Option<OcrTransform>,
     /// Exact PDFCraft glyph evidence, only when aligned to page structure text.
     pub native_glyphs: Vec<NativeGlyph>,
+    #[cfg(windows)]
+    pub(crate) tatr_tables: Vec<tatr_review::LocatedTable>,
 }
 
 /// Pixels are in the full displayed raster; the quarter-turn is CCW and
@@ -530,6 +541,8 @@ impl PdfCraftPreview {
             structure: structure::analyze(Vec::new(), kind(page_kind)),
             table_hints: Vec::new(),
             table_review: Default::default(),
+            #[cfg(windows)]
+            tatr: None,
             pdf_crop: admission.crop,
             pdf_rotation: admission.pdf_rotation,
             evidence: PageEvidence {
@@ -1061,6 +1074,8 @@ mod document_tests {
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
             table_hints: Vec::new(),
             table_review: Default::default(),
+            #[cfg(windows)]
+            tatr: None,
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
             evidence: PageEvidence {

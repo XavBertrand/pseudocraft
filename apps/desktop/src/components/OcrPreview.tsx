@@ -310,7 +310,11 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
     {resolution !== "omitted" && text === initialText && tables.map((table, tableIndex) => (
       <details className="ocr-disclosure" key={tableIndex}>
         <summary>{tables.length === 1 ? "Aperçu du tableau" : `Aperçu du tableau ${tableIndex + 1}`}</summary>
-        <p>Structure proposée, à comparer avec l’original. Le texte de la revue et les exports ne changent pas.</p>
+        {table.method === "tatrCandidate" ? (
+          <p>Proposition expérimentale Table Transformer, non vérifiée. Elle n’est pas utilisée pour l’export.</p>
+        ) : (
+          <p>Structure proposée, à comparer avec l’original. Seule une structure vérifiée peut être reprise dans l’export.</p>
+        )}
         <div style={{ overflowX: "auto" }}>
           <table aria-label={tables.length === 1 ? "Proposition de structure du tableau" : `Proposition de structure du tableau ${tableIndex + 1}`}>
             <tbody>{(table.cells ?? table.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
@@ -330,6 +334,10 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
+        {page.tatr && <><dt>Table Transformer</dt><dd>{page.tatr.status === "modelsUnavailable" ? "Modèles locaux absents ou non vérifiés"
+          : page.tatr.status === "inferenceUnavailable" ? "Reconnaissance indisponible"
+          : page.tatr.status === "budget" ? "Trop de régions à examiner"
+          : `${page.tatr.detected} région(s), ${page.tatr.proposals} proposition(s), ${page.tatr.corroborated} grille(s) corroborée(s)`}</dd></>}
         {page.tableReview && <><dt>SLANet+</dt><dd>{tableReviewLabel(page.tableReview)}</dd>
           {page.tableReview.details?.filter((attempt) => attempt !== null).map((attempt, i) => <Fragment key={i}>
             <dt>Essai {i + 1} : {tableAttemptRegions[attempt.region]}</dt>

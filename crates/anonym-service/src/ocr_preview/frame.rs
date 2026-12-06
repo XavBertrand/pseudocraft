@@ -96,7 +96,7 @@ impl Frame {
         })
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub(super) fn pixels(&self) -> &[u8] {
         &self.pixels
     }

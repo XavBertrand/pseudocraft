@@ -52,6 +52,7 @@ enum Boundary {
 enum OutputFormat {
     Txt,
     Pdf,
+    Markdown,
 }
 
 impl Store {
@@ -125,6 +126,27 @@ impl Store {
         )
     }
 
+    /// Publish Markdown derived only from the exact approved OCR transcript.
+    pub fn export_ocr_markdown(
+        &mut self,
+        case_id: &str,
+        expected: &str,
+        draft: TxtDraft,
+        destination: &Path,
+    ) -> Result<ExportRecord, ExportError> {
+        if !draft.is_ocr() {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        self.export_at(
+            case_id,
+            expected,
+            draft,
+            destination,
+            OutputFormat::Markdown,
+            |_| {},
+        )
+    }
+
     fn export_at(
         &mut self,
         case_id: &str,
@@ -135,12 +157,15 @@ impl Store {
         fault: impl Fn(Boundary),
     ) -> Result<ExportRecord, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case_id, expected, &draft)?;
-        let is_pdf = format == OutputFormat::Pdf;
-        if is_pdf && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
+        if format != OutputFormat::Txt && (draft.pdf.is_none() || draft.preview_digest.is_none()) {
             return Err(TxtError::ReviewRequired.into());
         }
         let (source, source_size) = draft.verify_source()?;
-        let extension = if is_pdf { "pdf" } else { "txt" };
+        let extension = match format {
+            OutputFormat::Txt => "txt",
+            OutputFormat::Pdf => "pdf",
+            OutputFormat::Markdown => "md",
+        };
         let destination = files::inspect_destination_with_extension(
             destination,
             std::iter::once(&source),
@@ -157,16 +182,36 @@ impl Store {
         {
             return Err(TxtError::Integrity.into());
         }
-        let bytes = if is_pdf {
-            verified_pdf_bytes(&output.bytes, &dictionary, output.substitution_count)?
-        } else {
-            output.bytes
+        let mut markdown_snapshot = None;
+        let bytes = match format {
+            OutputFormat::Pdf => {
+                verified_pdf_bytes(&output.bytes, &dictionary, output.substitution_count)?
+            }
+            OutputFormat::Markdown => {
+                let approved =
+                    std::str::from_utf8(&output.bytes).map_err(|_| TxtError::Integrity)?;
+                if approved.len() > files::MAX_INPUT {
+                    return Err(TxtError::InvalidEncoding.into());
+                }
+                let bytes = markdown::render(
+                    draft.document_geometry(),
+                    draft.text(),
+                    approved,
+                    output.replacement_spans(),
+                )
+                .into_bytes();
+                if bytes.len() > files::MAX_INPUT {
+                    return Err(TxtError::InvalidEncoding.into());
+                }
+                markdown_snapshot = Some(MarkdownSnapshot {
+                    version: markdown::VERSION,
+                    transcript: approved.to_owned(),
+                });
+                bytes
+            }
+            OutputFormat::Txt => output.bytes,
         };
-        let export_sha256 = if is_pdf {
-            Sha256::digest(&bytes).into()
-        } else {
-            preview_sha256
-        };
+        let export_sha256 = Sha256::digest(&bytes).into();
         let mut statistics = std::collections::BTreeMap::from([(
             "substitutions".into(),
             output.substitution_count as u64,
@@ -177,8 +222,9 @@ impl Store {
         }
         let document = DocumentDetails {
             format: if draft.pdf.is_some() { "pdf" } else { "txt" }.into(),
-            output_format: is_pdf.then(|| extension.into()),
-            preview_sha256: is_pdf.then_some(preview_sha256),
+            output_format: (format != OutputFormat::Txt).then(|| extension.into()),
+            preview_sha256: (format != OutputFormat::Txt).then_some(preview_sha256),
+            markdown_snapshot,
             source_name: file_name(&source.path)?,
             source_path: source.path.clone(),
             source_sha256: draft.digest,
@@ -360,6 +406,28 @@ impl Store {
             return Err(ExportError::ArtifactChanged);
         }
         pdf_output::extract_generated(&bytes).map_err(ExportError::PdfOutput)
+    }
+
+    /// The exact pasted file can restore the preserved transcript after restart.
+    /// Ordinary pasted responses (including edited Markdown) are restored as text.
+    pub fn original_markdown_projection(
+        &self,
+        record: &ExportRecord,
+        text: &str,
+    ) -> Result<Option<Zeroizing<String>>, ExportError> {
+        if record.state != ExportState::Published
+            || record.document.output_format.as_deref() != Some("md")
+            || text.len() as u64 != record.document.export_size
+            || <[u8; 32]>::from(Sha256::digest(text)) != record.document.export_sha256
+        {
+            return Ok(None);
+        }
+        let snapshot = record
+            .document
+            .markdown_snapshot
+            .as_ref()
+            .ok_or(StoreError::Integrity)?;
+        Ok(Some(Zeroizing::new(snapshot.transcript.clone())))
     }
 
     fn verified_export_file(
@@ -606,6 +674,18 @@ fn load_export(
             && intent.temporary.is_none()
     {
         return Err(StoreError::Integrity.into());
+    }
+    match (
+        payload.details.output_format.as_deref(),
+        &payload.details.markdown_snapshot,
+    ) {
+        (Some("md"), Some(snapshot))
+            if snapshot.version == markdown::VERSION
+                && snapshot.transcript.len() <= files::MAX_INPUT
+                && payload.details.preview_sha256
+                    == Some(Sha256::digest(&snapshot.transcript).into()) => {}
+        (Some("md"), _) | (_, Some(_)) => return Err(StoreError::Integrity.into()),
+        (_, None) => {}
     }
     Ok((
         ExportRecord {

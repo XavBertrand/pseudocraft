@@ -71,6 +71,8 @@ struct DocumentViewDetails {
     destination_path: PathBuf,
     processed_at: i64,
     format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_format: Option<String>,
     substitutions: Option<u64>,
 }
 
@@ -85,6 +87,7 @@ impl From<ExportRecord> for DocumentView {
                 destination_path: record.document.destination_path,
                 processed_at: record.document.processed_at,
                 format: record.document.format,
+                output_format: record.document.output_format,
                 substitutions: record.document.statistics.get("substitutions").copied(),
             }),
             error: None,
@@ -562,11 +565,10 @@ impl Workspace {
         let revision = operation.revision_id.clone();
         let store = self.write_store()?;
         let destination = directory.join(filename);
-        let write_pdf = format == "pdf";
-        let export = if write_pdf {
-            store.export_ocr_pdf(&selection.case_id, &revision, draft, &destination)
-        } else {
-            store.export_txt(&selection.case_id, &revision, draft, &destination)
+        let export = match format {
+            "pdf" => store.export_ocr_pdf(&selection.case_id, &revision, draft, &destination),
+            "md" => store.export_ocr_markdown(&selection.case_id, &revision, draft, &destination),
+            _ => store.export_txt(&selection.case_id, &revision, draft, &destination),
         };
         match export {
             Ok(record) if record.state == ExportState::Published => {
@@ -619,6 +621,7 @@ impl Workspace {
             return Err(Error::TextTooLarge);
         }
         let store = self.store()?;
+        let mut markdown_projection = None;
         let revision = match &target.operation_id {
             Some(id) => {
                 let record = store.export_record(id)?;
@@ -628,6 +631,7 @@ impl Workspace {
                 {
                     return Err(Error::RevisionNotFound);
                 }
+                markdown_projection = store.original_markdown_projection(&record, text)?;
                 record.revision_id
             }
             None => {
@@ -641,7 +645,7 @@ impl Workspace {
         Ok(store
             .revision(&selection.case_id, &revision)?
             .dictionary
-            .restore(text))
+            .restore(markdown_projection.as_deref().map_or(text, String::as_str)))
     }
 
     fn export_store(&self, selection: &Selection, operation_id: &str) -> Result<&Store, Error> {
@@ -763,6 +767,7 @@ fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Er
     }
     match path.extension() {
         Some(ext) if ext.eq_ignore_ascii_case("pdf") && draft.is_ocr() => Ok("pdf"),
+        Some(ext) if ext.eq_ignore_ascii_case("md") && draft.is_ocr() => Ok("md"),
         Some(ext) if ext.eq_ignore_ascii_case("txt") => Ok("txt"),
         _ => Err(Error::ExportFormatMismatch),
     }

@@ -1221,6 +1221,73 @@ fn ocr_source(path: &Path, page_count: usize) -> crate::document::OcrReviewSourc
 
 #[cfg(feature = "ocr-preview")]
 #[test]
+fn reviewed_ocr_markdown_publishes_only_approved_text_and_restores_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("signed-scan.pdf");
+    let target = root.path().join("safe.anon.md");
+    fs::write(
+        &source,
+        include_bytes!("../../../../tests/fixtures/ocr-review/signed.pdf"),
+    )
+    .unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Synthetic OCR Markdown").unwrap();
+    let exact = "Contact corrigé : corrected@ocr.invalid\n[ZONE MANUSCRITE NON TRANSCRITE]";
+    let mut draft = store
+        .txt_inspection(&case.id, &case.active_revision)
+        .unwrap()
+        .inspect_ocr(
+            ocr_source(&source, 1),
+            vec![OcrReviewedPage::Transcribed(exact.into())],
+            &mut Fixture,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.export_ocr_markdown(&case.id, &case.active_revision, draft.clone(), &target),
+        Err(ExportError::Txt(TxtError::ReviewRequired))
+    ));
+    store
+        .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
+        .unwrap();
+    let preview = store
+        .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
+        .unwrap();
+    let record = store
+        .export_ocr_markdown(&case.id, &case.active_revision, draft, &target)
+        .unwrap();
+    let artifact = fs::read_to_string(&target).unwrap();
+    assert!(artifact.contains(&preview.text));
+    assert!(!artifact.contains("corrected@ocr.invalid"));
+    assert!(!artifact.contains("signed-scan.pdf"));
+    fs::remove_file(source).unwrap();
+    drop(store);
+    let store = open(&database);
+    let record = store.export_record(&record.id).unwrap();
+    assert_eq!(record.state, ExportState::Published);
+    let transcript = store
+        .original_markdown_projection(&record, &artifact)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .revision(&case.id, &record.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&transcript)
+            .plain_text,
+        exact
+    );
+    assert!(
+        store
+            .original_markdown_projection(&record, &(artifact + "x"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
 fn reviewed_ocr_pdf_is_fresh_and_restores_the_corrected_transcript() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join(DB);

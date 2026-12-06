@@ -235,3 +235,61 @@ s'abstient également : une proposition surnuméraire recouvre encore de
 l'encre, et l'autre marge n'est pas stable. Ce résultat est distinct du
 premier diagnostic, qui mesurait la correspondance avec les rectangles
 et les repères sans imposer cette vérification raster supplémentaire.
+
+## Essai Windows : Table Transformer local et export Markdown pseudonymisé
+
+Sur Windows, le parcours de revue tente d'abord la preuve vectorielle
+existante. En son absence, il peut utiliser les deux graphes Table
+Transformer épinglés avec le runtime ONNX déjà installé. Le détecteur
+sépare les régions (au plus six par page) ; les régions qui se
+recouvrent sont écartées. Une proposition de grille n'est pas une
+preuve : seules les associations uniques des lignes du texte de revue
+et les bordures corroborées dans le rendu peuvent fournir des cellules
+à l'export. Le modèle ne voit que des pixels. Une hypothèse non vérifiée
+peut être consultée dans la revue, mais n'alimente pas l'export.
+
+Le diagnostic indique si les modèles locaux sont utilisables et
+combien de grilles sont proposées et corroborées. L'application n'a
+besoin ni de Python ni de connexion à Hugging Face. Le worker PDFium
+reste confiné et ses requêtes ne changent pas.
+
+### Préparer une seule fois les deux modèles ONNX
+
+Reprendre les deux révisions Microsoft indiquées ci-dessus. Télécharger
+`config.json` et `model.safetensors` dans les sous-dossiers `det` et
+`structure` d'un dossier local, sur un poste autorisé. La conversion
+n'envoie aucun document et ne télécharge rien. Aucun poids Microsoft
+n'est redistribué par cette PR.
+
+Depuis WSL, utiliser Python 3.12 x86-64 et ces versions (Python sert
+uniquement à préparer les deux fichiers) :
+
+```bash
+python3.12 -m venv ~/pseudocraft-tatr
+source ~/pseudocraft-tatr/bin/activate
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.8.0 torchvision==0.23.0
+pip install transformers==4.53.3 timm==1.0.19 onnx==1.19.1 numpy==2.5.4 protobuf==7.36.2 safetensors==0.8.0
+
+profile_win=$(cmd.exe /c 'echo %USERPROFILE%' | tr -d '\r')
+cache="$(wslpath "$profile_win")/.pseudocraft/models/ocr/table-transformer"
+python scripts/prepare-table-transformer.py --source /chemin/vers/les-poids-source --output "$cache"
+```
+
+Le script vérifie les sources et les graphes, et refuse d'écraser des
+ONNX existants ou d'installer un export dont le SHA-256 diffère. L'essai
+qualifié de la conversion utilise CPython 3.12.16 sous Linux x86-64 ;
+un environnement incompatible échoue au contrôle d'empreinte. Les deux
+fichiers attendus sont `detector.onnx` (115 705 192 octets) et
+`structure.onnx` (115 829 897 octets). Ils ne sont pas inclus dans le ZIP.
+
+### Utiliser l'export
+
+Réimporter l'original, comparer la transcription à l'image, corriger
+au besoin, puis lancer la pseudonymisation. Dans le sélecteur d'export
+du document OCR, choisir **Markdown (.md)**. Une grille ou des offsets
+non corroborés, notamment après une correction ou une substitution qui
+traverse des cellules, ne sont pas imposés : le texte pseudonymisé
+reste disponible sans grille forcée. Le fichier ne contient ni pixels
+du PDF source, ni texte brut recopié depuis l'aperçu. Vérifier le résultat
+avant tout partage : la pseudonymisation n'est pas une garantie
+d'anonymat et un OCR peut manquer des informations.
