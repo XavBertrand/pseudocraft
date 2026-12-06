@@ -64,8 +64,8 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation";
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet";
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",

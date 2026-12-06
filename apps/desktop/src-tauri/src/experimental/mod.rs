@@ -142,6 +142,7 @@ struct ModelsStatus {
     gliner: ModelStatus,
     ocr: ModelStatus,
     orientation: ModelStatus,
+    slanet: ModelStatus,
 }
 
 #[derive(Default)]
@@ -156,6 +157,7 @@ struct State {
     ocr: Mutex<Option<OcrSession>>,
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
+    slanet_status: Mutex<ModelStatus>,
 }
 
 impl From<ocr_preview::Error> for Error {
@@ -338,6 +340,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         gliner: state.status(),
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
+        slanet: state.slanet_status(),
     }
 }
 
@@ -754,6 +757,7 @@ pub fn run() {
             let state = app.state::<State>();
             state.set_model_status(ModelStatus::Loading);
             state.set_ocr_status(ModelStatus::Loading);
+            state.set_slanet_status(ModelStatus::Loading);
             let handle = app.handle().clone();
             let _models = async_runtime::spawn_blocking(move || {
                 model_commands::initialize_offline(&handle.state::<State>());
@@ -821,6 +825,9 @@ mod tests {
                 error: Error::OcrModelDownload,
             },
             orientation: ModelStatus::Idle,
+            slanet: ModelStatus::Failed {
+                error: Error::ModelMissing,
+            },
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -829,7 +836,8 @@ mod tests {
                 "received": 10,
                 "total": 40,
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
-                "orientation": { "state": "idle" }
+                "orientation": { "state": "idle" },
+                "slanet": { "state": "failed", "error": "model_missing" }
             })
         );
     }

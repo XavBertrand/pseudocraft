@@ -22,6 +22,12 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
     note: "Facultative, même pour l’OCR. Import local : fichier ONNX officiel. La rotation manuelle reste disponible.",
     source: "https://github.com/XavBertrand/pseudocraft/releases/tag/models-ocr-v1",
   },
+  {
+    kind: "slanet",
+    name: "SLANet+",
+    note: "Facultatif, pour proposer la structure des tableaux. Import hors ligne : fichier ONNX officiel. Son empreinte SHA-256 est vérifiée.",
+    source: "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
+  },
 ];
 
 export function ModelTools({ model, disabled, onDownload, onImport }: {
@@ -35,21 +41,23 @@ export function ModelTools({ model, disabled, onDownload, onImport }: {
     <p>Aucun téléchargement au lancement. Après installation, les modèles fonctionnent hors ligne.</p>
     {tools.map(({ kind, name, note, source }) => {
       const status: Status = kind === "gliner" ? model
-        : kind === "ocr" ? model.ocr : model.orientation ?? { state: "failed", error: "model_missing" };
+        : kind === "ocr" ? model.ocr
+        : (kind === "orientation" ? model.orientation : model.slanet) ?? { state: "failed", error: "model_missing" };
       const ready = status.state === "ready" || (kind === "gliner" && status.state === "idle");
       const pending = status.state === "downloading" || status.state === "loading";
+      const invalid = kind === "slanet" && status.state === "failed" && status.error === "ocr_model_invalid";
       return <div key={kind} aria-label={name}>
         <h3>{name}</h3>
         <p>{note}</p>
-        <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
+        <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : invalid ? "Fichier non conforme" : "Non installé ou à vérifier"}</p>
         {status.state === "failed" && !["model_missing", "ocr_model_missing"].includes(status.error) && status.error !== "ocr_model_missing" &&
           <p className="feedback error" role="alert">{messageFor(status.error, "Impossible de préparer ce modèle.", true)}</p>}
         {status.state === "downloading" &&
           <progress aria-label={`Téléchargement de ${name}`} max={status.total} value={status.received} />}
-        {!ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
+        {kind !== "slanet" && !ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
           onClick={() => onDownload(kind)}>Télécharger</button>}
         <button type="button" className="button" aria-label={`Importer ${name}`} disabled={disabled || pending}
-          onClick={() => onImport(kind)}>Importer un pack local</button>
+          onClick={() => onImport(kind)}>{kind === "slanet" ? "Importer un fichier ONNX" : "Importer un pack local"}</button>
         {source && <p><a href={source} target="_blank" rel="noopener noreferrer">Source officielle</a></p>}
       </div>;
     })}

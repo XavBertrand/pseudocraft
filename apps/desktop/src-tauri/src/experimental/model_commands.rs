@@ -12,6 +12,7 @@ pub(super) enum ModelKind {
     Gliner,
     Ocr,
     Orientation,
+    Slanet,
 }
 
 impl State {
@@ -22,11 +23,20 @@ impl State {
             .expect("orientation status mutex")
     }
 
+    pub(super) fn slanet_status(&self) -> ModelStatus {
+        *self.slanet_status.lock().expect("slanet status mutex")
+    }
+
+    pub(super) fn set_slanet_status(&self, status: ModelStatus) {
+        *self.slanet_status.lock().expect("slanet status mutex") = status;
+    }
+
     fn package_status(&self, kind: ModelKind) -> ModelStatus {
         match kind {
             ModelKind::Gliner => self.status(),
             ModelKind::Ocr => self.ocr_status(),
             ModelKind::Orientation => self.orientation_status(),
+            ModelKind::Slanet => self.slanet_status(),
         }
     }
 
@@ -40,6 +50,7 @@ impl State {
                     .lock()
                     .expect("orientation status mutex") = status;
             }
+            ModelKind::Slanet => self.set_slanet_status(status),
         }
     }
 
@@ -89,9 +100,20 @@ fn cache_error(error: cache::Error) -> Error {
 
 /// Startup may inspect and hash local assets; only explicit commands can fetch.
 pub(super) fn initialize_offline(state: &State) {
-    for kind in [ModelKind::Ocr, ModelKind::Orientation, ModelKind::Gliner] {
+    for kind in [
+        ModelKind::Ocr,
+        ModelKind::Orientation,
+        ModelKind::Slanet,
+        ModelKind::Gliner,
+    ] {
         let result = match kind {
             ModelKind::Gliner => model_cache::verified_cache().map(Some),
+            ModelKind::Slanet => ocr_cache().and_then(|path| {
+                cache::slanet_ready(&path)
+                    .map_err(cache_error)?
+                    .then_some(None)
+                    .ok_or(Error::ModelMissing)
+            }),
             ModelKind::Ocr | ModelKind::Orientation => ocr_cache().and_then(|path| {
                 let ready = if matches!(kind, ModelKind::Ocr) {
                     cache::base_ready(&path)
@@ -115,20 +137,16 @@ pub(super) fn initialize_offline(state: &State) {
 }
 
 fn install_local(kind: ModelKind, source: &Path) -> Result<Option<PathBuf>, Error> {
-    match kind {
-        ModelKind::Gliner => model_cache::import_pack(source).map(Some),
-        ModelKind::Ocr | ModelKind::Orientation => {
-            let path = ocr_cache()?;
-            let _lock = model_cache::lock(&path).map_err(|_| Error::OcrModelCache)?;
-            if matches!(kind, ModelKind::Ocr) {
-                cache::import_base(&path, source)
-            } else {
-                cache::import_orientation(&path, source)
-            }
-            .map_err(cache_error)?;
-            Ok(None)
-        }
-    }
+    let install: fn(&Path, &Path) -> Result<(), cache::Error> = match kind {
+        ModelKind::Gliner => return model_cache::import_pack(source).map(Some),
+        ModelKind::Ocr => cache::import_base,
+        ModelKind::Orientation => cache::import_orientation,
+        ModelKind::Slanet => cache::import_slanet,
+    };
+    let path = ocr_cache()?;
+    let _lock = model_cache::lock(&path).map_err(|_| Error::OcrModelCache)?;
+    install(&path, source).map_err(cache_error)?;
+    Ok(None)
 }
 
 fn fetch_selected(state: &State, kind: ModelKind) -> Result<Option<PathBuf>, Error> {
@@ -137,6 +155,7 @@ fn fetch_selected(state: &State, kind: ModelKind) -> Result<Option<PathBuf>, Err
             state.set_model_status(ModelStatus::Downloading { received, total });
         })
         .map(Some),
+        ModelKind::Slanet => Err(Error::OperationUnavailable),
         ModelKind::Ocr | ModelKind::Orientation => {
             let path = ocr_cache()?;
             let _lock = model_cache::lock(&path).map_err(|_| Error::OcrModelCache)?;
@@ -154,6 +173,9 @@ fn fetch_selected(state: &State, kind: ModelKind) -> Result<Option<PathBuf>, Err
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
+    if matches!(kind, ModelKind::Slanet) {
+        return Err(Error::OperationUnavailable);
+    }
     exclusive(app, move |state| {
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
@@ -181,6 +203,10 @@ pub(super) async fn import_model_pack(
                 .blocking_pick_folder(),
             ModelKind::Orientation => dialog
                 .set_title("Choisir le modèle officiel d’orientation")
+                .add_filter("Modèle ONNX", &["onnx"])
+                .blocking_pick_file(),
+            ModelKind::Slanet => dialog
+                .set_title("Choisir le fichier ONNX officiel SLANet+")
                 .add_filter("Modèle ONNX", &["onnx"])
                 .blocking_pick_file(),
         };
