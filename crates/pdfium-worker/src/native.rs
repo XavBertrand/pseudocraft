@@ -9,6 +9,9 @@ use std::{
 };
 
 const GRID: i32 = 100_000;
+// The production broker's native-v1 contract is an integer display grid.
+// Keep normalized decimals only for the historical Linux research command.
+const INTEGER_WIRE_GRID: bool = cfg!(windows);
 const CHAR_CAP: i32 = 32_768;
 const OBJECT_CAP: i32 = 2048;
 const IMAGE_CAP: usize = 128;
@@ -271,6 +274,7 @@ fn finish(lines: &mut Vec<Line>, active: &mut Option<Line>) -> Result<(), Failur
 
 /// Native text may leave the worker only via a supervisor-captured pipe.
 /// Redirecting to a regular file or terminal is not supported.
+#[cfg(target_os = "linux")]
 pub(super) fn stdout_is_pipe() -> bool {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat fills stat on success; no filesystem path is traversed.
@@ -278,6 +282,20 @@ pub(super) fn stdout_is_pipe() -> bool {
         libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) == 0
             && stat.assume_init().st_mode & libc::S_IFMT == libc::S_IFIFO
     }
+}
+
+#[cfg(windows)]
+pub(super) fn stdout_is_pipe() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(kind: u32) -> Handle;
+        fn GetFileType(handle: Handle) -> u32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = (-11_i32) as u32;
+    const FILE_TYPE_PIPE: u32 = 3;
+    // SAFETY: this queries the current process's standard handle without
+    // opening a resource or changing the inherited handle allowlist.
+    unsafe { GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE }
 }
 
 pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Result<(), Failure> {
@@ -393,7 +411,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         }
         let Some(ch) = scalar.filter(|ch| {
             !ch.is_control()
-                && !matches!(*ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffd}')
+                && !matches!(*ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffd}' | '\u{feff}')
         }).filter(|_| generated == 0 && unsafe { (api.map_error)(text.handle,i) } == 0) else {
             uncertain += 1;
             finish(&mut lines, &mut active)?;
@@ -440,7 +458,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         if i != 0 {
             frame.push(b',');
         }
-        json_rect(&mut frame, rect).map_err(|_| Failure::Io)?;
+        json_rect(&mut frame, rect, INTEGER_WIRE_GRID).map_err(|_| Failure::Io)?;
     }
     frame.extend_from_slice(b"],\"lines\":[");
     for (i, line) in lines.into_iter().enumerate() {
@@ -448,7 +466,7 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
             frame.push(b',');
         }
         frame.extend_from_slice(b"{\"visibility\":\"candidate\",\"bounds\":");
-        json_rect(&mut frame, line.rect).map_err(|_| Failure::Io)?;
+        json_rect(&mut frame, line.rect, INTEGER_WIRE_GRID).map_err(|_| Failure::Io)?;
         frame.extend_from_slice(b",\"text\":\"");
         for ch in line.text.chars() {
             match ch {
@@ -468,8 +486,36 @@ pub(super) fn extract(page: &Page<'_>, index: c_int, mut out: impl Write) -> Res
         .map_err(|_| Failure::Io)
 }
 
-fn json_rect(out: &mut Vec<u8>, [l, t, r, b]: Rect) -> std::io::Result<()> {
+fn json_rect(out: &mut Vec<u8>, [l, t, r, b]: Rect, integer_grid: bool) -> std::io::Result<()> {
+    if integer_grid {
+        return write!(out, "[{l},{t},{r},{b}]");
+    }
     let normalized = |v| f64::from(v) / f64::from(GRID);
     let (l, t, r, b) = (normalized(l), normalized(t), normalized(r), normalized(b));
     write!(out, "[{l:.5},{t:.5},{r:.5},{b:.5}]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_wire_and_integer_grid_have_identical_coordinates() {
+        for tick in 0..=GRID {
+            let from_integer = f64::from(tick) / f64::from(GRID);
+            let legacy_wire = format!("{from_integer:.5}");
+            assert_eq!(legacy_wire.parse::<f64>().unwrap(), from_integer);
+        }
+    }
+
+    #[test]
+    fn bounds_match_each_platform_wire_contract() {
+        let mut frame = Vec::new();
+        let bounds = [1, 200, 30_000, GRID];
+        json_rect(&mut frame, bounds, true).unwrap();
+        assert_eq!(frame, b"[1,200,30000,100000]");
+        frame.clear();
+        json_rect(&mut frame, bounds, false).unwrap();
+        assert_eq!(frame, b"[0.00001,0.00200,0.30000,1.00000]");
+    }
 }

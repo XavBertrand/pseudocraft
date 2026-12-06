@@ -73,7 +73,7 @@ pub(crate) fn run(
         // No console inheritance. Unlike CREATE_NO_WINDOW, this mode
         // does not request the console initialization path seen to fail
         // for even a Kernel32-only executable with this AppContainer.
-        (BootstrapVariant::Detached, None),
+        (BootstrapVariant::Detached, None, None),
     )
 }
 
@@ -91,7 +91,7 @@ pub(crate) fn run_no_window_diagnostic(
         stage,
         b"",
         timeout,
-        (BootstrapVariant::NoWindow, None),
+        (BootstrapVariant::NoWindow, None, None),
     )
 }
 
@@ -104,7 +104,15 @@ pub(crate) fn run_bootstrap(
     timeout: Duration,
     variant: BootstrapVariant,
 ) -> Result<Vec<u8>, Failure> {
-    run_inner(profile, exe, &[], stage, b"", timeout, (variant, None))
+    run_inner(
+        profile,
+        exe,
+        &[],
+        stage,
+        b"",
+        timeout,
+        (variant, None, None),
+    )
 }
 
 pub(crate) fn run_standard_diagnostic(
@@ -126,7 +134,7 @@ pub(crate) fn run_standard_diagnostic(
         stage,
         b"",
         timeout,
-        (BootstrapVariant::AppContainerDetached, None),
+        (BootstrapVariant::AppContainerDetached, None, None),
     )
 }
 
@@ -158,7 +166,7 @@ pub(crate) fn run_dpapi_canary(
         stage,
         b"",
         timeout,
-        (BootstrapVariant::Detached, Some(&attest)),
+        (BootstrapVariant::Detached, Some(&attest), None),
     )
 }
 

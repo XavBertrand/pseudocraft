@@ -400,6 +400,50 @@ fn finish(
     page.coverage = Coverage::NeedsReview;
 }
 
+pub(super) fn diagnose(
+    path: &Path,
+    assets: &Path,
+) -> Result<diagnostic::Document, diagnostic::Error> {
+    use self::diagnostic::{Error as D, assemble, geometry_frame, native_frame};
+
+    let (_, input) = files::read_ocr_pdf_source(path).map_err(|_| D::Source)?;
+    // No PDF bytes are transferred to PDFCraft or any second engine here.
+    if !input.starts_with(b"%PDF-") {
+        return Err(D::Source);
+    }
+    let mut doc = Document::open(input, assets, false).map_err(|_| D::WorkerUnavailable)?;
+    let mut frames = Vec::with_capacity(doc.pages.len());
+    let mut candidate_bytes = 0usize;
+    for page in 0..doc.pages.len() {
+        let Some(Geometry {
+            width_pt,
+            height_pt,
+        }) = doc.pages[page].geometry()
+        else {
+            frames.push(None);
+            continue;
+        };
+        let dims = [width_pt, height_pt];
+        let geometry = doc
+            .sandbox
+            .request(doc.stage.path(), &doc.pdf, Request::GeometryV1 { page })
+            .map_err(|_| D::WorkerUnavailable)?;
+        let geometry = geometry_frame(&geometry, page, dims)?;
+        let native = zeroize::Zeroizing::new(
+            doc.sandbox
+                .request(doc.stage.path(), &doc.pdf, Request::NativeV1 { page })
+                .map_err(|_| D::WorkerUnavailable)?,
+        );
+        let native = native_frame(&native, page, dims)?;
+        candidate_bytes = candidate_bytes.saturating_add(native.text_bytes());
+        if candidate_bytes > diagnostic::MAX_DOCUMENT_TEXT {
+            return Err(D::TextBudget);
+        }
+        frames.push(Some((geometry, native)));
+    }
+    assemble(frames)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +614,73 @@ mod tests {
             Some(HybridPage::Targeted { .. })
         ));
         assert!(Document::open(b"%PDF-1.4\n".to_vec(), assets, true).is_err());
+    }
+    #[test]
+    #[ignore = "requires pinned binaries and Windows LPAC/BFE; run via the CI qualification step"]
+    fn packaged_worker_geometry() {
+        let assets = std::env::var_os("PSEUDOCRAFT_PDFIUM_TEST_ASSETS").expect("packaged assets");
+        let assets = Path::new(&assets);
+        let source = diagnostic::tests::ruled_pdf(0);
+        // No driver can get these new verb responses by directly invoking
+        // the pinned worker with a regular Windows token.
+        for mode in ["geometry-v1", "native-v1"] {
+            let response = Command::new(assets.join("pseudocraft-pdfium-worker.exe"))
+                .arg("--library")
+                .arg(assets.join("pdfium.dll"))
+                .args([mode, "0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .unwrap();
+            assert!(!response.status.success());
+            assert!(response.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&response.stderr).contains("windows_confinement_required")
+            );
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("geometry-fixture.pdf");
+        std::fs::write(&path, source).unwrap();
+        let d = diagnose(&path, assets).expect("two versioned LPAC requests");
+        let page = &d.pages[0];
+        assert_eq!(page.kind, diagnostic::PageKind::Native);
+        assert!(page.text_unverified);
+        assert_eq!(page.status, diagnostic::Status::Structured);
+        assert_eq!(page.tables.len(), 1);
+        assert_eq!((page.tables[0].rows, page.tables[0].columns), (2, 2));
+        let content = &page.tables[0].cells[3].content;
+        assert!(
+            matches!(content, crate::document_geometry::CellContent::Elements(ids)
+            if ids.len() == 1 && page.fragments[ids[0]] == "-19.60")
+        );
+        assert!(page.literal.is_empty());
+        for turn in [90, 180, 270] {
+            std::fs::write(&path, diagnostic::tests::ruled_pdf(turn)).unwrap();
+            let d = diagnose(&path, assets).expect("rotated viewport in LPAC");
+            let frame = d.geometry.pages()[0].frame;
+            assert_eq!(
+                frame.pdf_viewport,
+                Some(([20., 25., 220., 205.], turn as u16))
+            );
+            assert_eq!(
+                frame.displayed_points,
+                Some(if turn == 180 {
+                    [200., 180.]
+                } else {
+                    [180., 200.]
+                })
+            );
+            let page = &d.pages[0];
+            assert_eq!(page.fragments.len(), 4);
+            assert_eq!(page.status, diagnostic::Status::Structured);
+            assert_eq!(page.tables.len(), 1);
+            let table = &page.tables[0];
+            assert_eq!((table.rows, table.columns), (2, 2));
+            assert!(
+                matches!(&table.cells[3].content, crate::document_geometry::CellContent::Elements(ids)
+                if ids.len() == 1 && page.fragments[ids[0]] == "-19.60")
+            );
+        }
     }
 }

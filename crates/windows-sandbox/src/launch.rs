@@ -358,6 +358,7 @@ pub(crate) fn render_transport(
     argv: &[OsString],
     stage: &Path,
     input: &[u8],
+    stdout_cap: usize,
 ) -> Result<Vec<u8>, Failure> {
     let output = run_inner(
         profile,
@@ -366,7 +367,7 @@ pub(crate) fn render_transport(
         stage,
         input,
         Duration::from_secs(8),
-        (BootstrapVariant::Production, None),
+        (BootstrapVariant::Production, None, Some(stdout_cap)),
     )?;
     crate::wfp_observation::bfe_running()?;
     crate::net_policy::verify_no_loopback_exemption(&profile.sid_string()?)?;
@@ -383,11 +384,20 @@ fn run_inner(
     stage: &Path,
     input: &[u8],
     timeout: Duration,
-    (variant, attest_extra_handles): (BootstrapVariant, ExtraHandleProof<'_>),
+    (variant, attest_extra_handles, production_stdout_cap): (
+        BootstrapVariant,
+        ExtraHandleProof<'_>,
+        Option<usize>,
+    ),
 ) -> Result<Vec<u8>, Failure> {
     // Keep diagnostic input small enough to write before resume, even for a
     // negative probe that intentionally does not read. Production is streamed.
     let production = variant == BootstrapVariant::Production;
+    if production != production_stdout_cap.is_some()
+        || production_stdout_cap.is_some_and(|cap| !(1..=6_000_064).contains(&cap))
+    {
+        return Err(Failure::Protocol);
+    }
     let input_max = if production { 16 * 1024 * 1024 } else { 1024 };
     if input.len() > input_max {
         return Err(Failure::Protocol);
@@ -525,6 +535,6 @@ fn run_inner(
         },
         input,
         timeout,
-        production,
+        production_stdout_cap,
     )
 }

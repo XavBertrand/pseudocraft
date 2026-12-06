@@ -13,7 +13,25 @@ use std::{
 use libloading::Library;
 use sha2::{Digest, Sha256};
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    test,
+    all(
+        windows,
+        target_arch = "x86_64",
+        target_env = "msvc",
+        feature = "windows-confined"
+    )
+))]
+mod geometry;
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(
+        windows,
+        target_arch = "x86_64",
+        target_env = "msvc",
+        feature = "windows-confined"
+    )
+))]
 mod native;
 mod seal;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
@@ -367,7 +385,15 @@ enum Failure {
         feature = "windows-confined"
     ))]
     Confinement,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        )
+    ))]
     NativeLimit,
     Parse,
     Protected,
@@ -403,7 +429,15 @@ impl Failure {
                 feature = "windows-confined"
             )))]
             Self::SyntheticOnly => "windows_synthetic_only",
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64"),
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    target_env = "msvc",
+                    feature = "windows-confined"
+                )
+            ))]
             Self::NativeLimit => "native_work_limit",
             Self::Parse => "parse_refused",
             Self::Protected => "protected_pdf",
@@ -419,8 +453,23 @@ impl Failure {
 enum Mode {
     Inspect,
     Render(c_int, u16),
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        )
+    ))]
     Native(c_int),
+    #[cfg(all(
+        windows,
+        target_arch = "x86_64",
+        target_env = "msvc",
+        feature = "windows-confined"
+    ))]
+    Geometry(c_int),
 }
 
 fn parse_args() -> Result<(PathBuf, Mode), Failure> {
@@ -441,6 +490,30 @@ fn parse_args() -> Result<(PathBuf, Mode), Failure> {
                 return Err(Failure::Usage);
             }
             Ok((lib.into(), Mode::Native(page_index(page)?)))
+        }
+        #[cfg(all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        ))]
+        [flag, lib, mode, page] if flag == "--library" && mode == "native-v1" => {
+            if !native::stdout_is_pipe() {
+                return Err(Failure::Usage);
+            }
+            Ok((lib.into(), Mode::Native(page_index(page)?)))
+        }
+        #[cfg(all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        ))]
+        [flag, lib, mode, page] if flag == "--library" && mode == "geometry-v1" => {
+            if !native::stdout_is_pipe() {
+                return Err(Failure::Usage);
+            }
+            Ok((lib.into(), Mode::Geometry(page_index(page)?)))
         }
         [flag, lib, mode, page, dpi] if flag == "--library" && mode == "render" => {
             let index = page_index(page)?;
@@ -562,7 +635,7 @@ fn run() -> Result<(), Failure> {
             target_env = "msvc",
             feature = "windows-confined"
         ))]
-        windows::require_confined_token()?;
+        windows::require_confined_token(matches!(&mode, Mode::Geometry(_) | Mode::Native(_)))?;
         #[cfg(not(all(
             windows,
             target_arch = "x86_64",
@@ -585,10 +658,40 @@ fn run() -> Result<(), Failure> {
         Mode::Inspect => inspect(&doc, n, &mut out).map_err(|_| Failure::Io),
         Mode::Render(index, dpi) if index < n => doc.page(index)?.render(dpi, &mut out),
         Mode::Render(..) => Err(Failure::PageLoad),
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(
+                windows,
+                target_arch = "x86_64",
+                target_env = "msvc",
+                feature = "windows-confined"
+            )
+        ))]
         Mode::Native(index) if index < n => native::extract(&doc.page(index)?, index, &mut out),
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(
+                windows,
+                target_arch = "x86_64",
+                target_env = "msvc",
+                feature = "windows-confined"
+            )
+        ))]
         Mode::Native(_) => Err(Failure::PageLoad),
+        #[cfg(all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        ))]
+        Mode::Geometry(index) if index < n => geometry::extract(&doc.page(index)?, index, &mut out),
+        #[cfg(all(
+            windows,
+            target_arch = "x86_64",
+            target_env = "msvc",
+            feature = "windows-confined"
+        ))]
+        Mode::Geometry(_) => Err(Failure::PageLoad),
     }
 }
 
