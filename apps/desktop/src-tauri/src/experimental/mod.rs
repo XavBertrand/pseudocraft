@@ -66,7 +66,6 @@ enum Error {
     ProcessingFailed,
     ClipboardFailed,
     FolderUnavailable,
-    #[cfg(not(windows))]
     OperationUnavailable,
     ModelLoading,
     ModelMissing,
