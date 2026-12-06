@@ -332,3 +332,12 @@ recalculés. Le Markdown n’utilise que les fragments ainsi rattachés au texte
 pseudonymisé. Si un contrôle échoue, l’application conserve le texte et ne
 présente la grille qu’à titre de proposition. Les PDF dont les glyphes natifs
 ont déjà été validés conservent leurs offsets d’origine.
+
+Les cellules à fond coloré ne nécessitent plus toutes un trait noir : un
+changement de fond continu et de même sens de part et d’autre d’une séparation
+peut aussi la corroborer. Un segment vectoriel attesté par le worker peut
+appuyer la mesure raster ; il ne remplace jamais une séparation visible.
+Pour cette voie, il faut aussi des fragments positionnés dans plusieurs
+rangées et colonnes. Une subdivision qui traverse du texte natif, deux
+séparations concurrentes, ou une cellule supposée vide dont le fond n’est pas
+uniforme entraîne l’abstention. Aucun changement de contrat IPC ni de modèle.

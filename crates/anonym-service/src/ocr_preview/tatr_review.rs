@@ -47,6 +47,7 @@ pub struct Report {
     pub preview_ocr_cells: usize,
     pub split_lines: usize,
     pub adjusted_grids: usize,
+    pub contrast_grids: usize,
 }
 
 impl Report {
@@ -302,21 +303,25 @@ fn crop([l, t, r, b]: Bounds, [w, h]: [u32; 2]) -> Option<RasterRegion> {
     (region.w() >= 32 && region.h() >= 32).then_some(region)
 }
 
-fn blank_cell(b: Bounds, pixels: &[u8], [w, h]: [u32; 2]) -> bool {
+fn blank_cell(b: Bounds, pixels: &[u8], dims: [u32; 2]) -> bool {
+    uniform_cell(b, pixels, dims, 242, 255)
+}
+
+fn uniform_cell(b: Bounds, pixels: &[u8], [w, h]: [u32; 2], floor: u8, variation: u8) -> bool {
     let [l, t, r, b] = b;
     let x0 = (l * w as f32).ceil() as u32 + 3;
     let x1 = ((r * w as f32).floor() as u32).saturating_sub(3);
     let y0 = (t * h as f32).ceil() as u32 + 3;
     let y1 = ((b * h as f32).floor() as u32).saturating_sub(3);
-    x0 < x1
-        && y0 < y1
-        && x1 <= w
-        && y1 <= h
-        && (y0..y1).all(|y| {
-            pixels[(y * w + x0) as usize..(y * w + x1) as usize]
-                .iter()
-                .all(|&p| p >= 242)
-        })
+    if x0 >= x1 || y0 >= y1 || x1 > w || y1 > h {
+        return false;
+    }
+    let reference = pixels[(y0 * w + x0) as usize];
+    (y0..y1).all(|y| {
+        pixels[(y * w + x0) as usize..(y * w + x1) as usize]
+            .iter()
+            .all(|&p| p >= floor && p.abs_diff(reference) <= variation)
+    })
 }
 
 fn bordered(cell: Bounds, pixels: &[u8], [w, h]: [u32; 2]) -> bool {
@@ -360,6 +365,7 @@ pub(super) fn analyze(
     frame: &super::frame::Frame,
     page: &mut PageStructure,
     native: &[Text],
+    strokes: &[[[f32; 2]; 2]],
     allow_splits: bool,
     mut read_cell: impl FnMut(Bounds) -> Option<String>,
 ) -> (Vec<Hint>, Vec<LocatedTable>, Report) {
@@ -429,27 +435,36 @@ pub(super) fn analyze(
             info.issue("invalidGrid");
             continue;
         }
-        let adjusted = table
-            .cells
-            .iter()
-            .any(|c| !bordered(c.bounds, frame.pixels(), dims))
-            .then(|| cell_proof::snap(&table, frame.pixels(), dims))
-            .flatten();
-        let adjusted = adjusted.filter(|new| {
-            !candidates
+        let competing = |new: &LocatedTable| {
+            candidates
                 .iter()
                 .enumerate()
                 .any(|(j, o)| j != i && shared(new.bounds, o.bounds) > 0.)
-        });
-        if let Some(new) = adjusted {
-            table = new;
-            info.adjusted_grids += 1;
+        };
+        let missing_border = table
+            .cells
+            .iter()
+            .any(|c| !bordered(c.bounds, frame.pixels(), dims));
+        let mut contrasted = false;
+        if missing_border {
+            if let Some(new) =
+                cell_proof::snap(&table, frame.pixels(), dims).filter(|n| !competing(n))
+            {
+                table = new;
+                info.adjusted_grids += 1;
+            } else if let Some(new) =
+                cell_proof::snap_contrast(&table, frame.pixels(), dims, strokes)
+                    .filter(|n| !competing(n) && cell_proof::text_support(n, native, &page.lines))
+            {
+                table = new;
+                contrasted = true;
+            }
         }
         let mut association = associate(&mut table, &page.lines);
         let borders = table
             .cells
             .iter()
-            .map(|c| bordered(c.bounds, frame.pixels(), dims))
+            .map(|c| contrasted || bordered(c.bounds, frame.pixels(), dims))
             .collect::<Vec<_>>();
         let has_borders = borders.iter().all(|&b| b);
         let mut proposed_splits = cell_proof::Splits::new();
@@ -477,11 +492,18 @@ pub(super) fn analyze(
             info.issue("unverifiedBorders");
         }
         let associated = association.is_ok();
+        let proved_blank = |b| {
+            if contrasted {
+                uniform_cell(b, frame.pixels(), dims, 130, 5)
+            } else {
+                blank_cell(b, frame.pixels(), dims)
+            }
+        };
         let hidden_ink = associated
             && table
                 .cells
                 .iter()
-                .any(|c| c.lines.is_empty() && !blank_cell(c.bounds, frame.pixels(), dims));
+                .any(|c| c.lines.is_empty() && !proved_blank(c.bounds));
         if hidden_ink {
             info.issue("unverifiedEmptyCell");
         }
@@ -562,6 +584,7 @@ pub(super) fn analyze(
         info.proposals += 1;
         if trusted {
             info.corroborated += 1;
+            info.contrast_grids += usize::from(contrasted);
             info.split_lines += proposed_splits.len();
             claimed.extend(own);
             next_id = trial_next;
@@ -729,6 +752,64 @@ mod tests {
     }
 
     #[test]
+    fn coloured_rectangles_need_both_visible_transitions_and_text_alignment() {
+        use super::super::structure::{PageKind, Source, SourceLine, analyze};
+        let [w, h] = [800usize, 600];
+        let mut pixels = vec![255; w * h];
+        for y in 120..480 {
+            for x in 160..640 {
+                pixels[y * w + x] =
+                    [[175, 215], [205, 155]][usize::from(y >= 300)][usize::from(x >= 400)];
+            }
+        }
+        let guessed = test_grid(0.005);
+        let dims = [800, 600];
+        assert!(cell_proof::snap(&guessed, &pixels, dims).is_none());
+        let visible = cell_proof::snap_contrast(&guessed, &pixels, dims, &[]).unwrap();
+        let bounds = [
+            [0.3, 0.3, 0.4, 0.35],
+            [0.6, 0.3, 0.7, 0.35],
+            [0.3, 0.6, 0.4, 0.65],
+            [0.6, 0.6, 0.7, 0.65],
+        ];
+        let page = analyze(
+            bounds
+                .into_iter()
+                .enumerate()
+                .map(|(i, bounds)| SourceLine {
+                    text: (11 + i).to_string(),
+                    bounds,
+                    source: Source::Ocr,
+                })
+                .collect(),
+            PageKind::Scan,
+        );
+        assert!(cell_proof::text_support(&visible, &[], &page.lines));
+        assert!(!cell_proof::text_support(&visible, &[], &page.lines[..2]));
+        let crossed = [Text {
+            text: "22".to_owned(),
+            bounds: [0.40, 0.30, 0.60, 0.35],
+        }];
+        assert!(!cell_proof::text_support(&visible, &crossed, &page.lines));
+        assert!(uniform_cell(visible.cells[0].bounds, &pixels, dims, 130, 5));
+        pixels[200 * w + 240] = 100;
+        assert!(!uniform_cell(
+            visible.cells[0].bounds,
+            &pixels,
+            dims,
+            130,
+            5
+        ));
+        // A broad white gap with two separated transitions is not one rail.
+        for y in 120..480 {
+            for x in 390..410 {
+                pixels[y * w + x] = 255;
+            }
+        }
+        assert!(cell_proof::snap_contrast(&guessed, &pixels, dims, &[]).is_none());
+    }
+
+    #[test]
     fn split_uses_exact_fragments_and_updates_export_line_references() {
         use super::super::structure::{PageKind, Source, SourceLine, analyze};
         let line = |text: &str, bounds| SourceLine {
@@ -839,6 +920,7 @@ mod tests {
             &frame,
             &mut page.structure,
             &native,
+            &[],
             true,
             |bounds| read_table_cell(&mut reader, &frame, bounds),
         );

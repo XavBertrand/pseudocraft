@@ -434,6 +434,7 @@ impl Document {
         let positioned = native
             .as_ref()
             .map_or_else(Vec::new, diagnostic::NativeV1::positioned);
+        let mut strokes = Vec::new();
         if let Some(native) = native
             && let Ok(raw) = self.sandbox.request(
                 self.stage.path(),
@@ -442,6 +443,7 @@ impl Document {
             )
             && let Ok(geometry) = geometry_frame(&raw, page.page, dims)
         {
+            strokes = geometry.displayed_strokes();
             let (geometry, _, bounds) = page_metrics(geometry, native);
             let hints = table_review::vector(&page.structure, &geometry, &bounds, dims);
             if !hints.is_empty() {
@@ -459,6 +461,7 @@ impl Document {
                 frame,
                 &mut page.structure,
                 &positioned,
+                &strokes,
                 allow_splits,
                 |bounds| tatr_review::read_table_cell(engine, frame, bounds),
             );

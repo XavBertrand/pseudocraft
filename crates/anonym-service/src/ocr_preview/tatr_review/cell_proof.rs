@@ -22,6 +22,65 @@ fn dark_rail(axis: usize, pos: u32, [lo, hi]: [f32; 2], pixels: &[u8], [w, h]: [
             >= 18
 }
 
+struct Visible<'a> {
+    pixels: &'a [u8],
+    dims: [u32; 2],
+    strokes: &'a [[[f32; 2]; 2]],
+}
+
+impl Visible<'_> {
+    fn has_stroke(&self, axis: usize, pos: u32, [lo, hi]: [f32; 2]) -> bool {
+        let scale = self.dims[axis] as f32;
+        let other = 1 - axis;
+        self.strokes.iter().any(|[a, b]| {
+            (a[axis] - b[axis]).abs() <= 0.00002
+                && (a[axis] * scale - pos as f32).abs() <= 2.
+                && hi.min(a[other].max(b[other])) - lo.max(a[other].min(b[other]))
+                    >= 0.85 * (hi - lo)
+        })
+    }
+
+    fn contrast(&self, axis: usize, pos: u32, [lo, hi]: [f32; 2]) -> bool {
+        let along = self.dims[1 - axis];
+        let length = (hi - lo) * along as f32;
+        let side = self.dims[axis];
+        if pos < 4 || pos + 4 >= side || length < 16. {
+            return false;
+        }
+        let sample = |p, q| {
+            let (x, y) = if axis == 0 { (p, q) } else { (q, p) };
+            i16::from(self.pixels[(y * self.dims[0] + x) as usize])
+        };
+        let mut rising = 0;
+        let mut falling = 0;
+        for j in 0..20 {
+            let q = (lo * along as f32 + length * (j as f32 + 0.5) / 20.) as u32;
+            if q >= along {
+                return false;
+            }
+            let left = [sample(pos - 4, q), sample(pos - 2, q)];
+            let right = [sample(pos + 2, q), sample(pos + 4, q)];
+            // Stable colour on both flanks, not just a stripe of ink.
+            if (left[0] - left[1]).abs() > 10 || (right[0] - right[1]).abs() > 10 {
+                continue;
+            }
+            let diff = (right[0] + right[1] - left[0] - left[1]) / 2;
+            rising += usize::from(diff >= 14);
+            falling += usize::from(diff <= -14);
+        }
+        let min = if self.has_stroke(axis, pos, [lo, hi]) {
+            16
+        } else {
+            18
+        };
+        rising.max(falling) >= min
+    }
+
+    fn matches(&self, axis: usize, pos: u32, segment: [f32; 2]) -> bool {
+        dark_rail(axis, pos, segment, self.pixels, self.dims) || self.contrast(axis, pos, segment)
+    }
+}
+
 fn rails(table: &LocatedTable, axis: usize) -> Vec<Rail> {
     let mut keys = table
         .cells
@@ -46,33 +105,56 @@ fn rails(table: &LocatedTable, axis: usize) -> Vec<Rail> {
 
 // Only move a separator to a single continuous cluster of dark pixels within
 // a small, dimension- and grid-bounded distance. Two lines are not a vote.
-fn snap_axis(table: &mut LocatedTable, axis: usize, pixels: &[u8], dims: [u32; 2]) -> Option<()> {
+fn snap_axis(
+    table: &mut LocatedTable,
+    axis: usize,
+    visible: &Visible<'_>,
+    contrast: bool,
+) -> Option<()> {
     let rails = rails(table, axis);
+    let dims = visible.dims;
     let extent = dims[axis] as f32;
+    let matches = |pos, segment| {
+        if contrast {
+            visible.matches(axis, pos, segment)
+        } else {
+            dark_rail(axis, pos, segment, visible.pixels, dims)
+        }
+    };
     let mut fixes = Vec::new();
     for (i, (center, segments)) in rails.iter().enumerate() {
         let left = i.checked_sub(1).map_or(1., |j| center - rails[j].0);
         let right = rails.get(i + 1).map_or(1., |r| r.0 - center);
+        let (fraction, maximum) = if contrast { (0.014, 25.) } else { (0.008, 12.) };
         let width = ((0.22 * left.min(right) * extent)
-            .min(0.008 * extent)
-            .min(12.))
+            .min(fraction * extent)
+            .min(maximum))
         .floor() as i32;
         let center_px = (*center * extent).round() as i32;
-        let lo = (center_px - width).max(0);
-        let hi = (center_px + width).min(dims[axis] as i32 - 1);
+        // A competing edge just outside the displacement budget still
+        // prevents disambiguation (for example opposite sides of a gutter).
+        let guard = if contrast {
+            ((0.35 * left.min(right) * extent) as i32)
+                .min(width + 8)
+                .max(width)
+        } else {
+            width
+        };
+        let lo = (center_px - guard).max(0);
+        let hi = (center_px + guard).min(dims[axis] as i32 - 1);
         let samples = (lo..=hi)
-            .filter(|&pos| {
-                segments
-                    .iter()
-                    .all(|&s| dark_rail(axis, pos as u32, s, pixels, dims))
-            })
+            .filter(|&pos| segments.iter().all(|&s| matches(pos as u32, s)))
             .collect::<Vec<_>>();
         let first = *samples.first()?;
         let last = *samples.last()?;
-        if samples.len() != (last - first + 1) as usize || last - first >= 7 {
+        let chosen = (first + last) / 2;
+        if samples.len() != (last - first + 1) as usize
+            || last - first >= 7
+            || (chosen - center_px).abs() > width
+        {
             return None;
         }
-        fixes.push((*center, ((first + last) / 2) as f32 / extent));
+        fixes.push((*center, chosen as f32 / extent));
     }
     let apply = |bounds: &mut Bounds| {
         for j in [axis, axis + 2] {
@@ -89,26 +171,97 @@ fn snap_axis(table: &mut LocatedTable, axis: usize, pixels: &[u8], dims: [u32; 2
 }
 
 pub(super) fn snap(table: &LocatedTable, pixels: &[u8], dims: [u32; 2]) -> Option<LocatedTable> {
+    snap_with(
+        table,
+        &Visible {
+            pixels,
+            dims,
+            strokes: &[],
+        },
+        false,
+    )
+}
+
+pub(super) fn snap_contrast(
+    table: &LocatedTable,
+    pixels: &[u8],
+    dims: [u32; 2],
+    strokes: &[[[f32; 2]; 2]],
+) -> Option<LocatedTable> {
+    snap_with(
+        table,
+        &Visible {
+            pixels,
+            dims,
+            strokes,
+        },
+        true,
+    )
+}
+
+fn snap_with(table: &LocatedTable, visible: &Visible<'_>, contrast: bool) -> Option<LocatedTable> {
     let mut snapped = table.clone();
-    snap_axis(&mut snapped, 0, pixels, dims)?;
-    snap_axis(&mut snapped, 1, pixels, dims)?;
-    // Re-check the actual final edges after both axes move.
+    snap_axis(&mut snapped, 0, visible, contrast)?;
+    snap_axis(&mut snapped, 1, visible, contrast)?;
     (valid(snapped.bounds)
         && snapped.cells.iter().all(|c| valid(c.bounds))
         && (0..2).all(|axis| {
             rails(&snapped, axis).into_iter().all(|(p, segments)| {
+                let pos = (p * visible.dims[axis] as f32).round() as u32;
                 segments.into_iter().all(|s| {
-                    dark_rail(
-                        axis,
-                        (p * dims[axis] as f32).round() as u32,
-                        s,
-                        pixels,
-                        dims,
-                    )
+                    if contrast {
+                        visible.matches(axis, pos, s)
+                    } else {
+                        dark_rail(axis, pos, s, visible.pixels, visible.dims)
+                    }
                 })
             })
         }))
     .then_some(snapped)
+}
+
+/// Independent, positioned native fragments must not cross a proposed
+/// boundary. An almost empty table or a single populated column is not
+/// enough evidence to promote a colour transition to a grid.
+pub(super) fn text_support(
+    table: &LocatedTable,
+    native: &[Text],
+    lines: &[StructuredLine],
+) -> bool {
+    let mut rows = std::collections::BTreeSet::new();
+    let mut cols = std::collections::BTreeSet::new();
+    let mut cells = std::collections::BTreeSet::new();
+    let boxes = if native.is_empty() {
+        lines
+            .iter()
+            .filter(|l| !l.text.trim().is_empty())
+            .map(|l| l.bounds)
+            .collect()
+    } else {
+        native
+            .iter()
+            .filter(|l| !l.text.trim().is_empty())
+            .map(|l| l.bounds)
+            .collect::<Vec<_>>()
+    };
+    for b in boxes
+        .into_iter()
+        .filter(|b| valid(*b) && shared(table.bounds, *b) >= 0.2 * area(*b))
+    {
+        let Some(i) = owner(table, b) else {
+            if !native.is_empty() {
+                return false;
+            }
+            continue;
+        };
+        let c = &table.cells[i];
+        if c.rs == 1 && c.cs == 1 {
+            rows.insert(c.row);
+            cols.insert(c.col);
+            cells.insert(i);
+        }
+    }
+    cells.len() >= 4 && rows.len() >= 2 && cols.len() >= 2
 }
 
 pub(super) fn split(

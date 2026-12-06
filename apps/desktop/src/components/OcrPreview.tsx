@@ -355,6 +355,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
             <li key={issue}>{tatrIssues[issue] ?? "Vérification incomplète."}</li>
           )}</ul> : null}
           {Boolean(page.tatr.adjustedGrids) && <p>{page.tatr.adjustedGrids} grille(s) recalée(s) sur les traits visibles.</p>}
+          {Boolean(page.tatr.contrastGrids) && <p>{page.tatr.contrastGrids} grille(s) confirmée(s) par les contours visibles et le texte positionné.</p>}
           {Boolean(page.tatr.splitLines) && <p>{page.tatr.splitLines} ligne(s) relue(s) et répartie(s) dans les cellules sans changer les mots.</p>}
           {Boolean(page.tatr.previewOcrCells) && <p>{page.tatr.previewOcrCells} cellule(s) relue(s) pour l’aperçu uniquement.</p>}
         </dd></>}

@@ -79,6 +79,21 @@ pub(super) struct GeometryV1 {
     strokes: Vec<[[i32; 2]; 2]>,
 }
 
+#[cfg(windows)]
+impl GeometryV1 {
+    pub(super) fn displayed_strokes(&self) -> Vec<[[f32; 2]; 2]> {
+        // The zero-rotation coordinate mapping is already shared with the
+        // positioned native layer. Do not mix frames on other pages.
+        if !self.complete || self.rotation != 0 {
+            return Vec::new();
+        }
+        self.strokes
+            .iter()
+            .map(|edge| edge.map(|point| point.map(|coord| coord as f32 / GRID as f32)))
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NativeV1 {
