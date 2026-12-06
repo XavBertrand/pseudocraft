@@ -118,6 +118,7 @@ fn fingerprint(page: &ocr_preview::Page) -> Result<[u8; 32], Error> {
             &page.notices,
             &page.orientation,
             &page.structure,
+            &page.table_hint,
             &page.pdf_crop,
             page.pdf_rotation,
         ))
@@ -540,6 +541,7 @@ mod tests {
             structure,
             pdf_crop: [0.0, 0.0, 200.0, 200.0],
             pdf_rotation: 0,
+            table_hint: None,
             evidence: Default::default(),
         }
     }

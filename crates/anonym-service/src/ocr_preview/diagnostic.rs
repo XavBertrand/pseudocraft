@@ -225,7 +225,7 @@ fn displayed_rect([l, t, r, b]: [f32; 4], rotation: u16, [w, h]: [f32; 2]) -> [f
     rect(display([l, t]), display([r, b]))
 }
 
-fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f32; 4]>) {
+pub(super) fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f32; 4]>) {
     let candidate = !native.lines.is_empty();
     let raster = !native.image_bounds.is_empty();
     let kind = match (candidate, raster, native.object_inventory_incomplete) {

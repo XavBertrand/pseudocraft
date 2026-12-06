@@ -26,6 +26,7 @@ pub mod orientation;
 #[cfg(windows)]
 mod pdfium;
 pub mod structure;
+pub mod table_review;
 
 use orientation::{Decision, QuarterTurn};
 use structure::{PageKind, Source, SourceLine};
@@ -77,6 +78,8 @@ pub struct Page {
     pub notices: Vec<&'static str>,
     pub orientation: Decision,
     pub structure: structure::PageStructure,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_hint: Option<table_review::Hint>,
     /// Unrotated PDF crop in points, and the PDF-declared clockwise turn.
     pub pdf_crop: [f32; 4],
     pub pdf_rotation: u16,
@@ -502,6 +505,7 @@ impl PdfCraftPreview {
             notices: Vec::new(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), kind(page_kind)),
+            table_hint: None,
             pdf_crop: admission.crop,
             pdf_rotation: admission.pdf_rotation,
             evidence: PageEvidence {
@@ -1031,6 +1035,7 @@ mod document_tests {
             notices: Vec::new(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
+            table_hint: None,
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
             evidence: PageEvidence {

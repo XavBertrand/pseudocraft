@@ -254,6 +254,21 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
           setOmitConfirmed(null);
         }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
       </details>)}
+    {resolution !== "omitted" && text === initialText && page.tableHint && (
+      <details className="ocr-disclosure">
+        <summary>Aperçu du tableau</summary>
+        <p>Structure proposée, à comparer avec l’original. Le texte de la revue et les exports ne changent pas.</p>
+        <div style={{ overflowX: "auto" }}>
+          <table aria-label="Proposition de structure du tableau">
+            <tbody>{page.tableHint.rows.map((row, i) => <tr key={i}>
+              {row.map((line, j) => <td key={j} style={{ border: "1px solid currentColor", padding: "0.35rem" }}>
+                {page.lines[line]?.text}
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>
+    )}
     <details className="ocr-disclosure ocr-diagnostics">
       <summary>Diagnostic de lecture</summary>
       <dl>

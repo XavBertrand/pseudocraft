@@ -417,6 +417,30 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("shows a proposed table without changing the editable projection and hides it after edits", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [
+        { text: "Ligne A", bounds: [0.1, 0.1, 0.3, 0.2] },
+        { text: "74,54", bounds: [0.6, 0.1, 0.8, 0.2] },
+        { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
+      ],
+      tableHint: { method: "slanet", rows: [[0, 1]] },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.click(review.getByText("Aperçu du tableau"));
+    const grid = review.getByRole("table", { name: "Proposition de structure du tableau" });
+    expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54"]);
+    expect(editor.value).toBe("Ligne A\n74,54\nHors tableau");
+    fireEvent.change(editor, { target: { value: "Texte corrigé" } });
+    expect(review.queryByText("Aperçu du tableau")).toBeNull();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("inserts a handwritten marker where explicitly selected without removing neighbouring print", async () => {
     const service = backend();
     service.approveOcrReview = vi.fn().mockResolvedValue(draft);

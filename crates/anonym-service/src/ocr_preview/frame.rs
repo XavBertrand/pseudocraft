@@ -96,6 +96,11 @@ impl Frame {
         })
     }
 
+    #[cfg(windows)]
+    pub(super) fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+
     pub fn dimensions(&self) -> [u32; 2] {
         [self.width, self.height]
     }

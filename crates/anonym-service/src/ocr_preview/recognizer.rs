@@ -15,6 +15,8 @@ pub struct Reader {
     detector: ocrs::OcrEngine,
     latin: Session,
     alphabet: Vec<String>,
+    #[cfg(windows)]
+    pub(super) table_fallback: super::table_review::Fallback,
     pub(super) orientation: Option<Classifier>,
 }
 
@@ -82,6 +84,8 @@ impl Reader {
             detector,
             latin,
             alphabet,
+            #[cfg(windows)]
+            table_fallback: super::table_review::Fallback::new(dir),
             orientation: asset(
                 &dir.join(cache::ORIENTATION.name),
                 cache::ORIENTATION.sha256,

@@ -216,6 +216,7 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
+  tableHint?: { method: "vector" | "slanet"; rows: number[][] } | null;
   pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
   coverage?: "needs_review" | "not_processed";
   notices?: string[];
