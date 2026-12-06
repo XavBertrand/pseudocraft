@@ -375,3 +375,18 @@ leur ordre. Les offsets sont recalculés ; le Markdown utilise la projection
 approuvée et signale les divergences possibles entre texte natif et OCR.
 L’OCR ciblé reste un complément du chemin de repli, pas la source
 prioritaire du texte de chaque cellule.
+
+### Quantités positionnées dans un PDF natif
+
+Une série de valeurs entières alignées en colonne, chacune en face d’une
+désignation unique, peut localiser les tableaux sans le modèle de détection.
+Ce signal ne suffit pas à lui seul : chaque association doit aussi disposer
+de deux cellules distinctes sur la même rangée dans les contours visibles.
+Les blocs adjacents peuvent rester séparés. Une rangée sans quantité
+n’est jamais complétée par un zéro ou par une valeur voisine.
+
+Le chemin utilise les fragments natifs et le même contrôle d’image que les
+autres tableaux. L’export utilise uniquement la projection revue puis
+pseudonymisée. Si des quantités repérées n’ont pas pu être rattachées, le
+diagnostic distingue ce qui reste à vérifier. Aucun motif de pseudonymisation
+ni modèle OCR ne change sur cette voie.

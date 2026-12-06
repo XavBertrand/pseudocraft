@@ -302,7 +302,11 @@ pub(super) struct Reconstruction {
     pub absent: Vec<(usize, usize)>,
 }
 
-pub(super) fn detect(pixels: &[u8], dims: [u32; 2], core: Bounds) -> Option<Reconstruction> {
+pub(super) fn candidates(
+    pixels: &[u8],
+    dims: [u32; 2],
+    core: Bounds,
+) -> Option<Vec<Reconstruction>> {
     let faces = faces(pixels, dims)?;
     let norm = |b: Bounds| {
         [
@@ -326,11 +330,11 @@ pub(super) fn detect(pixels: &[u8], dims: [u32; 2], core: Bounds) -> Option<Reco
             && t.cells.iter().all(|c| shared(c.bounds, core) > 0.)
     };
     if let Some(table) = bands(faces.clone()).map(normalize).filter(admissible) {
-        return Some(Reconstruction {
+        return Some(vec![Reconstruction {
             table,
             method: "separatedBands",
             absent: Vec::new(),
-        });
+        }]);
     }
     let mut left = (0..faces.len()).collect::<std::collections::BTreeSet<_>>();
     let mut hypotheses = Vec::new();
@@ -372,8 +376,12 @@ pub(super) fn detect(pixels: &[u8], dims: [u32; 2], core: Bounds) -> Option<Reco
             }
         }
     }
-    let [t] = hypotheses.try_into().ok()?;
-    Some(t)
+    Some(hypotheses)
+}
+
+pub(super) fn detect(pixels: &[u8], dims: [u32; 2], core: Bounds) -> Option<Reconstruction> {
+    let [one] = candidates(pixels, dims, core)?.try_into().ok()?;
+    Some(one)
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ const tatrIssues: Record<string, string> = {
   uncoveredRows: "Le texte ne couvre pas toutes les lignes du tableau.",
   unverifiedBorders: "Certaines bordures détectées ne concordent pas avec l’image.",
   unverifiedEmptyCell: "Une cellule sans texte attribué contient des marques visibles.",
+  unverifiedQuantities: "Certaines quantités restent à vérifier dans le PDF original.",
   unverifiedPositionedText: "Le texte positionné ne confirme pas la séparation des cellules.",
   noCellText: "Aucun texte n’a pu être attribué à cette proposition.",
 };
@@ -348,7 +349,8 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
-        {page.tatr && <><dt>Table Transformer</dt><dd>{page.tatr.status === "modelsUnavailable" ? "Modèles locaux absents ou non vérifiés"
+        {page.tatr && <><dt>{page.tatr.status === "nativeQuantities" ? "Quantités du PDF natif" : "Table Transformer"}</dt><dd>{page.tatr.status === "nativeQuantities" ? `${page.tatr.quantityRows} quantité(s) sur ${page.tatr.quantityExpected} rattachée(s) aux articles dans ${page.tatr.corroborated} tableau(x).`
+          : page.tatr.status === "modelsUnavailable" ? "Modèles locaux absents ou non vérifiés"
           : page.tatr.status === "inferenceUnavailable" ? "Reconnaissance indisponible"
           : page.tatr.status === "budget" ? "Trop de régions à examiner"
           : `${page.tatr.detected} région(s), ${page.tatr.proposals} proposition(s), ${page.tatr.corroborated} grille(s) corroborée(s)`}

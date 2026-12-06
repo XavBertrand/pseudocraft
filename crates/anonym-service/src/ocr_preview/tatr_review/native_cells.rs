@@ -252,7 +252,9 @@ pub(super) fn project(
             *next += 1;
         }
     }
-    if output.is_empty() || !covered_rows.into_iter().all(|v| v) {
+    if output.is_empty()
+        || (!reading.allow_verified_empty_rows && !covered_rows.into_iter().all(|v| v))
+    {
         return None;
     }
     let mut edits = Splits::new();
@@ -336,6 +338,7 @@ mod tests {
             positioned: &parts,
             known_images: Some(&[]),
             allow_reflow: true,
+            allow_verified_empty_rows: false,
         };
         let mut table = table();
         let mut next = page.lines.len();
@@ -379,6 +382,7 @@ mod tests {
             positioned: &parts,
             known_images: Some(&[]),
             allow_reflow: true,
+            allow_verified_empty_rows: false,
         };
         assert!(
             project(
@@ -415,6 +419,7 @@ mod tests {
                 positioned: &parts,
                 known_images: images,
                 allow_reflow: true,
+                allow_verified_empty_rows: false,
             };
             project(
                 &mut table(),

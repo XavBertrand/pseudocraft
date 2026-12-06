@@ -455,38 +455,31 @@ impl Document {
                 return;
             }
         }
+        let allow_splits = page.evidence.native_glyphs.is_empty()
+            && page.evidence.pdf_viewport.is_none()
+            && page.structure.coverage != structure::Coverage::VerifiedNative;
+        let reading = tatr_review::ReadingEvidence {
+            positioned: &positioned,
+            known_images: images.as_deref(),
+            allow_reflow: allow_splits,
+            allow_verified_empty_rows: false,
+        };
         if let Some(mut models) = engine.take_table_transformer() {
-            let allow_splits = page.evidence.native_glyphs.is_empty()
-                && page.evidence.pdf_viewport.is_none()
-                && page.structure.coverage != structure::Coverage::VerifiedNative;
             let (hints, tables, report) = tatr_review::analyze(
                 &mut models,
                 frame,
                 &mut page.structure,
-                tatr_review::ReadingEvidence {
-                    positioned: &positioned,
-                    known_images: images.as_deref(),
-                    allow_reflow: allow_splits,
-                },
+                reading,
                 &strokes,
                 |bounds| tatr_review::read_table_cell(engine, frame, bounds),
             );
             engine.tatr = Some(models);
             if report.native_grids > 0 || report.split_lines > 0 {
-                page.lines = page
-                    .structure
-                    .lines
-                    .iter()
-                    .map(|line| Line {
-                        text: line.text.clone(),
-                        bounds: line.bounds,
-                        pdf_bounds: None,
-                    })
-                    .collect();
+                use_structure_lines(page);
             }
             page.tatr = Some(report);
-            if !hints.is_empty() {
-                page.table_hints = hints;
+            page.table_hints = hints;
+            if !tables.is_empty() {
                 page.evidence.tatr_tables = tables;
                 return;
             }
@@ -495,6 +488,32 @@ impl Document {
                 status: "modelsUnavailable",
                 ..Default::default()
             });
+        }
+        let (hints, tables, quantities, expected) =
+            tatr_review::quantity::analyze(frame, &mut page.structure, &reading);
+        if quantities > 0 {
+            use_structure_lines(page);
+            page.tatr = Some(TatrReport {
+                status: "nativeQuantities",
+                detected: tables.len(),
+                proposals: tables.len(),
+                corroborated: tables.len(),
+                native_grids: tables.len(),
+                quantity_rows: quantities,
+                quantity_expected: expected,
+                issues: if quantities < expected {
+                    vec!["unverifiedQuantities"]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            });
+            page.table_hints = hints;
+            page.evidence.tatr_tables = tables;
+            return;
+        }
+        if !page.table_hints.is_empty() {
+            return;
         }
         // Do not require aligned rows, native eligibility, or a previous
         // text-only candidate. Layout::Ambiguous is a normal fallback input.
@@ -513,6 +532,19 @@ impl Document {
             engine.table_fallback = Some(fallback);
         }
     }
+}
+
+fn use_structure_lines(page: &mut Page) {
+    page.lines = page
+        .structure
+        .lines
+        .iter()
+        .map(|line| Line {
+            text: line.text.clone(),
+            bounds: line.bounds,
+            pdf_bounds: None,
+        })
+        .collect();
 }
 
 fn corroborate_crop(

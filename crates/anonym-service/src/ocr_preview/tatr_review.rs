@@ -5,6 +5,8 @@
 
 mod cell_proof;
 mod native_cells;
+#[cfg(any(windows, all(test, feature = "pdf-compat-research")))]
+pub(super) mod quantity;
 mod rectangles;
 #[cfg(test)]
 pub(crate) fn raster_table_for_test(
@@ -46,10 +48,12 @@ pub(crate) struct LocatedTable {
     pub cells: Vec<LocatedCell>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ReadingEvidence<'a> {
     pub positioned: &'a [Text],
     pub known_images: Option<&'a [Bounds]>,
     pub allow_reflow: bool,
+    pub allow_verified_empty_rows: bool,
 }
 
 #[derive(Debug, Default, serde::Serialize)]
@@ -67,6 +71,8 @@ pub struct Report {
     pub rectangular_grids: usize,
     pub banded_grids: usize,
     pub native_grids: usize,
+    pub quantity_rows: usize,
+    pub quantity_expected: usize,
 }
 
 impl Report {
@@ -1015,6 +1021,7 @@ mod tests {
                 positioned: &native,
                 known_images: images.as_deref(),
                 allow_reflow: true,
+                allow_verified_empty_rows: false,
             },
             &[],
             |bounds| read_table_cell(&mut reader, &frame, bounds),
