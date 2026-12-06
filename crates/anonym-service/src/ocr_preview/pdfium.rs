@@ -453,7 +453,12 @@ impl Document {
         if let Some(mut fallback) = engine.table_fallback.take() {
             (page.table_hint, page.table_review) =
                 fallback.suggest(frame, &page.structure, &positioned, |bounds, expected| {
-                    corroborate_crop(engine, frame, bounds, expected)
+                    match expected {
+                        Some(text) => {
+                            corroborate_crop(engine, frame, bounds, text).then(|| text.to_owned())
+                        }
+                        None => read_cell_crop(engine, frame, bounds),
+                    }
                 });
             engine.table_fallback = Some(fallback);
         }
@@ -488,6 +493,32 @@ fn corroborate_crop(
         [line] if !line.text.trim().is_empty()
             && line.text.split_whitespace().eq(expected.split_whitespace())
     )
+}
+
+fn read_cell_crop(engine: &mut Reader, frame: &Frame, [l, t, r, b]: [f32; 4]) -> Option<String> {
+    let [w, h] = frame.dimensions();
+    // Inward rounding on the horizontal axis cannot read a neighbouring
+    // cell. The crop has already been intersected with the source OCR line.
+    let region = RasterRegion {
+        left: (l * w as f32).ceil() as u32,
+        top: (t * h as f32).ceil() as u32,
+        right: (r * w as f32).floor() as u32,
+        bottom: (b * h as f32).floor() as u32,
+    };
+    if region.left >= region.right
+        || region.top >= region.bottom
+        || region.w() > 900
+        || region.h() > 180
+    {
+        return None;
+    }
+    let crop = frame.crop(region)?;
+    let [w, h] = crop.dimensions();
+    let mut lines = engine.read(crop.pixels(), w, h).ok()?;
+    if lines.len() != 1 {
+        return None;
+    }
+    lines.pop().map(|line| line.text)
 }
 
 fn finish(

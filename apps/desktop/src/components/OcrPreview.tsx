@@ -29,6 +29,7 @@ function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
 const tableAttemptRegions: Record<string, string> = {
   contentBand: "zone de contenu", textExtent: "zone de texte", fullPage: "page entière",
   predictedTable: "recadrage du tableau proposé",
+  alignedRows: "rangées aux colonnes récurrentes",
 };
 
 const tableAttemptReasons: Record<string, string> = {
@@ -313,7 +314,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
           <table aria-label="Proposition de structure du tableau">
             <tbody>{(page.tableHint.cells ?? page.tableHint.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
               {row.map((line, j) => <td key={j} rowSpan={page.tableHint?.spans?.[i]?.[j]?.[0]}
-                colSpan={page.tableHint?.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem" }}>
+                colSpan={page.tableHint?.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem", whiteSpace: "pre-line" }}>
                 {line ?? "Non renseignée"}
               </td>)}
             </tr>)}</tbody>
@@ -342,6 +343,8 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
             notUsefulSize: "La zone proposée est trop petite ou trop proche de la page entière.",
             alreadyTried: "Une zone équivalente a déjà été essayée.",
           }[page.tableReview.recropSkipped]}</dd></>}
+          {page.tableReview.guided && <><dt>Lecture du tableau</dt><dd>Guidée par les cellules</dd></>}
+          {Boolean(page.tableReview.cellReads) && <><dt>Lectures OCR dans les cellules</dt><dd>{page.tableReview.cellReads}</dd></>}
           {page.tableReview.rechecks > 0 && <><dt>Relectures OCR ciblées</dt><dd>{page.tableReview.rechecks}</dd></>}
         </>}
         {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}

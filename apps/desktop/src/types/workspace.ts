@@ -226,9 +226,11 @@ export interface OcrPreviewPage {
     assigned: number;
     native: number;
     rechecks: number;
+    cellReads?: number;
+    guided?: boolean;
     recropSkipped?: "noReliableExtent" | "notUsefulSize" | "alreadyTried";
     details?: ({
-      region: "contentBand" | "textExtent" | "fullPage" | "predictedTable";
+      region: "contentBand" | "textExtent" | "fullPage" | "predictedTable" | "alignedRows";
       sourcePixels: [number, number];
       fittedPixels: [number, number];
       paddedPixels: [number, number];

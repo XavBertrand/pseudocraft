@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use ort::{session::Session, value::Tensor};
 use serde::Serialize;
 
+mod guided;
+
 #[cfg(windows)]
 use super::frame::Frame;
 use super::{
@@ -114,9 +116,11 @@ pub struct Report {
     pub assigned: usize,
     pub native: usize,
     pub rechecks: usize,
+    pub cell_reads: usize,
+    pub guided: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recrop_skipped: Option<RecropSkipped>,
-    pub details: [Option<Attempt>; 4],
+    pub details: [Option<Attempt>; 5],
 }
 
 pub(super) struct Fallback {
@@ -162,10 +166,10 @@ impl Fallback {
         frame: &Frame,
         page: &structure::PageStructure,
         native: &[Text],
-        mut recheck: impl FnMut([f32; 4], &str) -> bool,
+        mut read: impl FnMut([f32; 4], Option<&str>) -> Option<String>,
     ) -> (Option<Hint>, Report) {
         let dims = frame.dimensions();
-        solve(
+        solve_guided(
             page,
             native,
             dims,
@@ -177,7 +181,7 @@ impl Fallback {
                 })?;
                 recognize(session, crop.pixels(), crop.dimensions(), detail)
             },
-            &mut recheck,
+            &mut read,
         )
     }
 }
@@ -620,10 +624,10 @@ fn text_extent(
 // Keep one bounded retry with padding around all usable predictions.
 // Reject near-identical crops; the full-page bounds are not evidence of
 // table membership and never participate in assigning text.
-fn prediction_crop(
+fn prediction_crop<const N: usize>(
     [left, top, right, bottom]: [u32; 4],
     dims: [u32; 2],
-    previous: [Option<RasterRegion>; 2],
+    previous: [Option<RasterRegion>; N],
 ) -> Result<RasterRegion, RecropSkipped> {
     let [l, t, r, b] = RasterRegion {
         left,
@@ -654,12 +658,27 @@ fn prediction_crop(
         .ok_or(RecropSkipped::AlreadyTried)
 }
 
+#[cfg(test)]
 fn solve(
     page: &structure::PageStructure,
     native: &[Text],
     dims: [u32; 2],
-    mut infer: impl FnMut(RasterRegion, &mut Attempt) -> Result<Prediction, Status>,
+    infer: impl FnMut(RasterRegion, &mut Attempt) -> Result<Prediction, Status>,
     recheck: &mut impl FnMut([f32; 4], &str) -> bool,
+) -> (Option<Hint>, Report) {
+    solve_guided(page, native, dims, infer, &mut |bounds, expected| {
+        expected
+            .filter(|text| recheck(bounds, text))
+            .map(str::to_owned)
+    })
+}
+
+fn solve_guided(
+    page: &structure::PageStructure,
+    native: &[Text],
+    dims: [u32; 2],
+    mut infer: impl FnMut(RasterRegion, &mut Attempt) -> Result<Prediction, Status>,
+    read: &mut impl FnMut([f32; 4], Option<&str>) -> Option<String>,
 ) -> (Option<Hint>, Report) {
     let mut report = Report::default();
     let band = content_region(&page.lines, native, dims);
@@ -668,9 +687,18 @@ fn solve(
             [e.left, e.top, e.right, e.bottom] != [b.left, b.top, b.right, b.bottom]
         })
     });
+    let aligned = guided::candidate(page, native, dims).filter(|candidate| {
+        let rect = candidate.normalized(dims[0], dims[1]);
+        [band, extent].into_iter().flatten().all(|other| {
+            let other = other.normalized(dims[0], dims[1]);
+            let shared = overlap(rect, other);
+            shared < 0.90 * (area(rect) + area(other) - shared)
+        })
+    });
     let mut candidates = [
         band.map(|r| ("contentBand", r)),
         extent.map(|r| ("textExtent", r)),
+        aligned.map(|r| ("alignedRows", r)),
         Some(("fullPage", full(dims))),
         None,
     ];
@@ -712,8 +740,22 @@ fn solve(
                         return false;
                     }
                     report.rechecks += 1;
-                    recheck(bounds, text)
+                    read(bounds, Some(text)).is_some()
                 });
+                let (judged, used_guidance) = match judged {
+                    Err(Reason::MultipleOwners | Reason::UnmatchedText) => {
+                        let outcome =
+                            guided::associate(page, native, &boxes, &p.grid, &mut |bounds| {
+                                if report.cell_reads >= 16 {
+                                    return None;
+                                }
+                                report.cell_reads += 1;
+                                read(bounds, None)
+                            });
+                        (outcome, true)
+                    }
+                    other => (other, false),
+                };
                 report.rows = p.grid.rows;
                 report.columns = p.grid.cols;
                 match judged {
@@ -724,6 +766,7 @@ fn solve(
                         }
                         report.status = Status::Reconstructed;
                         report.assigned = assigned;
+                        report.guided = used_guidance;
                         report.native = chosen;
                         report.details[index] = Some(detail);
                         return (
@@ -752,9 +795,9 @@ fn solve(
             match detail
                 .predicted_extent
                 .ok_or(RecropSkipped::NoReliableExtent)
-                .and_then(|b| prediction_crop(b, dims, [band, extent]))
+                .and_then(|b| prediction_crop(b, dims, [band, extent, aligned]))
             {
-                Ok(crop) => candidates[3] = Some(("predictedTable", crop)),
+                Ok(crop) => candidates[4] = Some(("predictedTable", crop)),
                 Err(reason) => report.recrop_skipped = Some(reason),
             }
         }
@@ -789,13 +832,11 @@ fn equivalent(a: &str, b: &str) -> bool {
 
 type Cells = Vec<Vec<Option<String>>>;
 
-fn associate(
+fn validate_geometry(
     page: &structure::PageStructure,
-    native: &[Text],
     boxes: &[Option<[f32; 4]>],
     grid: &Grid,
-    recheck: &mut impl FnMut([f32; 4], &str) -> bool,
-) -> Result<(Cells, usize, usize), Reason> {
+) -> Result<[f32; 4], Reason> {
     if boxes.len() != grid.anchors.len() || grid.cols == 0 || grid.rows == 0 {
         return Err(Reason::InvalidCellBoxes);
     }
@@ -866,7 +907,17 @@ fn associate(
             }
         }
     }
-    let extent = extent.ok_or(Reason::InvalidCellBoxes)?;
+    extent.ok_or(Reason::InvalidCellBoxes)
+}
+
+fn associate(
+    page: &structure::PageStructure,
+    native: &[Text],
+    boxes: &[Option<[f32; 4]>],
+    grid: &Grid,
+    recheck: &mut impl FnMut([f32; 4], &str) -> bool,
+) -> Result<(Cells, usize, usize), Reason> {
+    let extent = validate_geometry(page, boxes, grid)?;
     let mut cells = vec![None; boxes.len()];
     let mut chosen_native = 0;
     for line in page.lines.iter().filter(|line| valid(line.bounds)) {
@@ -932,6 +983,14 @@ fn associate(
             chosen_native += 1;
         }
     }
+    matrix(cells, grid, chosen_native)
+}
+
+fn matrix(
+    cells: Vec<Option<String>>,
+    grid: &Grid,
+    chosen_native: usize,
+) -> Result<(Cells, usize, usize), Reason> {
     let assigned = cells.iter().flatten().count();
     let mut row_support = vec![false; grid.rows];
     let mut col_support = vec![false; grid.cols];
@@ -1130,6 +1189,9 @@ mod tests {
                     detail.reason = Some(Reason::IncompleteRows);
                     return Err(Status::NoTable);
                 }
+                if detail.region == "alignedRows" {
+                    return Err(Status::NoTable);
+                }
                 assert_eq!(detail.region, "predictedTable");
                 let [l, t, r, b] = region.normalized(1000, 1000);
                 assert!(l < 0.12 && t < 0.1 && r > 0.68 && b > 0.56);
@@ -1153,12 +1215,10 @@ mod tests {
             },
             &mut |_, _| false,
         );
-        assert_eq!(report.attempts, 2);
         assert_eq!(report.status, Status::Reconstructed);
-        assert_eq!(
-            report.details[0].unwrap().reason,
-            Some(Reason::IncompleteRows)
-        );
+        assert!(report.details.iter().flatten().any(|attempt| {
+            attempt.region == "fullPage" && attempt.reason == Some(Reason::IncompleteRows)
+        }));
         assert_eq!(report.assigned, 6);
         assert_eq!(hint.unwrap().cells[1][1].as_deref(), Some("1,75"));
         assert_eq!(page.text, before);

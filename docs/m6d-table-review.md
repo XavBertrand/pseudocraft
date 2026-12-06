@@ -134,3 +134,38 @@ et n'intervient ni dans le texte présenté ni dans la révision productrice.
   de la couverture native. Le repli sans grille reste utilisable.
 - Aucun changement au worker, au confinement LPAC, à l'IPC, aux
   modèles, à la persistance ou aux formats d'export.
+
+## Pilote : lire avec la grille, pas après elle
+
+Si l'association directe échoue sur des lignes entremêlées, une grille
+SLANet+ déjà validée géométriquement peut guider une lecture locale.
+Un recadrage supplémentaire peut aussi être proposé à partir de rangées
+partageant des alignements répétés ; ces alignements ne certifient pas un
+tableau. Les propositions restent bornées et les recadrages équivalents
+sont écartés. Aucun format ni nombre de colonnes n'est présupposé.
+Les garde-fous du décodeur (notamment la limite de 32 × 12) restent actifs.
+
+- Une ligne qui déborde sur plusieurs cellules d'une même rangée est
+  confrontée aux fragments natifs positionnés et à l'OCR dans l'intersection
+  cellule/ligne lorsqu'il manque du natif (au plus 16 essais par page).
+  Il faut retrouver la ligne entière, chiffres et ponctuation compris, dans
+  l'ordre, sinon l'aperçu s'abstient.
+- Une cellule peut contenir plusieurs lignes distinctes. Les chevauchements,
+  les positions concurrentes et les fragments natifs non appariés restent
+  des raisons de refus. Une valeur répétée à deux endroits reste présente
+  aux deux endroits. Une cellule non renseignée n'est pas certifiée vide.
+- La lecture avant pseudonymisation ne change pas. Le pilote n'écrit que
+  l'aperçu dans la revue : ni export structuré, ni modification du worker,
+  du protocole IPC ou des modèles. Le diagnostic indique quand l'aperçu
+  est issu de la lecture guidée et le nombre de lectures de cellule tentées.
+
+Les tests comparatifs utilisent les mêmes boîtes synthétiques avant/après :
+le cas OCR de rangées fusionnées passe d'un refus à six cellules exactes,
+dont trois montants correctement associés et une cellule multiligne.
+Le cas mixte inclut un en-tête fusionné, un emplacement non renseigné,
+un montant répété et une lecture raster ciblée. Les cas adverses de
+couverture (valeur incorrecte, recadrage sans texte, natif non apparié,
+boîtes concurrentes) restent refusés. Ce test isole l'association : les
+boîtes et résultats OCR y sont contrôlés, pas prédits. Les tests sur le
+vrai ONNX synthétique qualifient séparément le détecteur et la topologie,
+et non le pipeline Windows sur tout document.

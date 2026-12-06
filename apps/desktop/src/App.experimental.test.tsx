@@ -433,7 +433,7 @@ describe("persistent TXT desktop workspace", () => {
         { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
       ],
       tableHint: { method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]], spans: [[[1, 2], [1, 1], [1, 1]]] },
-      tableReview: { status: "reconstructed", attempts: 2, rows: 1, columns: 4, assigned: 2, native: 1, rechecks: 1,
+      tableReview: { status: "reconstructed", attempts: 2, rows: 1, columns: 4, assigned: 2, native: 1, rechecks: 1, guided: true, cellReads: 3,
         details: [
           { region: "fullPage", sourcePixels: [1240, 1700], fittedPixels: [356, 488], paddedPixels: [488, 488],
             predictedCells: 14, predictedSpans: 2, usableBoxes: 10, reason: "incompleteRows" },
@@ -451,6 +451,8 @@ describe("persistent TXT desktop workspace", () => {
     expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54", "Non renseignée"]);
     review.getByText("Diagnostic de lecture").closest("details")!.open = true;
     expect(review.getByText(/1 × 4.*2 cellules renseignées.*1 avec texte natif/)).toBeTruthy();
+    expect(review.getByText("Guidée par les cellules")).toBeTruthy();
+    expect(review.getByText("Lectures OCR dans les cellules").nextElementSibling?.textContent).toBe("3");
     expect(within(grid).getAllByRole("cell")[0].getAttribute("colspan")).toBe("2");
     expect(review.getByText(/1240 × 1700 px avant traitement.*14 cellules prédites.*rangées de largeurs incompatibles/)).toBeTruthy();
     expect(review.getByText(/Essai 2 : recadrage du tableau proposé/)).toBeTruthy();
