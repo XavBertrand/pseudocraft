@@ -390,10 +390,10 @@ mod tests {
         // Use the correct size so the import must verify the SHA-256.
         let source = tempfile::NamedTempFile::new().unwrap();
         source.as_file().set_len(SLANET_BYTES).unwrap();
-        assert_eq!(
-            import_slanet(cache.path(), source.path()),
-            Err(Error::Integrity)
-        );
+        // Windows opens verified inputs with FILE_SHARE_READ only.
+        // Close the fixture's write handle but keep its path until cleanup.
+        let source = source.into_temp_path();
+        assert_eq!(import_slanet(cache.path(), &source), Err(Error::Integrity));
         assert_eq!(fs::read(corrupt).unwrap(), b"wrong bytes");
         assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 1);
     }
