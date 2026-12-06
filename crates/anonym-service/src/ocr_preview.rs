@@ -80,8 +80,8 @@ pub struct Page {
     pub notices: Vec<&'static str>,
     pub orientation: Decision,
     pub structure: structure::PageStructure,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_hint: Option<table_review::Hint>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub table_hints: Vec<table_review::Hint>,
     pub table_review: table_review::Report,
     /// Unrotated PDF crop in points, and the PDF-declared clockwise turn.
     pub pdf_crop: [f32; 4],
@@ -528,7 +528,7 @@ impl PdfCraftPreview {
             notices: Vec::new(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), kind(page_kind)),
-            table_hint: None,
+            table_hints: Vec::new(),
             table_review: Default::default(),
             pdf_crop: admission.crop,
             pdf_rotation: admission.pdf_rotation,
@@ -1059,7 +1059,7 @@ mod document_tests {
             notices: Vec::new(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
-            table_hint: None,
+            table_hints: Vec::new(),
             table_review: Default::default(),
             pdf_crop: [0.; 4],
             pdf_rotation: 0,

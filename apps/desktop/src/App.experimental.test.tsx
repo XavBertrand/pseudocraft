@@ -432,7 +432,7 @@ describe("persistent TXT desktop workspace", () => {
         { text: "74,54", bounds: [0.6, 0.1, 0.8, 0.2] },
         { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
       ],
-      tableHint: { method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]], spans: [[[1, 2], [1, 1], [1, 1]]] },
+      tableHints: [{ method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]], spans: [[[1, 2], [1, 1], [1, 1]]] }],
       tableReview: { status: "reconstructed", attempts: 2, rows: 1, columns: 4, assigned: 2, native: 1, rechecks: 1, guided: true, cellReads: 3,
         details: [
           { region: "fullPage", sourcePixels: [1240, 1700], fittedPixels: [356, 488], paddedPixels: [488, 488],
@@ -461,6 +461,29 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.change(editor, { target: { value: "Texte corrigé" } });
     expect(review.queryByText("Aperçu du tableau")).toBeNull();
     expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("renders three disjoint table previews without changing the transcript", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [
+        { text: "Alpha", bounds: [0.1, 0.1, 0.2, 0.2] },
+        { text: "Bêta", bounds: [0.4, 0.1, 0.5, 0.2] },
+        { text: "Gamma", bounds: [0.7, 0.1, 0.8, 0.2] },
+      ],
+      tableHints: [0, 1, 2].map((line) => ({ method: "vector", rows: [[line]] })),
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Alpha\nBêta\nGamma");
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    for (const [i, expected] of ["Alpha", "Bêta", "Gamma"].entries()) {
+      review.getByText(`Aperçu du tableau ${i+1}`).closest("details")!.open = true;
+      const table = review.getByRole("table", { name: `Proposition de structure du tableau ${i+1}` });
+      expect(within(table).getByRole("cell").textContent).toBe(expected);
+    }
   });
 
   it("inserts a handwritten marker where explicitly selected without removing neighbouring print", async () => {

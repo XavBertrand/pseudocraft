@@ -255,7 +255,7 @@ impl Document {
             lines: Vec::new(),
             coverage: Coverage::NotProcessed,
             notices: vec!["pdfium_raster_review"],
-            table_hint: None,
+            table_hints: Vec::new(),
             table_review: Default::default(),
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
@@ -442,8 +442,9 @@ impl Document {
             && let Ok(geometry) = geometry_frame(&raw, page.page, dims)
         {
             let (geometry, _, bounds) = page_metrics(geometry, native);
-            if let Some(hint) = table_review::vector(&page.structure, &geometry, &bounds, dims) {
-                page.table_hint = Some(hint);
+            let hints = table_review::vector(&page.structure, &geometry, &bounds, dims);
+            if !hints.is_empty() {
+                page.table_hints = hints;
                 page.table_review.status = Status::Geometry;
                 return;
             }
@@ -451,7 +452,7 @@ impl Document {
         // Do not require aligned rows, native eligibility, or a previous
         // text-only candidate. Layout::Ambiguous is a normal fallback input.
         if let Some(mut fallback) = engine.table_fallback.take() {
-            (page.table_hint, page.table_review) =
+            let (hint, report) =
                 fallback.suggest(frame, &page.structure, &positioned, |bounds, expected| {
                     match expected {
                         Some(text) => {
@@ -460,6 +461,8 @@ impl Document {
                         None => read_cell_crop(engine, frame, bounds),
                     }
                 });
+            page.table_hints.extend(hint);
+            page.table_review = report;
             engine.table_fallback = Some(fallback);
         }
     }

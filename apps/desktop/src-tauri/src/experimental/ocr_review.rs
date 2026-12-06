@@ -540,7 +540,7 @@ mod tests {
             structure,
             pdf_crop: [0.0, 0.0, 200.0, 200.0],
             pdf_rotation: 0,
-            table_hint: None,
+            table_hints: Vec::new(),
             table_review: Default::default(),
             evidence: Default::default(),
         }

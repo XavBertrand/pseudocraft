@@ -216,7 +216,7 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
-  tableHint?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] } | null;
+  tableHints?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] }[];
   tableReview?: {
     status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"
       | "noTable" | "inferenceFailed" | "unverifiedCells" | "reconstructed";

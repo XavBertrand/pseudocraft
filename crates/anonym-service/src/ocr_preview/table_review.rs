@@ -460,12 +460,50 @@ pub(super) fn vector(
     page: &structure::PageStructure,
     evidence: &super::diagnostic::Page,
     bounds: &[[f32; 4]],
+    dims: [f32; 2],
+) -> Vec<Hint> {
+    // Limit independent regions, never combine them or deduplicate by
+    // text. A rejected neighbour does not poison a disjoint valid table.
+    const MAX_TABLES: usize = 16;
+    if evidence.tables.len() > MAX_TABLES {
+        return Vec::new();
+    }
+    let candidates: Vec<_> = evidence
+        .tables
+        .iter()
+        .filter_map(|table| {
+            vector_table(page, evidence, table, bounds, dims).map(|hint| (table.bounds, hint))
+        })
+        .collect();
+    let conflicts: Vec<_> =
+        candidates
+            .iter()
+            .enumerate()
+            .map(|(i, (frame, hint))| {
+                candidates.iter().enumerate().any(|(j, (other, second))| {
+                    i != j
+                        && (overlap(*frame, *other) > 0.
+                            || hint.rows.iter().flatten().any(|id| {
+                                second.rows.iter().flatten().any(|other_id| id == other_id)
+                            }))
+                })
+            })
+            .collect();
+    candidates
+        .into_iter()
+        .zip(conflicts)
+        .filter_map(|((_, hint), conflict)| (!conflict).then_some(hint))
+        .collect()
+}
+
+fn vector_table(
+    page: &structure::PageStructure,
+    evidence: &super::diagnostic::Page,
+    table: &crate::document_geometry::Table,
+    bounds: &[[f32; 4]],
     [w, h]: [f32; 2],
 ) -> Option<Hint> {
     use crate::document_geometry::CellContent;
-    let [table] = evidence.tables.as_slice() else {
-        return None;
-    };
     if !(2..=32).contains(&table.rows) || !(2..=8).contains(&table.columns) {
         return None;
     }
@@ -1015,6 +1053,76 @@ fn matrix(
 mod tests {
     use super::*;
     use structure::{PageKind, Source, SourceLine};
+
+    #[test]
+    fn previews_disjoint_tables_without_reusing_or_deduplicating_occurrences() {
+        use crate::document_geometry::{Cell, CellContent, Table};
+        let mut fragments = Vec::new();
+        let mut bounds = Vec::new();
+        let mut source = Vec::new();
+        let mut tables = Vec::new();
+        for left in [0.05, 0.37, 0.69] {
+            let mut cells = Vec::new();
+            for r in 0..2 {
+                for c in 0..2 {
+                    let x = left + 0.10 * c as f32;
+                    let y = 0.1 + 0.12 * r as f32;
+                    let b = [x, y, x + 0.08, y + 0.08];
+                    let id = fragments.len();
+                    let text = if c == 0 { "Libellé" } else { "19,80" }.to_owned();
+                    fragments.push(text.clone());
+                    bounds.push(b);
+                    source.push(SourceLine {
+                        text,
+                        bounds: b,
+                        source: Source::Native,
+                    });
+                    cells.push(Cell {
+                        bounds: b,
+                        row: r,
+                        column: c,
+                        row_span: 1,
+                        column_span: 1,
+                        content: CellContent::Elements(vec![id]),
+                    });
+                }
+            }
+            tables.push(Table {
+                bounds: [left, 0.1, left + 0.20, 0.34],
+                rows: 2,
+                columns: 2,
+                cells,
+            });
+        }
+        let page = structure::analyze(source, PageKind::Native);
+        let mut proof = super::super::diagnostic::Page {
+            kind: super::super::diagnostic::PageKind::Native,
+            status: super::super::diagnostic::Status::Structured,
+            text_unverified: true,
+            skipped_fragments: 0,
+            fragments,
+            tables,
+            literal: Vec::new(),
+        };
+        let hints = vector(&page, &proof, &bounds, [1., 1.]);
+        assert_eq!(hints.len(), 3);
+        assert_eq!(
+            hints
+                .iter()
+                .flat_map(|h| h.rows.iter().flatten())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            12
+        );
+        // Rejecting one region must not suppress two disjoint good regions.
+        proof.tables[1].cells[0].content = CellContent::Uncertain;
+        assert_eq!(vector(&page, &proof, &bounds, [1., 1.]).len(), 2);
+        // A duplicated claim competes with the first table, not the third.
+        proof.tables.push(proof.tables[0].clone());
+        let hints = vector(&page, &proof, &bounds, [1., 1.]);
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[0].rows[0][0], 8);
+    }
 
     #[test]
     fn topology_tracks_cell_tokens_without_flattening_spans() {

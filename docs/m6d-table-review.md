@@ -169,3 +169,69 @@ boîtes concurrentes) restent refusés. Ce test isole l'association : les
 boîtes et résultats OCR y sont contrôlés, pas prédits. Les tests sur le
 vrai ONNX synthétique qualifient séparément le détecteur et la topologie,
 et non le pipeline Windows sur tout document.
+
+## Plusieurs tableaux par page et pilote Table Transformer
+
+La revue accepte une liste d'aperçus issus de la géométrie déjà qualifiée
+par le worker. Chaque tableau doit en plus retrouver ses occurrences
+textuelles à leur position. Une région incertaine ne bloque pas une région
+disjointe, et des revendications qui se recouvrent ou réutilisent une
+occurrence sont écartées. Deux cellules contenant la même valeur à des
+positions différentes restent distinctes. Le parcours SLANet+ antérieur
+reste inchangé et peut encore ne proposer qu'un seul tableau.
+
+Le pilote isolé `research/layout-md/table_transformer_pilot.py` sépare
+détection des régions et proposition des cellules. Une grande région
+prédite qui recouvre deux îlots de contours ne fusionne pas les deux
+tableaux. Chaque îlot est examiné séparément, avec deux marges et
+correspondance unique entre cellules et rectangles peints. Un rectangle
+vide doit rester visible dans la structure, au même titre qu'un rectangle
+avec du texte. Le compte rendu ne contient ni texte, ni image, ni coordonnées.
+
+Ce pilote n'est pas chargé par l'application. Ses rectangles viennent
+d'une fixture ou d'une mesure indépendante en pixels, **pas** d'une
+attestation LPAC. `GeometryV1` expose des traits et peut s'abstenir sur la
+page entière ; il ne faut donc pas présumer que le worker fournit les
+rectangles nécessaires sur un PDF réel. Le pilote reste fermé si les
+preuves manquent. Avant activation : qualifier ces preuves via le worker
+réel, intégrer le modèle et son post-traitement sans Python, mesurer la
+mémoire et la latence sous Windows et qualifier scans/sans bordures.
+Aucun changement des commandes IPC, de la transcription ni des exports.
+
+### Rejouer le pilote hors ligne
+
+Préparer un environnement de recherche Python avec PyTorch CPU 2.8,
+torchvision 0.23, transformers 4.53.3, timm 1.0.19, Pillow, NumPy et
+PyMuPDF (utilisé par le post-traitement). Télécharger à l'avance
+`config.json` et `model.safetensors` dans chacun des répertoires
+`det` et `structure` sous le dossier des modèles :
+
+- [Détection Microsoft, révision 2357cbe](https://huggingface.co/microsoft/table-transformer-detection/tree/2357cbe2b5a5d1c03e54f32764f06058933b65ab)
+- [Grille Microsoft v1.1 All, révision 7587a7e](https://huggingface.co/microsoft/table-transformer-structure-recognition-v1.1-all/tree/7587a7ef111d9dcbf8ac695f1376ab7014340a0c)
+- [Post-traitement Microsoft épinglé](https://github.com/microsoft/table-transformer/blob/16d124f616109746b7785f03085100f1f6247575/src/postprocess.py)
+  à fournir comme fichier Python local.
+
+Le script vérifie les empreintes des poids et du post-traitement. Aucun
+poids ni binaire n'est distribué. Ensuite, depuis la racine du dépôt :
+
+```bash
+python research/layout-md/make_table_transformer_fixture.py /tmp/tatr-fixture
+python research/layout-md/table_transformer_pilot.py \
+  --image /tmp/tatr-fixture/three-tables.png \
+  --rectangles /tmp/tatr-fixture/rectangles.json \
+  --models /chemin/vers/les-modeles --reference /chemin/vers/postprocess.py
+(cd research/layout-md && python -m unittest -v test_table_transformer_pilot)
+```
+
+Le test contrôlé vérifie trois îlots, une détection qui en recouvre deux,
+les collisions, les fausses cellules et les rangées réellement vides. Un
+refus d'un îlot n'est pas une perte de texte. Un résultat positif avec des
+boîtes injectées ne vaut pas qualification du modèle ni du portable.
+
+Résultat de ce pilote (CPU Linux) : le détecteur sépare correctement les
+trois régions de la fixture à trois tableaux, mais le contrôle strict
+n'en accepte encore aucune. Le cas réel couvre le tableau visé mais
+s'abstient également : une proposition surnuméraire recouvre encore de
+l'encre, et l'autre marge n'est pas stable. Ce résultat est distinct du
+premier diagnostic, qui mesurait la correspondance avec les rectangles
+et les repères sans imposer cette vérification raster supplémentaire.

@@ -153,6 +153,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
     : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
   const canRotate = onRotation && page.image && page.orientation &&
     (page.pageKind !== "native" || page.notices?.includes("native_unverified"));
+  const tables = page.tableHints ?? [];
   const changed = Boolean(draft);
   const canTranscribe = Boolean(page.image);
   const revisit = (to: number) => {
@@ -306,22 +307,22 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
           setOmitConfirmed(null);
         }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
       </details>)}
-    {resolution !== "omitted" && text === initialText && page.tableHint && (
-      <details className="ocr-disclosure">
-        <summary>Aperçu du tableau</summary>
+    {resolution !== "omitted" && text === initialText && tables.map((table, tableIndex) => (
+      <details className="ocr-disclosure" key={tableIndex}>
+        <summary>{tables.length === 1 ? "Aperçu du tableau" : `Aperçu du tableau ${tableIndex + 1}`}</summary>
         <p>Structure proposée, à comparer avec l’original. Le texte de la revue et les exports ne changent pas.</p>
         <div style={{ overflowX: "auto" }}>
-          <table aria-label="Proposition de structure du tableau">
-            <tbody>{(page.tableHint.cells ?? page.tableHint.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
-              {row.map((line, j) => <td key={j} rowSpan={page.tableHint?.spans?.[i]?.[j]?.[0]}
-                colSpan={page.tableHint?.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem", whiteSpace: "pre-line" }}>
+          <table aria-label={tables.length === 1 ? "Proposition de structure du tableau" : `Proposition de structure du tableau ${tableIndex + 1}`}>
+            <tbody>{(table.cells ?? table.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
+              {row.map((line, j) => <td key={j} rowSpan={table.spans?.[i]?.[j]?.[0]}
+                colSpan={table.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem", whiteSpace: "pre-line" }}>
                 {line ?? "Non renseignée"}
               </td>)}
             </tr>)}</tbody>
           </table>
         </div>
       </details>
-    )}
+    ))}
     <details className="ocr-disclosure ocr-diagnostics">
       <summary>Diagnostic de lecture</summary>
       <dl>
