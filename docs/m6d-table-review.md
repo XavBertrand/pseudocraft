@@ -314,3 +314,21 @@ dont le code postal est collé à un résidu OCR dans un en-tête scolaire. Le t
 vérifie aussi la restauration à l’identique et l’absence de ces détections sans
 le contexte attendu. Ces règles ne démontrent ni la couverture de tous les
 identifiants ni la cohérence de tous les alias sur un document réel.
+
+### Vérification des lignes qui traversent plusieurs cellules
+
+Si les rails prédits ne sont pas corroborés, chaque rail peut être rapproché
+d’un trait continu du rendu local (au plus 12 pixels, et moins sur une grille
+serrée). Deux traits plausibles, un trait discontinu ou un recadrage vers un
+autre tableau ne sont pas acceptés. Toutes les bordures sont revérifiées après
+le recalage, notamment autour des cellules fusionnées.
+
+Une ligne OCR qui traverse des cellules d’une même rangée peut être répartie
+si les fragments natifs positionnés ou une relecture OCR de chaque intersection
+rendent exactement les mêmes mots dans le même ordre. Accents, ponctuation
+et chiffres doivent correspondre. Rien n'est ajouté au texte d’origine ; une
+séparation entre cellules devient un saut de ligne et les offsets sont
+recalculés. Le Markdown n’utilise que les fragments ainsi rattachés au texte
+pseudonymisé. Si un contrôle échoue, l’application conserve le texte et ne
+présente la grille qu’à titre de proposition. Les PDF dont les glyphes natifs
+ont déjà été validés conservent leurs offsets d’origine.

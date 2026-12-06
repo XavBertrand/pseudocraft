@@ -217,7 +217,7 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
-  tatr?: { status: string; detected: number; proposals: number; corroborated: number; issues?: string[]; previewOcrCells?: number };
+  tatr?: { status: string; detected: number; proposals: number; corroborated: number; issues?: string[]; previewOcrCells?: number; splitLines?: number; adjustedGrids?: number };
   tableHints?: { method: "vector" | "slanet" | "tatrVerified" | "tatrCandidate"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] }[];
   tableReview?: {
     status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"

@@ -451,11 +451,30 @@ impl Document {
             }
         }
         if let Some(mut models) = engine.take_table_transformer() {
-            let (hints, tables, report) =
-                tatr_review::analyze(&mut models, frame, &page.structure, &positioned, |bounds| {
-                    read_table_preview_cell(engine, frame, bounds)
-                });
+            let allow_splits = page.evidence.native_glyphs.is_empty()
+                && page.evidence.pdf_viewport.is_none()
+                && page.structure.coverage != structure::Coverage::VerifiedNative;
+            let (hints, tables, report) = tatr_review::analyze(
+                &mut models,
+                frame,
+                &mut page.structure,
+                &positioned,
+                allow_splits,
+                |bounds| tatr_review::read_table_cell(engine, frame, bounds),
+            );
             engine.tatr = Some(models);
+            if report.split_lines > 0 {
+                page.lines = page
+                    .structure
+                    .lines
+                    .iter()
+                    .map(|line| Line {
+                        text: line.text.clone(),
+                        bounds: line.bounds,
+                        pdf_bounds: None,
+                    })
+                    .collect();
+            }
             page.tatr = Some(report);
             if !hints.is_empty() {
                 page.table_hints = hints;
@@ -541,42 +560,6 @@ fn read_cell_crop(engine: &mut Reader, frame: &Frame, [l, t, r, b]: [f32; 4]) ->
         return None;
     }
     lines.pop().map(|line| line.text)
-}
-
-// This crop is only used for a proposed preview on already visible borders;
-// shrink by the raster tolerance to exclude neighbouring cells and rails.
-fn read_table_preview_cell(
-    engine: &mut Reader,
-    frame: &Frame,
-    [l, t, r, b]: [f32; 4],
-) -> Option<String> {
-    let [w, h] = frame.dimensions();
-    let region = RasterRegion {
-        left: (l * w as f32).ceil() as u32 + 4,
-        top: (t * h as f32).ceil() as u32 + 4,
-        right: ((r * w as f32).floor() as u32).saturating_sub(4),
-        bottom: ((b * h as f32).floor() as u32).saturating_sub(4),
-    };
-    if region.left >= region.right
-        || region.top >= region.bottom
-        || region.w() > 900
-        || region.h() > 180
-    {
-        return None;
-    }
-    let cropped = frame.crop(region)?;
-    let [w, h] = cropped.dimensions();
-    let lines = engine.read(cropped.pixels(), w, h).ok()?;
-    if lines.is_empty() || lines.iter().any(|line| line.text.trim().is_empty()) {
-        return None;
-    }
-    Some(
-        lines
-            .into_iter()
-            .map(|line| line.text)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
 }
 
 fn finish(

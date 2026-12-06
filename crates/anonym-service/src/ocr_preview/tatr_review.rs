@@ -3,16 +3,16 @@
 //! overall coverage. All coordinates in this module are display fractions.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod cell_proof;
+
+use super::table_review::Text;
 use super::{
     RasterRegion,
     structure::StructuredLine,
     tatr_runtime::{Box as Object, Class},
 };
 #[cfg(any(windows, all(test, feature = "pdf-compat-research")))]
-use super::{
-    structure::PageStructure,
-    table_review::{Hint, Text},
-};
+use super::{structure::PageStructure, table_review::Hint};
 
 type Bounds = [f32; 4];
 const MAX_TABLES: usize = 6;
@@ -45,6 +45,8 @@ pub struct Report {
     pub corroborated: usize,
     pub issues: Vec<&'static str>,
     pub preview_ocr_cells: usize,
+    pub split_lines: usize,
+    pub adjusted_grids: usize,
 }
 
 impl Report {
@@ -233,6 +235,51 @@ fn associate(table: &mut LocatedTable, lines: &[StructuredLine]) -> Result<(), &
     Ok(())
 }
 
+// On failure the caller discards the entire scratch table and split plan.
+fn associate_by_cells(
+    table: &mut LocatedTable,
+    lines: &[StructuredLine],
+    native: &[Text],
+    split_ids: &mut usize,
+    mut read_cell: impl FnMut(Bounds) -> Option<String>,
+) -> Option<cell_proof::Splits> {
+    let mut splits = cell_proof::Splits::new();
+    let mut occupied = vec![false; table.rows];
+    for c in &mut table.cells {
+        c.lines.clear();
+    }
+    for (i, line) in lines.iter().enumerate() {
+        if !valid(line.bounds) || shared(table.bounds, line.bounds) == 0. {
+            continue;
+        }
+        let overlap = shared(table.bounds, line.bounds) / area(line.bounds);
+        if overlap < 0.95 || line.text.trim().is_empty() {
+            return None;
+        }
+        if let Some(cell) = owner(table, line.bounds) {
+            let c = &mut table.cells[cell];
+            occupied[c.row..c.row + c.rs].fill(true);
+            c.lines.push(i);
+        } else {
+            let parts = cell_proof::split(table, line, native, &mut read_cell)?;
+            let mut selected = Vec::new();
+            for (cell, part) in parts {
+                let c = &mut table.cells[cell];
+                occupied[c.row..c.row + c.rs].fill(true);
+                let id = *split_ids;
+                c.lines.push(id);
+                selected.push((id, part));
+                *split_ids += 1;
+            }
+            splits.insert(i, selected);
+        }
+    }
+    (!splits.is_empty()
+        && occupied.into_iter().all(|v| v)
+        && table.cells.iter().filter(|c| !c.lines.is_empty()).count() >= table.rows)
+        .then_some(splits)
+}
+
 fn affine(b: Bounds, within: Bounds) -> Bounds {
     let [l, t, r, bt] = within;
     [
@@ -311,8 +358,9 @@ fn bordered(cell: Bounds, pixels: &[u8], [w, h]: [u32; 2]) -> bool {
 pub(super) fn analyze(
     models: &mut super::tatr_runtime::Models,
     frame: &super::frame::Frame,
-    page: &PageStructure,
+    page: &mut PageStructure,
     native: &[Text],
+    allow_splits: bool,
     mut read_cell: impl FnMut(Bounds) -> Option<String>,
 ) -> (Vec<Hint>, Vec<LocatedTable>, Report) {
     let dims = frame.dimensions();
@@ -344,6 +392,10 @@ pub(super) fn analyze(
         return (hints, verified, info);
     }
     let mut preview_ocr_remaining = MAX_PREVIEW_OCR_CELLS;
+    let mut guided_remaining = 36;
+    let mut committed_splits = cell_proof::Splits::new();
+    let mut next_id = page.lines.len();
+    let mut claimed = std::collections::BTreeSet::new();
     for (i, candidate) in candidates.iter().enumerate() {
         if candidates
             .iter()
@@ -377,16 +429,50 @@ pub(super) fn analyze(
             info.issue("invalidGrid");
             continue;
         }
-        let association = associate(&mut table, &page.lines);
-        if let Err(reason) = association {
-            info.issue(reason);
+        let adjusted = table
+            .cells
+            .iter()
+            .any(|c| !bordered(c.bounds, frame.pixels(), dims))
+            .then(|| cell_proof::snap(&table, frame.pixels(), dims))
+            .flatten();
+        let adjusted = adjusted.filter(|new| {
+            !candidates
+                .iter()
+                .enumerate()
+                .any(|(j, o)| j != i && shared(new.bounds, o.bounds) > 0.)
+        });
+        if let Some(new) = adjusted {
+            table = new;
+            info.adjusted_grids += 1;
         }
+        let mut association = associate(&mut table, &page.lines);
         let borders = table
             .cells
             .iter()
             .map(|c| bordered(c.bounds, frame.pixels(), dims))
             .collect::<Vec<_>>();
         let has_borders = borders.iter().all(|&b| b);
+        let mut proposed_splits = cell_proof::Splits::new();
+        let mut trial_next = next_id;
+        if allow_splits && has_borders && association == Err("textCrossesCells") {
+            let mut trial = table.clone();
+            if let Some(splits) =
+                associate_by_cells(&mut trial, &page.lines, native, &mut trial_next, |bounds| {
+                    if guided_remaining == 0 {
+                        return None;
+                    }
+                    guided_remaining -= 1;
+                    read_cell(bounds)
+                })
+            {
+                table = trial;
+                proposed_splits = splits;
+                association = Ok(());
+            }
+        }
+        if let Err(reason) = association {
+            info.issue(reason);
+        }
         if !has_borders {
             info.issue("unverifiedBorders");
         }
@@ -399,7 +485,23 @@ pub(super) fn analyze(
         if hidden_ink {
             info.issue("unverifiedEmptyCell");
         }
-        let trusted = associated && has_borders && !hidden_ink;
+        let own = table
+            .cells
+            .iter()
+            .flat_map(|c| c.lines.iter().copied())
+            .filter(|&id| id < page.lines.len())
+            .chain(proposed_splits.keys().copied())
+            .collect::<std::collections::BTreeSet<_>>();
+        let competing_text = own.iter().any(|id| claimed.contains(id));
+        if competing_text {
+            info.issue("overlappingRegions");
+        }
+        let trusted = associated && has_borders && !hidden_ink && !competing_text;
+        let split_text = proposed_splits
+            .values()
+            .flatten()
+            .map(|(id, line)| (*id, line.text.as_str()))
+            .collect::<std::collections::BTreeMap<_, _>>();
         let mut cells = vec![Vec::new(); table.rows];
         let mut spans = vec![Vec::new(); table.rows];
         for (i, c) in table.cells.iter().enumerate() {
@@ -407,7 +509,12 @@ pub(super) fn analyze(
                 (!c.lines.is_empty()).then(|| {
                     c.lines
                         .iter()
-                        .map(|&j| page.lines[j].text.as_str())
+                        .filter_map(|&j| {
+                            page.lines
+                                .get(j)
+                                .map(|p| p.text.as_str())
+                                .or_else(|| split_text.get(&j).copied())
+                        })
                         .collect::<Vec<_>>()
                         .join("\n")
                 })
@@ -455,6 +562,10 @@ pub(super) fn analyze(
         info.proposals += 1;
         if trusted {
             info.corroborated += 1;
+            info.split_lines += proposed_splits.len();
+            claimed.extend(own);
+            next_id = trial_next;
+            committed_splits.extend(proposed_splits);
             verified.push(table);
         }
         hints.push(Hint {
@@ -468,7 +579,46 @@ pub(super) fn analyze(
             spans,
         });
     }
+    cell_proof::apply(page, committed_splits, &mut verified);
     (hints, verified, info)
+}
+
+// Used only for a proposed cell on already visible borders;
+// shrink by the raster tolerance to exclude neighbouring cells and rails.
+#[cfg(any(windows, all(test, feature = "pdf-compat-research")))]
+pub(super) fn read_table_cell(
+    engine: &mut super::recognizer::Reader,
+    frame: &super::frame::Frame,
+    [l, t, r, b]: [f32; 4],
+) -> Option<String> {
+    let [w, h] = frame.dimensions();
+    let vertical_inset = if (b - t) * (h as f32) < 40. { 1 } else { 4 };
+    let region = RasterRegion {
+        left: (l * w as f32).ceil() as u32 + 4,
+        top: (t * h as f32).ceil() as u32 + vertical_inset,
+        right: ((r * w as f32).floor() as u32).saturating_sub(4),
+        bottom: ((b * h as f32).floor() as u32).saturating_sub(vertical_inset),
+    };
+    if region.left >= region.right
+        || region.top >= region.bottom
+        || region.w() > 900
+        || region.h() > 180
+    {
+        return None;
+    }
+    let cropped = frame.crop(region)?;
+    let [w, h] = cropped.dimensions();
+    let lines = engine.read(cropped.pixels(), w, h).ok()?;
+    if lines.is_empty() || lines.iter().any(|line| line.text.trim().is_empty()) {
+        return None;
+    }
+    Some(
+        lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 #[cfg(test)]
@@ -536,6 +686,101 @@ mod tests {
         assert_eq!(verified.cells[3].lines, vec![1]);
     }
 
+    fn test_grid(delta: f32) -> LocatedTable {
+        topology(&[
+            object(Class::Table, [0.2 + delta, 0.2, 0.8, 0.8]),
+            object(Class::Row, [0.2 + delta, 0.2, 0.8, 0.5]),
+            object(Class::Row, [0.2 + delta, 0.5, 0.8, 0.8]),
+            object(Class::Column, [0.2 + delta, 0.2, 0.5 + delta, 0.8]),
+            object(Class::Column, [0.5 + delta, 0.2, 0.8, 0.8]),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn snaps_displaced_rails_only_when_each_rail_has_one_visible_match() {
+        let w = 800;
+        let h = 600;
+        let mut pixels = vec![255; w * h];
+        for y in 120..=480 {
+            for x in [160, 400, 640] {
+                pixels[y * w + x] = 0;
+            }
+        }
+        for y in [120, 300, 480] {
+            for x in 160..=640 {
+                pixels[y * w + x] = 0;
+            }
+        }
+        let dims = [800, 600];
+        let guessed = test_grid(0.005);
+        assert!(
+            guessed
+                .cells
+                .iter()
+                .any(|c| !bordered(c.bounds, &pixels, dims))
+        );
+        let good = cell_proof::snap(&guessed, &pixels, dims).unwrap();
+        assert_eq!(good.cells[0].bounds, [0.2, 0.2, 0.5, 0.5]);
+        for y in 120..=480 {
+            pixels[y * w + 407] = 0;
+        }
+        assert!(cell_proof::snap(&guessed, &pixels, dims).is_none());
+    }
+
+    #[test]
+    fn split_uses_exact_fragments_and_updates_export_line_references() {
+        use super::super::structure::{PageKind, Source, SourceLine, analyze};
+        let line = |text: &str, bounds| SourceLine {
+            text: text.to_owned(),
+            bounds,
+            source: Source::Ocr,
+        };
+        let mut page = analyze(
+            vec![
+                line("En-tête", [0.20, 0.07, 0.42, 0.10]),
+                line("Épreuve   17,50", [0.30, 0.26, 0.65, 0.29]),
+                line("Autre 17,50", [0.30, 0.55, 0.65, 0.59]),
+            ],
+            PageKind::Mixed,
+        );
+        let native = [Text {
+            text: "Épreuve".to_owned(),
+            bounds: [0.30, 0.26, 0.38, 0.29],
+        }];
+        let table = test_grid(0.);
+        let mut guessed = table.clone();
+        let mut next = page.lines.len();
+        assert!(
+            associate_by_cells(&mut guessed, &page.lines, &native, &mut next, |_| Some(
+                "17,05".to_owned()
+            ))
+            .is_none()
+        );
+        let mut verified = table;
+        let mut next = page.lines.len();
+        let splits = associate_by_cells(&mut verified, &page.lines, &native, &mut next, |rect| {
+            Some(if rect[0] < 0.5 { "Autre" } else { "17,50" }.to_owned())
+        })
+        .unwrap();
+        assert_eq!(splits.len(), 2);
+        cell_proof::apply(&mut page, splits, std::slice::from_mut(&mut verified));
+        assert_eq!(page.text, "En-tête\nÉpreuve\n17,50\nAutre\n17,50");
+        assert!(
+            page.lines
+                .iter()
+                .all(|l| page.text.get(l.start..l.end) == Some(&l.text))
+        );
+        assert_eq!(
+            verified
+                .cells
+                .iter()
+                .map(|c| c.lines.clone())
+                .collect::<Vec<_>>(),
+            [vec![1], vec![2], vec![3], vec![4]]
+        );
+    }
+
     #[test]
     fn visible_rails_not_just_intersections_corroborate_a_border() {
         let mut img = vec![255; 100 * 100];
@@ -574,7 +819,7 @@ mod tests {
             File::open(env("PSEUDOCRAFT_TATR_FRAME")).unwrap(),
         ))
         .unwrap();
-        let page = reader.recognize_worker_frame(frame.clone(), None).unwrap();
+        let mut page = reader.recognize_worker_frame(frame.clone(), None).unwrap();
         assert_eq!(
             page.orientation.applied,
             super::super::orientation::QuarterTurn::Deg0
@@ -589,7 +834,14 @@ mod tests {
                 bounds: n.bounds,
             })
             .collect::<Vec<_>>();
-        let (_, _, report) = analyze(&mut models, &frame, &page.structure, &native, |_| None);
+        let (_, _, report) = analyze(
+            &mut models,
+            &frame,
+            &mut page.structure,
+            &native,
+            true,
+            |bounds| read_table_cell(&mut reader, &frame, bounds),
+        );
         println!("{}", serde_json::to_string(&report).unwrap());
         assert_ne!(report.status, "inferenceUnavailable");
     }
