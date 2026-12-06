@@ -247,7 +247,7 @@ export interface OcrPreviewPage {
     text?: string;
     coverage?: "verifiedNative" | "unverified" | "needsReview";
     layout?: "lines" | "columns" | "tableCandidate" | "ambiguous";
-    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit")[];
+    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit" | "conflictingSources")[];
   } | null;
   orientation?: {
     applied: OcrRotation;

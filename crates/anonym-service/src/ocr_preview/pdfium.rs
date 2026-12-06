@@ -245,8 +245,8 @@ impl Document {
         table_review: bool,
     ) -> Result<Page, Error> {
         let meta = self.pages.get(page).ok_or(Error::OutOfRange)?;
-        // The broker offers geometry and pixels only; native evidence, if
-        // any, comes from the independently bounded PDFCraft text proof.
+        // The strict PDFCraft path may prove native coverage. PDFium's
+        // positioned candidates can only corroborate individual rendered lines.
         let mut result = Page {
             page,
             page_count: self.page_count(),
@@ -304,7 +304,8 @@ impl Document {
                 let decision = manual.map_or_else(Decision::unavailable, Decision::manual);
                 finish(&mut result, decision, structure, Some(admission));
                 if table_review {
-                    self.add_table_review(engine, &frame, &mut result);
+                    let native = self.table_native(&result);
+                    self.add_table_review(engine, &frame, &mut result, native);
                 }
                 return Ok(result);
             }
@@ -345,7 +346,8 @@ impl Document {
                     result.evidence.native_glyphs = place_native_glyphs(glyphs, order, &structure);
                     finish(&mut result, decision, structure, Some(admission));
                     if table_review {
-                        self.add_table_review(engine, &frame, &mut result);
+                        let native = self.table_native(&result);
+                        self.add_table_review(engine, &frame, &mut result, native);
                     }
                     return Ok(result);
                 }
@@ -355,25 +357,69 @@ impl Document {
             }
             None => (),
         }
-        let review_frame = table_review.then(|| frame.clone());
-        match engine.recognize_worker_frame(frame, manual) {
+        let mut native = None;
+        match engine.recognize_worker_frame(frame.clone(), manual) {
             Ok(read) => {
                 result.evidence.ocr = Some(OcrTransform::new(
                     dimensions,
                     None,
                     read.orientation.applied,
                 ));
-                finish(&mut result, read.orientation, read.structure, None);
+                let mut structure = read.structure;
+                if read.orientation.applied == QuarterTurn::Deg0 {
+                    native = self.native_candidates(page);
+                    if let Some(native) = &native {
+                        let candidates = native.transcript_candidates();
+                        let count;
+                        (structure, count) =
+                            native_review::prefer(structure, &candidates, |bounds, expected| {
+                                corroborate_crop(engine, &frame, bounds, expected)
+                            });
+                        if count > 0 {
+                            result.notices.push("corroborated_native_preserved");
+                        }
+                    }
+                }
+                finish(&mut result, read.orientation, structure, None);
             }
-            Err(_) => result.notices.push("recognition_unavailable"),
+            Err(_) => {
+                result.notices.push("recognition_unavailable");
+                if table_review {
+                    native = self.table_native(&result);
+                }
+            }
         }
-        if let Some(frame) = review_frame {
-            self.add_table_review(engine, &frame, &mut result);
+        if table_review {
+            self.add_table_review(engine, &frame, &mut result, native);
         }
         Ok(result)
     }
-    fn add_table_review(&mut self, engine: &mut Reader, frame: &Frame, page: &mut Page) {
-        use self::diagnostic::{geometry_frame, native_frame, page_metrics};
+
+    fn native_candidates(&mut self, page: usize) -> Option<diagnostic::NativeV1> {
+        let g = self.pages.get(page)?.geometry()?;
+        let bytes = self
+            .sandbox
+            .request(self.stage.path(), &self.pdf, Request::NativeV1 { page })
+            .ok()
+            .map(zeroize::Zeroizing::new)?;
+        diagnostic::native_frame(&bytes, page, [g.width_pt, g.height_pt]).ok()
+    }
+
+    fn table_native(&mut self, page: &Page) -> Option<diagnostic::NativeV1> {
+        if page.orientation.applied != QuarterTurn::Deg0 {
+            return None;
+        }
+        self.native_candidates(page.page)
+    }
+
+    fn add_table_review(
+        &mut self,
+        engine: &mut Reader,
+        frame: &Frame,
+        page: &mut Page,
+        native: Option<diagnostic::NativeV1>,
+    ) {
+        use self::diagnostic::{geometry_frame, page_metrics};
         use super::table_review::Status;
 
         if page.orientation.applied != QuarterTurn::Deg0 {
@@ -384,16 +430,6 @@ impl Document {
             return;
         };
         let dims = [g.width_pt, g.height_pt];
-        let native = self
-            .sandbox
-            .request(
-                self.stage.path(),
-                &self.pdf,
-                Request::NativeV1 { page: page.page },
-            )
-            .ok()
-            .map(zeroize::Zeroizing::new)
-            .and_then(|bytes| native_frame(&bytes, page.page, dims).ok());
         let positioned = native
             .as_ref()
             .map_or_else(Vec::new, diagnostic::NativeV1::positioned);

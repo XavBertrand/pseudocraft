@@ -71,6 +71,9 @@ function usefulWarnings(page: OcrPreviewPage) {
   if (page.image && (has("mixed_raster_only") || has("native_unverified"))) {
     warnings.push("Comparez aussi le texte imprimé à l’original, y compris le texte présent dans les images.");
   }
+  if (structure.includes("conflictingSources")) {
+    warnings.push("La lecture automatique et le texte du PDF ne concordent pas partout. Comparez les passages concernés à l’original.");
+  }
   if (page.orientation?.status === "uncertain" || has("rotation_uncertain")) {
     warnings.push("Vérifiez le sens de lecture. Si besoin, tournez la page et relancez la lecture.");
   }

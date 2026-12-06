@@ -206,6 +206,11 @@ describe("persistent TXT desktop workspace", () => {
         { text: "", bounds: [0.1, 0.3, 0.8, 0.4] },
       ],
       notices: ["unreadable_lines"],
+      structure: {
+        lines: [{ source: "native" }, { source: "ocr" }],
+        coverage: "needsReview",
+        notices: ["conflictingSources"],
+      },
     };
     const next = {
       ...page, page: 1, pageVersion: 11, pageKind: "mixed", notices: ["unreadable_lines", "mixed_raster_only"],
@@ -233,6 +238,7 @@ describe("persistent TXT desktop workspace", () => {
     const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Pseudonymiser le document" });
     expect(within(review).getByRole("img").getAttribute("alt")).toBe("Vue d’origine de la page 1");
     expect(editor().value).toBe("A1ice Exemple\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    expect(within(review).getByText(/le texte du PDF ne concordent pas partout/)).toBeTruthy();
     expect((within(review).getByText("Diagnostic de lecture").parentElement as HTMLDetailsElement).open).toBe(false);
     expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
     fireEvent.click(within(review).getByRole("button", { name: "Afficher les zones à vérifier (1)" }));

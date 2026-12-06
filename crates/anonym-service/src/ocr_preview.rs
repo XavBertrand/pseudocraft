@@ -18,6 +18,8 @@ pub mod diagnostic;
 pub use diagnostic::diagnose_pdfium_geometry;
 #[cfg(any(feature = "pdf-compat-research", windows))]
 mod frame;
+#[cfg(any(windows, test))]
+mod native_review;
 mod recognizer;
 pub use recognizer::Reader;
 #[cfg(feature = "pdf-compat-research")]

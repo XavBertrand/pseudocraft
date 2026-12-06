@@ -110,3 +110,27 @@ cargo test --locked -p anonym-service --features ocr-preview --lib real_model_fe
 Ce test n'exécute PDFium hors confinement que pour la fabrication d'une
 fixture publique entièrement synthétique. Le parcours de l'application
 n'a pas de repli non confiné. Aucun résultat n'est présumé sur le PDF privé.
+
+## Transcription : privilégier le natif corroboré
+
+Le parcours PDFium de secours Windows réutilise la requête confinée et le
+validateur borné `NativeV1` du diagnostic. La même fusion s'applique à la
+revue et à sa relecture avant pseudonymisation ; SLANet+ reste facultatif
+et n'intervient ni dans le texte présenté ni dans la révision productrice.
+
+- À position unique, le texte natif remplace l'OCR s'il rend compte de
+  la ligne entière (Unicode NFC et espaces uniquement). Les fragments
+  éloignés sur une même ligne peuvent retrouver leur propre position,
+  sans constituer pour autant une grille.
+- En cas de divergence simple, une relecture OCR de l'union des deux
+  boîtes peut corroborer tout le texte natif (six essais au plus par
+  page, dans les limites du recadrage existant). Dans les autres cas,
+  le texte OCR demeure et la divergence est signalée. Un passage
+  illisible n'est pas remplacé automatiquement par une couche PDF.
+- L'ordre entre les lignes OCR, les passages raster et les marqueurs
+  d'illisibilité sont préservés. La couverture reste à vérifier ; le
+  chemin strict PDFCraft et son OCR ciblé ne changent pas. Hors de ce
+  chemin, l'OCR initial reste en pleine page faute de preuve exhaustive
+  de la couverture native. Le repli sans grille reste utilisable.
+- Aucun changement au worker, au confinement LPAC, à l'IPC, aux
+  modèles, à la persistance ou aux formats d'export.

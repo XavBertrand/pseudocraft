@@ -123,6 +123,18 @@ impl NativeV1 {
     }
 
     #[cfg(windows)]
+    pub(super) fn transcript_candidates(&self) -> Vec<super::structure::SourceLine> {
+        self.lines
+            .iter()
+            .map(|line| super::structure::SourceLine {
+                text: line.text.clone(),
+                bounds: line.bounds.map(|coord| coord as f32 / GRID as f32),
+                source: super::structure::Source::Native,
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
     pub(super) fn text_bytes(&self) -> usize {
         self.lines.iter().map(|l| l.text.len()).sum()
     }
