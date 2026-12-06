@@ -9,7 +9,12 @@ use serde::Serialize;
 
 #[cfg(windows)]
 use super::frame::Frame;
-use super::{Error, RasterRegion, recognizer::asset, structure};
+use super::{
+    Error, RasterRegion,
+    cache::{SLANET_BYTES, SLANET_NAME, SLANET_SHA256},
+    recognizer::asset,
+    structure,
+};
 
 const SIDE: usize = 488;
 const CLASSES: usize = 50;
@@ -21,8 +26,6 @@ const ROW_CLOSE: usize = 6;
 const CELL: usize = 48;
 const END: usize = 49;
 const STEPS: usize = 500;
-const SHA256: &str = "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da";
-pub const MODEL_NAME: &str = "slanet-plus.onnx";
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +34,8 @@ pub struct Hint {
     pub rows: Vec<Vec<usize>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Vec<Option<String>>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<Vec<[usize; 2]>>,
 }
 
 #[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
@@ -48,6 +53,39 @@ pub enum Status {
     Reconstructed,
 }
 
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Reason {
+    ImageUnavailable,
+    RuntimeFailure,
+    InvalidOutput,
+    NoCellTokens,
+    UnsupportedTopology,
+    WeakTokens,
+    InvalidCellBoxes,
+    RowOrder,
+    ColumnOrder,
+    IndependentColumns,
+    UnreadableRegion,
+    MultipleOwners,
+    ConflictingText,
+    UnmatchedText,
+    InsufficientSupport,
+}
+
+#[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attempt {
+    pub region: &'static str,
+    pub source_pixels: [u32; 2],
+    pub fitted_pixels: [u32; 2],
+    pub padded_pixels: [usize; 2],
+    pub predicted_cells: Option<usize>,
+    pub predicted_spans: Option<usize>,
+    pub usable_boxes: Option<usize>,
+    pub reason: Option<Reason>,
+}
+
 #[derive(Clone, Copy, Serialize, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -58,6 +96,7 @@ pub struct Report {
     pub assigned: usize,
     pub native: usize,
     pub rechecks: usize,
+    pub details: [Option<Attempt>; 3],
 }
 
 pub(super) struct Fallback {
@@ -69,7 +108,7 @@ pub(super) struct Fallback {
 impl Fallback {
     pub(super) fn new(dir: &Path) -> Self {
         Self {
-            path: dir.join(MODEL_NAME),
+            path: dir.join(SLANET_NAME),
             session: None,
             failure: None,
         }
@@ -80,7 +119,7 @@ impl Fallback {
             return Err(error);
         }
         if self.session.is_none() {
-            let result = asset(&self.path, SHA256, 7_782_138)
+            let result = asset(&self.path, SLANET_SHA256, SLANET_BYTES)
                 .map_err(|error| match error {
                     Error::MissingAssets => Status::ModelMissing,
                     _ => Status::ModelInvalid,
@@ -110,10 +149,13 @@ impl Fallback {
             page,
             native,
             dims,
-            |region| {
+            |region, detail| {
                 let session = self.session()?;
-                let crop = frame.crop(region).ok_or(Status::InferenceFailed)?;
-                recognize(session, crop.pixels(), crop.dimensions())
+                let crop = frame.crop(region).ok_or_else(|| {
+                    detail.reason = Some(Reason::ImageUnavailable);
+                    Status::InferenceFailed
+                })?;
+                recognize(session, crop.pixels(), crop.dimensions(), detail)
             },
             &mut recheck,
         )
@@ -133,50 +175,107 @@ fn load(bytes: &[u8]) -> Option<Session> {
         .then_some(s)
 }
 
-// We accept the regular subset of the pinned vocabulary. Spans, missing
-// tags, weak tokens, ragged and one-dimensional output all mean abstention;
-// model-predicted shapes alone never authorize a numeric association.
-/// A regular closed grid is supported, including unknown cells. Explicit
-/// spans remain unsupported: flattening a spanning value is unsafe.
-fn topology(tokens: &[usize]) -> Option<(usize, usize, Vec<usize>)> {
+const MAX_ROWS: usize = 32;
+const MAX_COLS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Anchor {
+    step: usize,
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+}
+
+#[derive(Debug)]
+struct Grid {
+    rows: usize,
+    cols: usize,
+    anchors: Vec<Anchor>,
+}
+
+/// Decode only a closed rectangular tiling. Pinned vocabulary 10..=28
+/// means colspan 2..20, and 29..=47 rowspan 2..20. Do not repair holes,
+/// collisions, out-of-range spans, or rows that end before their merges.
+fn topology(tokens: &[usize]) -> Option<Grid> {
     let mut t = tokens.iter().copied().enumerate().peekable();
     if t.peek().is_some_and(|&(_, x)| x == START) {
         t.next();
     }
-    let (mut rows, mut columns) = (0, 0);
+    let mut rows = 0;
     let mut section = None;
-    let mut cells = Vec::new();
+    let mut anchors = Vec::new();
+    let mut occupied = [[false; MAX_COLS]; MAX_ROWS];
     while let Some((_, tok)) = t.next() {
         match tok {
             1 | 3 if section.is_none() => section = Some(tok),
             2 | 4 if section == Some(tok - 1) => section = None,
-            ROW_OPEN => {
-                let mut n = 0;
+            ROW_OPEN if rows < MAX_ROWS => {
+                let mut col = 0;
                 loop {
                     let (step, token) = t.next()?;
+                    let (mut h, mut w) = (1, 1);
                     match token {
                         CELL => (),
-                        7 if t.next()?.1 == 8 && t.next()?.1 == 9 => (),
+                        7 => {
+                            loop {
+                                match t.next()?.1 {
+                                    8 => break,
+                                    c @ 10..=28 if w == 1 => w = c - 8,
+                                    r @ 29..=47 if h == 1 => h = r - 27,
+                                    _ => return None,
+                                }
+                            }
+                            if t.next()?.1 != 9 {
+                                return None;
+                            }
+                        }
                         ROW_CLOSE => break,
                         _ => return None,
                     }
-                    cells.push(step);
-                    n += 1;
-                    if n > 12 {
+                    while col < MAX_COLS && occupied[rows][col] {
+                        col += 1;
+                    }
+                    if rows + h > MAX_ROWS || col + w > MAX_COLS {
                         return None;
                     }
+                    for row in &mut occupied[rows..rows + h] {
+                        for slot in &mut row[col..col + w] {
+                            if std::mem::replace(slot, true) {
+                                return None;
+                            }
+                        }
+                    }
+                    anchors.push(Anchor {
+                        step,
+                        row: rows,
+                        col,
+                        row_span: h,
+                        col_span: w,
+                    });
+                    col += w;
                 }
-                if n < 2 || (columns != 0 && columns != n) {
-                    return None;
-                }
-                columns = n;
                 rows += 1;
-                if rows > 32 {
-                    return None;
-                }
             }
             END if section.is_none() && rows >= 3 && t.peek().is_none() => {
-                return Some((rows, columns, cells));
+                let cols = occupied[..rows]
+                    .iter()
+                    .filter_map(|row| row.iter().rposition(|&x| x))
+                    .max()
+                    .map(|last| last + 1)?;
+                if cols < 2
+                    || occupied[..rows]
+                        .iter()
+                        .any(|row| !row[..cols].iter().all(|&x| x))
+                    || occupied[rows..].iter().flatten().any(|&x| x)
+                {
+                    return None;
+                }
+                return Some(Grid {
+                    rows,
+                    cols,
+                    anchors,
+                });
             }
             _ => return None,
         }
@@ -186,17 +285,24 @@ fn topology(tokens: &[usize]) -> Option<(usize, usize, Vec<usize>)> {
 
 #[derive(Debug)]
 struct Prediction {
-    rows: usize,
-    cols: usize,
+    grid: Grid,
     boxes: Vec<Option<[f32; 4]>>,
 }
 
-fn recognize(session: &mut Session, pixels: &[u8], [w, h]: [u32; 2]) -> Result<Prediction, Status> {
+fn recognize(
+    session: &mut Session,
+    pixels: &[u8],
+    [w, h]: [u32; 2],
+    detail: &mut Attempt,
+) -> Result<Prediction, Status> {
+    detail.reason = Some(Reason::RuntimeFailure);
     let original =
         image::GrayImage::from_raw(w, h, pixels.to_vec()).ok_or(Status::InferenceFailed)?;
     let scale = SIDE as f32 / w.max(h) as f32;
     let rw = ((w as f32 * scale).round() as u32).max(1);
     let rh = ((h as f32 * scale).round() as u32).max(1);
+    detail.fitted_pixels = [rw, rh];
+    detail.padded_pixels = [SIDE, SIDE];
     let scaled = image::imageops::resize(&original, rw, rh, image::imageops::FilterType::Triangle);
     let mut data = vec![0.0; 3 * SIDE * SIDE];
     for (ch, (mean, sd)) in [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)]
@@ -212,6 +318,7 @@ fn recognize(session: &mut Session, pixels: &[u8], [w, h]: [u32; 2]) -> Result<P
         .map_err(|_| Status::InferenceFailed)?;
     let inputs = ort::inputs![tensor].map_err(|_| Status::InferenceFailed)?;
     let out = session.run(inputs).map_err(|_| Status::InferenceFailed)?;
+    detail.reason = Some(Reason::InvalidOutput);
     let (shape, scores) = out[1]
         .try_extract_raw_tensor::<f32>()
         .map_err(|_| Status::InferenceFailed)?;
@@ -251,18 +358,38 @@ fn recognize(session: &mut Session, pixels: &[u8], [w, h]: [u32; 2]) -> Result<P
             break;
         }
     }
-    let (rows, cols, ids) = topology(&tokens).ok_or(Status::NoTable)?;
-    if minimum < 0.75 {
+    let raw = tokens.iter().filter(|&&t| matches!(t, 7 | CELL)).count();
+    detail.predicted_cells = Some(raw);
+    detail.predicted_spans = Some(
+        tokens
+            .windows(2)
+            .filter(|pair| pair[0] == 7 && (10..=47).contains(&pair[1]))
+            .count(),
+    );
+    if raw == 0 {
+        detail.usable_boxes = Some(0);
+        detail.reason = Some(Reason::NoCellTokens);
         return Err(Status::NoTable);
     }
-    Ok(Prediction {
-        rows,
-        cols,
-        boxes: ids
-            .into_iter()
-            .map(|i| decode_box(&boxes[8 * i..8 * i + 8], rw, rh))
-            .collect(),
-    })
+    let usable = |index: usize| decode_box(&boxes[8 * index..8 * index + 8], rw, rh);
+    detail.usable_boxes = Some(
+        tokens
+            .iter()
+            .enumerate()
+            .filter(|&(i, &t)| matches!(t, 7 | CELL) && usable(i).is_some())
+            .count(),
+    );
+    let Some(grid) = topology(&tokens) else {
+        detail.reason = Some(Reason::UnsupportedTopology);
+        return Err(Status::NoTable);
+    };
+    if minimum < 0.75 {
+        detail.reason = Some(Reason::WeakTokens);
+        return Err(Status::NoTable);
+    }
+    let boxes = grid.anchors.iter().map(|a| usable(a.step)).collect();
+    detail.reason = None;
+    Ok(Prediction { grid, boxes })
 }
 
 fn decode_box(quad: &[f32], w: u32, h: u32) -> Option<[f32; 4]> {
@@ -326,6 +453,7 @@ pub(super) fn vector(
     Some(Hint {
         method: "vector",
         cells: Vec::new(),
+        spans: Vec::new(),
         rows: rows
             .into_iter()
             .map(|row| row.into_iter().collect())
@@ -415,89 +543,130 @@ fn content_region(
         .into_iter()
         .filter(|(b, n)| *n >= 3 && b[2] - b[0] >= 0.18)
         .max_by_key(|(_, n)| *n)?;
-    let region = RasterRegion {
-        left: ((l - 0.035).max(0.) * w as f32).floor() as u32,
-        top: ((t - 0.018).max(0.) * h as f32).floor() as u32,
-        right: (((r + 0.035).min(1.)) * w as f32).ceil() as u32,
-        bottom: (((b + 0.018).min(1.)) * h as f32).ceil() as u32,
+    region([l, t, r, b], [w, h], [0.035, 0.018])
+}
+
+fn region([l, t, r, b]: [f32; 4], [w, h]: [u32; 2], [px, py]: [f32; 2]) -> Option<RasterRegion> {
+    let candidate = RasterRegion {
+        left: ((l - px).max(0.) * w as f32).floor() as u32,
+        top: ((t - py).max(0.) * h as f32).floor() as u32,
+        right: (((r + px).min(1.)) * w as f32).ceil() as u32,
+        bottom: (((b + py).min(1.)) * h as f32).ceil() as u32,
     };
-    (region.w() >= 32
-        && region.h() >= 32
-        && (region.w() as u64) * (region.h() as u64) <= u64::from(w) * u64::from(h) * 9 / 10)
-        .then_some(region)
+    (candidate.w() >= 32
+        && candidate.h() >= 32
+        && u64::from(candidate.w()) * u64::from(candidate.h())
+            <= u64::from(w) * u64::from(h) * 9 / 10)
+        .then_some(candidate)
+}
+
+fn text_extent(
+    page: &structure::PageStructure,
+    native: &[Text],
+    dims: [u32; 2],
+) -> Option<RasterRegion> {
+    let bounds = page
+        .lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| l.bounds)
+        .chain(native.iter().map(|l| l.bounds))
+        .filter(|&b| valid(b))
+        .reduce(union)?;
+    region(bounds, dims, [0.035, 0.02])
 }
 
 fn solve(
     page: &structure::PageStructure,
     native: &[Text],
     dims: [u32; 2],
-    mut infer: impl FnMut(RasterRegion) -> Result<Prediction, Status>,
+    mut infer: impl FnMut(RasterRegion, &mut Attempt) -> Result<Prediction, Status>,
     recheck: &mut impl FnMut([f32; 4], &str) -> bool,
 ) -> (Option<Hint>, Report) {
     let mut report = Report::default();
-    // OCR boxes may help trim margins, but no geometric table is required.
-    // Never use an annotated crop or crop away the page without a full-frame fallback.
-    for region in content_region(&page.lines, native, dims)
+    let band = content_region(&page.lines, native, dims);
+    let extent = text_extent(page, native, dims).filter(|e| {
+        band.is_none_or(|b| {
+            [e.left, e.top, e.right, e.bottom] != [b.left, b.top, b.right, b.bottom]
+        })
+    });
+    for (name, region) in band
         .into_iter()
-        .chain([full(dims)])
+        .map(|r| ("contentBand", r))
+        .chain(extent.into_iter().map(|r| ("textExtent", r)))
+        .chain([("fullPage", full(dims))])
     {
-        match infer(region) {
-            Err(s @ (Status::ModelMissing | Status::ModelInvalid)) => {
-                report.status = s;
-                break;
-            }
-            result => {
-                report.attempts += 1;
-                match result {
-                    Ok(p) => {
-                        let [l, t, r, b] = region.normalized(dims[0], dims[1]);
-                        let boxes = p
-                            .boxes
-                            .iter()
-                            .map(|b0| {
-                                b0.map(|[x, y, x1, y1]| {
-                                    [
-                                        l + x * (r - l),
-                                        t + y * (b - t),
-                                        l + x1 * (r - l),
-                                        t + y1 * (b - t),
-                                    ]
-                                })
-                            })
-                            .collect::<Vec<_>>();
-                        let aligned =
-                            associate(page, native, &boxes, p.cols, &mut |bounds, text| {
-                                if report.rechecks >= 6 {
-                                    return false;
-                                }
-                                report.rechecks += 1;
-                                recheck(bounds, text)
-                            });
-                        report.rows = p.rows;
-                        report.columns = p.cols;
-                        if let Some((cells, assigned, chosen)) = aligned {
-                            report.status = Status::Reconstructed;
-                            report.assigned = assigned;
-                            report.native = chosen;
-                            return (
-                                Some(Hint {
-                                    method: "slanet",
-                                    rows: Vec::new(),
-                                    cells,
-                                }),
-                                report,
-                            );
-                        }
-                        report.status = Status::UnverifiedCells;
+        let mut detail = Attempt {
+            region: name,
+            source_pixels: [region.w(), region.h()],
+            ..Attempt::default()
+        };
+        let result = infer(region, &mut detail);
+        if let Err(s @ (Status::ModelMissing | Status::ModelInvalid)) = result {
+            report.status = s;
+            break;
+        }
+        let index = report.attempts;
+        report.attempts += 1;
+        match result {
+            Ok(p) => {
+                let [l, t, r, b] = region.normalized(dims[0], dims[1]);
+                let boxes = p
+                    .boxes
+                    .iter()
+                    .map(|b0| {
+                        b0.map(|[x, y, x1, y1]| {
+                            [
+                                l + x * (r - l),
+                                t + y * (b - t),
+                                l + x1 * (r - l),
+                                t + y1 * (b - t),
+                            ]
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let judged = associate(page, native, &boxes, &p.grid, &mut |bounds, text| {
+                    if report.rechecks >= 6 {
+                        return false;
                     }
-                    Err(error) => {
-                        if report.status != Status::UnverifiedCells {
-                            report.status = error;
+                    report.rechecks += 1;
+                    recheck(bounds, text)
+                });
+                report.rows = p.grid.rows;
+                report.columns = p.grid.cols;
+                match judged {
+                    Ok((cells, assigned, chosen)) => {
+                        let mut spans = vec![vec![]; p.grid.rows];
+                        for a in &p.grid.anchors {
+                            spans[a.row].push([a.row_span, a.col_span]);
                         }
+                        report.status = Status::Reconstructed;
+                        report.assigned = assigned;
+                        report.native = chosen;
+                        report.details[index] = Some(detail);
+                        return (
+                            Some(Hint {
+                                method: "slanet",
+                                rows: Vec::new(),
+                                cells,
+                                spans,
+                            }),
+                            report,
+                        );
+                    }
+                    Err(reason) => {
+                        detail.reason = Some(reason);
+                        report.status = Status::UnverifiedCells;
                     }
                 }
             }
+            Err(error) => {
+                if report.status != Status::UnverifiedCells {
+                    report.status = error;
+                }
+            }
         }
+        report.details[index] = Some(detail);
     }
     (None, report)
 }
@@ -532,44 +701,77 @@ fn associate(
     page: &structure::PageStructure,
     native: &[Text],
     boxes: &[Option<[f32; 4]>],
-    cols: usize,
+    grid: &Grid,
     recheck: &mut impl FnMut([f32; 4], &str) -> bool,
-) -> Option<(Cells, usize, usize)> {
-    if cols == 0 || boxes.is_empty() || !boxes.len().is_multiple_of(cols) {
-        return None;
+) -> Result<(Cells, usize, usize), Reason> {
+    if boxes.len() != grid.anchors.len() || grid.cols == 0 || grid.rows == 0 {
+        return Err(Reason::InvalidCellBoxes);
     }
-    // Reject a grid whose reading order conflicts with its own cell locations.
     let mid = |b: [f32; 4], axis| (b[axis] + b[axis + 2]) * 0.5;
-    let mut prev_bottom = 0.;
+    let mut last_x = vec![0_f32; grid.rows];
+    let mut min_y = vec![1_f32; grid.rows];
+    let mut max_y = vec![0_f32; grid.rows];
+    let mut min_x = vec![1_f32; grid.cols];
+    let mut max_x = vec![0_f32; grid.cols];
     let mut extent = None;
-    let mut min_x = vec![1_f32; cols];
-    let mut max_x = vec![0_f32; cols];
-    for row in boxes.chunks_exact(cols) {
-        let mut last_x = 0.;
-        let mut lo_y = 1_f32;
-        let mut hi_y = 0_f32;
-        for (col, b) in row.iter().enumerate().filter_map(|(i, b)| Some((i, (*b)?))) {
-            if !valid(b) || mid(b, 0) <= last_x || mid(b, 1) <= prev_bottom {
-                return None;
-            }
-            last_x = mid(b, 0);
-            min_x[col] = min_x[col].min(last_x);
-            max_x[col] = max_x[col].max(last_x);
-            lo_y = lo_y.min(mid(b, 1));
-            hi_y = hi_y.max(mid(b, 1));
-            extent = Some(extent.map_or(b, |a| union(a, b)));
+    for (b, a) in boxes.iter().zip(&grid.anchors) {
+        let Some(b) = *b else { continue };
+        if !valid(b) {
+            return Err(Reason::InvalidCellBoxes);
         }
-        if hi_y < lo_y {
-            return None;
+        let cx = mid(b, 0);
+        let cy = mid(b, 1);
+        if cx <= last_x[a.row] {
+            return Err(Reason::ColumnOrder);
         }
-        prev_bottom = hi_y;
+        last_x[a.row] = cx;
+        if a.row_span == 1 {
+            min_y[a.row] = min_y[a.row].min(cy);
+            max_y[a.row] = max_y[a.row].max(cy);
+        }
+        if a.col_span == 1 {
+            min_x[a.col] = min_x[a.col].min(cx);
+            max_x[a.col] = max_x[a.col].max(cx);
+        }
+        extent = Some(extent.map_or(b, |e| union(e, b)));
     }
-    if max_x.iter().zip(min_x.iter().skip(1)).any(|(l, r)| l >= r)
-        || page.layout == structure::Layout::Columns
+    if min_y.iter().zip(&max_y).any(|(l, r)| l > r) {
+        return Err(Reason::InvalidCellBoxes);
+    }
+    if max_y.iter().zip(min_y.iter().skip(1)).any(|(l, r)| l >= r) {
+        return Err(Reason::RowOrder);
+    }
+    if min_x.iter().zip(&max_x).any(|(l, r)| l > r)
+        || max_x.iter().zip(min_x.iter().skip(1)).any(|(l, r)| l >= r)
     {
-        return None;
+        return Err(Reason::ColumnOrder);
     }
-    let extent = extent?;
+    if page.layout == structure::Layout::Columns {
+        return Err(Reason::IndependentColumns);
+    }
+    // A proposed merged cell cannot claim overlapping neighbors. Its
+    // geometry must intersect each logical row/column centre that it spans.
+    for (b, a) in boxes.iter().zip(&grid.anchors) {
+        let Some(b) = *b else {
+            if a.row_span > 1 || a.col_span > 1 {
+                return Err(Reason::InvalidCellBoxes);
+            }
+            continue;
+        };
+        for row in a.row..a.row + a.row_span {
+            let at = (min_y[row] + max_y[row]) * 0.5;
+            if a.row_span > 1 && !(b[1] < at && at < b[3]) {
+                return Err(Reason::RowOrder);
+            }
+        }
+        for col in a.col..a.col + a.col_span {
+            let at = (min_x[col] + max_x[col]) * 0.5;
+            if a.col_span > 1 && !(b[0] < at && at < b[2]) {
+                return Err(Reason::ColumnOrder);
+            }
+        }
+    }
+    let extent = extent.ok_or(Reason::InvalidCellBoxes)?;
     let mut cells = vec![None; boxes.len()];
     let mut chosen_native = 0;
     for line in page.lines.iter().filter(|line| valid(line.bounds)) {
@@ -578,11 +780,11 @@ fn associate(
         }
         // Unread regions within predicted table may contain a number.
         if line.text.trim().is_empty() {
-            return None;
+            return Err(Reason::UnreadableRegion);
         }
         if let Some(i) = owner(line.bounds, boxes) {
             if cells[i].is_some() {
-                return None;
+                return Err(Reason::MultipleOwners);
             }
             let mut candidates = native.iter().filter(|n| {
                 owner(n.bounds, boxes) == Some(i)
@@ -598,7 +800,7 @@ fn associate(
                     (&n.text, true)
                 }
                 // Two competing renderings in the same position are not resolved silently.
-                Some(_) => return None,
+                Some(_) => return Err(Reason::ConflictingText),
                 _ => (&line.text, line.source == structure::Source::Native),
             };
             cells[i] = Some(text.clone());
@@ -612,12 +814,13 @@ fn associate(
             .iter()
             .filter(|n| valid(n.bounds) && overlap(n.bounds, line.bounds) >= 0.65 * area(n.bounds))
             .map(|n| Some((owner(n.bounds, boxes)?, n)))
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Option<Vec<_>>>()
+            .ok_or(Reason::UnmatchedText)?;
         parts.sort_by(|a, b| a.1.bounds[0].total_cmp(&b.1.bounds[0]));
         if parts.len() < 2
             || parts.windows(2).any(|p| {
                 p[0].0 >= p[1].0
-                    || p[0].0 / cols != p[1].0 / cols
+                    || grid.anchors[p[0].0].row != grid.anchors[p[1].0].row
                     || overlap(p[0].1.bounds, p[1].1.bounds) > 0.
             })
             || !line
@@ -625,31 +828,33 @@ fn associate(
                 .split_whitespace()
                 .eq(parts.iter().flat_map(|(_, n)| n.text.split_whitespace()))
         {
-            return None;
+            return Err(Reason::UnmatchedText);
         }
         for (i, n) in parts {
             if cells[i].replace(n.text.clone()).is_some() {
-                return None;
+                return Err(Reason::MultipleOwners);
             }
             chosen_native += 1;
         }
     }
     let assigned = cells.iter().flatten().count();
-    // There must be independent text in every row and column; unknown cells
-    // are visibly marked, not interpolated or labelled empty.
-    if assigned * 2 < cells.len()
-        || cells
-            .chunks_exact(cols)
-            .any(|row| row.iter().all(Option::is_none))
-        || (0..cols).any(|col| cells.iter().skip(col).step_by(cols).all(Option::is_none))
-    {
-        return None;
+    let mut row_support = vec![false; grid.rows];
+    let mut col_support = vec![false; grid.cols];
+    let mut matrix = vec![vec![]; grid.rows];
+    for (a, text) in grid.anchors.iter().zip(cells) {
+        if text.is_some() {
+            row_support[a.row..a.row + a.row_span].fill(true);
+            col_support[a.col..a.col + a.col_span].fill(true);
+        }
+        matrix[a.row].push(text);
     }
-    Some((
-        cells.chunks_exact(cols).map(|row| row.to_vec()).collect(),
-        assigned,
-        chosen_native,
-    ))
+    if assigned * 2 < grid.anchors.len()
+        || !row_support.into_iter().all(|s| s)
+        || !col_support.into_iter().all(|s| s)
+    {
+        return Err(Reason::InsufficientSupport);
+    }
+    Ok((matrix, assigned, chosen_native))
 }
 
 #[cfg(test)]
@@ -660,11 +865,56 @@ mod tests {
     #[test]
     fn topology_tracks_cell_tokens_without_flattening_spans() {
         let grid = [3, 5, 48, 48, 6, 5, 48, 48, 6, 5, 48, 48, 6, 4, 49];
-        assert_eq!(topology(&grid), Some((3, 2, vec![2, 3, 6, 7, 10, 11])));
+        let p = topology(&grid).unwrap();
+        assert_eq!((p.rows, p.cols), (3, 2));
+        assert_eq!(
+            p.anchors.iter().map(|a| a.step).collect::<Vec<_>>(),
+            [2, 3, 6, 7, 10, 11]
+        );
         assert!(topology(&grid[..grid.len() - 1]).is_none());
         let mut bad = grid;
         bad[3] = 10;
         assert!(topology(&bad).is_none());
+    }
+
+    fn regular() -> Grid {
+        topology(&[5, 48, 48, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).unwrap()
+    }
+
+    #[test]
+    fn merged_headers_keep_spans_on_uneven_rows_with_an_unknown_cell() {
+        let grid = topology(&[5, 7, 10, 8, 9, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).unwrap();
+        assert_eq!(grid.anchors[0].col_span, 2);
+        let boxes = vec![
+            Some([0.1, 0.1, 0.9, 0.24]),
+            Some([0.1, 0.27, 0.48, 0.43]),
+            Some([0.52, 0.27, 0.9, 0.43]),
+            None,
+            Some([0.52, 0.50, 0.9, 0.78]),
+        ];
+        let lines = boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| {
+                let b = (*b)?;
+                Some(SourceLine {
+                    text: format!("F{i}"),
+                    bounds: [b[0] + 0.01, b[1] + 0.01, b[2] - 0.01, b[3] - 0.01],
+                    source: Source::Ocr,
+                })
+            })
+            .collect();
+        let mut page = structure::analyze(lines, PageKind::Unknown);
+        page.layout = structure::Layout::Ambiguous;
+        let (cells, count, _) = associate(&page, &[], &boxes, &grid, &mut |_, _| false).unwrap();
+        assert_eq!(count, 4);
+        assert_eq!(cells[0], [Some("F0".into())]);
+        assert_eq!(cells[2], [None, Some("F4".into())]);
+
+        let rowspan = topology(&[5, 7, 29, 8, 9, 48, 6, 5, 48, 6, 5, 48, 48, 6, 49]).unwrap();
+        assert_eq!(rowspan.anchors[0].row_span, 2);
+        assert_eq!(rowspan.anchors[2].col, 1);
+        assert!(topology(&[5, 7, 29, 8, 9, 48, 6, 5, 48, 48, 6, 5, 48, 48, 6, 49]).is_none());
     }
 
     fn scenario() -> (structure::PageStructure, Vec<Text>, Vec<Option<[f32; 4]>>) {
@@ -708,20 +958,31 @@ mod tests {
             &page,
             &native,
             [1000, 1000],
-            |region| {
+            |region, detail| {
                 if region.w() != 1000 {
+                    detail.predicted_cells = Some(8);
+                    detail.reason = Some(Reason::UnsupportedTopology);
                     return Err(Status::NoTable);
                 }
+                detail.predicted_cells = Some(6);
                 Ok(Prediction {
-                    rows: 3,
-                    cols: 2,
+                    grid: regular(),
                     boxes: boxes.clone(),
                 })
             },
             &mut |_, _| false,
         );
         assert_eq!(report.status, Status::Reconstructed);
-        assert!(report.attempts >= 1);
+        assert!(report.attempts >= 2);
+        assert_eq!(
+            report.details[0].unwrap().reason,
+            Some(Reason::UnsupportedTopology)
+        );
+        assert_eq!(report.details[0].unwrap().predicted_cells, Some(8));
+        assert_eq!(
+            report.details[report.attempts - 1].unwrap().source_pixels,
+            [1000, 1000]
+        );
         assert_eq!(report.native, 6);
         assert_eq!(hint.unwrap().cells[1][1].as_deref(), Some("1,75"));
         assert_eq!(page.text, before);
@@ -729,7 +990,7 @@ mod tests {
             &page,
             &[],
             [1000, 1000],
-            |_| Err(Status::ModelMissing),
+            |_, _| Err(Status::ModelMissing),
             &mut |_, _| false,
         );
         assert_eq!(
@@ -741,15 +1002,15 @@ mod tests {
     #[test]
     fn leaves_values_unassigned_on_mismatch_overlap_or_column_reversal() {
         let (page, mut native, mut boxes) = scenario();
-        assert!(associate(&page, &[], &boxes, 2, &mut |_, _| false).is_none());
+        assert!(associate(&page, &[], &boxes, &regular(), &mut |_, _| false).is_err());
         native[3].text = "9,99".into();
-        assert!(associate(&page, &native, &boxes, 2, &mut |_, _| false).is_none());
+        assert!(associate(&page, &native, &boxes, &regular(), &mut |_, _| false).is_err());
         native[3].text = "1,75".into();
         boxes[3] = boxes[2];
-        assert!(associate(&page, &native, &boxes, 2, &mut |_, _| false).is_none());
+        assert!(associate(&page, &native, &boxes, &regular(), &mut |_, _| false).is_err());
         boxes[3] = Some(native[3].bounds);
         boxes.swap(2, 3);
-        assert!(associate(&page, &native, &boxes, 2, &mut |_, _| false).is_none());
+        assert!(associate(&page, &native, &boxes, &regular(), &mut |_, _| false).is_err());
     }
 
     #[test]
@@ -770,9 +1031,9 @@ mod tests {
             .collect();
         let mut page = structure::analyze(lines, PageKind::Unknown);
         page.layout = structure::Layout::Ambiguous;
-        assert!(associate(&page, &native, &boxes, 2, &mut |_, _| false).is_none());
+        assert!(associate(&page, &native, &boxes, &regular(), &mut |_, _| false).is_err());
         let (cells, assigned, chosen) =
-            associate(&page, &native, &boxes, 2, &mut |bounds, text| {
+            associate(&page, &native, &boxes, &regular(), &mut |bounds, text| {
                 bounds == native[3].bounds && text == "1,75"
             })
             .unwrap();
@@ -787,14 +1048,49 @@ mod tests {
         let get = |k| std::env::var(k).unwrap();
         anonym_core::inference::direct::initialize_pinned_runtime(Path::new(&get("M6D_ORT")))
             .unwrap();
-        let data = asset(Path::new(&get("M6D_MODEL")), SHA256, 7_782_138).unwrap();
+        let data = asset(Path::new(&get("M6D_MODEL")), SLANET_SHA256, SLANET_BYTES).unwrap();
         let im = image::open(get("M6D_CROP")).unwrap().into_luma8();
         let (w, h) = im.dimensions();
         let mut session = load(&data).unwrap();
-        let grid = recognize(&mut session, im.as_raw(), [w, h]).unwrap();
-        assert_eq!((grid.rows, grid.cols), (5, 4));
+        let grid = recognize(&mut session, im.as_raw(), [w, h], &mut Attempt::default()).unwrap();
+        assert_eq!((grid.grid.rows, grid.grid.cols), (5, 4));
         assert!(grid.boxes.iter().flatten().count() >= 16);
     }
+    #[test]
+    #[ignore = "requires pinned model, runtime and three synthetic table crops"]
+    fn real_model_feature_crops() {
+        let get = |k| std::env::var(k).unwrap();
+        anonym_core::inference::direct::initialize_pinned_runtime(Path::new(&get("M6D_ORT")))
+            .unwrap();
+        let data = asset(Path::new(&get("M6D_MODEL")), SLANET_SHA256, SLANET_BYTES).unwrap();
+        let mut session = load(&data).unwrap();
+        for (name, count, spans) in [
+            ("native_salary_borderless", 20, 0), // two cells without printed text
+            ("native_bank_multipage", 20, 0),    // uneven heights
+            ("native_merged_multiline", 17, 3),  // colspan2 and two rowspan2
+        ] {
+            let path = Path::new(&get("M6D_FEATURES")).join(format!("{name}.png"));
+            let image = image::open(path).unwrap().into_luma8();
+            let (w, h) = image.dimensions();
+            let mut detail = Attempt::default();
+            let p = recognize(&mut session, image.as_raw(), [w, h], &mut detail)
+                .unwrap_or_else(|_| panic!("synthetic case {name}: {detail:?}"));
+            assert_eq!((p.grid.rows, p.grid.cols), (5, 4), "{name}");
+            assert_eq!(detail.predicted_cells, Some(count), "{name}");
+            assert_eq!(detail.predicted_spans, Some(spans), "{name}");
+            if spans > 0 {
+                let merged = p
+                    .grid
+                    .anchors
+                    .iter()
+                    .filter(|a| a.row_span > 1 || a.col_span > 1)
+                    .map(|a| [a.row, a.col, a.row_span, a.col_span])
+                    .collect::<Vec<_>>();
+                assert_eq!(merged, [[0, 0, 2, 1], [0, 1, 1, 2], [0, 3, 2, 1]]);
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires pinned model, ONNX Runtime and a generated synthetic page"]
     fn real_model_full_page() {
@@ -808,7 +1104,7 @@ mod tests {
         let get = |k| std::env::var(k).unwrap();
         anonym_core::inference::direct::initialize_pinned_runtime(Path::new(&get("M6D_ORT")))
             .unwrap();
-        let data = asset(Path::new(&get("M6D_MODEL")), SHA256, 7_782_138).unwrap();
+        let data = asset(Path::new(&get("M6D_MODEL")), SLANET_SHA256, SLANET_BYTES).unwrap();
         let im = image::open(get("M6D_PAGE")).unwrap().into_luma8();
         let (w, h) = im.dimensions();
         let samples: Vec<Sample> =
@@ -841,11 +1137,16 @@ mod tests {
             &page,
             &native,
             [w, h],
-            |region| {
+            |region, detail| {
                 let crop =
                     image::imageops::crop_imm(&im, region.left, region.top, region.w(), region.h())
                         .to_image();
-                recognize(&mut session, crop.as_raw(), [crop.width(), crop.height()])
+                recognize(
+                    &mut session,
+                    crop.as_raw(),
+                    [crop.width(), crop.height()],
+                    detail,
+                )
             },
             &mut |_, _| false,
         );

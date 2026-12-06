@@ -216,7 +216,7 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
-  tableHint?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][] } | null;
+  tableHint?: { method: "vector" | "slanet"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] } | null;
   tableReview?: {
     status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"
       | "noTable" | "inferenceFailed" | "unverifiedCells" | "reconstructed";
@@ -226,6 +226,16 @@ export interface OcrPreviewPage {
     assigned: number;
     native: number;
     rechecks: number;
+    details?: ({
+      region: "contentBand" | "textExtent" | "fullPage";
+      sourcePixels: [number, number];
+      fittedPixels: [number, number];
+      paddedPixels: [number, number];
+      predictedCells: number | null;
+      predictedSpans: number | null;
+      usableBoxes: number | null;
+      reason: string | null;
+    } | null)[];
   };
   pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
   coverage?: "needs_review" | "not_processed";

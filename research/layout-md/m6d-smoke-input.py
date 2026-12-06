@@ -21,7 +21,24 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        sample = next(d for d in generate(root) if d["id"] == "native_salary_borderless")
+        corpus = generate(root)
+        # Separate model contract checks, with known table crops. These do
+        # not measure automatic layout location or text assignment.
+        margins = {"native_salary_borderless": 12,
+                   "native_bank_multipage": 12, "native_merged_multiline": 24}
+        for doc in corpus:
+            if doc["id"] not in margins:
+                continue
+            with pypdfium2.PdfDocument(root / doc["file"]) as pdf:
+                page = pdf[0]
+                bitmap = page.render(scale=2)
+                gray = bitmap.to_pil().convert("L")
+                l, t, r, b = [round(v * 2) for v in doc["pages"][0]["tables"][0]["bbox"]]
+                m = margins[doc["id"]]
+                gray.crop((max(0, l-m), max(0, t-m), min(gray.width, r+m),
+                           min(gray.height, b+m))).save(args.out / (doc["id"] + ".png"))
+                bitmap.close()
+        sample = next(d for d in corpus if d["id"] == "native_salary_borderless")
         with pypdfium2.PdfDocument(root / sample["file"]) as pdf:
             page = pdf[0]
             text = page.get_textpage()

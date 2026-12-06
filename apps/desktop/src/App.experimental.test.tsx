@@ -426,8 +426,14 @@ describe("persistent TXT desktop workspace", () => {
         { text: "74,54", bounds: [0.6, 0.1, 0.8, 0.2] },
         { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
       ],
-      tableHint: { method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]] },
-      tableReview: { status: "reconstructed", attempts: 1, rows: 1, columns: 3, assigned: 2, native: 1, rechecks: 1 },
+      tableHint: { method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]], spans: [[[1, 2], [1, 1], [1, 1]]] },
+      tableReview: { status: "reconstructed", attempts: 2, rows: 1, columns: 4, assigned: 2, native: 1, rechecks: 1,
+        details: [
+          { region: "fullPage", sourcePixels: [1240, 1700], fittedPixels: [356, 488], paddedPixels: [488, 488],
+            predictedCells: 14, predictedSpans: 2, usableBoxes: 10, reason: "columnOrder" },
+          { region: "contentBand", sourcePixels: [1130, 700], fittedPixels: [488, 302], paddedPixels: [488, 488],
+            predictedCells: 3, predictedSpans: 1, usableBoxes: 2, reason: null },
+        ] },
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
@@ -438,7 +444,10 @@ describe("persistent TXT desktop workspace", () => {
     const grid = review.getByRole("table", { name: "Proposition de structure du tableau" });
     expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54", "Non renseignée"]);
     review.getByText("Diagnostic de lecture").closest("details")!.open = true;
-    expect(review.getByText(/1 × 3.*2 cellules renseignées.*1 avec texte natif/)).toBeTruthy();
+    expect(review.getByText(/1 × 4.*2 cellules renseignées.*1 avec texte natif/)).toBeTruthy();
+    expect(within(grid).getAllByRole("cell")[0].getAttribute("colspan")).toBe("2");
+    expect(review.getByText(/1240 × 1700 px avant traitement.*14 cellules prédites.*colonnes ou fusions incompatibles/)).toBeTruthy();
+    expect(review.getByText(/1130 × 700 px avant traitement.*3 cellules prédites.*grille retenue/)).toBeTruthy();
     expect(editor.value).toBe("Ligne A\n74,54\nHors tableau");
     fireEvent.change(editor, { target: { value: "Texte corrigé" } });
     expect(review.queryByText("Aperçu du tableau")).toBeNull();

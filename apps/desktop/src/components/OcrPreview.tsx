@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { OcrApprovalPage, OcrPreviewPage, OcrRotation } from "../types/workspace";
 
 const pageLabels: Record<NonNullable<OcrPreviewPage["pageKind"]>, string> = {
@@ -25,6 +25,28 @@ function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
     case "reconstructed": return `Grille proposée (${result.rows} × ${result.columns}) : ${result.assigned} cellules renseignées, dont ${result.native} avec texte natif`;
   }
 }
+
+const tableAttemptRegions: Record<string, string> = {
+  contentBand: "zone de contenu", textExtent: "zone de texte", fullPage: "page entière",
+};
+
+const tableAttemptReasons: Record<string, string> = {
+  imageUnavailable: "image indisponible",
+  runtimeFailure: "échec de l’inférence",
+  invalidOutput: "sortie du modèle invalide",
+  noCellTokens: "le modèle ne propose aucune cellule",
+  unsupportedTopology: "structure incomplète ou fusions incohérentes",
+  weakTokens: "structure proposée avec une confiance insuffisante",
+  invalidCellBoxes: "coordonnées de cellules absentes ou incompatibles",
+  rowOrder: "ordre des lignes incohérent",
+  columnOrder: "colonnes ou fusions incompatibles avec les positions",
+  independentColumns: "la page ressemble à des colonnes indépendantes",
+  unreadableRegion: "passage illisible dans le tableau",
+  multipleOwners: "plusieurs fragments revendiquent la même cellule",
+  conflictingText: "désaccord entre texte PDF et OCR",
+  unmatchedText: "texte non rattaché à une cellule sans ambiguïté",
+  insufficientSupport: "pas assez de cellules corroborées",
+};
 
 function usefulWarnings(page: OcrPreviewPage) {
   const has = (code: string) => page.notices?.includes(code);
@@ -278,7 +300,8 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         <div style={{ overflowX: "auto" }}>
           <table aria-label="Proposition de structure du tableau">
             <tbody>{(page.tableHint.cells ?? page.tableHint.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
-              {row.map((line, j) => <td key={j} style={{ border: "1px solid currentColor", padding: "0.35rem" }}>
+              {row.map((line, j) => <td key={j} rowSpan={page.tableHint?.spans?.[i]?.[j]?.[0]}
+                colSpan={page.tableHint?.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem" }}>
                 {line ?? "Non renseignée"}
               </td>)}
             </tr>)}</tbody>
@@ -294,6 +317,14 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
         {page.tableReview && <><dt>SLANet+</dt><dd>{tableReviewLabel(page.tableReview)}</dd>
+          {page.tableReview.details?.filter((attempt) => attempt !== null).map((attempt, i) => <Fragment key={i}>
+            <dt>Essai {i + 1} : {tableAttemptRegions[attempt.region]}</dt>
+            <dd>{attempt.sourcePixels.join(" × ")} px avant traitement
+              {attempt.paddedPixels[0] > 0 && <> ; {attempt.fittedPixels.join(" × ")} px utiles dans l’entrée {attempt.paddedPixels.join(" × ")} px</>}
+              {attempt.predictedCells !== null && <> ; {attempt.predictedCells} cellules prédites, {attempt.usableBoxes ?? "?"} boîtes valides</>}
+              {Boolean(attempt.predictedSpans) && <> ; {attempt.predictedSpans} fusions proposées</>}
+              {" ; "}{attempt.reason ? tableAttemptReasons[attempt.reason] ?? "rejet non classé" : "grille retenue"}</dd>
+          </Fragment>)}
           {page.tableReview.rechecks > 0 && <><dt>Relectures OCR ciblées</dt><dd>{page.tableReview.rechecks}</dd></>}
         </>}
         {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}
