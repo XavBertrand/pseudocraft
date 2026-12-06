@@ -324,6 +324,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "pdf-compat-research")]
     #[test]
     #[ignore = "requires local raster and extracted geometry; prints only structure counts"]
     fn research_quantity_counts() {
