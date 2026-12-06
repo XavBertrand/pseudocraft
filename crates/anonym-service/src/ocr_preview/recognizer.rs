@@ -155,7 +155,8 @@ impl Reader {
                     gray[start..start + cw as usize].iter().copied()
                 })
                 .collect::<Vec<_>>();
-            // Keep each detected region even if no text can be read from it.
+            // Preserve a detected region on any read failure unless an
+            // independent pixel check identifies background only.
             let text = if let Some(data) = input_tensor(line, cw, ch) {
                 let (width, data) = data;
                 let tensor =
@@ -179,6 +180,16 @@ impl Reader {
             } else {
                 String::new()
             };
+            // A detector box is not by itself evidence of text. Suppress
+            // only empty recognitions on a light, sparsely speckled raster
+            // patch. Keep all emitted characters, including punctuation.
+            if cw <= 900
+                && ch <= 180
+                && text.trim().is_empty()
+                && background_speckles(gray, w, [x0, y0, x1, y1])
+            {
+                continue;
+            }
             result.push(Line {
                 text,
                 pdf_bounds: None,
@@ -192,6 +203,75 @@ impl Reader {
         }
         Ok(result)
     }
+}
+
+// Work on the unresized crop, with a deliberately conservative definition
+// of scan noise. Bounded and fail-closed: a dark dot, dense dirt, clustered
+// faint ink or poorly lit background all keep the unreadable marker.
+fn background_speckles(gray: &[u8], stride: u32, [l, t, r, b]: [u32; 4]) -> bool {
+    let (Some(w), Some(h)) = (r.checked_sub(l), b.checked_sub(t)) else {
+        return false;
+    };
+    let (w, h) = (w as usize, h as usize);
+    let Some(area) = w.checked_mul(h) else {
+        return false;
+    };
+    if w < 7
+        || h < 7
+        || area > 50_000
+        || r > stride
+        || (b as usize).saturating_mul(stride as usize) > gray.len()
+    {
+        return false;
+    }
+    let stride = stride as usize;
+    let sample = |x: usize, y: usize| gray[(y + t as usize) * stride + x + l as usize];
+    let mut hist = [0u32; 256];
+    for y in 0..h {
+        for x in 0..w {
+            hist[sample(x, y) as usize] += 1;
+        }
+    }
+    let mut total = area as u32 * 3 / 4;
+    let mut background = None;
+    for (i, &n) in hist.iter().enumerate() {
+        if total < n {
+            background = Some(i as u8);
+            break;
+        }
+        total -= n;
+    }
+    let Some(background) = background.filter(|&b| b >= 224) else {
+        return false;
+    };
+    let threshold = background - 8;
+    let stronger = background - 30;
+    if hist[..(background - 55) as usize].iter().any(|&n| n > 0)
+        || (hist[..=threshold as usize].iter().sum::<u32>() as usize) * 100 > area * 4
+    {
+        return false;
+    }
+    for y in 0..h {
+        for x in 0..w {
+            if sample(x, y) > threshold {
+                continue;
+            }
+            let mut neighbours = 0;
+            for dy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                for dx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                    if (dx != x || dy != y) && sample(dx, dy) <= threshold {
+                        neighbours += 1;
+                        if neighbours >= 2
+                            || (sample(x, y) <= stronger && sample(dx, dy) <= stronger)
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 fn input_tensor(line: Vec<u8>, w: u32, h: u32) -> Option<(usize, Vec<f32>)> {
@@ -245,6 +325,56 @@ fn decode(scores: &[f32], alphabet: &[String]) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screen_out_isolated_speckles_but_keep_faint_strokes_and_dark_dots() {
+        let w = 100;
+        let h = 40;
+        let mut p = vec![245; w * h];
+        for i in [
+            125, 180, 313, 602, 710, 1190, 1350, 1900, 2130, 2288, 2504, 2992,
+        ] {
+            p[i] = 218;
+        }
+        let crop = [0, 0, w as u32, h as u32];
+        assert!(background_speckles(&p, w as u32, crop));
+        let offset = 20 * w + 31;
+        for i in 0..4 {
+            p[offset + i * w] = 236;
+        }
+        assert!(!background_speckles(&p, w as u32, crop));
+        for i in 0..4 {
+            p[offset + i * w] = 245;
+        }
+        p[offset] = 100;
+        assert!(!background_speckles(&p, w as u32, crop));
+        let dark = vec![205; w * h];
+        assert!(!background_speckles(&dark, w as u32, crop));
+    }
+
+    #[test]
+    fn dense_mottling_and_diagonal_ink_remain_for_review() {
+        let w = 100;
+        let h = 40;
+        let mut p = vec![245; w * h];
+        for i in (0..p.len()).step_by(9) {
+            p[i] = 218;
+        }
+        assert!(!background_speckles(
+            &p,
+            w as u32,
+            [0, 0, w as u32, h as u32]
+        ));
+        p.fill(245);
+        for i in 0..3 {
+            p[1000 + i * (w + 1)] = 225;
+        }
+        assert!(!background_speckles(
+            &p,
+            w as u32,
+            [0, 0, w as u32, h as u32]
+        ));
+    }
+
     #[test]
     fn ctc_blank_separates_repeated_letters() {
         let alphabet = vec!["A".into(), "B".into()];
