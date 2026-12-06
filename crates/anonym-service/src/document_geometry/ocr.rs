@@ -167,7 +167,7 @@ impl GeneratedPage {
                 });
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, test))]
         if let Some(dims) = ev.display_points {
             page.tables = tables_from_transcript(&text, preview, &elements, dims);
         }
@@ -182,7 +182,7 @@ impl GeneratedPage {
 /// Only original line indices from a geometrically corroborated proposal
 /// may enter the reviewed document. Map them to whole authoritative
 /// intervals, never by re-searching the text or using the preview strings.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn tables_from_transcript(
     text: &str,
     preview: &Preview,

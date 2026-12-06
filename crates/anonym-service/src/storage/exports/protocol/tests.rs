@@ -1288,6 +1288,148 @@ fn reviewed_ocr_markdown_publishes_only_approved_text_and_restores_after_restart
 
 #[cfg(feature = "ocr-preview")]
 #[test]
+fn raster_row_bands_export_with_approved_pseudonyms_and_keep_the_clipped_band() {
+    use crate::ocr_preview::{self, Coverage, Line, Page, PageEvidence, orientation, structure};
+    let (w, h) = (360, 245);
+    let mut pixels = vec![255; w * h];
+    for y in [20, 75, 130, 185] {
+        for t in y..y + 43 {
+            for x in 25..310 {
+                pixels[t * w + x] = if t == y || t == y + 42 || matches!(x, 25 | 105 | 309) {
+                    0
+                } else {
+                    200
+                };
+            }
+        }
+    }
+    let mut table = ocr_preview::tatr_review::raster_table_for_test(
+        &pixels,
+        [360, 245],
+        [0.06, 0.07, 0.89, 0.89],
+    )
+    .unwrap();
+    table.cells.sort_by_key(|c| (c.row, c.col));
+    assert_eq!(table.rows, 4);
+    let values = [
+        "first@synthetic.invalid",
+        "41,63",
+        "Suite",
+        "52,86",
+        "Encore",
+        "63,54",
+        "Dernière rangée",
+        "74,52",
+    ];
+    let mut structure = structure::analyze(Vec::new(), structure::PageKind::Mixed);
+    for (i, (cell, value)) in table.cells.iter_mut().zip(values).enumerate() {
+        cell.lines.push(i);
+        if i > 0 {
+            structure.text.push('\n');
+        }
+        let start = structure.text.len();
+        structure.text.push_str(value);
+        let [l, t, r, b] = cell.bounds;
+        let bounds = [
+            l + 0.1 * (r - l),
+            t + 0.1 * (b - t),
+            l + 0.9 * (r - l),
+            t + 0.8 * (b - t),
+        ];
+        structure.lines.push(structure::StructuredLine {
+            text: value.into(),
+            bounds,
+            source: structure::Source::Native,
+            start,
+            end: structure.text.len(),
+        });
+    }
+    let exact = structure.text.clone();
+    let preview = Page {
+        page: 0,
+        page_count: 1,
+        page_kind: crate::pdf::OcrPageKind::Mixed,
+        image: String::new(),
+        lines: structure
+            .lines
+            .iter()
+            .map(|l| Line {
+                text: l.text.clone(),
+                bounds: l.bounds,
+                pdf_bounds: None,
+            })
+            .collect(),
+        coverage: Coverage::NeedsReview,
+        notices: Vec::new(),
+        orientation: orientation::Decision::unavailable(),
+        structure,
+        table_hints: Vec::new(),
+        table_review: Default::default(),
+        pdf_crop: [0.; 4],
+        pdf_rotation: 0,
+        #[cfg(windows)]
+        tatr: None,
+        evidence: PageEvidence {
+            display_points: Some([360., 245.]),
+            tatr_tables: vec![table],
+            ..Default::default()
+        },
+    };
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.pdf");
+    fs::write(
+        &source,
+        include_bytes!("../../../../tests/fixtures/ocr-review/signed.pdf"),
+    )
+    .unwrap();
+    let target = root.path().join("output.anon.md");
+    let mut store = open(&root.path().join(DB));
+    let case = store.create_case("Synthetic separated bands").unwrap();
+    let mut draft = store
+        .txt_inspection(&case.id, &case.active_revision)
+        .unwrap()
+        .inspect_ocr(
+            ocr_source(&source, 1),
+            vec![OcrReviewedPage::Generated(
+                crate::document_geometry::GeneratedPage::from_preview(exact.clone(), &preview),
+            )],
+            &mut Fixture,
+        )
+        .unwrap();
+    store
+        .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
+        .unwrap();
+    let _ = store
+        .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
+        .unwrap();
+    let record = store
+        .export_ocr_markdown(&case.id, &case.active_revision, draft, &target)
+        .unwrap();
+    let export = fs::read_to_string(target).unwrap();
+    assert_eq!(export.matches("<tr>").count(), 4);
+    assert!(
+        export
+            .lines()
+            .any(|l| l.contains("Dernière rangée") && l.contains("74,52"))
+    );
+    assert!(!export.contains("first@synthetic.invalid"));
+    let transcript = store
+        .original_markdown_projection(&record, &export)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .revision(&case.id, &record.revision_id)
+            .unwrap()
+            .dictionary
+            .restore(&transcript)
+            .plain_text,
+        exact
+    );
+}
+
+#[cfg(feature = "ocr-preview")]
+#[test]
 fn reviewed_ocr_pdf_is_fresh_and_restores_the_corrected_transcript() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join(DB);

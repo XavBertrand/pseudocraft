@@ -341,3 +341,21 @@ Pour cette voie, il faut aussi des fragments positionnés dans plusieurs
 rangées et colonnes. Une subdivision qui traverse du texte natif, deux
 séparations concurrentes, ou une cellule supposée vide dont le fond n’est pas
 uniforme entraîne l’abstention. Aucun changement de contrat IPC ni de modèle.
+
+### Reconstruire sans imposer les rangées du modèle
+
+La localisation Table Transformer reste le point de départ. Le candidat
+rectangulaire utilise le rendu confiné existant dans un cadre agrandi
+de 3,5 % de chaque côté (limité à la page) et exige que la structure
+reste ancrée à la région détectée. Un contour fermé de type rectangle
+peut venir d'une cellule jointive ou d'une rangée séparée : dans ce
+second cas il faut des partitions de colonnes visibles et cohérentes
+sur plusieurs rangées. Un espace entre rangées n'est jamais une cellule.
+La méthode n'utilise pas les rangées prédites lorsque ces preuves suffisent.
+
+Une séparation isolée ne suffit pas, et le rapprochement des lignes
+et cellules reste nécessaire avant promotion vers le Markdown. Les
+emplacements sans contour ne deviennent vides que si l'image et le
+texte le confirment. En cas d'incertitude, la proposition reste dans
+l'aperçu et le texte est conservé. Pas de nouveau modèle ni de
+changement au confinement, au protocole IPC ou au format d'export.

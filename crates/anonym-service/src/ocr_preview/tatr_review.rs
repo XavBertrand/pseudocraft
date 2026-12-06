@@ -4,6 +4,15 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod cell_proof;
+mod rectangles;
+#[cfg(test)]
+pub(crate) fn raster_table_for_test(
+    pixels: &[u8],
+    dims: [u32; 2],
+    core: Bounds,
+) -> Option<LocatedTable> {
+    rectangles::detect(pixels, dims, core).map(|result| result.table)
+}
 
 use super::table_review::Text;
 use super::{
@@ -48,6 +57,8 @@ pub struct Report {
     pub split_lines: usize,
     pub adjusted_grids: usize,
     pub contrast_grids: usize,
+    pub rectangular_grids: usize,
+    pub banded_grids: usize,
 }
 
 impl Report {
@@ -291,9 +302,9 @@ fn affine(b: Bounds, within: Bounds) -> Bounds {
     ]
 }
 
-fn crop([l, t, r, b]: Bounds, [w, h]: [u32; 2]) -> Option<RasterRegion> {
-    let dx = (r - l) * 0.015;
-    let dy = (b - t) * 0.015;
+fn crop([l, t, r, b]: Bounds, [w, h]: [u32; 2], margin: f32) -> Option<RasterRegion> {
+    let dx = (r - l) * margin;
+    let dy = (b - t) * margin;
     let region = RasterRegion {
         left: ((l - dx).max(0.) * w as f32).floor() as u32,
         top: ((t - dy).max(0.) * h as f32).floor() as u32,
@@ -411,22 +422,39 @@ pub(super) fn analyze(
             info.issue("overlappingRegions");
             continue;
         }
-        let Some(raster) = crop(candidate.bounds, dims)
-            .and_then(|region| frame.crop(region).map(|raster| (region, raster)))
-        else {
-            info.issue("invalidCrop");
-            continue;
+        let local = |margin| {
+            crop(candidate.bounds, dims, margin)
+                .and_then(|region| frame.crop(region).map(|raster| (region, raster)))
         };
-        let (region, raster) = raster;
-        let Some(raw) = models.structure(raster.pixels(), raster.dimensions()) else {
-            info.issue("structureUnavailable");
-            continue;
+        let direct = local(0.035).and_then(|(region, raster)| {
+            let n = region.normalized(dims[0], dims[1]);
+            let [l, t, r, b] = candidate.bounds;
+            let core = [
+                (l - n[0]) / (n[2] - n[0]),
+                (t - n[1]) / (n[3] - n[1]),
+                (r - n[0]) / (n[2] - n[0]),
+                (b - n[1]) / (n[3] - n[1]),
+            ];
+            rectangles::detect(raster.pixels(), raster.dimensions(), core).map(|rec| (n, rec))
+        });
+        let (n, mut table, method, absent) = if let Some((n, rec)) = direct {
+            (n, rec.table, Some(rec.method), rec.absent)
+        } else {
+            let Some((region, raster)) = local(0.015) else {
+                info.issue("invalidCrop");
+                continue;
+            };
+            let Some(raw) = models.structure(raster.pixels(), raster.dimensions()) else {
+                info.issue("structureUnavailable");
+                continue;
+            };
+            let Some(table) = topology(&raw) else {
+                info.issue("invalidGrid");
+                continue;
+            };
+            (region.normalized(dims[0], dims[1]), table, None, Vec::new())
         };
-        let Some(mut table) = topology(&raw) else {
-            info.issue("invalidGrid");
-            continue;
-        };
-        let n = region.normalized(dims[0], dims[1]);
+        table.cells.sort_by_key(|c| (c.row, c.col));
         table.bounds = affine(table.bounds, n);
         for c in &mut table.cells {
             c.bounds = affine(c.bounds, n);
@@ -441,10 +469,15 @@ pub(super) fn analyze(
                 .enumerate()
                 .any(|(j, o)| j != i && shared(new.bounds, o.bounds) > 0.)
         };
-        let missing_border = table
-            .cells
-            .iter()
-            .any(|c| !bordered(c.bounds, frame.pixels(), dims));
+        if method.is_some() && competing(&table) {
+            info.issue("overlappingRegions");
+            continue;
+        }
+        let missing_border = method.is_none()
+            && table
+                .cells
+                .iter()
+                .any(|c| !bordered(c.bounds, frame.pixels(), dims));
         let mut contrasted = false;
         if missing_border {
             if let Some(new) =
@@ -460,11 +493,13 @@ pub(super) fn analyze(
                 contrasted = true;
             }
         }
+        let positioned_support =
+            method.is_none() || cell_proof::text_support(&table, native, &page.lines);
         let mut association = associate(&mut table, &page.lines);
         let borders = table
             .cells
             .iter()
-            .map(|c| contrasted || bordered(c.bounds, frame.pixels(), dims))
+            .map(|c| method.is_some() || contrasted || bordered(c.bounds, frame.pixels(), dims))
             .collect::<Vec<_>>();
         let has_borders = borders.iter().all(|&b| b);
         let mut proposed_splits = cell_proof::Splits::new();
@@ -493,17 +528,22 @@ pub(super) fn analyze(
         }
         let associated = association.is_ok();
         let proved_blank = |b| {
-            if contrasted {
+            if method.is_some() {
+                uniform_cell(b, frame.pixels(), dims, 65, 5)
+            } else if contrasted {
                 uniform_cell(b, frame.pixels(), dims, 130, 5)
             } else {
                 blank_cell(b, frame.pixels(), dims)
             }
         };
         let hidden_ink = associated
-            && table
-                .cells
-                .iter()
-                .any(|c| c.lines.is_empty() && !proved_blank(c.bounds));
+            && table.cells.iter().any(|c| {
+                if absent.contains(&(c.row, c.col)) {
+                    !c.lines.is_empty() || !blank_cell(c.bounds, frame.pixels(), dims)
+                } else {
+                    c.lines.is_empty() && !proved_blank(c.bounds)
+                }
+            });
         if hidden_ink {
             info.issue("unverifiedEmptyCell");
         }
@@ -518,7 +558,11 @@ pub(super) fn analyze(
         if competing_text {
             info.issue("overlappingRegions");
         }
-        let trusted = associated && has_borders && !hidden_ink && !competing_text;
+        if !positioned_support {
+            info.issue("unverifiedPositionedText");
+        }
+        let trusted =
+            associated && positioned_support && has_borders && !hidden_ink && !competing_text;
         let split_text = proposed_splits
             .values()
             .flatten()
@@ -562,7 +606,8 @@ pub(super) fn analyze(
                     )
                 } else if borders[i]
                     && preview_ocr_remaining > 0
-                    && !blank_cell(c.bounds, frame.pixels(), dims)
+                    && !absent.contains(&(c.row, c.col))
+                    && !proved_blank(c.bounds)
                 {
                     // This is a separate preview reading, never an offset
                     // or source for export, and never an inferred blank.
@@ -582,6 +627,8 @@ pub(super) fn analyze(
             continue;
         }
         info.proposals += 1;
+        info.rectangular_grids += usize::from(method == Some("rectangularFaces"));
+        info.banded_grids += usize::from(method == Some("separatedBands"));
         if trusted {
             info.corroborated += 1;
             info.contrast_grids += usize::from(contrasted);

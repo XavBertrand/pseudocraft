@@ -22,6 +22,7 @@ const tatrIssues: Record<string, string> = {
   uncoveredRows: "Le texte ne couvre pas toutes les lignes du tableau.",
   unverifiedBorders: "Certaines bordures détectées ne concordent pas avec l’image.",
   unverifiedEmptyCell: "Une cellule sans texte attribué contient des marques visibles.",
+  unverifiedPositionedText: "Le texte positionné ne confirme pas la séparation des cellules.",
   noCellText: "Aucun texte n’a pu être attribué à cette proposition.",
 };
 
@@ -355,6 +356,8 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
             <li key={issue}>{tatrIssues[issue] ?? "Vérification incomplète."}</li>
           )}</ul> : null}
           {Boolean(page.tatr.adjustedGrids) && <p>{page.tatr.adjustedGrids} grille(s) recalée(s) sur les traits visibles.</p>}
+          {Boolean(page.tatr.rectangularGrids) && <p>{page.tatr.rectangularGrids} grille(s) reconstruite(s) à partir des contours jointifs.</p>}
+          {Boolean(page.tatr.bandedGrids) && <p>{page.tatr.bandedGrids} grille(s) reconstruite(s) à partir de rangées séparées.</p>}
           {Boolean(page.tatr.contrastGrids) && <p>{page.tatr.contrastGrids} grille(s) confirmée(s) par les contours visibles et le texte positionné.</p>}
           {Boolean(page.tatr.splitLines) && <p>{page.tatr.splitLines} ligne(s) relue(s) et répartie(s) dans les cellules sans changer les mots.</p>}
           {Boolean(page.tatr.previewOcrCells) && <p>{page.tatr.previewOcrCells} cellule(s) relue(s) pour l’aperçu uniquement.</p>}

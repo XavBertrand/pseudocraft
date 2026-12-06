@@ -113,7 +113,7 @@ pub struct PageEvidence {
     pub ocr: Option<OcrTransform>,
     /// Exact PDFCraft glyph evidence, only when aligned to page structure text.
     pub native_glyphs: Vec<NativeGlyph>,
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub(crate) tatr_tables: Vec<tatr_review::LocatedTable>,
 }
 
