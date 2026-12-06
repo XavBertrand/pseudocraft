@@ -74,6 +74,14 @@ pub(super) fn render(
             Some(verified)
         })
         .unwrap_or_default();
+    if document.is_some_and(|d| {
+        d.pages().iter().any(|page| {
+            page.anomalies
+                .contains(&crate::document_geometry::Anomaly::ConflictingSources)
+        })
+    }) {
+        output.push_str("> Le texte du PDF et l’OCR ne concordent pas partout. Cet export reprend la lecture approuvée.\n\n");
+    }
     let candidates: usize =
         document.map_or(0, |d| d.pages().iter().map(|page| page.tables.len()).sum());
     if tables.is_empty() {

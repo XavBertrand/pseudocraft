@@ -359,3 +359,19 @@ emplacements sans contour ne deviennent vides que si l'image et le
 texte le confirment. En cas d'incertitude, la proposition reste dans
 l'aperçu et le texte est conservé. Pas de nouveau modèle ni de
 changement au confinement, au protocole IPC ou au format d'export.
+
+Lorsque les contours ont été reconstruits à partir du rendu, la région
+tableau peut préférer le texte natif à l’OCR pleine page. Le courtier doit
+avoir reçu un inventaire d’images complet, sans image sur cette région.
+Chaque fragment positionné doit avoir une et une seule cellule, contenir
+une trace visible au rendu et ne pas chevaucher un autre fragment.
+L’intérieur des cellules est contrôlé contre l’encre non expliquée. Une
+zone non couverte, un calque concurrent, un fond non vérifiable ou une
+ligne qui traverse le cadre font conserver le chemin prudent existant.
+
+La projection remplace le bloc du tableau seulement, avant la relecture
+et la pseudonymisation. Le reste de la transcription garde ses lignes et
+leur ordre. Les offsets sont recalculés ; le Markdown utilise la projection
+approuvée et signale les divergences possibles entre texte natif et OCR.
+L’OCR ciblé reste un complément du chemin de repli, pas la source
+prioritaire du texte de chaque cellule.

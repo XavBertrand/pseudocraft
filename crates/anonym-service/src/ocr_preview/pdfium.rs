@@ -434,6 +434,9 @@ impl Document {
         let positioned = native
             .as_ref()
             .map_or_else(Vec::new, diagnostic::NativeV1::positioned);
+        let images = native
+            .as_ref()
+            .and_then(diagnostic::NativeV1::displayed_image_inventory);
         let mut strokes = Vec::new();
         if let Some(native) = native
             && let Ok(raw) = self.sandbox.request(
@@ -460,13 +463,16 @@ impl Document {
                 &mut models,
                 frame,
                 &mut page.structure,
-                &positioned,
+                tatr_review::ReadingEvidence {
+                    positioned: &positioned,
+                    known_images: images.as_deref(),
+                    allow_reflow: allow_splits,
+                },
                 &strokes,
-                allow_splits,
                 |bounds| tatr_review::read_table_cell(engine, frame, bounds),
             );
             engine.tatr = Some(models);
-            if report.split_lines > 0 {
+            if report.native_grids > 0 || report.split_lines > 0 {
                 page.lines = page
                     .structure
                     .lines

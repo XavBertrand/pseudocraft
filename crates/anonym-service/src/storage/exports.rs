@@ -13,6 +13,19 @@ use std::{path::PathBuf, sync::Arc};
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod markdown;
+#[cfg(all(test, feature = "pdf-compat-research"))]
+pub(crate) fn markdown_shape_for_research(
+    document: &crate::document_geometry::Document,
+    text: &str,
+) -> (usize, usize) {
+    // No output text is returned or written by this test harness.
+    let rendered = markdown::render(Some(document), text, text, &[]);
+    (
+        rendered.matches("<table>").count(),
+        rendered.matches("<tr>").count(),
+    )
+}
+
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod cell_proof;
+mod native_cells;
 mod rectangles;
 #[cfg(test)]
 pub(crate) fn raster_table_for_test(
@@ -45,6 +46,12 @@ pub(crate) struct LocatedTable {
     pub cells: Vec<LocatedCell>,
 }
 
+pub(super) struct ReadingEvidence<'a> {
+    pub positioned: &'a [Text],
+    pub known_images: Option<&'a [Bounds]>,
+    pub allow_reflow: bool,
+}
+
 #[derive(Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -59,6 +66,7 @@ pub struct Report {
     pub contrast_grids: usize,
     pub rectangular_grids: usize,
     pub banded_grids: usize,
+    pub native_grids: usize,
 }
 
 impl Report {
@@ -375,11 +383,12 @@ pub(super) fn analyze(
     models: &mut super::tatr_runtime::Models,
     frame: &super::frame::Frame,
     page: &mut PageStructure,
-    native: &[Text],
+    reading: ReadingEvidence<'_>,
     strokes: &[[[f32; 2]; 2]],
-    allow_splits: bool,
     mut read_cell: impl FnMut(Bounds) -> Option<String>,
 ) -> (Vec<Hint>, Vec<LocatedTable>, Report) {
+    let native = reading.positioned;
+    let allow_splits = reading.allow_reflow;
     let dims = frame.dimensions();
     let Some(boxes) = models.detect(frame.pixels(), dims) else {
         return (
@@ -504,7 +513,27 @@ pub(super) fn analyze(
         let has_borders = borders.iter().all(|&b| b);
         let mut proposed_splits = cell_proof::Splits::new();
         let mut trial_next = next_id;
-        if allow_splits && has_borders && association == Err("textCrossesCells") {
+        let mut used_native = false;
+        if allow_splits && method.is_some() && positioned_support && has_borders {
+            let mut trial = table.clone();
+            let mut proposed_next = next_id;
+            if let Some(edits) = native_cells::project(
+                &mut trial,
+                &page.lines,
+                &reading,
+                &absent,
+                frame.pixels(),
+                dims,
+                &mut proposed_next,
+            ) {
+                table = trial;
+                proposed_splits = edits;
+                trial_next = proposed_next;
+                used_native = true;
+                association = Ok(());
+            }
+        }
+        if !used_native && allow_splits && has_borders && association == Err("textCrossesCells") {
             let mut trial = table.clone();
             if let Some(splits) =
                 associate_by_cells(&mut trial, &page.lines, native, &mut trial_next, |bounds| {
@@ -632,7 +661,12 @@ pub(super) fn analyze(
         if trusted {
             info.corroborated += 1;
             info.contrast_grids += usize::from(contrasted);
-            info.split_lines += proposed_splits.len();
+            info.native_grids += usize::from(used_native);
+            info.split_lines += if used_native {
+                0
+            } else {
+                proposed_splits.len()
+            };
             claimed.extend(own);
             next_id = trial_next;
             committed_splits.extend(proposed_splits);
@@ -650,6 +684,14 @@ pub(super) fn analyze(
         });
     }
     cell_proof::apply(page, committed_splits, &mut verified);
+    if info.native_grids > 0
+        && !page
+            .notices
+            .contains(&super::structure::Notice::ConflictingSources)
+    {
+        page.notices
+            .push(super::structure::Notice::ConflictingSources);
+    }
     (hints, verified, info)
 }
 
@@ -962,16 +1004,75 @@ mod tests {
                 bounds: n.bounds,
             })
             .collect::<Vec<_>>();
-        let (_, _, report) = analyze(
+        let images = std::env::var_os("PSEUDOCRAFT_TATR_IMAGES").map(|path| {
+            serde_json::from_slice::<Vec<Bounds>>(&std::fs::read(path).unwrap()).unwrap()
+        });
+        let (_, verified, report) = analyze(
             &mut models,
             &frame,
             &mut page.structure,
-            &native,
+            ReadingEvidence {
+                positioned: &native,
+                known_images: images.as_deref(),
+                allow_reflow: true,
+            },
             &[],
-            true,
             |bounds| read_table_cell(&mut reader, &frame, bounds),
         );
         println!("{}", serde_json::to_string(&report).unwrap());
+        let lines = page
+            .structure
+            .lines
+            .iter()
+            .map(|line| super::super::Line {
+                text: line.text.clone(),
+                bounds: line.bounds,
+                pdf_bounds: None,
+            })
+            .collect::<Vec<_>>();
+        let text = lines
+            .iter()
+            .map(|l| {
+                if l.text.trim().is_empty() {
+                    "[PASSAGE ILLISIBLE NON TRANSCRIT]"
+                } else {
+                    l.text.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let preview = super::super::Page {
+            page: 0,
+            page_count: 1,
+            page_kind: crate::pdf::OcrPageKind::Indeterminate,
+            image: String::new(),
+            lines,
+            coverage: super::super::Coverage::NeedsReview,
+            notices: Vec::new(),
+            orientation: page.orientation,
+            structure: page.structure,
+            table_hints: Vec::new(),
+            table_review: Default::default(),
+            pdf_crop: [0.; 4],
+            pdf_rotation: 0,
+            #[cfg(windows)]
+            tatr: None,
+            evidence: super::super::PageEvidence {
+                display_points: Some(frame.dimensions().map(|pixels| pixels as f32 * 72. / 200.)),
+                tatr_tables: verified,
+                ..Default::default()
+            },
+        };
+        let generated =
+            crate::document_geometry::GeneratedPage::from_preview(text.clone(), &preview);
+        let d = crate::document_geometry::Document::new(
+            &text,
+            vec![generated.page],
+            generated.elements,
+        )
+        .unwrap_or_else(|_| panic!("invalid geometry projection"));
+        let (tables, rows) = crate::storage::exports::markdown_shape_for_research(&d, &text);
+        println!("markdown_shape: tables={tables}, rows={rows}");
         assert_ne!(report.status, "inferenceUnavailable");
     }
 }

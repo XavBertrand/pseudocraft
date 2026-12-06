@@ -127,6 +127,16 @@ struct Candidate {
 
 impl NativeV1 {
     #[cfg(windows)]
+    pub(super) fn displayed_image_inventory(&self) -> Option<Vec<[f32; 4]>> {
+        (!self.object_inventory_incomplete).then(|| {
+            self.image_bounds
+                .iter()
+                .map(|b| b.map(|coord| coord as f32 / GRID as f32))
+                .collect()
+        })
+    }
+
+    #[cfg(windows)]
     pub(super) fn positioned(&self) -> Vec<super::table_review::Text> {
         self.lines
             .iter()

@@ -359,6 +359,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
           {Boolean(page.tatr.rectangularGrids) && <p>{page.tatr.rectangularGrids} grille(s) reconstruite(s) à partir des contours jointifs.</p>}
           {Boolean(page.tatr.bandedGrids) && <p>{page.tatr.bandedGrids} grille(s) reconstruite(s) à partir de rangées séparées.</p>}
           {Boolean(page.tatr.contrastGrids) && <p>{page.tatr.contrastGrids} grille(s) confirmée(s) par les contours visibles et le texte positionné.</p>}
+          {Boolean(page.tatr.nativeGrids) && <p>{page.tatr.nativeGrids} grille(s) remplie(s) à partir du texte natif plutôt que de l’OCR pleine page.</p>}
           {Boolean(page.tatr.splitLines) && <p>{page.tatr.splitLines} ligne(s) relue(s) et répartie(s) dans les cellules sans changer les mots.</p>}
           {Boolean(page.tatr.previewOcrCells) && <p>{page.tatr.previewOcrCells} cellule(s) relue(s) pour l’aperçu uniquement.</p>}
         </dd></>}
