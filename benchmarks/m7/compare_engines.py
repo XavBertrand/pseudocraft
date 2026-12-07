@@ -233,6 +233,13 @@ def render(report):
                 if sum(counts.values()):
                     cells = " | ".join(str(counts[k]) for k in CAUSES)
                     out.append(f"| {category} | {cells} |")
+        risk = pair.get("pseudocraft_risk_v1", {})
+        if risk:
+            out += [f"- Sans fuite critique annotée : {risk['without_critical_residual']}/{risk['exports']} exports "
+                    f"({pct(risk['without_critical_fraction_of_exports'])}).",
+                    f"- NIR seul : {risk['nir_only_exports']} exports ; correction isolée théorique : "
+                    f"{risk['counterfactual_protected_exports']}/{risk['exports']} sans résidu annoté, "
+                    f"+{risk['counterfactual_gain_exports_percentage_points'] or 0:.2f} points."]
         common = pair["supported_taxonomy"]
         out += ["", "Taxonomie commune : " + ", ".join(pair["common_categories"]) + ".",
                 f"F1 exact sur ces classes : PseudoCraft {pct(common['pseudocraft']['micro']['exact']['f1'])}, "
@@ -257,8 +264,12 @@ def main():
         parser.add_argument(f"--{name}", type=Path, required=True)
     arg = parser.parse_args()
     try:
-        result = compare(arg.corpus.read_bytes(), json.loads(arg.pseudocraft.read_bytes())["report"],
-                         json.loads(arg.presidio.read_bytes()))
+        raw = json.loads(arg.pseudocraft.read_bytes())
+        result = compare(arg.corpus.read_bytes(), raw["report"], json.loads(arg.presidio.read_bytes()))
+        for name, pair in result["corpora"].items():
+            risk = raw.get("summary", {}).get("by_corpus", {}).get(name, {}).get("risk_v1")
+            if risk is not None:
+                pair["pseudocraft_risk_v1"] = risk
         with arg.json.open("x", encoding="utf-8") as out:
             json.dump(result, out, ensure_ascii=False, indent=2)
         with arg.markdown.open("x", encoding="utf-8") as out:

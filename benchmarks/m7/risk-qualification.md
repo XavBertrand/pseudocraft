@@ -1,0 +1,70 @@
+# M7 · Indicateurs complémentaires de gravité et analyse NIR
+
+Ces mesures ne modifient ni les prédictions ni les métriques du benchmark.
+Les valeurs, documents, alias et dictionnaires ne sont pas publiés. Le
+rapport JSON conserve les compteurs d'origine et ajoute `risk_v1` par
+corpus ; les résumés Actions en exposent les principaux résultats.
+
+## Gravité et dénominateurs
+
+- **Critique** : résidu évalué dans un NIR, IBAN/compte/carte, passeport,
+  permis ou identifiant élève/salarié. Sont aussi classées critiques les
+  cooccurrences documentaires **personne + adresse/contact**, et, quand
+  le gold l'identifie comme date de naissance, **personne + date de
+  naissance** ou **date de naissance + adresse**. Une cooccurrence ne
+  prouve pas qu'il s'agit de la même personne ; c'est un signal conservateur.
+- **Important** : nom, adresse, contact, plaque ou date de naissance
+  résiduelle isolée, sans combinaison critique.
+- **Contextuel** : catégories restantes isolées, notamment date générique
+  et identifiant d'organisation. Ne pas traiter une date générique comme
+  une date de naissance, ni un SIREN seul comme un NIR.
+- **Sans résidu annoté** : aucune omission ou substitution insuffisante
+  pour les catégories évaluées. Cela ne couvre ni les données hors
+  projection du corpus (ex. FISCAL), ni la réidentification. Les documents
+  bloqués ou sans export n'entrent jamais au dénominateur des exports.
+
+Le gain théorique d'une correction NIR est la part d'exports qui ont le
+NIR **comme seul résidu évalué**. Le calcul garde les décisions de revue,
+les autres masquages et le nombre d'exports constants. Les classements
+d'impact donnent mentions, exports touchés et exports dont c'est le seul
+résidu, par catégorie ou cause. Les effets ne sont pas additionnables si
+deux catégories touchent un même export.
+
+La distinction NIR est orthogonale : longueur/clé d'une part, famille de
+séparateurs de l'autre. Une clé mod 97 valide ne certifie pas l'attribution
+administrative ; une clé invalide n'autorise pas la divulgation. Absence de
+cas d'une famille signifie non évaluée, et non « garantie ».
+
+## Diagnostic causal reproductible
+
+```sh
+cargo run --release --locked -p anonym-core --example m7_nir_trace -- /chemin/fr-pii-bench.jsonl
+```
+
+Cette sonde épingle le JSONL public exact, exécute les règles de production
+sans GLiNER pour isoler leur rôle, et compare chaque annotation inchangée à
+un essai avec insertion du seul libellé reconnu au même emplacement. Elle
+ne remplace pas le benchmark sur le vrai modèle et ne modifie pas le moteur.
+
+Les cas ignorés n'ont produit aucune proposition recouvrant la mention dans
+la mesure ONNX. Ils ont une forme compatible avec la détection numérique ;
+c'est l'exigence de contexte de la voie de détection qui bloque. Le chemin
+générique n'accepte un NIR qu'en répétition d'une occurrence déjà reconnue
+par le chemin « champ explicite ». Comme les NIR annotés ne sont présents
+qu'une fois, un libellé non reconnu empêche d'atteindre le contrôle de clé.
+
+La sonde a reproduit la bascule en modifiant **seulement le libellé** :
+
+| Contexte | Gold | Règle sur l’original | Règle avec libellé standard ajouté |
+|---|---:|---:|---:|
+| Bulletin, « n° de sécurité sociale » | 38 | 38 | 38 |
+| Contrat, « sécurité sociale sous le n° » | 38 | 0 | 38 |
+| Courriel, « numéro de sécu est » | 18 | 0 | 18 |
+| Ensemble | 94 | 38 | 94 |
+
+Aucune proposition de revue NIR n’a été générée sur les originaux. Les 94
+ont une clé valide : 61 sont séparés par des espaces ASCII et 33 sont
+compacts. Les 56 omissions se ventilent en 31 espacées et 25 compactes.
+Aucun NIR à clé invalide, incomplet, ni muni d’un séparateur particulier
+n’est présent ici. Les tests de classification couvrent ces variantes,
+pas la capacité actuelle du moteur à les masquer.

@@ -1,4 +1,6 @@
 //! Evaluation only: aggregate results, no documents, pseudonyms, or raw predictions.
+mod risk;
+
 use anonym_core::{
     inference::direct::ProductionModel,
     txt::{ByteSpan, Category, TxtError, TxtSession},
@@ -106,6 +108,8 @@ struct ResultRow {
     expected_review: bool,
     status: String,
     by_category: BTreeMap<Category, Counts>,
+    #[serde(default)]
+    nir_profiles: BTreeMap<String, risk::NirCounts>,
     exact_restore: Option<bool>,
     dictionary_integrity: Option<bool>,
     retained_checks: usize,
@@ -599,6 +603,7 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
         expected_review: case.expect_review,
         status: "error".into(),
         by_category: BTreeMap::new(),
+        nir_profiles: BTreeMap::new(),
         exact_restore: None,
         dictionary_integrity: None,
         retained_checks: case.protected.len(),
@@ -611,6 +616,12 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
         detection_ms: 0.0,
         rewrite_ms: 0.0,
     };
+    for e in case.entities.iter().filter(|e| e.category == Category::Nir) {
+        row.nir_profiles
+            .entry(risk::nir_profile(&case.text[e.span.start..e.span.end]))
+            .or_default()
+            .annotated += 1;
+    }
     let mut session = TxtSession::with_seed([0x31; 32]);
     let input = case.text.as_bytes();
     let t = Instant::now();
@@ -641,6 +652,17 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
                 ..Counts::default()
             },
         );
+    }
+    for e in case.entities.iter().filter(|e| e.category == Category::Nir) {
+        if predictions
+            .get(&Category::Nir)
+            .is_some_and(|spans| spans.contains(&e.span))
+        {
+            row.nir_profiles
+                .entry(risk::nir_profile(&case.text[e.span.start..e.span.end]))
+                .or_default()
+                .detected_exact += 1;
+        }
     }
     let t = Instant::now();
     let result = session.rewrite(input, detection);
@@ -689,9 +711,16 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
             .count();
         for span in spans {
             let detected = predictions.values().flatten().any(|&p| intersects(p, span));
-            counters
-                .residual_causes
-                .add(cause(span, detected, replacements, &case.text, output));
+            let causes = cause(span, detected, replacements, &case.text, output);
+            counters.residual_causes.add(causes);
+            if category == Category::Nir {
+                let profile = row
+                    .nir_profiles
+                    .entry(risk::nir_profile(&case.text[span.start..span.end]))
+                    .or_default();
+                profile.exported += 1;
+                profile.residual += usize::from(causes.count() != 0);
+            }
         }
     }
     row.retention_errors = case
@@ -801,7 +830,7 @@ fn machine_summary(report: &Report) -> serde_json::Value {
         serde_json::json!({"documents": rows.len(), "counts": all,
             "exact_micro": scores(all,all.exact), "overlap_micro": scores(all,all.overlap),
             "exact_macro": macro_scores(&categories,false), "overlap_macro": macro_scores(&categories,true),
-            "categories": category_scores, "protection": protection})
+            "categories": category_scores, "protection": protection, "risk_v1": risk::summary(&rows)})
     };
     let by_corpus = report
         .rows
@@ -906,6 +935,18 @@ fn markdown(report: &Report) -> String {
     let _ = writeln!(
         text,
         "- Identifiants à forte sensibilité prédéfinie : {high} mentions insuffisamment couvertes dans {severity_docs}/{exports} exports."
+    );
+    let risks = risk::summary(&report.rows.iter().collect::<Vec<_>>());
+    let _ = writeln!(
+        text,
+        "- Sans fuite critique annotée : {}/{} exports ; correction NIR seule (théorique) : {}/{} sans résidu, +{:.2} points.",
+        risks["without_critical_residual"],
+        exports,
+        risks["counterfactual_protected_exports"],
+        exports,
+        risks["counterfactual_gain_exports_percentage_points"]
+            .as_f64()
+            .unwrap_or_default()
     );
     let literal_docs = report
         .rows

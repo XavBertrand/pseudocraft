@@ -98,3 +98,4 @@ jobs:
             ${{ runner.temp }}/m7-reports/external-candidate-resources.json
             ${{ runner.temp }}/m7-reports/external-comparison.json
             ${{ runner.temp }}/m7-reports/external-comparison.md
+            ${{ runner.temp }}/m7-reports/external-nir-rule-trace.json

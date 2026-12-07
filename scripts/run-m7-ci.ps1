@@ -212,6 +212,13 @@ if ($env:BENCH_EXTERNAL -ne 'off') {
     python (Join-Path $externalDir 'external_corpora.py') --datasets @datasets --cache $sourceCache --fetch --profile $env:BENCH_EXTERNAL --output $externalCorpus --stats (Join-Path $reports 'external-corpus-stats.json')
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify or prepare external public corpora.' }
     try {
+        Push-Location -LiteralPath $root
+        try {
+            $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'm7-target-candidate'
+            cargo $rust run --release --locked -p anonym-core --features native --example m7_nir_trace -- (Join-Path $sourceCache 'fr-pii-bench.jsonl') |
+                Set-Content -Encoding utf8 -LiteralPath (Join-Path $reports 'external-nir-rule-trace.json')
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned NIR rule qualification could not run.' }
+        } finally { Pop-Location }
         Invoke-Measurement $base baseline $basePins $externalCorpus 'full' 'external-'
         Invoke-Measurement $root candidate $headPins $externalCorpus 'full' 'external-'
         Compare-Reports 'external-'
