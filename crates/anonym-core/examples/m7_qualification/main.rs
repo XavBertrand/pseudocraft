@@ -9,6 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
+    io::Write as _,
     path::Path,
     process::{Command, ExitCode},
     time::Instant,
@@ -144,6 +145,7 @@ fn execute(args: &[OsString]) -> Result<bool, &'static str> {
                 Path::new(runtime),
             )?;
             let mut markdown = markdown(&report);
+            let summary = machine_summary(&report);
             let fail = report.rows.iter().any(|r| {
                 r.exact_restore == Some(false)
                     || r.dictionary_integrity == Some(false)
@@ -173,7 +175,7 @@ fn execute(args: &[OsString]) -> Result<bool, &'static str> {
             write_output(
                 json,
                 md,
-                &serde_json::json!({"verdict": verdict, "reason": reason, "report": report}),
+                &serde_json::json!({"verdict": verdict, "reason": reason, "summary": summary, "report": report}),
                 &markdown,
             )?;
             Ok(true)
@@ -217,12 +219,20 @@ fn write_output(
     if json_path == md_path {
         return Err("report paths must be different");
     }
-    fs::write(
-        json_path,
-        serde_json::to_vec_pretty(report).map_err(|_| "invalid report")?,
-    )
-    .and_then(|_| fs::write(md_path, text))
-    .map_err(|_| "cannot write reports")
+    let encoded = serde_json::to_vec_pretty(report).map_err(|_| "invalid report")?;
+    let mut json = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(json_path)
+        .map_err(|_| "cannot create JSON report; choose a new path")?;
+    let mut md = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(md_path)
+        .map_err(|_| "cannot create Markdown report; choose a new path")?;
+    json.write_all(&encoded)
+        .and_then(|_| md.write_all(text.as_bytes()))
+        .map_err(|_| "cannot write reports")
 }
 
 fn safe_id(s: &str) -> bool {
@@ -597,6 +607,33 @@ fn macro_scores(categories: &BTreeMap<Category, Counts>, overlap: bool) -> [Opti
         (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
     })
 }
+fn machine_summary(report: &Report) -> serde_json::Value {
+    let metric = |rows: Vec<&ResultRow>| {
+        let (all, categories) = summarize(rows.iter().copied());
+        let category_scores = categories.iter().map(|(&category, &c)| {
+            (category, serde_json::json!({"counts": c, "exact": scores(c, c.exact), "overlap": scores(c, c.overlap)}))
+        }).collect::<BTreeMap<_,_>>();
+        serde_json::json!({"documents": rows.len(), "counts": all,
+            "exact_micro": scores(all,all.exact), "overlap_micro": scores(all,all.overlap),
+            "exact_macro": macro_scores(&categories,false), "overlap_macro": macro_scores(&categories,true),
+            "categories": category_scores})
+    };
+    let by_corpus = report
+        .rows
+        .iter()
+        .map(|x| x.corpus.as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|name| {
+            (
+                name,
+                metric(report.rows.iter().filter(|x| x.corpus == name).collect()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    serde_json::json!({"overall":metric(report.rows.iter().collect()),"by_corpus":by_corpus,
+        "score_order":["precision","recall","f1"]})
+}
 fn timing(rows: &[ResultRow]) -> (f64, f64) {
     let mut samples = rows
         .iter()
@@ -768,30 +805,43 @@ fn compare(base: &Report, candidate: &Report) -> Result<serde_json::Value, &'sta
     let mut better = Vec::new();
     let mut hard = Vec::new();
     for (a, b) in base.rows.iter().zip(&candidate.rows) {
-        let (old, _) = summarize(std::iter::once(a));
-        let (new, _) = summarize(std::iter::once(b));
+        let flags = a
+            .by_category
+            .keys()
+            .chain(b.by_category.keys())
+            .collect::<BTreeSet<_>>();
+        let mut worse_category = false;
+        let mut better_category = false;
+        let worse = |x: Counts, y: Counts| {
+            y.exact < x.exact
+                || y.overlap < x.overlap
+                || y.residual > x.residual
+                || y.predicted.saturating_sub(y.exact) > x.predicted.saturating_sub(x.exact)
+        };
+        for category in flags {
+            let old = a.by_category.get(category).copied().unwrap_or_default();
+            let new = b.by_category.get(category).copied().unwrap_or_default();
+            worse_category |= worse(old, new);
+            better_category |= worse(new, old);
+        }
+        let regression = (a.safe() && !b.safe())
+            || worse_category
+            || b.identity_merges > a.identity_merges
+            || b.retention_errors > a.retention_errors;
         if b.status == "error"
             || b.exact_restore == Some(false)
             || b.dictionary_integrity == Some(false)
-            || (a.critical
-                && a.safe()
-                && (!b.safe()
-                    || new.exact < old.exact
-                    || new.predicted - new.exact > old.predicted - old.exact))
+            || (a.critical && ((a.safe() && regression) || b.identity_merges > a.identity_merges))
         {
             hard.push(&b.id);
         }
-        if (a.safe() && !b.safe())
-            || new.exact < old.exact
-            || new.predicted - new.exact > old.predicted - old.exact
-            || new.residual > old.residual
-        {
+        if regression {
             reg.push(&b.id);
         }
         if (!a.safe() && b.safe())
-            || new.exact > old.exact
-            || new.predicted - new.exact < old.predicted - old.exact
-            || new.residual < old.residual
+            || better_category
+            || b.identity_merges < a.identity_merges
+            || b.retention_errors < a.retention_errors
         {
             better.push(&b.id);
         }
@@ -888,6 +938,16 @@ mod tests {
             overlap_matches(&[span(2, 6), span(0, 2)], &[span(1, 4), span(4, 6)]),
             2
         );
+    }
+    #[test]
+    fn unchanged_alias_does_not_count_as_masking_at_its_source_position() {
+        let changes = [anonym_core::txt::ReplacementSpan {
+            source: span(0, 3),
+            output: span(0, 3),
+        }];
+        assert!(!fully_covered(span(0, 3), &changes, "Eva", "Eva"));
+        assert!(fully_covered(span(0, 3), &changes, "Eva", "Ada"));
+        assert!(!fully_covered(span(0, 4), &changes, "Evaa", "Adaa"));
     }
     #[test]
     fn unicode_gold_requires_byte_boundaries_and_no_touch_as_overlap() {
