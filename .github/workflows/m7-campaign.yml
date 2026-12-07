@@ -5,7 +5,13 @@ on:
       - '.github/workflows/m7-campaign.yml'
       - 'scripts/run-m7-campaign.sh'
       - 'benchmarks/m7/external-corpora.json'
-      - 'crates/anonym-core/src/txt/critical_fields.rs'
+      - 'crates/anonym-core/**'
+      - 'crates/anonym-service/**'
+      - 'apps/desktop/src-tauri/**'
+      - 'benchmarks/m7/critical/privacy_gate.py'
+      - 'tools/m2/local-model.sha256'
+      - 'tools/m2/runtime-assets.json'
+      - 'tools/m3b/model-release.json'
   workflow_dispatch:
     inputs:
       profile:
@@ -37,10 +43,12 @@ jobs:
     env:
       M7_CAMPAIGN_DATASET: ${{ matrix.dataset }}
       M7_CAMPAIGN_PROFILE: ${{ inputs.profile || 'baseline' }}
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -72,7 +80,56 @@ jobs:
             ${{ runner.temp }}/m7-campaign-reports/corpus-stats.json
             ${{ runner.temp }}/m7-campaign-reports/pseudocraft.json
             ${{ runner.temp }}/m7-campaign-reports/pseudocraft.md
+            ${{ runner.temp }}/m7-campaign-reports/reference-pseudocraft.json
+            ${{ runner.temp }}/m7-campaign-reports/reference-pseudocraft.md
             ${{ runner.temp }}/m7-campaign-reports/comparison.json
             ${{ runner.temp }}/m7-campaign-reports/comparison.md
             ${{ runner.temp }}/m7-campaign-reports/residual-impact.json
             ${{ runner.temp }}/m7-campaign-reports/residual-impact.md
+
+
+  privacy-gate:
+    name: Confidentialité · non-régression
+    needs: compare-engines
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: m7-public-synthetic-campaign
+          path: ${{ runner.temp }}/m7-privacy-evidence
+      - name: Compare privacy outcomes against the reference
+        run: |
+          reports="$RUNNER_TEMP/m7-privacy-evidence"
+          gate="benchmarks/m7/critical/privacy_gate.py"
+          # Future feature PRs use the base policy, not a threshold edited
+          # in the candidate. PR introducing this gate bootstraps the policy.
+          if git cat-file -e "$M7_CAMPAIGN_REFERENCE:$gate" 2>/dev/null; then
+            git show "$M7_CAMPAIGN_REFERENCE:$gate" > "$RUNNER_TEMP/m7-privacy-gate.py"
+            gate="$RUNNER_TEMP/m7-privacy-gate.py"
+          fi
+          python3 "$gate" "$reports/reference-pseudocraft.json" "$reports/pseudocraft.json" \
+            --expect-corpus-sha256 b39943b9630b5c0518bfbfa2076959809cd293c671bf6ddfa33f858617dd966f \
+            --json "$reports/privacy-gate.json" --markdown "$reports/privacy-gate.md"
+      - name: Summarize policy verdict
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/m7-privacy-evidence/privacy-gate.md"
+          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Archive the privacy verdict
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-privacy-verdict
+          if-no-files-found: warn
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/m7-privacy-evidence/privacy-gate.json
+            ${{ runner.temp }}/m7-privacy-evidence/privacy-gate.md
