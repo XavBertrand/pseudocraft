@@ -204,6 +204,13 @@ mod tests {
             "N° assuré social :\t2\t83 02 75 999 000",
             "Carte bancaire : 5105\t1051\t0510\t5100",
             "Crédit : 5105105105105100",
+            "Carte bancaire : reçu FAC-2026-099167, total 1 270,09 €",
+            "N° de carte d’identité ou référence de dossier : DOSS-2027-30185",
+            "Échéance du permis de conduire : 18/12/2030",
+            "NIR : 1 250,00 € (montant de la régularisation)",
+            "Passeport, date de dépôt : 20.09.2028",
+            "Clause 16 du contrat ; article L. 1234-9 du Code du travail",
+            "Référence de facture : FRX78120925 ; virement prévu le 24/09/2027",
             "carte d’identité\t\tAAA88219B",
         ] {
             assert!(detect(text).is_empty(), "{text}");
