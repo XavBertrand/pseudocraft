@@ -2133,7 +2133,7 @@ fn unchanged_text_has_no_replacement_ranges() {
 fn explicit_domiciliation_protects_a_named_numbered_site_without_eating_charges() {
     let reference = "Aubeclaire 37";
     let original = format!(
-        "La personne est domiciliée au {reference}, commune fictive.\n\
+        "La personne est domiciliée au {reference}, [Commune fictive].\n\
          Elle est domiciliée au Cabinet 129,00 € pour le calcul des frais.\n"
     );
     let mut model = Fixture(&[]);

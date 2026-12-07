@@ -42,7 +42,7 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (Address, r"(?ix)\b(?:domicili[ée](?:e|s|es)?|r[ée]sidant(?:e|s|es)?)[\p{Zs}]+(?:au|à[\p{Zs}]+la|à|en)[\p{Zs}]+
                 (?<v>(?:(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|passage|cours)[\p{Zs}]+
                 [\p{L}\p{M}'’-]+(?:[\p{Zs}]+[\p{L}\p{M}'’-]+){0,7}|(?-i:\p{Lu}[\p{L}\p{M}'’-]{2,36}))
-                [\p{Zs}]+[0-9]{1,5})(?:,[\p{Zs}]+\p{L}|[;.]|$)"),
+                [\p{Zs}]+[0-9]{1,5})(?:,[\p{Zs}]+(?:[\x22«“‘(\[][\p{Zs}]{0,4})?\p{L}|[;.]|$)"),
             (Address, r"(?ix)
                 (?<v>(?:(?:bâtiment|immeuble|résidence)[\x20\t]+[\p{L}\p{M}0-9'-]+[\x20\t]*\r?\n)?
                 [0-9]{1,5}(?:[\x20\t]*(?:bis|ter|quater))?[\x20\t]+

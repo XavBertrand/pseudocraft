@@ -6,17 +6,19 @@ use std::sync::LazyLock;
 
 const NUMBER: &str = r"(?:num[eé]ro|number|n[°ºo]\.?|n\.)";
 const SEP: &str = r"(?:[\p{Zs}]{0,8}[:=–—-][\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?|[\p{Zs}]{0,8}\r?\n[\p{Zs}]{0,24}|[\p{Zs}]{1,8}|[\p{Zs}]{0,8}\t[\p{Zs}]{0,8})";
+const LABEL_BREAK: &str = r"[\p{Zs}]{0,6}:?[\p{Zs}]{0,6}\r?\n[\p{Zs}]{0,20}";
 const GAP: &str = r"(?:[\p{Zs}]{0,3}|[\p{Zs}]{0,2}[-\x{2010}\x{2011}][\p{Zs}]{0,2})";
 const ID: &str = r"(?:[0-9]{3}(?:[\p{Zs}-]?[0-9]{3}){3}|[0-9]{2}[\p{Zs}]?[A-Z]{2}[\p{Zs}]?[0-9]{5,8}|[A-Z0-9](?:[A-Z0-9-]{5,16})[A-Z0-9])";
 const PASSPORT: &str = r"[A-Z0-9](?:[A-Z0-9]|[\p{Zs}]{1,2}){5,17}[A-Z0-9]";
 const CARD: &str = r"(?:[0-9][\p{Zs}\x{2010}\x{2011}-]?){12,18}[0-9]";
+const DRIVING_CONNECTOR: &str = r"(?:est|était|comme)";
 const LONG_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\x{2010}\x{2011}-]{15,46}[A-Z0-9]";
 const GROUPED_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\p{Zs}\x{2010}\x{2011}-]{16,47}[A-Z0-9]";
 
 fn driving_label() -> String {
-    let licence = r"(?:permis (?:de )?conduire|titre de conduite|driving licen[cs]e|driver(?:['’]s)? licen[cs]e)";
+    let licence = r"(?:permis (?:de )?conduire|titre de conduite|licen[cs]e (?:de conduite|du conducteur)|driving licen[cs]e|driver(?:['’]s)? licen[cs]e)";
     format!(
-        r"(?:(?:{NUMBER}|r[eé]f[eé]rence) (?:du |de (?:la )?)?{licence}|{NUMBER} (?:du|de) permis|{licence}(?: {NUMBER})?)"
+        r"(?:(?:{NUMBER}|r[eé]f[eé]rence) (?:du |de (?:la )?)?{licence}|{NUMBER} (?:du|de) permis|{licence}(?: {NUMBER}|{LABEL_BREAK}{NUMBER})?)"
     )
 }
 
@@ -59,7 +61,7 @@ fn patterns() -> &'static [(Category, Regex)] {
             ),
             (
                 Category::CreditCard,
-                format!(r"(?:(?:{NUMBER} (?:de (?:sa |la )?)?)?{card}(?: {NUMBER})?|card {NUMBER}|{NUMBER} (?:de |de la )carte)"),
+                format!(r"(?:(?:{NUMBER} (?:de (?:sa |la )?)?)?{card}(?: {NUMBER}|{LABEL_BREAK}{NUMBER})?|card {NUMBER}|{NUMBER} (?:de |de la )carte)"),
                 CARD.into(),
             ),
         ]
@@ -68,8 +70,13 @@ fn patterns() -> &'static [(Category, Regex)] {
             // Inline prose is allowed only after a typed number cue and a
             // closed connector. Never scan an arbitrary window for digits.
             let label = label.replace(' ', r"[\p{Zs}]+");
+            let connector = if category == Category::DrivingLicence {
+                DRIVING_CONNECTOR
+            } else {
+                "est"
+            };
             let re = Regex::new(&format!(
-                r"(?i)\b(?<label>{label})(?:{SEP}(?:est[\p{{Zs}}]+)?|[\p{{Zs}}]+indiqu[eé](?:[\p{{Zs}}]+(?:au|sur le)[\p{{Zs}}]+[\p{{L}}]{{1,24}})?[\p{{Zs}}]+est[\p{{Zs}}]+)(?<v>{value})"
+                r"(?i)\b(?<label>{label})(?:{SEP}(?:{connector}[\p{{Zs}}]+)?|[\p{{Zs}}]+indiqu[eé](?:[\p{{Zs}}]+(?:au|sur le)[\p{{Zs}}]+[\p{{L}}]{{1,24}})?[\p{{Zs}}]+est[\p{{Zs}}]+)(?<v>{value})"
             )).expect("static direct identifier rules");
             (category, re)
         })
@@ -167,7 +174,7 @@ fn grouped_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
     static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
         let label = driving_label().replace(' ', r"[\p{Zs}]+");
         Regex::new(&format!(
-            r"(?im)\b{label}{SEP}(?:est[\p{{Zs}}]+)?(?-i:(?<v>{GROUPED_DRIVING}))(?:[\p{{Zs}}]{{0,8}}[;,|)\r\n]|[.](?:[\p{{Zs}}]|$)|[\p{{Zs}}]+(?-i:[a-z])|[\p{{Zs}}]{{0,8}}$)"
+            r"(?im)\b{label}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?(?-i:(?<v>{GROUPED_DRIVING}))(?:[\p{{Zs}}]{{0,8}}[;,|)\r\n]|[.](?:[\p{{Zs}}]|$)|[\p{{Zs}}]+(?-i:[a-z])|[\p{{Zs}}]{{0,8}}$)"
         )).unwrap()
     });
     LABELLED.captures_iter(text).filter_map(|capture| {
@@ -289,6 +296,21 @@ mod tests {
                 Category::DrivingLicence,
             ),
             (
+                "La référence de licence du conducteur est UF9 Q5 2188 006824 TAMARIS puis classée.".into(),
+                "UF9 Q5 2188 006824 TAMARIS",
+                Category::DrivingLicence,
+            ),
+            (
+                "La déclaration donne le numéro du titre de conduite comme MN3 ZA 2210 014287 RONCIER pour contrôle.".into(),
+                "MN3 ZA 2210 014287 RONCIER",
+                Category::DrivingLicence,
+            ),
+            (
+                "Carte de paiement :\n  Numéro = 4111-1111-1111-1112".into(),
+                "4111-1111-1111-1112",
+                Category::CreditCard,
+            ),
+            (
                 "ID d’employée : EXZ180047; facture 45-118".into(),
                 "EXZ180047",
                 Category::EmployeeId,
@@ -339,6 +361,9 @@ mod tests {
             "Référence de facture : R7.AAB.41.K2.2028.9.381102.AURORE",
             "N° carte de fidélité : 4000 0000 0000 0000",
             "Numéro de carte : 4000 0000 0000 0000",
+            "Carte de paiement :\nRéférence de facture : 4111-1111-1111-1112",
+            "Carte de paiement :\n\nNuméro : 4111-1111-1111-1112",
+            "Numéro d’identification : UF9.Q5.2188.006824.TAMARIS",
             "Sécurité sociale : taux de reversement 15,33 %",
             "Identifiant de l’article : EXZ180047",
         ] {
