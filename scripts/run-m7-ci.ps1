@@ -134,7 +134,7 @@ $env:PSEUDOCRAFT_BENCH_HOST = "$cpu; $($machine.NumberOfLogicalProcessors) logic
 ("Runner: " + $env:PSEUDOCRAFT_BENCH_HOST) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 ("Candidate: " + $env:CANDIDATE_SHA + "; reference: " + (git -C $base rev-parse HEAD)) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
-function Invoke-Measurement([string] $Tree, [string] $Name, [hashtable] $Pins) {
+function Invoke-Measurement([string] $Tree, [string] $Name, [hashtable] $Pins, [string] $CorpusFile, [string] $Profile, [string] $Tag = "") {
     Push-Location -LiteralPath $Tree
     try {
         $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP ('m7-target-' + $Name)
@@ -145,7 +145,8 @@ function Invoke-Measurement([string] $Tree, [string] $Name, [hashtable] $Pins) {
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = Join-Path $env:CARGO_TARGET_DIR 'release/examples/m7_qualification.exe'
         $info.UseShellExecute = $false
-        foreach ($arg in 'run', $env:BENCH_PROFILE, $corpus, $Pins.Model, $Pins.Runtime, (Join-Path $reports "$Name.json"), (Join-Path $reports "$Name.md")) {
+        $reportName = $Tag + $Name
+        foreach ($arg in 'run', $Profile, $CorpusFile, $Pins.Model, $Pins.Runtime, (Join-Path $reports "$reportName.json"), (Join-Path $reports "$reportName.md")) {
             $info.ArgumentList.Add($arg)
         }
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -173,18 +174,48 @@ function Invoke-Measurement([string] $Tree, [string] $Name, [hashtable] $Pins) {
                 peak_working_set_bytes = $peak
                 sampling_interval_ms = 100
             }
-            $numbers | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $reports "$Name-resources.json")
-            "Processus $($Name): $($numbers.wall_ms) ms réelles, CPU $cpuMs ms, pic observé $peak octets (vide si indisponible)." |
+            $numbers | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $reports "$reportName-resources.json")
+            "Processus $($reportName): $($numbers.wall_ms) ms réelles, CPU $cpuMs ms, pic observé $peak octets (vide si indisponible)." |
                 Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
             if ($child.ExitCode -ne 0) { throw "M7 measurement failed ($Name)." }
         } finally { $child.Dispose() }
     } finally { Pop-Location }
 }
 
-Invoke-Measurement $base baseline $basePins
-Invoke-Measurement $root candidate $headPins
-Push-Location -LiteralPath $root
-try {
-    cargo $rust run --release --locked -p anonym-core --features native --example m7_qualification -- compare (Join-Path $reports 'baseline.json') (Join-Path $reports 'candidate.json') (Join-Path $reports 'comparison.json') (Join-Path $reports 'comparison.md')
-    exit $LASTEXITCODE
-} finally { Pop-Location }
+function Compare-Reports([string] $Tag = "") {
+    Push-Location -LiteralPath $root
+    try {
+        $bench = Join-Path (Join-Path $env:RUNNER_TEMP 'm7-target-candidate') 'release/examples/m7_qualification.exe'
+        & $bench compare (Join-Path $reports "${Tag}baseline.json") (Join-Path $reports "${Tag}candidate.json") (Join-Path $reports "${Tag}comparison.json") (Join-Path $reports "${Tag}comparison.md")
+        if ($LASTEXITCODE -ne 0) { throw "Non-regression comparison failed: $Tag" }
+    } finally { Pop-Location }
+}
+
+Invoke-Measurement $base baseline $basePins $corpus $env:BENCH_PROFILE
+Invoke-Measurement $root candidate $headPins $corpus $env:BENCH_PROFILE
+Compare-Reports
+
+if ($env:BENCH_EXTERNAL -notin 'off', 'pr', 'full') { throw 'Unknown public campaign profile.' }
+if ($env:BENCH_EXTERNAL -ne 'off') {
+    # Never accept a user-supplied path or URL in Actions. Use the reviewed
+    # manifest from the reference, or bootstrap on the PR introducing it.
+    $externalDir = Join-Path $base 'benchmarks/m7'
+    if (!(Test-Path -LiteralPath (Join-Path $externalDir 'external_corpora.py') -PathType Leaf)) {
+        $externalDir = Join-Path $root 'benchmarks/m7'
+    }
+    $externalCorpus = Join-Path $env:RUNNER_TEMP 'm7-external-public.json'
+    $sourceCache = Join-Path $env:RUNNER_TEMP 'm7-datasets'
+    $datasets = @('gretel-fr-finance', 'fr-pii-bench')
+    if ($env:BENCH_EXTERNAL -eq 'full') { $datasets += 'openpii-fr' }
+    python -m pip install --disable-pip-version-check 'pyarrow==26.0.1'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot provision public corpus adapter.' }
+    python (Join-Path $externalDir 'external_corpora.py') --datasets @datasets --cache $sourceCache --fetch --profile $env:BENCH_EXTERNAL --output $externalCorpus --stats (Join-Path $reports 'external-corpus-stats.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot verify or prepare external public corpora.' }
+    try {
+        Invoke-Measurement $base baseline $basePins $externalCorpus 'full' 'external-'
+        Invoke-Measurement $root candidate $headPins $externalCorpus 'full' 'external-'
+        Compare-Reports 'external-'
+    } finally {
+        Remove-Item -LiteralPath $externalCorpus -Force
+    }
+}

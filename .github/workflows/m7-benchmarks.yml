@@ -24,7 +24,7 @@ concurrency:
 jobs:
   compare:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 330
     defaults:
       run:
         shell: pwsh
@@ -32,6 +32,7 @@ jobs:
       CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       REFERENCE_SHA: ${{ github.event.pull_request.base.sha || inputs.reference }}
       BENCH_PROFILE: ${{ github.event_name == 'pull_request' && 'regression' || inputs.profile || 'full' }}
+      BENCH_EXTERNAL: ${{ inputs.profile == 'smoke' && 'off' || (github.event_name == 'pull_request' || inputs.profile == 'regression') && 'pr' || 'full' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,7 +53,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/m7-assets
           key: m7-windows-x64-assets-v1-${{ steps.prepare.outputs.assets_key }}
-      - name: Verify the public corpus, model and runtime; compare both engines
+      - uses: actions/cache@v4
+        if: env.BENCH_EXTERNAL != 'off'
+        with:
+          path: ${{ runner.temp }}/m7-datasets
+          key: m7-public-sources-v1-${{ env.BENCH_EXTERNAL }}-${{ hashFiles('benchmarks/m7/external-corpora.json') }}
+      - name: Verify the public corpora, model and runtime; compare revisions
         run: ./scripts/run-m7-ci.ps1 -Mode Run
       - name: Append the quantitative report to the job summary
         if: always()
@@ -62,6 +68,10 @@ jobs:
             Get-Content -LiteralPath $report -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           } else {
             'M7: comparaison indisponible. Consulter les étapes de préparation et de mesure.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
+          $external = Join-Path $env:RUNNER_TEMP 'm7-reports/external-comparison.md'
+          if (Test-Path -LiteralPath $external -PathType Leaf) {
+            Get-Content -LiteralPath $external -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           }
       - name: Archive quantitative reports only
         if: always()
@@ -79,3 +89,12 @@ jobs:
             ${{ runner.temp }}/m7-reports/candidate-resources.json
             ${{ runner.temp }}/m7-reports/comparison.json
             ${{ runner.temp }}/m7-reports/comparison.md
+            ${{ runner.temp }}/m7-reports/external-corpus-stats.json
+            ${{ runner.temp }}/m7-reports/external-baseline.json
+            ${{ runner.temp }}/m7-reports/external-baseline.md
+            ${{ runner.temp }}/m7-reports/external-candidate.json
+            ${{ runner.temp }}/m7-reports/external-candidate.md
+            ${{ runner.temp }}/m7-reports/external-baseline-resources.json
+            ${{ runner.temp }}/m7-reports/external-candidate-resources.json
+            ${{ runner.temp }}/m7-reports/external-comparison.json
+            ${{ runner.temp }}/m7-reports/external-comparison.md
