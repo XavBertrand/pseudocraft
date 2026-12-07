@@ -91,3 +91,87 @@ annoté n’a été observé pour ce lot.
 
 Ne pas comparer les latences de ces relectures rapides ; le référent et le
 candidat de la campagne complète sont mesurés dans le même job CI.
+
+### Audit des résidus OpenPII encore visibles
+
+Le rejeu apparié compare les mêmes occurrences annotées, dans 447
+documents qui restent tous exportables et intégralement restaurables.
+À l’étape `f0823fa`, 114 des 314 résidus historiques de permis sont
+résolus. Il reste 200 résidus, dans 200 documents (192 encore visibles
+littéralement et 8 résidus non littéraux selon la métrique). Aucun des
+173 résidus historiques de cartes n’est résolu à cette étape.
+
+**Cartes :** les 173 valeurs sont des suites compactes de chiffres.
+Toutes sont entièrement visibles dans 165 documents. Le banc ne relève
+ni remplacement de carte partiel ni erreur de substitution. Une trace
+locale agrégée, enveloppant l’appel ONNX de production sans modifier le
+modèle ni sa configuration, confirme **0 proposition `credit_card`
+en chevauchement au seuil de production** pour ces 173 occurrences
+(2 propositions concurrentes `iban`, non retenues). Aucun candidat
+carte n’atteint non plus l’arbitrage final ou la revue. L’échec est donc
+en amont du remplacement : absence de proposition du modèle et de
+preuve déterministe de champ, pas rejet systématique après Luhn.
+Quatre libellés de paiement forts se trouvent à
+moins de 80 caractères, mais sans lien de champ immédiat ; aucune valeur
+identique ne réapparaît sous un autre libellé dans le même texte.
+
+| Diagnostic textuel, classes exclusives dans cet ordre | Occurrences | Luhn valide |
+|---|---:|---:|
+| Symbole monétaire ou de pourcentage adjacent | 21 | 5 |
+| Longueur hors profil de 13 à 19 chiffres | 2 | 0 |
+| Indice de paiement large dans les ±80 caractères, sans les obstacles ci-dessus | 30 | 3 |
+| Aucun indice de paiement même large dans les ±80 caractères, sans les obstacles ci-dessus | 120 | 12 |
+| **Total** | **173** | **20** |
+
+143/173 (82,7 %) présentent ainsi un signal contradictoire, un format
+hors profil ou aucune corroboration locale, selon ce protocole. Les 30
+autres ne sont pas prouvées pour autant : proximité ne signifie pas
+association à un champ. Cinq valeurs suivies d’un symbole métier passent
+Luhn. Ni ce contrôle seul ni le préfixe numérique ne justifie de
+masquer sans contexte. Conserver les annotations et la mesure. Examiner
+à terme les libellés fermés et les colonnes de paiement validées, plutôt
+que d’élargir aux suites de chiffres quelconques. Pour 43 des 165
+documents affectés, la carte est la seule **catégorie** encore visible :
+c’est la borne haute du gain d’une correction limitée aux cartes sur
+cette sous-cohorte, pas une prévision sur toute la campagne.
+
+**Permis :** en classant par l’indice le plus fort, 61/200 présentent
+un libellé explicite tout près de la valeur, 36 un indice de conduite
+plus faible, 31 seulement un libellé générique de référence ou de code,
+et 72 aucun indice selon le lexique testé. En particulier, 103/200
+(51,5 %) n’ont qu’un libellé générique ou aucun indice. Cela ne démontre
+pas une impossibilité absolue ; la seule forme alphanumérique longue
+n’est pas discriminante vis-à-vis des références métier. Onze champs
+directement accolés à un libellé explicite contiennent des lettres
+latines accentuées, huit avec un marqueur de numéro. Il s’agit d’une
+limite de l’alphabet du détecteur, pas du remplacement. Ne pas franchir
+un texte intermédiaire arbitraire pour relier un libellé à une valeur.
+
+**Dernière nouvelle fuite critique dans le rejeu des 56 anciens cas de
+revue :** un permis OpenPII est annoté mais présenté à l’utilisateur
+comme un simple numéro d’identification, sans marqueur de conduite
+discriminant. Le résidu reste compté et le contrôle de confidentialité
+reste bloquant. Il n’y a ni exception par document ni changement
+d’annotation ; aucune règle ne masque toutes les références similaires.
+
+**Correction limitée et mesure.** Les champs de permis explicitement
+numérotés ou délimités reconnaissent désormais les lettres latines
+accentuées et les caractères combinés dans une valeur continue. La
+normalisation ne sert qu’à valider la forme ; l’intervalle UTF-8
+original est conservé. Pas de rapprochement à travers des mots
+arbitraires, de fusion de groupes ambigus ni d’élargissement du seul
+libellé « numéro d’identification ». Les tests négatifs couvrent un
+dossier, une facture, un suffixe ambigu et un permis de construire.
+
+Sur les 447 documents appariés avec le vrai moteur ONNX, sept permis
+supplémentaires sont entièrement protégés. Depuis M7.0, **121/314**
+occurrences historiques sont protégées et 193 restent résiduelles.
+Le nombre de documents sans résidu passe de 40 à 45 depuis l’itération
+précédente. Les 447 dossiers restent exportables, restaurés à
+l’identique et leurs dictionnaires intègres. Aucun nouveau résidu n’est
+mesuré dans ce sous-ensemble. Les 173 cartes historiques demeurent
+inchangées. Ce sous-ensemble ne porte pas d’annotations métier ;
+la mesure de conservation vient du lot indépendant : 64 exports,
+4 revues, 29 exports sans résidu, 64 restaurations et dictionnaires
+valides ; 69 fragments métier conservés sur 73 évaluables, les 4 pertes
+préexistantes inchangées. Le schéma, les gardes et GLiNER ne changent pas.

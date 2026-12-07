@@ -3,6 +3,7 @@
 use super::{ByteSpan, Category, Confidence, Detection, DetectionSource, rules, surface::boundary};
 use regex::Regex;
 use std::sync::LazyLock;
+use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
 const NUMBER: &str = r"(?:num[eé]ro|number|n[°ºo]\.?|n\.)";
 const SEP: &str = r"(?:[\p{Zs}]{0,8}[:=–—-][\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?|[\p{Zs}]{0,8}\r?\n[\p{Zs}]{0,24}|[\p{Zs}]{1,8}|[\p{Zs}]{0,8}\t[\p{Zs}]{0,8})";
@@ -15,8 +16,12 @@ const DRIVING_CONNECTOR: &str = r"(?:est|était|comme)";
 const LONG_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\x{2010}\x{2011}-]{15,46}[A-Z0-9]";
 const GROUPED_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\p{Zs}\x{2010}\x{2011}-]{16,47}[A-Z0-9]";
 
+fn driving_title() -> &'static str {
+    r"(?:permis (?:de )?conduire|titre de conduite|licen[cs]e (?:de conduite|du conducteur)|driving licen[cs]e|driver(?:['’]s)? licen[cs]e)"
+}
+
 fn driving_label() -> String {
-    let licence = r"(?:permis (?:de )?conduire|titre de conduite|licen[cs]e (?:de conduite|du conducteur)|driving licen[cs]e|driver(?:['’]s)? licen[cs]e)";
+    let licence = driving_title();
     format!(
         r"(?:(?:{NUMBER}|r[eé]f[eé]rence) (?:du |de (?:la )?)?{licence}|{NUMBER} (?:du|de) permis|{licence}(?: {NUMBER}|{LABEL_BREAK}{NUMBER})?)"
     )
@@ -108,17 +113,7 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
                 raw
             };
             let end = item.start() + raw.len();
-            let following = &text[end..];
-            let after_spaces = following.trim_start_matches(|c: char| {
-                c.is_whitespace() && !matches!(c, '\t' | '\r' | '\n')
-            });
-            if !boundary(text, item.start(), end, true)
-                || after_spaces.starts_with(|c: char| c.is_ascii_digit())
-                || following.starts_with(['/', '_'])
-                || after_spaces.starts_with(['€', '$', '%', '£'])
-                || (following.starts_with([',', '.'])
-                    && following[1..].starts_with(|c: char| c.is_ascii_digit()))
-            {
+            if !whole_field_value(text, item.start(), end) {
                 continue;
             }
             let compact: String = raw
@@ -165,7 +160,71 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
         }
     }
     result.extend(grouped_driving_fields(text));
+    result.extend(accented_driving_fields(text));
     result
+}
+
+fn whole_field_value(text: &str, start: usize, end: usize) -> bool {
+    let following = &text[end..];
+    let after_spaces = following
+        .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\t' | '\r' | '\n'));
+    let decimal_continuation = following.starts_with([',', '.'])
+        && following[1..].starts_with(|c: char| c.is_ascii_digit());
+    let forbidden_continuation = after_spaces.starts_with(|c: char| c.is_ascii_digit())
+        || following.starts_with(['/', '_'])
+        || after_spaces.starts_with(['€', '$', '%', '£'])
+        || decimal_continuation;
+    boundary(text, start, end, true) && !forbidden_continuation
+}
+
+/// An accented uppercase Latin name segment can belong to a documented
+/// identifier field. Require either an explicit number label or a delimited
+/// field; never use the shape alone to decide a generic business reference.
+fn accented_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
+        let title = driving_title().replace(' ', r"[\p{Zs}]+");
+        let numbered = format!(
+            r"(?:{NUMBER}[\p{{Zs}}]+(?:(?:du|de(?:[\p{{Zs}}]+la)?)[\p{{Zs}}]+)?{title}|{title}[\p{{Zs}}]+{NUMBER})"
+        );
+        let explicit = r"[\p{Zs}]{0,8}[:=][\p{Zs}]{0,8}";
+        let unit = r"(?:[0-9]|[\p{Latin}&&\p{Lu}]\p{M}{0,2})";
+        Regex::new(&format!(
+            r"(?i)\b(?:{numbered}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?|{title}{explicit})(?-i:(?<v>{unit}(?:[.\x{{2010}}\x{{2011}}-]?{unit}){{16,35}}))"
+        ))
+        .expect("static accented direct identifier rule")
+    });
+    LABELLED.captures_iter(text).filter_map(|capture| {
+        let v = capture.name("v")?;
+        let raw = v.as_str();
+        // Keep exact UTF-8 bytes for capture and replacement. Normalization
+        // is only for shape checks, and must never change the exported span.
+        let next = text[v.end()..]
+            .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'));
+        if raw.is_ascii()
+            || !whole_field_value(text, v.start(), v.end())
+            || next.starts_with(char::is_uppercase)
+        {
+            return None;
+        }
+        let folded: String = raw
+            .nfd()
+            .map(|(c, _)| c)
+            .filter(|&c| !is_combining_mark(c))
+            .collect();
+        let alphabet_ok = folded
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '\u{2010}' | '\u{2011}'));
+        (alphabet_ok && driving_shape(&folded)).then_some(Detection {
+            span: ByteSpan {
+                start: v.start(),
+                end: v.end(),
+            },
+            category: Category::DrivingLicence,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
 }
 
 /// Spaced long references are valid only as an entire explicitly labelled
@@ -332,6 +391,28 @@ mod tests {
             assert_eq!(hits.len(), 1, "{category:?}");
             assert_eq!(hits[0].category, category);
             assert_eq!(hits[0].span.slice(&text).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn accented_driving_field_preserves_the_original_unicode_span() {
+        for value in ["W8.DR.2022.000314.SÉPIA", "W8.DR.2022.000314.SE\u{301}PIA"] {
+            for label in ["Permis de conduire :", "Numéro du titre de conduite"] {
+                let text = format!("{label} {value}; montant : 1 270,09 €");
+                let hits = detect(&text);
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].category, Category::DrivingLicence);
+                assert_eq!(hits[0].span.slice(&text).unwrap(), value);
+            }
+        }
+        for text in [
+            "Référence de facture : W8.DR.2022.000314.SÉPIA",
+            "Permis de construire : W8.DR.2022.000314.SÉPIA",
+            "Permis de conduire et dossier W8.DR.2022.000314.SÉPIA",
+            "Numéro du titre de conduite W8.DR.2022.000314.SÉPIA/123",
+            "Numéro du titre de conduite W8.DR.2022.000314.SÉPIA Q7",
+        ] {
+            assert!(detect(text).is_empty(), "{text}");
         }
     }
 
