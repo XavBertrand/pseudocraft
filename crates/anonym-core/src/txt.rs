@@ -1,5 +1,6 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
 mod critical_fields;
+mod date;
 mod detection;
 mod export_guard;
 mod identity;

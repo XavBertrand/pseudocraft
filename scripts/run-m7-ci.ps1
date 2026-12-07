@@ -195,6 +195,26 @@ Invoke-Measurement $base baseline $basePins $corpus $env:BENCH_PROFILE
 Invoke-Measurement $root candidate $headPins $corpus $env:BENCH_PROFILE
 Compare-Reports
 
+# M7.2 is qualified against immutable public synthetic holdouts with both
+# engines. No user-provided paths and no change to the strict gate.
+$holdouts = [ordered]@{
+    'm71-v1' = @('critical/holdout.json', '9e72e4fc627656e2646571ccd326c068e67386adda85bfce6cbb3c20561526e8')
+    'm71-v2' = @('critical/blind-v2/holdout.json', '617eb612953fb50e49896476c8d93d18436237ed94c3315ca1d3e2cc783a5d4f')
+    'm72-v1' = @('m72/blind-v1/holdout.json', '91d5b35ffc1c93255a777933db3bc841807e6c3a6a8b9a2350752b654f29fee9')
+}
+foreach ($entry in $holdouts.GetEnumerator()) {
+    $sourceTree = if ($entry.Key -eq 'm72-v1') { $root } else { $base }
+    $source = Join-Path $sourceTree ('benchmarks/m7/' + $entry.Value[0])
+    $holdoutFile = Join-Path $env:RUNNER_TEMP ("m7-holdout-$($entry.Key).json")
+    [IO.File]::WriteAllText($holdoutFile, [IO.File]::ReadAllText($source).Replace(([string][char]13 + [char]10), [string][char]10), $utf8)
+    $env:PSEUDOCRAFT_BENCH_CORPUS_PIN = $entry.Value[1]
+    Assert-Hash $holdoutFile $env:PSEUDOCRAFT_BENCH_CORPUS_PIN
+    $tag = "holdout-$($entry.Key)-"
+    Invoke-Measurement $base baseline $basePins $holdoutFile 'full' $tag
+    Invoke-Measurement $root candidate $headPins $holdoutFile 'full' $tag
+}
+$env:PSEUDOCRAFT_BENCH_CORPUS_PIN = (Get-FileHash -LiteralPath $corpus -Algorithm SHA256).Hash.ToLowerInvariant()
+
 if ($env:BENCH_EXTERNAL -notin 'off', 'pr', 'full') { throw 'Unknown public campaign profile.' }
 if ($env:BENCH_EXTERNAL -ne 'off') {
     # Never accept a user-supplied path or URL in Actions. Use the reviewed
