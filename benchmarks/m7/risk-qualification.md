@@ -68,3 +68,43 @@ compacts. Les 56 omissions se ventilent en 31 espacées et 25 compactes.
 Aucun NIR à clé invalide, incomplet, ni muni d’un séparateur particulier
 n’est présent ici. Les tests de classification couvrent ces variantes,
 pas la capacité actuelle du moteur à les masquer.
+
+## Résultat mesuré sur les 300 textes juridiques synthétiques
+
+Sur 290 exports, **18 ont le NIR comme seul résidu évalué**. Les 38 autres
+fuites de NIR coexistent toutes, dans le document, avec une date de naissance
+et un SIREN restés visibles. Sous l'hypothèse où seuls les NIR sont corrigés
+et où les autres décisions restent identiques, le taux d'exports sans résidu
+annoté passerait de **133/290 (45,86 %) à 151/290 (52,07 %)**, soit
+**+6,21 points**. Sur tous les documents tentés : de **133/300 (44,33 %)**
+à **151/300 (50,33 %)**. Les 10 blocages sont inchangés. Les champs
+`FISCAL` sur ces courriels restent hors projection : ce n'est pas une
+assertion d'absence de toute autre donnée personnelle.
+
+**231/290 exports (79,66 %) n'ont pas de fuite critique observée** selon la
+grille M7, soit 231/300 (77,00 %) des documents tentés qui ont effectivement
+produit un export sans fuite critique observée. Les 59 exports critiques
+comprennent 56 identifiants critiques directs (tous NIR) et 3
+cooccurrences critiques sans identifiant direct de cette liste
+(2 date de naissance + adresse, 1 personne + adresse/contact).
+Les 98 autres exports avec résidus ont une gravité importante (93) ou
+contextuelle (5). Les 38 NIR avec date de naissance sont déjà comptés dans
+les 56, pas en supplément.
+
+### Priorité pour une future PR moteur
+
+| Priorité suggérée | Mention(s) résiduelle(s) | Exports touchés | Exports récupérables par ce seul axe |
+|---|---:|---:|---:|
+| 1. Libellés NIR non reconnus | 56 | 56 | 18 |
+| 2. Détection des dates de naissance | 113 | 113 | 72 |
+| 3. Adresses ignorées ou tronquées | 13 | 13 | 10 |
+| 4. Noms ignorés | 8 | 8 | 7 |
+| 5. SIREN en contexte indirect (avec NIR et DOB) | 38 | 38 | 0 |
+
+Ce classement combine la gravité et les gains marginaux mesurés. Pour la
+part opérationnelle, les dates sont le plus grand bloc récupérable à elles
+seules. Pour un lot ciblé, modéliser séparément le chevauchement NIR–DOB–SIREN
+dans les 38 contrats. Le classement causal global reste **235 mentions
+ignorées, 3 masquages partiels, aucune détection non remplacée ni recopie
+par la substitution** sur ces données. Les scores et l’annotation d’origine
+ne sont pas réécrits.
