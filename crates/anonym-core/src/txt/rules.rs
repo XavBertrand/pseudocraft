@@ -791,7 +791,7 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
 
 // No prefix of a longer grouped ID may seed or receive a SIREN replacement.
 fn siren_value_end(after: &str) -> bool {
-    let tail = after.trim_start_matches(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
+    let tail = after.trim_start_matches([' ', '\u{a0}', '\u{202f}']);
     let tail = tail.strip_prefix(['-', '.', '/', ',']).unwrap_or(tail);
     !tail.starts_with(char::is_numeric)
 }
