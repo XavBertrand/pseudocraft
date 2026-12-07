@@ -185,6 +185,7 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
             }
         }
     }
+    result.extend(short_social_security_fields(text));
     result.extend(grouped_driving_fields(text));
     result.extend(accented_driving_fields(text));
     result
@@ -201,6 +202,83 @@ fn whole_field_value(text: &str, start: usize, end: usize) -> bool {
         || after_spaces.starts_with(['€', '$', '%', '£'])
         || decimal_continuation;
     boundary(text, start, end, true) && !forbidden_continuation
+}
+
+/// "SS" is less specific than NIR or « sécurité sociale ». Require a complete
+/// number and a delimited label. A usual shape with a bad checksum is only
+/// sufficient near other evidence of a payroll document. Even a valid
+/// checksum is insufficient for the bare abbreviation without that context.
+fn short_social_security_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    const CONTEXT_BYTES: usize = 1024;
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        let short = r"S\.?[\p{Zs}]{0,2}S\.?";
+        let number = format!(r"{NUMBER}[\p{{Zs}}]{{0,4}}{short}");
+        let delim = r"[\p{Zs}]{0,8}[:=：][\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
+        let value = format!(
+            r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}{GAP}[0-9]{{2}}"
+        );
+        Regex::new(&format!(
+            r"(?i)\b(?:(?:(?<numbered>{number})|{short}){delim}|(?<undelimited>{number})[\p{{Zs}}]{{1,8}})(?<v>{value})"
+        ))
+        .expect("static short social security field")
+    });
+    static PAYROLL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:bulletin(?:[\p{Zs}]+de)?[\p{Zs}]+(?:paie|salaire)|fiche[\p{Zs}]+de[\p{Zs}]+paie|cotisations[\p{Zs}]+sociales|salaire[\p{Zs}]+brut|net[\p{Zs}]+[aà][\p{Zs}]+payer|urssaf)\b",
+        )
+        .expect("static payroll context")
+    });
+    static BUSINESS_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:r[eé]f(?:[eé]rence)?\.?|(?:n[°º]|num[eé]ro)[\p{Zs}]+(?:de[\p{Zs}]+)?(?:dossier|facture|lot)|matricule|montant|compte|dossier|facture|lot)[:\p{Zs}]{1,8}$")
+            .expect("static business field prefix")
+    });
+    FIELD.captures_iter(text).filter_map(|capture| {
+        let v = capture.name("v")?;
+        let label_start = capture.get(0)?.start();
+        if !boundary(text, label_start, v.end(), true)
+            || !whole_field_value(text, v.start(), v.end())
+        {
+            return None;
+        }
+        let context_start = text.ceil_char_boundary(label_start.saturating_sub(CONTEXT_BYTES));
+        let context_end =
+            text.floor_char_boundary(v.end().saturating_add(CONTEXT_BYTES).min(text.len()));
+        let before = text[context_start..label_start]
+            .rsplit('\u{000c}')
+            .next()
+            .unwrap_or_default();
+        let after = text[v.end()..context_end]
+            .split('\u{000c}')
+            .next()
+            .unwrap_or_default();
+        if BUSINESS_PREFIX.is_match(before) {
+            return None;
+        }
+        let compact = v
+            .as_str()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let payroll = PAYROLL.is_match(before) || PAYROLL.is_match(after);
+        let numbered = capture.name("numbered").is_some() || capture.name("undelimited").is_some();
+        let validated = rules::valid_nir(&compact);
+        let confirmed = if payroll {
+            validated || rules::usual_nir_shape(&compact)
+        } else {
+            numbered && validated
+        };
+        confirmed.then_some(Detection {
+            span: ByteSpan {
+                start: v.start(),
+                end: v.end(),
+            },
+            category: Category::Nir,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
 }
 
 /// An accented uppercase Latin name segment can belong to a documented

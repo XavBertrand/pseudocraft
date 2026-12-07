@@ -1974,6 +1974,70 @@ fn high_specificity_identifiers_mask_typo_keys_but_do_not_swallow_references() {
 }
 
 #[test]
+fn short_social_security_labels_mask_complete_payroll_values_and_restore_exactly() {
+    let conventional = "2 90 01 75 000 100 00";
+    let grouped = "1\u{202f}00\u{202f}02\u{202f}00\u{202f}000\u{202f}654\u{202f}00";
+    // Test body uses the synthetic department/commune code 00/000.
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let wrapped = "1-00-05-00-000-123-00";
+    let source = format!(
+        "Bulletin de salaire – mars 2026\r\nSS : {conventional}\r\nN° SS {grouped}\r\n\
+         Matricule interne : FIC-03\r\nNº S.S.\u{00a0}:\r\n {wrapped}\r\n\
+         N° de sécurité sociale : {conventional}\r\nNIR : {conventional}\r\n\
+         Salaire brut : 3 024,50 €\r\n\u{000c}Autre document\r\nNo\u{202f}S S：{valid}"
+    );
+    let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        spans(&source, &report),
+        [
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, grouped.to_owned()),
+            (Category::Nir, wrapped.to_owned()),
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, valid.clone()),
+        ]
+    );
+    let rewrite = session(109).rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&rewrite.bytes).unwrap();
+    for original in [conventional, grouped, wrapped, valid.as_str()] {
+        assert!(!output.contains(original));
+    }
+    assert!(output.contains("SS : "));
+    assert!(output.contains("N° SS "));
+    assert!(output.contains("No\u{202f}S S："));
+    assert!(output.contains("Salaire brut : 3 024,50 €"));
+    assert_eq!(rewrite.restore(output).plain_text, source);
+}
+
+#[test]
+fn ambiguous_short_social_security_labels_and_business_references_stay_visible() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let invalid = "2 90 01 75 000 100 00";
+    let source = format!(
+        "Bulletin de paie\nRéférence SS : {valid}\nFacture N° SS : {valid}\n\
+         Lot SS : {invalid}\nREF-SS : {valid}\nSS : {valid} €\nSS : {valid},50\n\
+         SS : {valid} 9\nSS : {valid}/ABC\nSS : {body}\nSS : 2 90 39 75 000 100 00\n\
+         SS : 2 90 01 75\t000 100 00\nMontant TTC : 4 200,50 €\n\
+         \u{000c}Registre des factures\nSS : {valid}\nSS : {invalid}"
+    );
+    let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert!(
+        spans(&source, &report).is_empty(),
+        "{:?}",
+        spans(&source, &report)
+    );
+    let rewrite = session(109).rewrite(source.as_bytes(), report).unwrap();
+    assert_eq!(rewrite.bytes, source.as_bytes());
+}
+
+#[test]
 fn account_fragments_and_incompatible_nir_month_stay_for_review() {
     let short = "FR00 0000 0000";
     let card = "5555 5555 5555 4445";
