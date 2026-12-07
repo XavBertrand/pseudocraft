@@ -1378,6 +1378,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
         StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),
         DrivingLicence => format!("PERMIS-FICTIF-{:016X}", number),
+        IdentityCard => format!("CNI-FICTIVE-{:016X}", number),
         BankAccount => format!("RIB-FICTIF-{:010}", number % 10_000_000_000),
         Passport | LicensePlate => {
             let mut value = shape(original, number);
