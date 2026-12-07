@@ -29,52 +29,14 @@ plusieurs fois dans la référence. Le hachage du PDF est vérifié avant de
 transmettre une copie isolée au service. Les références doivent être annotées
 indépendamment des prédictions et figées avant la campagne.
 
-Exemple de préparation à partir de trois PDF OCR fictifs déjà versionnés et
-du PDF natif historique. Depuis la racine du dépôt, exécuter ce script
-Python local (outil de développement, non distribué) :
+La CI Windows prépare les quatre PDF synthétiques épinglés déjà versionnés :
+un PDF natif et trois cas OCR (imprimé, tourné et hybride). Pour préparer le
+même manifeste localement, exécuter depuis la racine :
 
-```python
-from hashlib import sha256
-from pathlib import Path
-import json
-import shutil
-import tempfile
-
-root = Path("crates/anonym-service/tests/fixtures")
-work = Path(tempfile.mkdtemp(prefix="pseudocraft-m7-fixtures-"))
-source = root / "ocr-review"
-official = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-selected = {
-    "printed.pdf": ["Lila Verne", "28 février 2026", "FIC-0427"],
-    "rotated.pdf": ["Lila Verne", "28 février 2026", "FIC-0427"],
-    "mixed.pdf": ["Lila Verne", "FIC-0427"],
-}
-cases = []
-for item in official["files"]:
-    name = item["name"]
-    if name not in selected:
-        continue
-    text = "\n\n".join(
-        "\n".join(page["native_reference"] + page["printed_reference"])
-        for page in item["pages"]
-    )
-    shutil.copyfile(source / name, work / name)
-    cases.append(dict(id=Path(name).stem, file=name, sha256=item["sha256"],
-                      reference_text=text, sensitive_mentions=selected[name]))
-
-name = "legal.pdf"
-shutil.copyfile(root / name, work / name)
-cases.append(dict(
-    id="native", file=name, sha256=sha256((work / name).read_bytes()).hexdigest(),
-    reference_text=("Tribunal judiciaire — jugement\nDemanderesse : Élodie d’Arc-Lévy\n"
-                    "Audience : 14 octobre 2026\nGreffe — 1\n\n"
-                    "Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €\nGreffe — 2"),
-    sensitive_mentions=["Élodie d’Arc-Lévy", "14 octobre 2026"],
-))
-(work / "manifest.json").write_text(
-    json.dumps(dict(version=1, synthetic_only=True, cases=cases),
-               ensure_ascii=False), encoding="utf-8")
-print(work / "manifest.json")
+```powershell
+$fixtureDirectory = Join-Path $env:TEMP ('pseudocraft-m7-fixtures-' + [Guid]::NewGuid().ToString('N'))
+py -3 benchmarks/m7/prepare_pdf_e2e.py $fixtureDirectory
+$MANIFEST = Join-Path $fixtureDirectory 'manifest.json'
 ```
 
 Compiler avec la même empreinte du worker que l'application. La procédure
@@ -114,9 +76,14 @@ cargo run --locked --release -p anonym-service --features ocr-preview,native-tes
 Le JSON ne contient ni texte, ni mention, ni sortie, ni chemin. Un code de
 sortie non nul signale un échec technique, une divergence de restauration ou
 l'absence totale d'export vérifié. Le taux de fuite reste une mesure, pas un
-seuil d'acceptation calibré. Cette sonde doit encore être exécutée pour
-vérifier le parcours complet sur Windows ; les tests Linux ne valident
-que les métriques et le refus explicite d'y lancer le parcours natif.
+seuil d'acceptation calibré. Le workflow Windows expérimental exécute la sonde après validation du worker
+et du runtime, et publie le seul JSON agrégé `m7-pdf-e2e-windows`.
+Son résultat n'est positif que si au moins un document natif et un PDF OCR LPAC
+ont été effectivement exportés et que les sorties produites correspondent à
+l'aperçu et sont toutes restaurables à l'identique. Les résultats restent
+ventilés : une campagne verte n'implique pas que les quatre PDF sont exportés.
+Les tests Linux ne valident que les métriques et le refus explicite d'y
+lancer le parcours natif.
 
 ```sh
 cargo test --locked -p anonym-service --example m7_pdf_end_to_end

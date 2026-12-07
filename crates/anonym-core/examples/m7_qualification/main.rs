@@ -49,6 +49,30 @@ struct Mention {
     group: usize,
     token: usize,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+struct Causes {
+    ignored: usize,
+    partial_mask: usize,
+    detected_not_replaced: usize,
+    replacement_retains_surface: usize,
+}
+
+impl Causes {
+    fn add(&mut self, rhs: Self) {
+        self.ignored += rhs.ignored;
+        self.partial_mask += rhs.partial_mask;
+        self.detected_not_replaced += rhs.detected_not_replaced;
+        self.replacement_retains_surface += rhs.replacement_retains_surface;
+    }
+
+    fn count(self) -> usize {
+        self.ignored
+            + self.partial_mask
+            + self.detected_not_replaced
+            + self.replacement_retains_surface
+    }
+}
+
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 struct Counts {
     gold: usize,
@@ -59,6 +83,8 @@ struct Counts {
     exported_gold: usize,
     #[serde(default)]
     literal_visible: usize,
+    #[serde(default)]
+    residual_causes: Causes,
 }
 impl Counts {
     fn add(&mut self, rhs: Self) {
@@ -69,6 +95,7 @@ impl Counts {
         self.residual += rhs.residual;
         self.exported_gold += rhs.exported_gold;
         self.literal_visible += rhs.literal_visible;
+        self.residual_causes.add(rhs.residual_causes);
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -101,7 +128,10 @@ impl ResultRow {
             && self.dictionary_integrity == Some(true)
             && self.retention_errors == 0
             && self.identity_correct == self.identity_pairs
-            && self.by_category.values().all(|c| c.residual == 0)
+            && self
+                .by_category
+                .values()
+                .all(|c| c.residual == 0 && c.residual_causes.count() == 0)
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -485,6 +515,82 @@ fn literal_visible(
     })
 }
 
+fn cause(
+    span: ByteSpan,
+    detected: bool,
+    replacements: &[anonym_core::txt::ReplacementSpan],
+    input: &str,
+    output: &str,
+) -> Causes {
+    let own = replacements.iter().filter(|r| intersects(span, r.source));
+    let any_replacement = own.clone().next().is_some();
+    let any_changed = own.clone().any(|r| {
+        input.get(r.source.start..r.source.end) != output.get(r.output.start..r.output.end)
+    });
+    let full = any_changed && fully_covered(span, replacements, input, output);
+    if !full {
+        return if any_changed {
+            Causes {
+                partial_mask: 1,
+                ..Causes::default()
+            }
+        } else if any_replacement {
+            Causes {
+                replacement_retains_surface: 1,
+                ..Causes::default()
+            }
+        } else if detected {
+            Causes {
+                detected_not_replaced: 1,
+                ..Causes::default()
+            }
+        } else {
+            Causes {
+                ignored: 1,
+                ..Causes::default()
+            }
+        };
+    }
+    let surface = &input[span.start..span.end];
+    if own
+        .filter_map(|r| output.get(r.output.start..r.output.end))
+        .any(|replacement| {
+            literal_visible(
+                ByteSpan {
+                    start: 0,
+                    end: surface.len(),
+                },
+                &[],
+                surface,
+                replacement,
+            )
+        })
+    {
+        Causes {
+            replacement_retains_surface: 1,
+            ..Causes::default()
+        }
+    } else {
+        Causes::default()
+    }
+}
+
+// Severity for triage only, not a jurisdiction-specific assessment.
+// Dates/locations/organizations are contextual outside an identity combination.
+fn high_risk(c: Category) -> bool {
+    matches!(
+        c,
+        Category::Nir
+            | Category::Iban
+            | Category::CreditCard
+            | Category::BankAccount
+            | Category::Passport
+            | Category::DrivingLicence
+            | Category::StudentId
+            | Category::EmployeeId
+    )
+}
+
 fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
     let mut row = ResultRow {
         id: case.id.clone(),
@@ -581,6 +687,12 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
             .iter()
             .filter(|&&s| literal_visible(s, replacements, &case.text, output))
             .count();
+        for span in spans {
+            let detected = predictions.values().flatten().any(|&p| intersects(p, span));
+            counters
+                .residual_causes
+                .add(cause(span, detected, replacements, &case.text, output));
+        }
     }
     row.retention_errors = case
         .protected
@@ -652,13 +764,44 @@ fn macro_scores(categories: &BTreeMap<Category, Counts>, overlap: bool) -> [Opti
 fn machine_summary(report: &Report) -> serde_json::Value {
     let metric = |rows: Vec<&ResultRow>| {
         let (all, categories) = summarize(rows.iter().copied());
+        let exports = rows.iter().filter(|r| r.status == "exported").count();
+        let blocked = rows
+            .iter()
+            .filter(|r| matches!(r.status.as_str(), "review_required" | "guard_blocked"))
+            .count();
+        let protected_exports = rows
+            .iter()
+            .filter(|r| {
+                r.status == "exported"
+                    && r.by_category
+                        .values()
+                        .all(|c| c.residual == 0 && c.residual_causes.count() == 0)
+            })
+            .count();
+        let sensitive_exports = rows
+            .iter()
+            .filter(|r| {
+                r.by_category
+                    .iter()
+                    .any(|(&category, c)| high_risk(category) && c.residual_causes.count() > 0)
+            })
+            .count();
+        let mut outcomes = BTreeMap::<&str, usize>::new();
+        for row in &rows {
+            *outcomes.entry(row.status.as_str()).or_default() += 1;
+        }
+        let protection = serde_json::json!({"documents": rows.len(), "exports": exports, "blocked_for_review_or_guard": blocked,
+            "protected_exports": protected_exports, "high_risk_residual_exports": sensitive_exports, "outcomes": outcomes,
+            "export_fraction": ratio(exports, rows.len()), "blocked_fraction": ratio(blocked, rows.len()),
+            "protected_fraction_of_exports": ratio(protected_exports, exports),
+            "protected_fraction_of_all_documents": ratio(protected_exports, rows.len())});
         let category_scores = categories.iter().map(|(&category, &c)| {
             (category, serde_json::json!({"counts": c, "exact": scores(c, c.exact), "overlap": scores(c, c.overlap)}))
         }).collect::<BTreeMap<_,_>>();
         serde_json::json!({"documents": rows.len(), "counts": all,
             "exact_micro": scores(all,all.exact), "overlap_micro": scores(all,all.overlap),
             "exact_macro": macro_scores(&categories,false), "overlap_macro": macro_scores(&categories,true),
-            "categories": category_scores})
+            "categories": category_scores, "protection": protection})
     };
     let by_corpus = report
         .rows
@@ -699,7 +842,12 @@ fn markdown(report: &Report) -> String {
     let clean = report
         .rows
         .iter()
-        .filter(|r| r.status == "exported" && r.by_category.values().all(|c| c.residual == 0))
+        .filter(|r| {
+            r.status == "exported"
+                && r.by_category
+                    .values()
+                    .all(|c| c.residual == 0 && c.residual_causes.count() == 0)
+        })
         .count();
     let restores = report
         .rows
@@ -734,6 +882,30 @@ fn markdown(report: &Report) -> String {
         retained_checks - retention_errors,
         report.model_load_ms,
         report.process_ms
+    );
+    let severity_docs = report
+        .rows
+        .iter()
+        .filter(|row| {
+            row.by_category
+                .iter()
+                .any(|(&category, c)| high_risk(category) && c.residual_causes.count() > 0)
+        })
+        .count();
+    let high: usize = cats
+        .iter()
+        .filter(|&(&c, _)| high_risk(c))
+        .map(|(_, c)| c.residual_causes.count())
+        .sum();
+    let k = all.residual_causes;
+    let _ = writeln!(
+        text,
+        "- Causes par mention sur les exports : {} ignorées, {} masquages partiels, {} détectées mais non substituées, {} surfaces retenues par la substitution.",
+        k.ignored, k.partial_mask, k.detected_not_replaced, k.replacement_retains_surface
+    );
+    let _ = writeln!(
+        text,
+        "- Identifiants à forte sensibilité prédéfinie : {high} mentions insuffisamment couvertes dans {severity_docs}/{exports} exports."
     );
     let literal_docs = report
         .rows
@@ -1011,6 +1183,53 @@ mod tests {
         assert!(!literal_visible(span(0, 3), &changes, "Eva Noé", "Ada EVA"));
         assert!(!literal_visible(span(0, 3), &[], "Eva Noé", "Evaine"));
         assert!(literal_visible(span(0, 3), &[], "Eva Noé", "EVA !"));
+    }
+    #[test]
+    fn residual_causes_distinguish_ignored_partial_and_retained() {
+        let target = span(0, 5);
+        let change = |source, output| anonym_core::txt::ReplacementSpan { source, output };
+        assert_eq!(cause(target, false, &[], "Alice", "Alice").ignored, 1);
+        assert_eq!(
+            cause(target, true, &[], "Alice", "Alice").detected_not_replaced,
+            1
+        );
+        assert_eq!(
+            cause(
+                target,
+                true,
+                &[change(span(0, 2), span(0, 2))],
+                "Alice",
+                "MNice"
+            )
+            .partial_mask,
+            1
+        );
+        assert_eq!(
+            cause(
+                target,
+                true,
+                &[change(target, span(0, 5))],
+                "Alice",
+                "Alice"
+            )
+            .replacement_retains_surface,
+            1
+        );
+        assert_eq!(
+            cause(
+                target,
+                true,
+                &[change(target, span(0, 7))],
+                "Alice",
+                "Alice !"
+            )
+            .replacement_retains_surface,
+            1
+        );
+        assert_eq!(
+            cause(target, true, &[change(target, span(0, 3))], "Alice", "Ada").count(),
+            0
+        );
     }
     #[test]
     fn unicode_gold_requires_byte_boundaries_and_no_touch_as_overlap() {

@@ -10,6 +10,8 @@ import sys
 
 KEYS = ("gold", "predicted", "exact", "overlap", "residual", "exported_gold")
 SAFE = re.compile(r"[A-Za-z0-9_-]{1,120}\Z")
+CAUSES = ("ignored", "partial_mask", "detected_not_replaced", "replacement_retains_surface")
+HIGH_RISK = {"nir", "iban", "credit_card", "bank_account", "passport", "driving_licence", "employee_id", "student_id"}
 LABELS = set("person organization location address email phone_number date iban nir siren siret username case_id credit_card bank_account license_plate passport url employee_id student_id driving_licence".split())
 
 
@@ -107,6 +109,8 @@ def summarize(rows):
     aggregate = Counter(dict.fromkeys(KEYS, 0))
     labels = defaultdict(lambda: Counter(dict.fromkeys(KEYS, 0)))
     status = Counter()
+    attribution = defaultdict(Counter)
+    high_risk_docs = 0
     for categories, outcome in rows:
         status[outcome] += 1
         for category, data in categories.items():
@@ -117,9 +121,18 @@ def summarize(rows):
                     and values["residual"] <= values["exported_gold"] <= values["gold"]):
                 raise ValueError("inconsistent category totals")
             labels[category].update(values)
+            causes = data.get("residual_causes", {})
+            if causes:
+                if set(causes) != set(CAUSES) or any(type(v) is not int or v < 0 for v in causes.values()):
+                    raise ValueError("invalid residual cause counters")
+                attribution[category].update(causes)
             aggregate.update(values)
-        if outcome == "exported" and not any(c["residual"] for c in categories.values()):
+        def has_residue(c):
+            return c["residual"] > 0 or any(c.get("residual_causes", {}).values())
+        if outcome == "exported" and not any(map(has_residue, categories.values())):
             status["exports_without_uncovered_mention"] += 1
+        if outcome == "exported" and any(has_residue(c) for k, c in categories.items() if k in HIGH_RISK):
+            high_risk_docs += 1
     per_label = {label: measure(c) for label, c in sorted(labels.items())}
     macro = {}
     for variant in ("exact", "partial"):
@@ -128,7 +141,13 @@ def summarize(rows):
             values = [x[variant][metric] for x in per_label.values() if x[variant][metric] is not None]
             macro[variant][metric] = fraction(sum(values), len(values))
     return dict(documents=len(rows), statuses=dict(status), micro=measure(aggregate),
-                macro=macro, categories=per_label)
+                macro=macro, categories=per_label,
+                residual_causes_by_category=dict(attribution) or None,
+                exports_with_high_risk_residues=high_risk_docs,
+                export_fraction=fraction(status["exported"], len(rows)),
+                blocked_fraction=fraction(status["review_required"] + status["guard_blocked"], len(rows)),
+                protected_among_exports=fraction(status["exports_without_uncovered_mention"], status["exported"]),
+                protected_among_attempted=fraction(status["exports_without_uncovered_mention"], len(rows)))
 
 
 def compare(corpus_bytes, pc, presidio):
@@ -202,6 +221,18 @@ def render(report):
                        f"{pct(m['recall'])} | {pct(m['f1'])} | {pct(p['f1'])} | "
                        f"{s['statuses'].get('exports_without_uncovered_mention', 0)}/{s['statuses'].get('exported', 0)} "
                        f"| {c['residual']}/{c['exported_gold']} |")
+        pc = pair["pseudocraft"]
+        out += ["", f"PseudoCraft : **{pct(pc['protected_among_exports'])}** des exports sans résidu annoté, "
+                f"**{pct(pc['protected_among_attempted'])}** de tous les documents tentés ; "
+                f"{pct(pc['export_fraction'])} exportés, {pct(pc['blocked_fraction'])} bloqués pour revue ou garde. "
+                f"{pc['exports_with_high_risk_residues']} exports avec au moins un identifiant à forte sensibilité insuffisamment couvert."]
+        if pc["residual_causes_by_category"]:
+            out += ["", "| Catégorie | Ignorées | Masquage partiel | Détectées non remplacées | Surface retenue dans le remplacement |",
+                    "|---|---:|---:|---:|---:|"]
+            for category, counts in sorted(pc["residual_causes_by_category"].items()):
+                if sum(counts.values()):
+                    cells = " | ".join(str(counts[k]) for k in CAUSES)
+                    out.append(f"| {category} | {cells} |")
         common = pair["supported_taxonomy"]
         out += ["", "Taxonomie commune : " + ", ".join(pair["common_categories"]) + ".",
                 f"F1 exact sur ces classes : PseudoCraft {pct(common['pseudocraft']['micro']['exact']['f1'])}, "

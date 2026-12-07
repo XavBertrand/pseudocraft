@@ -18,6 +18,8 @@ on:
       - 'tools/m2/*.json'
       - 'tools/m2/local-model.sha256'
       - 'tools/m3b/**'
+      - 'scripts/run-m7-pdf-e2e.ps1'
+      - 'benchmarks/m7/prepare_pdf_e2e.py'
       - 'docs/milestones/C01-tasks.md'
       - 'docs/milestones/M3B-tasks.md'
   workflow_dispatch:
@@ -163,6 +165,19 @@ jobs:
           foreach ($file in $runtime.files.Keys) {
             Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
           }
+      - name: Qualify native and LPAC OCR PDF-to-pseudonymized-TXT export
+        if: ${{ github.event.repository.private == false }}
+        shell: pwsh
+        run: |
+          ./scripts/run-m7-pdf-e2e.ps1 -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') -Report 'target/m7-pdf-e2e.json'
+      - name: Archive aggregate M7 PDF-to-export evidence (no documents)
+        if: ${{ !cancelled() && hashFiles('target/m7-pdf-e2e.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-pdf-e2e-windows
+          retention-days: 90
+          if-no-files-found: error
+          path: target/m7-pdf-e2e.json
       - name: Collect notices for the exact Windows dependency graph
         run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
       - name: Build and test the independent Windows prerequisite diagnostic
