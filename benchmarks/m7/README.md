@@ -4,6 +4,8 @@ Le score doit changer quand le moteur change, pas quand une règle ou une
 annotation est ajustée pour le faire monter. Aucun changement du moteur de
 production, de l’interface, du confinement LPAC ou du packaging.
 
+[Clôture M7.0 et preuves](m7.0-closeout.md) · [Reproduction WSL et Windows](reproduce.md)
+
 ## Exécuter depuis le dépôt
 
 Rust 1.95, fichiers GLiNER de la [release épinglée](../../tools/m3b/model-release.json),
@@ -28,8 +30,9 @@ l’édition concertée des annotations, ne consulte aucune prédiction.
 - `regression` : corpus public figé. La partie M2B historique est déjà exposée ;
   elle contrôle les régressions, mais ne sert pas de preuve de généralisation.
 - `full` : lit toutes les partitions du corpus fourni. Un corpus public
-  externe compatible peut être passé explicitement ; le workflow utilise pour
-  l’instant le corpus public embarqué, pas une ressource sous licence incertaine.
+  externe compatible peut être passé explicitement. Les campagnes publiques
+  restent limitées aux sources épinglées autorisées ; aucun corpus sous
+  licence incertaine ne fait partie de la CI.
 - `local-private` : corpus annoté préparé localement, jamais sur Actions.
   Garder les sources et les rapports hors du dépôt. Les lignes du rapport ont
   des identifiants opaques, sans chemin, contenu ni empreinte du corpus ;
