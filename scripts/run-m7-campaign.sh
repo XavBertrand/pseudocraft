@@ -29,6 +29,11 @@ if [[ -n "$reference" ]]; then
     [[ "$reference" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid reference commit.' >&2; exit 2; }
     git worktree add --quiet --detach "$work/reference" "$reference"
     reference_tree="$work/reference"
+    # The qualification schema is identical on each side of the comparison,
+    # even when the base predates a new evidence field. Only test harness
+    # files are copied; the reference production engine stays untouched.
+    evaluator=crates/anonym-core/examples/m7_qualification
+    cp "$evaluator/main.rs" "$evaluator/risk.rs" "$reference_tree/$evaluator/"
 fi
 out="$RUNNER_TEMP/m7-campaign-reports"
 mkdir -p "$cache" "$out"

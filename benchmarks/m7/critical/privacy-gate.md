@@ -4,7 +4,7 @@
 campagne mesure les versions de base et candidate sur le même runner et
 les mêmes 3 143 textes publics approuvés. Le job **Confidentialité ·
 non-régression** lit les rapports archivés, vérifie les empreintes des
-corpus et modèles ainsi que les annotations appariées, puis applique la
+corpus, de l’ensemble exact des documents et des modèles, puis applique la
 politique de confidentialité. Une campagne qui produit un rapport
 valide n'est donc pas nécessairement verte du point de vue du risque.
 
@@ -14,7 +14,11 @@ existe. Pour faire appliquer le verdict par GitHub au bouton de fusion,
 configurer séparément ce contrôle comme vérification requise ou dans un
 ruleset ; le workflow ne modifie pas les paramètres du dépôt.
 
-Échec si un export commun introduit ou aggrave un résidu critique, si un
+Échec si un export commun introduit ou aggrave un résidu critique, même
+si une autre occurrence de la même catégorie est corrigée en même temps.
+Le contrôle exige les intervalles annotés et leurs états (jamais les valeurs) :
+un rapport manquant, partiel ou incomparable échoue.
+Le contrôle échoue aussi si un
 nouvel export laisse une fuite critique, si une restauration échoue, si le
 dictionnaire perd son intégrité, si une revue explicitement requise par
 une fixture est contournée, ou si une nouvelle erreur apparaît. Une
@@ -36,7 +40,8 @@ Pour reproduire hors CI :
 ```bash
 python3 benchmarks/m7/critical/privacy_gate.py reference.json candidat.json \
   --expect-corpus-sha256 b39943b9630b5c0518bfbfa2076959809cd293c671bf6ddfa33f858617dd966f \
-  --json verdict.json --markdown verdict.md
+  --expect-document-set-sha256 ba7421557381db0159723f6a350f50c2595e668a5f3b091dc8b81401b4ecb027 \
+  --require-occurrences --json verdict.json --markdown verdict.md
 ```
 
 Le code de sortie est 1 pour une régression, 2 pour une preuve absente ou

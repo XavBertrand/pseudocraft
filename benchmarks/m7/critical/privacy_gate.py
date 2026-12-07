@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -59,7 +60,53 @@ def load_report(path):
     return obj.get("report", obj)
 
 
-def rows(report, name):
+def occurrence_witness(row, name, key, required):
+    """Validate the span-level witness independently of the aggregate verdict."""
+    if "gold_occurrences" not in row:
+        require(not required, f"Preuve par occurrence absente ({name}/{key}).")
+        return None
+    data = row["gold_occurrences"]
+    require(isinstance(data, list), f"Preuve par occurrence invalide ({name}/{key}).")
+    exported = row["status"] == "exported"
+    indexed = {}
+    seen = Counter()
+    residual = Counter()
+    visible = Counter()
+    for hit in data:
+        require(isinstance(hit, dict) and isinstance(hit.get("category"), str)
+                and hit["category"] in CATEGORIES
+                and integer(hit.get("start")) and integer(hit.get("end")) and hit["start"] < hit["end"]
+                and {"residual", "literal_visible"} <= hit.keys(),
+                f"Occurrence annotée invalide ({name}/{key}).")
+        category = hit["category"]
+        identifier = (category, hit["start"], hit["end"])
+        require(identifier not in indexed, f"Occurrence annotée dupliquée ({name}/{key}).")
+        states = (hit["residual"], hit["literal_visible"])
+        require(all(type(v) is bool if exported else v is None for v in states),
+                f"Témoins de fuite incohérents ({name}/{key}).")
+        indexed[identifier] = states
+        seen[category] += 1
+        residual[category] += int(any(states))
+        visible[category] += int(states[1] is True)
+    # Detection may fail before populating report counters; gold witnesses
+    # are still present and will be paired with the other revision below.
+    if row["status"] != "error" or row["by_category"]:
+        counters = row["by_category"]
+        require(seen == Counter({label: item["gold"] for label, item in counters.items()
+                                 if item["gold"]}),
+                f"Le nombre de témoins ne correspond pas aux annotations ({name}/{key}).")
+        for label, item in counters.items():
+            n_causes = sum(item["residual_causes"].values())
+            n_visible = item["literal_visible"]
+            n_uncovered = item["residual"]
+            require(visible[label] == n_visible
+                    and max(n_uncovered, n_causes, n_visible) <= residual[label]
+                    <= min(item["exported_gold"], n_uncovered + n_causes + n_visible),
+                    f"Preuve par occurrence incompatible avec les résidus ({name}/{key}).")
+    return indexed
+
+
+def rows(report, name, require_occurrences=False):
     require(isinstance(report, dict) and type(report.get("version")) is int
             and report["version"] == 1, f"Version du rapport incompatible ({name}).")
     require(valid_string(report.get("revision"), REVISION), f"Révision Git non vérifiée ({name}).")
@@ -76,6 +123,7 @@ def rows(report, name):
     data = report.get("rows")
     require(isinstance(data, list) and bool(data), f"Rapport vide ou manquant ({name}).")
     indexed = {}
+    witnesses = {}
     for row in data:
         require(isinstance(row, dict) and valid_string(row.get("id"), TOKEN)
                 and valid_string(row.get("corpus"), TOKEN), f"Identifiant de document invalide ({name}).")
@@ -112,19 +160,26 @@ def rows(report, name):
                     and item["exported_gold"] == (item["gold"] if exported else 0),
                     f"Le dénominateur de protection est incohérent ({name}/{key}).")
         indexed[key] = row
-    return indexed
+        witnesses[key] = occurrence_witness(row, name, key, require_occurrences)
+    return indexed, witnesses
 
 
-def critical_vector(row):
+def critical_vector(row, witness=None):
     """Residual count and full surfaces still visible, including risky combinations."""
     if row["status"] != "exported":
         return {}
     exposed = {}
-    for label, item in row["by_category"].items():
-        visible = item["literal_visible"]
-        residual = max(item["residual"], visible, sum(item["residual_causes"].values()))
-        if residual:
-            exposed[label] = (residual, visible)
+    if witness is None:
+        for label, item in row["by_category"].items():
+            visible = item["literal_visible"]
+            residual = max(item["residual"], visible, sum(item["residual_causes"].values()))
+            if residual:
+                exposed[label] = (residual, visible)
+    else:
+        for (label, _, _), (residual, visible) in witness.items():
+            if residual or visible:
+                a, b = exposed.get(label, (0, 0))
+                exposed[label] = (a + 1, b + int(visible))
     # The first synthetic M7.1 corpus projected a known CNI under case_id
     # because the reference's enum lacked identity_card.
     direct = set(DIRECT_CRITICAL)
@@ -142,7 +197,7 @@ def critical_vector(row):
     return {category: exposed[category] for category in sensitive}
 
 
-def protection_counts(data):
+def protection_counts(data, witnesses):
     counts = dict.fromkeys(STATUSES, 0)
     counts.update(Counter(row["status"] for row in data.values()))
     counts["attempted"] = len(data)
@@ -150,22 +205,31 @@ def protection_counts(data):
                                           if row["status"] == "exported")
     counts["protected_text_losses"] = sum(row["retention_errors"] for row in data.values()
                                           if row["status"] == "exported")
-    counts["critical_exports"] = sum(bool(critical_vector(row)) for row in data.values())
+    counts["critical_exports"] = sum(bool(critical_vector(row, witnesses[key]))
+                                     for key, row in data.items())
     counts["clean_exports"] = sum(
-        row["status"] == "exported" and not any(
-            max(c["residual"], c["literal_visible"], sum(c["residual_causes"].values()))
-            for c in row["by_category"].values())
-        for row in data.values())
+        row["status"] == "exported" and not (
+            any(any(hit) for hit in witnesses[key].values()) if witnesses[key] is not None else
+            any(max(c["residual"], c["literal_visible"], sum(c["residual_causes"].values()))
+                for c in row["by_category"].values()))
+        for key, row in data.items())
     return counts
 
 
-def evaluate(baseline, candidate, expected_sha=None):
-    old_rows, new_rows = rows(baseline, "référence"), rows(candidate, "candidat")
+def evaluate(baseline, candidate, expected_sha=None, require_occurrences=False, expected_documents_sha=None):
+    old_rows, old_witnesses = rows(baseline, "référence", require_occurrences)
+    new_rows, new_witnesses = rows(candidate, "candidat", require_occurrences)
     for field in ("profile", "corpus_sha256", "model_identity", "optimized", "os", "arch"):
         require(baseline[field] == candidate[field], f"Rapports incomparables : {field}.")
     require(expected_sha is None or baseline["corpus_sha256"] == expected_sha,
             "L’empreinte de corpus ne correspond pas à la référence attendue.")
     require(old_rows.keys() == new_rows.keys(), "Identifiants de documents différents.")
+    documents_sha = sha256(("\n".join(sorted(old_rows)) + "\n").encode("ascii")).hexdigest()
+    require(expected_documents_sha is None or documents_sha == expected_documents_sha,
+            "Ensemble des documents incomplet ou inattendu.")
+    occurrence_modes = {w is not None for w in (*old_witnesses.values(), *new_witnesses.values())}
+    require(len(occurrence_modes) == 1, "Preuves par occurrence partielles ou incompatibles.")
+    occurrence_mode = True in occurrence_modes
     by_kind = []
     historical = Counter()
     cohorts = defaultdict(lambda: {"baseline": {}, "candidate": {}})
@@ -181,10 +245,20 @@ def evaluate(baseline, candidate, expected_sha=None):
             require(gold[0] == gold[1], f"Catégories annotées différentes ({key}).")
 
         old_export, new_export = (r["status"] == "exported" for r in (old, new))
-        old_critical, new_critical = (critical_vector(r) for r in (old, new))
-        increases = sorted(label for label, counts in new_critical.items()
-                           if any(after > before for before, after in
-                                  zip(old_critical.get(label, (0, 0)), counts)))
+        old_witness, new_witness = old_witnesses[key], new_witnesses[key]
+        old_critical = critical_vector(old, old_witness)
+        new_critical = critical_vector(new, new_witness)
+        if occurrence_mode:
+            require(old_witness.keys() == new_witness.keys(),
+                    f"Identifiants des occurrences annotées différents ({key}).")
+            increases = sorted({identifier[0] for identifier, now in new_witness.items()
+                                if identifier[0] in new_critical and any(now)
+                                and (not any(old_witness[identifier])
+                                     or (now[1] and not old_witness[identifier][1]))})
+        else:
+            increases = sorted(label for label, counts in new_critical.items()
+                               if any(after > before for before, after in
+                                      zip(old_critical.get(label, (0, 0)), counts)))
         if old_critical:
             historical["critical_baseline"] += 1
             if new_export and new_critical and not increases:
@@ -223,13 +297,18 @@ def evaluate(baseline, candidate, expected_sha=None):
     return {
         "schema_version": 1,
         "passed": not by_kind,
+        "evidence_level": "occurrence" if occurrence_mode else "legacy_category_counts",
         "reference": baseline["revision"],
         "candidate": candidate["revision"],
         "corpus_sha256": baseline["corpus_sha256"],
+        "document_set_sha256": documents_sha,
         "model_identity": baseline["model_identity"],
-        "coverage": {"baseline": protection_counts(old_rows), "candidate": protection_counts(new_rows)},
-        "by_corpus": {corpus: {side: protection_counts(cohort[side]) for side in cohort}
-                      for corpus, cohort in sorted(cohorts.items())},
+        "coverage": {"baseline": protection_counts(old_rows, old_witnesses),
+                     "candidate": protection_counts(new_rows, new_witnesses)},
+        "by_corpus": {
+            corpus: {"baseline": protection_counts(cohort["baseline"], old_witnesses),
+                     "candidate": protection_counts(cohort["candidate"], new_witnesses)}
+            for corpus, cohort in sorted(cohorts.items())},
         "historical": dict(historical),
         "blocking_counts": dict(sorted(Counter(rule for case in by_kind for rule in case["rules"]).items())),
         "blocking_documents": by_kind,
@@ -241,6 +320,9 @@ def markdown(result):
     lines = ["# Non-régression de confidentialité M7", "", f"**{verdict}**", ""]
     if "invalid_evidence" in result:
         return "\n".join(lines + [result["invalid_evidence"], ""])
+    if result["evidence_level"] != "occurrence":
+        lines += ["Comparaison historique par compteurs uniquement. Un échange de fuites "
+                  "au sein d’une même catégorie ne peut pas être détecté.", ""]
     lines += [
         f"Référence : `{result['reference']}`. Candidat : `{result['candidate']}`.", "",
         "| Corpus | Tentés | Exportés | Sans résidu annoté | Revues | Gardes | Erreurs | Fuites critiques observées | Pertes métier / contrôles |",
@@ -272,11 +354,18 @@ def main(argv=None):
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--markdown", type=Path, required=True)
     parser.add_argument("--expect-corpus-sha256")
+    parser.add_argument("--expect-document-set-sha256",
+                        help="SHA-256 of sorted ASCII IDs separated and terminated by LF")
+    parser.add_argument("--require-occurrences", action="store_true",
+                        help="fail if exact per-annotation evidence is missing (required in CI)")
     args = parser.parse_args(argv)
     try:
         require(args.expect_corpus_sha256 is None or valid_string(args.expect_corpus_sha256, SHA256),
                 "Empreinte de corpus attendue invalide.")
-        result = evaluate(load_report(args.baseline), load_report(args.candidate), args.expect_corpus_sha256)
+        require(args.expect_document_set_sha256 is None or valid_string(args.expect_document_set_sha256, SHA256),
+                "Empreinte de l’ensemble de documents attendue invalide.")
+        result = evaluate(load_report(args.baseline), load_report(args.candidate),
+                          args.expect_corpus_sha256, args.require_occurrences, args.expect_document_set_sha256)
         status = 0 if result["passed"] else 1
     except (OSError, UnicodeError, json.JSONDecodeError):
         result = {"schema_version": 1, "passed": False, "invalid_evidence": "Rapport absent ou illisible."}

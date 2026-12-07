@@ -1,4 +1,5 @@
 import copy
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -31,6 +32,22 @@ def report(*items, revision="a"):
     return dict(version=1, profile="full", revision=revision * 40, corpus_sha256="b" * 64,
                 os="linux", arch="x86_64", optimized=True, rows=list(items),
                 model_identity={"model_manifest_sha256": "c" * 64, "ort_sha256": "d" * 64})
+
+
+def occurrences(row, leaked=(), partial=()):
+    leaked = set(leaked)
+    partial = set(partial)
+    row["gold_occurrences"] = []
+    start = 0
+    for category, data in row["by_category"].items():
+        for index in range(data["gold"]):
+            key = (category, index)
+            row["gold_occurrences"].append(
+                dict(category=category, start=start, end=start + 2,
+                     residual=(key in leaked or key in partial) if row["status"] == "exported" else None,
+                     literal_visible=(key in leaked) if row["status"] == "exported" else None))
+            start += 3
+    return row
 
 
 class PrivacyGateTests(unittest.TestCase):
@@ -117,6 +134,64 @@ class PrivacyGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empreinte"):
             evaluate(baseline, candidate, "e" * 64)
 
+    def test_two_matching_but_truncated_reports_are_rejected(self):
+        full = sha256(b"doc1\ndoc2\n").hexdigest()
+        truncated = report(occurrences(row("doc1")))
+        with self.assertRaisesRegex(ValueError, "incomplet"):
+            evaluate(truncated, truncated, require_occurrences=True, expected_documents_sha=full)
+
+    def test_same_category_distinct_new_leak_fails_when_totals_are_equal(self):
+        gold = {"nir": 2}
+        previous = occurrences(row("id", gold=gold, leaks={"nir": 1}), leaked=[("nir", 0)])
+        candidate = occurrences(row("id", gold=gold, leaks={"nir": 1}), leaked=[("nir", 1)])
+        result = evaluate(report(previous), report(candidate, revision="e"), require_occurrences=True)
+        self.assertEqual(result["evidence_level"], "occurrence")
+        self.assertEqual(result["blocking_counts"], {"critical_regression": 1})
+        self.assertEqual(result["blocking_documents"][0]["rules"]["critical_regression"], ["nir"])
+
+    def test_same_critical_combination_can_exchange_a_distinct_leak(self):
+        gold = {"person": 2, "email": 1}
+        counts = {"person": 1, "email": 1}
+        previous = occurrences(row("id", gold=gold, leaks=counts),
+                               leaked=[("person", 0), ("email", 0)])
+        candidate = occurrences(row("id", gold=gold, leaks=counts),
+                                leaked=[("person", 1), ("email", 0)])
+        result = evaluate(report(previous), report(candidate, revision="e"), require_occurrences=True)
+        self.assertEqual(result["blocking_documents"][0]["rules"]["critical_regression"], ["person"])
+
+    def test_occurrences_fail_closed_when_missing_unpaired_duplicated_or_inconsistent(self):
+        old = occurrences(row("id", gold={"nir": 2}))
+        prior = report(old)
+        for mutation in [
+            lambda row: row.pop("gold_occurrences"),
+            lambda row: row["gold_occurrences"].pop(),
+            lambda row: row["gold_occurrences"].append(row["gold_occurrences"][0]),
+            lambda row: row["gold_occurrences"][0].update(start=50, end=54),
+            lambda row: row["gold_occurrences"][0].update(residual=None),
+            lambda row: row["gold_occurrences"][0].update(residual=True),
+            lambda row: row["gold_occurrences"][0].pop("literal_visible"),
+        ]:
+            current = copy.deepcopy(old)
+            mutation(current)
+            with self.assertRaises(ValueError):
+                evaluate(prior, report(current, revision="e"), require_occurrences=True)
+        with self.assertRaisesRegex(ValueError, "partielles"):
+            evaluate(report(row("id", gold={"nir": 2})), prior)
+        saved = occurrences(row("id", gold={"nir": 2}, leaks={"nir": 1}), leaked=[("nir", 0)])
+        saved["gold_occurrences"][0]["literal_visible"] = False
+        with self.assertRaisesRegex(ValueError, "incompatible"):
+            evaluate(prior, report(saved, revision="e"), require_occurrences=True)
+
+    def test_new_export_requires_evidence_even_if_reference_detection_failed(self):
+        old = occurrences(row("id", gold={"nir": 1}, status="error"))
+        old["by_category"] = {}  # Early engine error, but frozen gold still available.
+        new = occurrences(row("id", gold={"nir": 1}, leaks={"nir": 1}), leaked=[("nir", 0)])
+        result = evaluate(report(old), report(new, revision="e"), require_occurrences=True)
+        self.assertEqual(result["blocking_counts"], {"critical_new_export": 1})
+        old["gold_occurrences"][0]["literal_visible"] = False
+        with self.assertRaisesRegex(ValueError, "incohérents"):
+            evaluate(report(old), report(new, revision="e"), require_occurrences=True)
+
     def test_cli_writes_evidence_even_when_failing(self):
         script = Path(__file__).with_name("privacy_gate.py")
         with tempfile.TemporaryDirectory() as directory:
@@ -135,6 +210,8 @@ class PrivacyGateTests(unittest.TestCase):
             head.write_text(base.read_text(encoding="utf-8"), encoding="utf-8")
             self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
             self.assertTrue(json.loads(result.read_text(encoding="utf-8"))["passed"])
+            self.assertEqual(subprocess.run(cmd + ["--require-occurrences"],
+                                            capture_output=True).returncode, 2)
 
 
 if __name__ == "__main__":

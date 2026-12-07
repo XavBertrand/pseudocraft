@@ -1,17 +1,7 @@
 name: M7 · Campagne externe et Presidio
 on:
+  # Required checks must run even for documentation-only PRs.
   pull_request:
-    paths:
-      - '.github/workflows/m7-campaign.yml'
-      - 'scripts/run-m7-campaign.sh'
-      - 'benchmarks/m7/external-corpora.json'
-      - 'crates/anonym-core/**'
-      - 'crates/anonym-service/**'
-      - 'apps/desktop/src-tauri/**'
-      - 'benchmarks/m7/critical/privacy_gate.py'
-      - 'tools/m2/local-model.sha256'
-      - 'tools/m2/runtime-assets.json'
-      - 'tools/m3b/model-release.json'
   workflow_dispatch:
     inputs:
       profile:
@@ -117,6 +107,8 @@ jobs:
           fi
           python3 "$gate" "$reports/reference-pseudocraft.json" "$reports/pseudocraft.json" \
             --expect-corpus-sha256 b39943b9630b5c0518bfbfa2076959809cd293c671bf6ddfa33f858617dd966f \
+            --expect-document-set-sha256 ba7421557381db0159723f6a350f50c2595e668a5f3b091dc8b81401b4ecb027 \
+            --require-occurrences \
             --json "$reports/privacy-gate.json" --markdown "$reports/privacy-gate.md"
       - name: Summarize policy verdict
         if: always()

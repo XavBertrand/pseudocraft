@@ -70,3 +70,24 @@ ne servent au réglage individuel des règles. La [politique CI distincte](priva
 est comparée au même corpus public et au même modèle de référence ; ne
 pas conclure tant que les artefacts correspondants et Windows ne sont
 pas disponibles.
+
+### Mesures intermédiaires non décisives
+
+Comparaison avant/après sur des sous-cohortes, avec le modèle ONNX
+épinglé. Les 56 nouvelles sorties sensibles de la première itération
+restent toutes exportables et restaurables ; celles avec fuite critique
+passent de **17 à 3** (deux permis et une combinaison adresse/personne).
+Les 300 textes FR-PII-Bench donnent **0 NIR résiduel sur 94 annotés et
+exportés**, contre 38 après la première itération, avec 290 exports et
+10 revues inchangés. Il ne faut pas extrapoler aux autres corpus.
+
+Le lot indépendant v2, jamais utilisé pour régler les règles, donne
+64 exports et 4 revues dans les deux versions. Les exports sans résidu
+annoté passent de 27 à 29. Tous les exports sont restaurés à l’identique.
+Sur les 77 fragments métier annotés, 73 sont effectivement vérifiables
+dans les sorties produites : 69 restent visibles et 4 pertes sont
+historiques et inchangées. Aucun nouveau masquage d’un fragment métier
+annoté n’a été observé pour ce lot.
+
+Ne pas comparer les latences de ces relectures rapides ; le référent et le
+candidat de la campagne complète sont mesurés dans le même job CI.
