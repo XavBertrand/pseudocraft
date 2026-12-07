@@ -1,10 +1,7 @@
 name: M7 · Campagne externe et Presidio
 on:
+  # Required checks must run even for documentation-only PRs.
   pull_request:
-    paths:
-      - '.github/workflows/m7-campaign.yml'
-      - 'scripts/run-m7-campaign.sh'
-      - 'benchmarks/m7/external-corpora.json'
   workflow_dispatch:
     inputs:
       profile:
@@ -12,6 +9,11 @@ on:
         description: 'Campagne française par échantillon ou partition complète'
         options: [baseline, full]
         default: baseline
+      dataset:
+        type: choice
+        description: Corpus à exécuter (ou un job distinct par corpus)
+        options: [combined, separate, gretel-fr-finance, fr-pii-bench, openpii-fr]
+        default: combined
 
 permissions:
   contents: read
@@ -24,12 +26,19 @@ jobs:
   compare-engines:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["combined"]' || inputs.dataset == 'separate' && '["gretel-fr-finance","fr-pii-bench","openpii-fr"]' || format('["{0}"]', inputs.dataset || 'combined')) }}
     env:
+      M7_CAMPAIGN_DATASET: ${{ matrix.dataset }}
       M7_CAMPAIGN_PROFILE: ${{ inputs.profile || 'baseline' }}
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -54,14 +63,65 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: m7-public-synthetic-campaign
+          name: m7-public-synthetic-campaign${{ matrix.dataset != 'combined' && format('-{0}', matrix.dataset) || '' }}
           retention-days: 90
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/m7-campaign-reports/corpus-stats.json
             ${{ runner.temp }}/m7-campaign-reports/pseudocraft.json
             ${{ runner.temp }}/m7-campaign-reports/pseudocraft.md
+            ${{ runner.temp }}/m7-campaign-reports/reference-pseudocraft.json
+            ${{ runner.temp }}/m7-campaign-reports/reference-pseudocraft.md
             ${{ runner.temp }}/m7-campaign-reports/comparison.json
             ${{ runner.temp }}/m7-campaign-reports/comparison.md
             ${{ runner.temp }}/m7-campaign-reports/residual-impact.json
             ${{ runner.temp }}/m7-campaign-reports/residual-impact.md
+
+
+  privacy-gate:
+    name: Confidentialité · non-régression
+    needs: compare-engines
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: m7-public-synthetic-campaign
+          path: ${{ runner.temp }}/m7-privacy-evidence
+      - name: Compare privacy outcomes against the reference
+        run: |
+          reports="$RUNNER_TEMP/m7-privacy-evidence"
+          gate="benchmarks/m7/critical/privacy_gate.py"
+          # Future feature PRs use the base policy, not a threshold edited
+          # in the candidate. PR introducing this gate bootstraps the policy.
+          if git cat-file -e "$M7_CAMPAIGN_REFERENCE:$gate" 2>/dev/null; then
+            git show "$M7_CAMPAIGN_REFERENCE:$gate" > "$RUNNER_TEMP/m7-privacy-gate.py"
+            gate="$RUNNER_TEMP/m7-privacy-gate.py"
+          fi
+          python3 "$gate" "$reports/reference-pseudocraft.json" "$reports/pseudocraft.json" \
+            --expect-corpus-sha256 b39943b9630b5c0518bfbfa2076959809cd293c671bf6ddfa33f858617dd966f \
+            --expect-document-set-sha256 ba7421557381db0159723f6a350f50c2595e668a5f3b091dc8b81401b4ecb027 \
+            --require-occurrences \
+            --json "$reports/privacy-gate.json" --markdown "$reports/privacy-gate.md"
+      - name: Summarize policy verdict
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/m7-privacy-evidence/privacy-gate.md"
+          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Archive the privacy verdict
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-privacy-verdict
+          if-no-files-found: warn
+          retention-days: 90
+          path: |
+            ${{ runner.temp }}/m7-privacy-evidence/privacy-gate.json
+            ${{ runner.temp }}/m7-privacy-evidence/privacy-gate.md

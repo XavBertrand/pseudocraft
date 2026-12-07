@@ -24,6 +24,7 @@ fn critical(category: Category) -> bool {
             | Category::Passport
             | Category::StudentId
             | Category::DrivingLicence
+            | Category::IdentityCard
             | Category::EmployeeId
             | Category::LicensePlate
     )

@@ -254,3 +254,41 @@ fn a_neutral_marker_is_not_an_identity_anchor_in_the_next_document() {
         "Alba Rochedor confirme. Copie : Rochedor."
     );
 }
+
+#[test]
+fn identity_card_uses_the_same_closed_export_and_restoration_guards() {
+    let source = "Pièce jointe — Carte nationale d’identité : ZZZ98761X\nPrix retenu : 36,40 €\n";
+    let mut session = TxtSession::with_seed([91; 32]);
+    let mut report = session.detect(source.as_bytes(), &mut Model(&[])).unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    assert!(
+        known
+            .entities
+            .iter()
+            .any(|d| d.category() == Category::IdentityCard)
+    );
+    report.entities.clear();
+    let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+    assert_eq!(
+        report.resolve_export_review(source.as_bytes(), &plan, &decisions, &known),
+        Err(TxtError::UnmaskedCritical)
+    );
+    let mut report = known.clone();
+    report
+        .resolve_export_review(source.as_bytes(), &plan, &decisions, &known)
+        .unwrap();
+    let export = session.rewrite(source.as_bytes(), report).unwrap();
+    let text = std::str::from_utf8(&export.bytes).unwrap();
+    assert!(!text.contains("ZZZ98761X"));
+    assert!(text.contains("Prix retenu : 36,40 €"));
+    assert_eq!(export.restore(text).plain_text, source);
+    let restored = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert!(
+        restored
+            .mappings()
+            .any(|m| m.category == Category::IdentityCard && m.original == "ZZZ98761X")
+    );
+}

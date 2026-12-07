@@ -1,4 +1,5 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+mod critical_fields;
 mod detection;
 mod export_guard;
 mod identity;
@@ -43,6 +44,7 @@ pub enum Category {
     EmployeeId,
     StudentId,
     DrivingLicence,
+    IdentityCard,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]

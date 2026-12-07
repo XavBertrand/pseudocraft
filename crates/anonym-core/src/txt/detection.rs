@@ -102,6 +102,7 @@ pub(super) fn detect_with_history(
                     Category::EmployeeId
                         | Category::StudentId
                         | Category::DrivingLicence
+                        | Category::IdentityCard
                         | Category::LicensePlate
                         | Category::Organization
                         | Category::Location
@@ -451,6 +452,7 @@ fn structured(category: Category) -> bool {
             | Category::EmployeeId
             | Category::StudentId
             | Category::DrivingLicence
+            | Category::IdentityCard
     )
 }
 

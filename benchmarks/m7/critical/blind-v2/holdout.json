@@ -1,0 +1,1273 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "m712-001",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Dossier d’affiliation — N° d’assuré : 197113524600046 ; prise d’effet : 1ᵉʳ avril 2025.\n",
+      "entities": [
+        {
+          "start": 46,
+          "end": 61,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 82,
+          "end": 99
+        }
+      ]
+    },
+    {
+      "id": "m712-002",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "N° national d’assurance maladie\t2 99 03 2A 087 000 25\tQuotité retenue : 75 %\n",
+      "entities": [
+        {
+          "start": 35,
+          "end": 68,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 88,
+          "end": 92
+        }
+      ]
+    },
+    {
+      "id": "m712-003",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Sécu sociale, numéro déclaré = 1 85 09 2B 172 000 80\nMontant forfaitaire 62,85 €.\n",
+      "entities": [
+        {
+          "start": 35,
+          "end": 62,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 83,
+          "end": 92
+        }
+      ]
+    },
+    {
+      "id": "m712-004",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Pièce de paie\nN.I.R. :\n2 81 05 44 781 000 08\nConvention de référence : IDCC 1516.\n",
+      "entities": [
+        {
+          "start": 24,
+          "end": 45,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 74,
+          "end": 83
+        }
+      ]
+    },
+    {
+      "id": "m712-005",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Numéro d’affiliation à la sécurité sociale « 200049912800047 » ; le versement est fractionné en trois mensualités.\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 67,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 105,
+          "end": 123
+        }
+      ]
+    },
+    {
+      "id": "m712-006",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Répertoire national, n° d’inscription : 1-77-12-61-279-000-29. Annexe applicable : A-9 §§ 2 à 4.\n",
+      "entities": [
+        {
+          "start": 44,
+          "end": 65,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 87,
+          "end": 102
+        }
+      ]
+    },
+    {
+      "id": "m712-007",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Le numéro de sécurité sociale saisi sur la fiche est 2 76 02 69 914 000 00 ; seul le mois février est à contrôler.\n",
+      "entities": [
+        {
+          "start": 56,
+          "end": 77,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 93,
+          "end": 101
+        }
+      ]
+    },
+    {
+      "id": "m712-008",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Assurance maladie • identifiant d’assuré (sans clé) : 1 86 08 32 217 000. Quote-part 420,03 €.\n",
+      "entities": [
+        {
+          "start": 60,
+          "end": 78,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 91,
+          "end": 101
+        }
+      ]
+    },
+    {
+      "id": "m712-009",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Les droits sous le n° de S.S. 169038836100095 sont examinés pour la période du 2 au 9 juin.\n",
+      "entities": [
+        {
+          "start": 31,
+          "end": 46,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 79,
+          "end": 93
+        }
+      ]
+    },
+    {
+      "id": "m712-010",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "RÉGIME GÉNÉRAL\nNuméro du bénéficiaire :\n2 95 11 27 128 000 67\nNombre d’actes : 14.\n",
+      "entities": [
+        {
+          "start": 46,
+          "end": 67,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 87,
+          "end": 89
+        }
+      ]
+    },
+    {
+      "id": "m712-011",
+      "corpus": "m71-blind-v2-nir",
+      "split": "full",
+      "text": "Dans le champ « numéro de sécurité sociale » figure 1 89 01 44 738 000 19 – la rectification n’affecte pas le net imposable.\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 90,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 131,
+          "end": 144
+        }
+      ]
+    },
+    {
+      "id": "m712-012",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Inscription à l’épreuve • identifiant NEPH : 000012340079. Centre désigné : site B.\n",
+      "entities": [
+        {
+          "start": 51,
+          "end": 63,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 84,
+          "end": 90
+        }
+      ]
+    },
+    {
+      "id": "m712-013",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Nº de titre (permis de conduire)\n000078910028\nCatégorie acquise : B1.\n",
+      "entities": [
+        {
+          "start": 34,
+          "end": 46,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 68,
+          "end": 70
+        }
+      ]
+    },
+    {
+      "id": "m712-014",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Permis auto (identifiant du conducteur) : ZZTEST0129. Indice de sinistralité 0,63.\n",
+      "entities": [
+        {
+          "start": 42,
+          "end": 52,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 78,
+          "end": 82
+        }
+      ]
+    },
+    {
+      "id": "m712-015",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Relevé de conduite\nNEPH\t000 025 630 114\tDates 03/07/2026–04/07/2026\n",
+      "entities": [
+        {
+          "start": 25,
+          "end": 40,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 47,
+          "end": 70
+        }
+      ]
+    },
+    {
+      "id": "m712-016",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Driver’s licence no. TST-007-00-AB; authorised class C1.\n",
+      "entities": [
+        {
+          "start": 23,
+          "end": 36,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 55,
+          "end": 57
+        }
+      ]
+    },
+    {
+      "id": "m712-017",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Référence préfectorale du permis : 000016281175 (mandat n° M-2025/241).\n",
+      "entities": [
+        {
+          "start": 38,
+          "end": 50,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 63,
+          "end": 73
+        }
+      ]
+    },
+    {
+      "id": "m712-018",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Attestation d’inscription — NEPH attribué « 000031791904 » valable pour le centre technique n° 8.\n",
+      "entities": [
+        {
+          "start": 50,
+          "end": 62,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 82,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m712-019",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Permis de conduire — numéro de la pièce : Z-TEST-14583\nBarème 2025-B/18.\n",
+      "entities": [
+        {
+          "start": 46,
+          "end": 58,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 67,
+          "end": 76
+        }
+      ]
+    },
+    {
+      "id": "m712-020",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Le numéro du titre de conduite était référencé sous 000001727547, décision prise à l’unanimité.\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 69,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 87,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m712-021",
+      "corpus": "m71-blind-v2-driving_licence",
+      "split": "full",
+      "text": "Licence de conduite / titulaire :\nNuméro : TST0047ZA; échéance : 12 mars 2030.\n",
+      "entities": [
+        {
+          "start": 44,
+          "end": 53,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 68,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m712-022",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Justificatif = carte nationale d’identité ; identification : ZZ000T001. Paraphe au paragraphe 8a.\n",
+      "entities": [
+        {
+          "start": 64,
+          "end": 73,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 86,
+          "end": 99
+        }
+      ]
+    },
+    {
+      "id": "m712-023",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Pièce produite : C.N.I. n° TT00ZZ041 ; contrôle par double signature.\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 38,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 55,
+          "end": 71
+        }
+      ]
+    },
+    {
+      "id": "m712-024",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Identifiant du titre (CNI) :\tT0ZZT0601\nDossier métier : VISA-SUP/48.\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 38,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 57,
+          "end": 68
+        }
+      ]
+    },
+    {
+      "id": "m712-025",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Carte nationale d’identité / numéro à contrôler « ZZ00TT046 » ; annexe hors périmètre.\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 66,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 79,
+          "end": 95
+        }
+      ]
+    },
+    {
+      "id": "m712-026",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "L’agent note une carte d’identité portant la référence ZZZT00842 ; délai : 18 mois.\n",
+      "entities": [
+        {
+          "start": 62,
+          "end": 71,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 83,
+          "end": 90
+        }
+      ]
+    },
+    {
+      "id": "m712-027",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "ID card\tZZ163TEST\tfee code ID-FEE-04\n",
+      "entities": [
+        {
+          "start": 8,
+          "end": 17,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 27,
+          "end": 36
+        }
+      ]
+    },
+    {
+      "id": "m712-028",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Document d’identité — type CNI\nN° de la pièce : ZZT0Z0417\nIndex de la procédure : 2.4.7.\n",
+      "entities": [
+        {
+          "start": 55,
+          "end": 64,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 90,
+          "end": 95
+        }
+      ]
+    },
+    {
+      "id": "m712-029",
+      "corpus": "m71-blind-v2-identity_card",
+      "split": "full",
+      "text": "Copie de la carte nationale d’identité (ancien titre) : 000000572024. Réf. du bordereau 52/C.\n",
+      "entities": [
+        {
+          "start": 59,
+          "end": 71,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 92,
+          "end": 96
+        }
+      ]
+    },
+    {
+      "id": "m712-030",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Bordereau de départ — passeport du voyageur (n° de pièce) : 00ZZ00358. Équipage Groupe 6.\n",
+      "entities": [
+        {
+          "start": 65,
+          "end": 74,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 86,
+          "end": 94
+        }
+      ]
+    },
+    {
+      "id": "m712-031",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Pour le passeport, l’identifiant saisi est « 00ZZ00682 ». Code du circuit : VOY-L46.\n",
+      "entities": [
+        {
+          "start": 48,
+          "end": 57,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 80,
+          "end": 87
+        }
+      ]
+    },
+    {
+      "id": "m712-032",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Passeport biométrique\nN°\t00ZZ00751\tZone terminal 2D\n",
+      "entities": [
+        {
+          "start": 27,
+          "end": 36,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 42,
+          "end": 53
+        }
+      ]
+    },
+    {
+      "id": "m712-033",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Travel document — passport no. ZTEST0872; handling fee EUR 42.07.\n",
+      "entities": [
+        {
+          "start": 33,
+          "end": 42,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 57,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "id": "m712-034",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Référence de passeport indiquée : 00 ZZ 00715. Autre référence : ACE-01/5.\n",
+      "entities": [
+        {
+          "start": 37,
+          "end": 48,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 70,
+          "end": 78
+        }
+      ]
+    },
+    {
+      "id": "m712-035",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Pièce consulaire : numéro de passeport\r\n00ZZ00042\r\nÉvaluation prévue le 6 juin 2030.\n",
+      "entities": [
+        {
+          "start": 42,
+          "end": 51,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 76,
+          "end": 87
+        }
+      ]
+    },
+    {
+      "id": "m712-036",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Pièce remise au contrôle\nNuméro de passeport [00ZZ00511] — devis DEV-22-00087.\n",
+      "entities": [
+        {
+          "start": 49,
+          "end": 58,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 70,
+          "end": 82
+        }
+      ]
+    },
+    {
+      "id": "m712-037",
+      "corpus": "m71-blind-v2-passport",
+      "split": "full",
+      "text": "Dans l’encadré « passeport » apparaît « 00ZZ00982 », sans effet sur la classe économique.\n",
+      "entities": [
+        {
+          "start": 47,
+          "end": 56,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 79,
+          "end": 97
+        }
+      ]
+    },
+    {
+      "id": "m712-038",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Formulaire d’acompte — titulaire / carte de débit n° 4000056655665556 ; échéancier J+30.\n",
+      "entities": [
+        {
+          "start": 59,
+          "end": 75,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 91,
+          "end": 95
+        }
+      ]
+    },
+    {
+      "id": "m712-039",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Coordonnées de paiement\nPAN déclaré :\t4000 0025 0000 3155\nMontant TTC 153,00 €.\n",
+      "entities": [
+        {
+          "start": 41,
+          "end": 60,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 73,
+          "end": 83
+        }
+      ]
+    },
+    {
+      "id": "m712-040",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Carte de crédit du payeur = 3714 496353 98431. Facture FA-A25-01878.\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 46,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 56,
+          "end": 68
+        }
+      ]
+    },
+    {
+      "id": "m712-041",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Télécollecte fictive — carte de paiement n° « 6205 5000 0000 0000 004 » ; débit 1,34 €.\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 83,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 96,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m712-042",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Chiffres de la carte bancaire consignés : 2223-0031-2200-3222. Opération 23/ET/6.\n",
+      "entities": [
+        {
+          "start": 43,
+          "end": 62,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 75,
+          "end": 82
+        }
+      ]
+    },
+    {
+      "id": "m712-043",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Payment card number\r\n36227206271667\r\nOrder number 14-01-A.\n",
+      "entities": [
+        {
+          "start": 21,
+          "end": 35,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 50,
+          "end": 57
+        }
+      ]
+    },
+    {
+      "id": "m712-044",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "N° renseigné au champ carte bancaire (paiement) : 3566 0020 2036 0505 ; menu passeport santé.\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 74,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 82,
+          "end": 98
+        }
+      ]
+    },
+    {
+      "id": "m712-045",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Carte de paiement\t4000 0000 0000 0077\tCommande 2025-0000-03877\n",
+      "entities": [
+        {
+          "start": 18,
+          "end": 37,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 47,
+          "end": 62
+        }
+      ]
+    },
+    {
+      "id": "m712-046",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Carte bancaire non validée (chiffres recopiés) : 5200 8282 8282 8211 ; motif jeton invalide.\n",
+      "entities": [
+        {
+          "start": 51,
+          "end": 70,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 79,
+          "end": 93
+        }
+      ]
+    },
+    {
+      "id": "m712-047",
+      "corpus": "m71-blind-v2-credit_card",
+      "split": "full",
+      "text": "Le numéro transmis pour régler par carte est « 4000002760003184 ». Envoi le 19/10/2028.\n",
+      "entities": [
+        {
+          "start": 50,
+          "end": 66,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 80,
+          "end": 90
+        }
+      ]
+    },
+    {
+      "id": "m712-048",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Permis d’aménager n° PA 004 621 25 X0002 délivré par délibération 2025-89.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 25,
+          "end": 44
+        },
+        {
+          "start": 74,
+          "end": 81
+        }
+      ]
+    },
+    {
+      "id": "m712-049",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Mise à jour des références : carte de paiement non présentée ; acompte prévu 315,92 €.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 83,
+          "end": 93
+        }
+      ]
+    },
+    {
+      "id": "m712-050",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Référence de machine : NIR-CP-0007. Numéro de série : 6100 0000 1000 2234.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 25,
+          "end": 36
+        },
+        {
+          "start": 58,
+          "end": 77
+        }
+      ]
+    },
+    {
+      "id": "m712-051",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Le passeport de maintenance associe A3-ZZ-21487 à la pompe de secours.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 36,
+          "end": 47
+        }
+      ]
+    },
+    {
+      "id": "m712-052",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Les places sont comptées jusqu’au n° 000012620004 ; total 18 places.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 41,
+          "end": 53
+        },
+        {
+          "start": 62,
+          "end": 71
+        }
+      ]
+    },
+    {
+      "id": "m712-053",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Acheminement contre bon interne 00ZZ00008 — l’équipe vérifiera les passeports à l’arrivée.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 32,
+          "end": 41
+        }
+      ]
+    },
+    {
+      "id": "m712-054",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Permis de conduire : aucun numéro à saisir. Référence pièce de rechange : TEST-40205.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 79,
+          "end": 89
+        }
+      ]
+    },
+    {
+      "id": "m712-055",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Rapprocher le bordereau 2027 0909 2011 1000 de la pièce jointe « paiement par carte ».\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 24,
+          "end": 43
+        }
+      ]
+    },
+    {
+      "id": "m712-056",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Carte d’identité d’entreprise : SOCIETE-B-NEE. Nombre d’établissements : trois.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 37,
+          "end": 50
+        },
+        {
+          "start": 81,
+          "end": 86
+        }
+      ]
+    },
+    {
+      "id": "m712-057",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Liste administrative des cartes : 36 à commander, au plus tard le 30 avril 2029.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 34,
+          "end": 36
+        },
+        {
+          "start": 67,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m712-058",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Titre de conduite invalide ; le délai réclamé est 17 mois et la référence métier DOSS-4668.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 53,
+          "end": 60
+        },
+        {
+          "start": 87,
+          "end": 96
+        }
+      ]
+    },
+    {
+      "id": "m712-059",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Pour une absence d’affiliation, recopier seulement le programme : SERVICE-RU-09462.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 68,
+          "end": 84
+        }
+      ]
+    },
+    {
+      "id": "m712-060",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Extrait TVA : 1 ligne · référence 131235553300030 · taux 5,5 %.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 37,
+          "end": 52
+        },
+        {
+          "start": 61,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "id": "m712-061",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Pointage des plis : lire « ticket » 000675840112 ou « lot » T113/9 sans pièce jointe.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 38,
+          "end": 50
+        },
+        {
+          "start": 64,
+          "end": 70
+        }
+      ]
+    },
+    {
+      "id": "m712-062",
+      "corpus": "m71-blind-v2-business",
+      "split": "full",
+      "text": "Le code permis du poste industriel est IND-711360883510, pas un identifiant conducteur.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 39,
+          "end": 55
+        }
+      ]
+    },
+    {
+      "id": "m712-063",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "Attestation • N° d’assuré : 2 74 08 76 803 000 39; carte nationale d’identité n° ZZ00TT027. Base : +12,1 %.\n",
+      "entities": [
+        {
+          "start": 34,
+          "end": 61,
+          "category": "nir"
+        },
+        {
+          "start": 97,
+          "end": 106,
+          "category": "identity_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 115,
+          "end": 122
+        }
+      ]
+    },
+    {
+      "id": "m712-064",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "Permis de conduire (NEPH) : 000046038951\nCarte de paiement du dossier : 6555900000604105\nPoste dépenses non récurrentes.\n",
+      "entities": [
+        {
+          "start": 28,
+          "end": 40,
+          "category": "driving_licence"
+        },
+        {
+          "start": 72,
+          "end": 88,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 95,
+          "end": 121
+        }
+      ]
+    },
+    {
+      "id": "m712-065",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "C.N.I. : TTZZ00285 ; passeport (n°) : 00ZZ00307 ; référence magasin : 00ZZ00630, bon CA-173.\n",
+      "entities": [
+        {
+          "start": 9,
+          "end": 18,
+          "category": "identity_card"
+        },
+        {
+          "start": 39,
+          "end": 48,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 73,
+          "end": 82
+        },
+        {
+          "start": 88,
+          "end": 94
+        }
+      ]
+    },
+    {
+      "id": "m712-066",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "Attestation de conduite : TST-ROOT-0009\nN° de sécurité sociale : 1 80 03 99 284 000 17\nNuméro d’article : 4518 1789 0042 8860.\n",
+      "entities": [
+        {
+          "start": 26,
+          "end": 39,
+          "category": "driving_licence"
+        },
+        {
+          "start": 68,
+          "end": 89,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 112,
+          "end": 131
+        }
+      ]
+    },
+    {
+      "id": "m712-067",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "Pour les frais réclamés de 67,83 €, carte de crédit 6011 0009 9013 9424 et porteur muni du passeport 00ZZ00178.\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 76,
+          "category": "credit_card"
+        },
+        {
+          "start": 106,
+          "end": 115,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 29,
+          "end": 38
+        }
+      ]
+    },
+    {
+      "id": "m712-068",
+      "corpus": "m71-blind-v2-combined",
+      "split": "full",
+      "text": "Le permis de conduire n° 000060193524 est repris en annexe. Rappel du permis de conduire : 000060193524. Forfait 41,89 €.\n",
+      "entities": [
+        {
+          "start": 26,
+          "end": 38,
+          "category": "driving_licence"
+        },
+        {
+          "start": 92,
+          "end": 104,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 114,
+          "end": 123
+        }
+      ]
+    }
+  ]
+}

@@ -2128,3 +2128,24 @@ fn unchanged_text_has_no_replacement_ranges() {
     assert!(result.replacement_spans().is_empty());
     assert_eq!(result.bytes, source.as_bytes());
 }
+
+#[test]
+fn explicit_domiciliation_protects_a_named_numbered_site_without_eating_charges() {
+    let reference = "Aubeclaire 37";
+    let original = format!(
+        "La personne est domiciliée au {reference}, [Commune fictive].\n\
+         Elle est domiciliée au Cabinet 129,00 € pour le calcul des frais.\n"
+    );
+    let mut model = Fixture(&[]);
+    let report = detect(original.as_bytes(), &mut model).unwrap();
+    assert_eq!(
+        spans(&original, &report),
+        [(Category::Address, reference.to_owned())]
+    );
+    let mut active = session(24);
+    let artifact = active.rewrite(original.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&artifact.bytes).unwrap();
+    assert!(!output.contains(reference));
+    assert!(output.contains("Cabinet 129,00 €"));
+    assert_eq!(artifact.restore(output).plain_text, original);
+}

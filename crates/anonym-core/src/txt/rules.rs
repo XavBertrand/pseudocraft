@@ -39,6 +39,10 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (DrivingLicence, r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?permis[\p{Zs}]+de[\p{Zs}]+conduire(?:[\p{Zs}]+n[°º])?(?:[\p{Zs}]*[:=])?[\p{Zs}]*(?:\r?\n[\p{Zs}]{0,20})?(?<v>[0-9]{2}[A-Z]{2}[0-9]{5,8}|[0-9]{12})"),
             (Passport, r"(?i)\bpasseport(?:[ \t]+n[°º])?[ :\t]+(?<v>[0-9]{2}[A-Z]{2}[0-9]{5})"),
             (LicensePlate, r"(?i)(?<v>[A-Z]{2}-[0-9]{3}-[A-Z]{2})"),
+            (Address, r"(?ix)\b(?:domicili[ée](?:e|s|es)?|r[ée]sidant(?:e|s|es)?)[\p{Zs}]+(?:au|à[\p{Zs}]+la|à|en)[\p{Zs}]+
+                (?<v>(?:(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|passage|cours)[\p{Zs}]+
+                [\p{L}\p{M}'’-]+(?:[\p{Zs}]+[\p{L}\p{M}'’-]+){0,7}|(?-i:\p{Lu}[\p{L}\p{M}'’-]{2,36}))
+                [\p{Zs}]+[0-9]{1,5})(?:,[\p{Zs}]+(?:[\x22«“‘(\[][\p{Zs}]{0,4})?\p{L}|[;.]|$)"),
             (Address, r"(?ix)
                 (?<v>(?:(?:bâtiment|immeuble|résidence)[\x20\t]+[\p{L}\p{M}0-9'-]+[\x20\t]*\r?\n)?
                 [0-9]{1,5}(?:[\x20\t]*(?:bis|ter|quater))?[\x20\t]+
@@ -592,6 +596,33 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
             });
         }
     }
+    let direct = super::critical_fields::detect(text);
+    // When the new typed rule can prove a larger complete span, do not
+    // reserve a shorter legacy span (or unnecessary review) inside it.
+    let mut coverage = std::collections::BTreeMap::<Category, Vec<(usize, usize)>>::new();
+    for new in &direct {
+        coverage
+            .entry(new.category)
+            .or_default()
+            .push((new.span.start, new.span.end));
+    }
+    for spans in coverage.values_mut() {
+        spans.sort_unstable();
+        let mut furthest = 0;
+        for (_, end) in spans.iter_mut() {
+            furthest = furthest.max(*end);
+            *end = furthest;
+        }
+    }
+    let covers = |item: &Detection| {
+        coverage.get(&item.category).is_some_and(|spans| {
+            let i = spans.partition_point(|(start, _)| *start <= item.span.start);
+            i > 0 && spans[i - 1].1 >= item.span.end
+        })
+    };
+    automatic.retain(|item| !covers(item));
+    pending.retain(|item| !covers(item));
+    automatic.extend(direct);
     for items in [&mut automatic, &mut pending] {
         items.sort_by_key(|item| (item.span, item.category));
         items.dedup_by_key(|item| (item.span, item.category));
@@ -599,7 +630,7 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
     (automatic, pending)
 }
 
-fn valid_nir(compact: &str) -> bool {
+pub(super) fn valid_nir(compact: &str) -> bool {
     let Some((number, key)) = compact.split_at_checked(13) else {
         return false;
     };
@@ -609,7 +640,7 @@ fn valid_nir(compact: &str) -> bool {
         .is_ok_and(|n| key.parse::<u64>() == Ok(97 - n % 97))
 }
 
-fn usual_nir_shape(value: &str) -> bool {
+pub(super) fn usual_nir_shape(value: &str) -> bool {
     matches!(value.as_bytes().first(), Some(b'1' | b'2'))
         && value
             .get(3..5)
