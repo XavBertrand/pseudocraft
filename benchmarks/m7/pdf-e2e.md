@@ -88,3 +88,26 @@ lancer le parcours natif.
 ```sh
 cargo test --locked -p anonym-service --example m7_pdf_end_to_end
 ```
+
+## Première exécution Windows vérifiée
+
+[GitHub Actions 47772125208](https://github.com/XavBertrand/pseudocraft/actions/runs/47772125208)
+a validé la compilation x64, la sonde et l’[archivage du JSON agrégé](https://github.com/XavBertrand/pseudocraft/actions/runs/47772125208/artifacts/16040830688)
+sur `f3f3c9507434b1b0465a05e5c229a0e3c2bb232c`.
+
+| Voie | PDF exportés | Restauration exacte | Mentions extraites | Surfaces de référence encore visibles |
+|---|---:|---:|---:|---:|
+| Native stricte | 1 | 1 | 2/2 | 1/2 |
+| OCR via worker PDFium LPAC | 3 | 3 | 8/8 | 5/8 |
+| Total | 4/4 | 4/4 | 10/10 | 6/10 |
+
+CER : 0 erreur sur 444 caractères ; WER : 0 sur 79 mots
+pour ces quatre fixtures. Les trois pages attendues sur la voie OCR ont
+été rendues. Les quatre TXT relus concordent avec les aperçus produits,
+et leurs révisions restaurent exactement la projection.
+
+**PASS technique, pas PASS de confidentialité** : aucun des quatre exports
+ne passe le contrôle des surfaces sur ce petit corpus. Les dix mentions
+ont été lues, donc ces six signaux ne s’expliquent pas par une omission
+d’OCR. Ce test n’identifie pas la catégorie de chaque signal et n’établit
+pas les taux sur les dix documents privés ni sur l’export Markdown.
