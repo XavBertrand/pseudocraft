@@ -1,0 +1,1665 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "m2b-avenant-teletravail-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Article premier — avenant de télétravail. L’employeur Galets de Cuivre, représenté par Célian Voilebrune, autorise le travail à distance de Héloïse Fougétoile depuis 11 passage des Ormes d’Étain\n00000 Albi. Pour signaler une indisponibilité, joindre le titulaire au 01 99 00 00 50. Le dossier n° Z-1800-AB est conservé au bureau de Albi.",
+      "entities": [
+        {
+          "start": 60,
+          "end": 76,
+          "category": "organization"
+        },
+        {
+          "start": 95,
+          "end": 113,
+          "category": "person"
+        },
+        {
+          "start": 150,
+          "end": 171,
+          "category": "person"
+        },
+        {
+          "start": 179,
+          "end": 221,
+          "category": "address"
+        },
+        {
+          "start": 283,
+          "end": 305,
+          "category": "phone_number"
+        },
+        {
+          "start": 322,
+          "end": 331,
+          "category": "case_id"
+        },
+        {
+          "start": 359,
+          "end": 363,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-avenant-teletravail-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Article premier — avenant de télétravail. L’employeur Canopée Lilas, représenté par Agathe Duneclaire, autorise le travail à distance de Rémi D’Ailesève depuis 12 rue du Verger Miroir\n00000 Metz. Pour signaler une indisponibilité, joindre le titulaire au 01 99 00 00 51. Le dossier n° Z-1801-AB est conservé au bureau de Metz.",
+      "entities": [
+        {
+          "start": 60,
+          "end": 74,
+          "category": "organization"
+        },
+        {
+          "start": 93,
+          "end": 110,
+          "category": "person"
+        },
+        {
+          "start": 147,
+          "end": 166,
+          "category": "person"
+        },
+        {
+          "start": 174,
+          "end": 208,
+          "category": "address"
+        },
+        {
+          "start": 270,
+          "end": 292,
+          "category": "phone_number"
+        },
+        {
+          "start": 309,
+          "end": 318,
+          "category": "case_id"
+        },
+        {
+          "start": 346,
+          "end": 350,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-avenant-teletravail-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Article premier — avenant de télétravail. L’employeur Trait de Marée, représenté par Mina Pervenchelot, autorise le travail à distance de Oumayma Montélace depuis 13 route des Hirondelles Mauves\n00000 Orléans. Pour signaler une indisponibilité, joindre le titulaire au 01 99 00 00 52. Le dossier n° Z-1802-AB est conservé au bureau de Orléans.",
+      "entities": [
+        {
+          "start": 60,
+          "end": 75,
+          "category": "organization"
+        },
+        {
+          "start": 94,
+          "end": 111,
+          "category": "person"
+        },
+        {
+          "start": 148,
+          "end": 166,
+          "category": "person"
+        },
+        {
+          "start": 174,
+          "end": 220,
+          "category": "address"
+        },
+        {
+          "start": 282,
+          "end": 304,
+          "category": "phone_number"
+        },
+        {
+          "start": 321,
+          "end": 330,
+          "category": "case_id"
+        },
+        {
+          "start": 358,
+          "end": 366,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-avenant-teletravail-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Article premier — avenant de télétravail. L’employeur Studios Axone, représenté par Olivier Lustrève, autorise le travail à distance de Loïc Dorséclat depuis 14 place de la Lune Pâle\n00000 Brest. Pour signaler une indisponibilité, joindre le titulaire au 01 99 00 00 53. Le dossier n° Z-1803-AB est conservé au bureau de Brest.",
+      "entities": [
+        {
+          "start": 60,
+          "end": 73,
+          "category": "organization"
+        },
+        {
+          "start": 92,
+          "end": 109,
+          "category": "person"
+        },
+        {
+          "start": 146,
+          "end": 162,
+          "category": "person"
+        },
+        {
+          "start": 170,
+          "end": 207,
+          "category": "address"
+        },
+        {
+          "start": 269,
+          "end": 291,
+          "category": "phone_number"
+        },
+        {
+          "start": 308,
+          "end": 317,
+          "category": "case_id"
+        },
+        {
+          "start": 345,
+          "end": 350,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-avenant-teletravail-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Article premier — avenant de télétravail. L’employeur Écluse des Brumes, représenté par Aïcha Nacrevent, autorise le travail à distance de Ana-Maria Neigefort depuis 15 cours des Sources d’Argile\n00000 Toulon. Pour signaler une indisponibilité, joindre le titulaire au 01 99 00 00 54. Le dossier n° Z-1804-AB est conservé au bureau de Toulon.",
+      "entities": [
+        {
+          "start": 60,
+          "end": 78,
+          "category": "organization"
+        },
+        {
+          "start": 97,
+          "end": 113,
+          "category": "person"
+        },
+        {
+          "start": 150,
+          "end": 169,
+          "category": "person"
+        },
+        {
+          "start": 177,
+          "end": 221,
+          "category": "address"
+        },
+        {
+          "start": 283,
+          "end": 305,
+          "category": "phone_number"
+        },
+        {
+          "start": 322,
+          "end": 331,
+          "category": "case_id"
+        },
+        {
+          "start": 359,
+          "end": 365,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-recours-notification-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Objet : recours contre la décision notifiée sous le n° RG 20/01900.\nJe soussigné Héloïse Fougétoile élis domicile au cabinet Galets de Cuivre, 11 passage des Ormes d’Étain, 00000 Albi. L’accusé de réception est à adresser à liaison+1900@bureau-19.invalid, à l’attention de Me Célian Voilebrune.\nFait à Albi.",
+      "entities": [
+        {
+          "start": 61,
+          "end": 69,
+          "category": "case_id"
+        },
+        {
+          "start": 85,
+          "end": 106,
+          "category": "person"
+        },
+        {
+          "start": 133,
+          "end": 149,
+          "category": "organization"
+        },
+        {
+          "start": 151,
+          "end": 194,
+          "category": "address"
+        },
+        {
+          "start": 241,
+          "end": 271,
+          "category": "email"
+        },
+        {
+          "start": 296,
+          "end": 314,
+          "category": "person"
+        },
+        {
+          "start": 324,
+          "end": 328,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-recours-notification-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Objet : recours contre la décision notifiée sous le n° RG 21/01901.\nJe soussigné Rémi D’Ailesève élis domicile au cabinet Canopée Lilas, 12 rue du Verger Miroir, 00000 Metz. L’accusé de réception est à adresser à liaison+1901@bureau-19.invalid, à l’attention de Me Agathe Duneclaire.\nFait à Metz.",
+      "entities": [
+        {
+          "start": 61,
+          "end": 69,
+          "category": "case_id"
+        },
+        {
+          "start": 85,
+          "end": 104,
+          "category": "person"
+        },
+        {
+          "start": 131,
+          "end": 145,
+          "category": "organization"
+        },
+        {
+          "start": 147,
+          "end": 182,
+          "category": "address"
+        },
+        {
+          "start": 229,
+          "end": 259,
+          "category": "email"
+        },
+        {
+          "start": 284,
+          "end": 301,
+          "category": "person"
+        },
+        {
+          "start": 311,
+          "end": 315,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-recours-notification-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Objet : recours contre la décision notifiée sous le n° RG 22/01902.\nJe soussigné Oumayma Montélace élis domicile au cabinet Trait de Marée, 13 route des Hirondelles Mauves, 00000 Orléans. L’accusé de réception est à adresser à liaison+1902@bureau-19.invalid, à l’attention de Me Mina Pervenchelot.\nFait à Orléans.",
+      "entities": [
+        {
+          "start": 61,
+          "end": 69,
+          "category": "case_id"
+        },
+        {
+          "start": 85,
+          "end": 103,
+          "category": "person"
+        },
+        {
+          "start": 130,
+          "end": 145,
+          "category": "organization"
+        },
+        {
+          "start": 147,
+          "end": 194,
+          "category": "address"
+        },
+        {
+          "start": 241,
+          "end": 271,
+          "category": "email"
+        },
+        {
+          "start": 296,
+          "end": 313,
+          "category": "person"
+        },
+        {
+          "start": 323,
+          "end": 331,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-recours-notification-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Objet : recours contre la décision notifiée sous le n° RG 23/01903.\nJe soussigné Loïc Dorséclat élis domicile au cabinet Studios Axone, 14 place de la Lune Pâle, 00000 Brest. L’accusé de réception est à adresser à liaison+1903@bureau-19.invalid, à l’attention de Me Olivier Lustrève.\nFait à Brest.",
+      "entities": [
+        {
+          "start": 61,
+          "end": 69,
+          "category": "case_id"
+        },
+        {
+          "start": 85,
+          "end": 101,
+          "category": "person"
+        },
+        {
+          "start": 128,
+          "end": 141,
+          "category": "organization"
+        },
+        {
+          "start": 143,
+          "end": 181,
+          "category": "address"
+        },
+        {
+          "start": 228,
+          "end": 258,
+          "category": "email"
+        },
+        {
+          "start": 283,
+          "end": 300,
+          "category": "person"
+        },
+        {
+          "start": 310,
+          "end": 315,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-recours-notification-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Objet : recours contre la décision notifiée sous le n° RG 24/01904.\nJe soussigné Ana-Maria Neigefort élis domicile au cabinet Écluse des Brumes, 15 cours des Sources d’Argile, 00000 Toulon. L’accusé de réception est à adresser à liaison+1904@bureau-19.invalid, à l’attention de Me Aïcha Nacrevent.\nFait à Toulon.",
+      "entities": [
+        {
+          "start": 61,
+          "end": 69,
+          "category": "case_id"
+        },
+        {
+          "start": 85,
+          "end": 104,
+          "category": "person"
+        },
+        {
+          "start": 131,
+          "end": 149,
+          "category": "organization"
+        },
+        {
+          "start": 151,
+          "end": 196,
+          "category": "address"
+        },
+        {
+          "start": 243,
+          "end": 273,
+          "category": "email"
+        },
+        {
+          "start": 298,
+          "end": 314,
+          "category": "person"
+        },
+        {
+          "start": 324,
+          "end": 330,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-accord-restitution-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Les parties conviennent que Galets de Cuivre, dite « GDC », fera restituer les accès au profit de Héloïse Fougétoile. Pour la restitution des arrhes : IBAN FR92 0000 0000 0020 0000 0000 000. GDC désigne Mme Célian Voilebrune comme dépositaire. La remise s’effectuera sur présentation du passeport 00ZZ20001.",
+      "entities": [
+        {
+          "start": 28,
+          "end": 44,
+          "category": "organization"
+        },
+        {
+          "start": 54,
+          "end": 57,
+          "category": "organization"
+        },
+        {
+          "start": 101,
+          "end": 122,
+          "category": "person"
+        },
+        {
+          "start": 162,
+          "end": 201,
+          "category": "iban"
+        },
+        {
+          "start": 203,
+          "end": 206,
+          "category": "organization"
+        },
+        {
+          "start": 220,
+          "end": 238,
+          "category": "person"
+        },
+        {
+          "start": 315,
+          "end": 324,
+          "category": "passport"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-accord-restitution-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Les parties conviennent que Canopée Lilas, dite « CLI », fera restituer les accès au profit de Rémi D’Ailesève. Pour la restitution des arrhes : IBAN FR47 0000 0000 0020 0100 0000 000. CLI désigne Mme Agathe Duneclaire comme dépositaire. La remise s’effectuera sur présentation du passeport 00ZZ20011.",
+      "entities": [
+        {
+          "start": 28,
+          "end": 42,
+          "category": "organization"
+        },
+        {
+          "start": 52,
+          "end": 55,
+          "category": "organization"
+        },
+        {
+          "start": 99,
+          "end": 118,
+          "category": "person"
+        },
+        {
+          "start": 158,
+          "end": 197,
+          "category": "iban"
+        },
+        {
+          "start": 199,
+          "end": 202,
+          "category": "organization"
+        },
+        {
+          "start": 216,
+          "end": 233,
+          "category": "person"
+        },
+        {
+          "start": 310,
+          "end": 319,
+          "category": "passport"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-accord-restitution-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Les parties conviennent que Trait de Marée, dite « TDM », fera restituer les accès au profit de Oumayma Montélace. Pour la restitution des arrhes : IBAN FR02 0000 0000 0020 0200 0000 000. TDM désigne Mme Mina Pervenchelot comme dépositaire. La remise s’effectuera sur présentation du passeport 00ZZ20021.",
+      "entities": [
+        {
+          "start": 28,
+          "end": 43,
+          "category": "organization"
+        },
+        {
+          "start": 53,
+          "end": 56,
+          "category": "organization"
+        },
+        {
+          "start": 100,
+          "end": 118,
+          "category": "person"
+        },
+        {
+          "start": 158,
+          "end": 197,
+          "category": "iban"
+        },
+        {
+          "start": 199,
+          "end": 202,
+          "category": "organization"
+        },
+        {
+          "start": 216,
+          "end": 233,
+          "category": "person"
+        },
+        {
+          "start": 310,
+          "end": 319,
+          "category": "passport"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-accord-restitution-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Les parties conviennent que Studios Axone, dite « SAX », fera restituer les accès au profit de Loïc Dorséclat. Pour la restitution des arrhes : IBAN FR54 0000 0000 0020 0300 0000 000. SAX désigne Mme Olivier Lustrève comme dépositaire. La remise s’effectuera sur présentation du passeport 00ZZ20031.",
+      "entities": [
+        {
+          "start": 28,
+          "end": 41,
+          "category": "organization"
+        },
+        {
+          "start": 51,
+          "end": 54,
+          "category": "organization"
+        },
+        {
+          "start": 98,
+          "end": 114,
+          "category": "person"
+        },
+        {
+          "start": 154,
+          "end": 193,
+          "category": "iban"
+        },
+        {
+          "start": 195,
+          "end": 198,
+          "category": "organization"
+        },
+        {
+          "start": 212,
+          "end": 229,
+          "category": "person"
+        },
+        {
+          "start": 306,
+          "end": 315,
+          "category": "passport"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-accord-restitution-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Les parties conviennent que Écluse des Brumes, dite « EDB », fera restituer les accès au profit de Ana-Maria Neigefort. Pour la restitution des arrhes : IBAN FR09 0000 0000 0020 0400 0000 000. EDB désigne Mme Aïcha Nacrevent comme dépositaire. La remise s’effectuera sur présentation du passeport 00ZZ20041.",
+      "entities": [
+        {
+          "start": 28,
+          "end": 46,
+          "category": "organization"
+        },
+        {
+          "start": 56,
+          "end": 59,
+          "category": "organization"
+        },
+        {
+          "start": 103,
+          "end": 122,
+          "category": "person"
+        },
+        {
+          "start": 162,
+          "end": 201,
+          "category": "iban"
+        },
+        {
+          "start": 203,
+          "end": 206,
+          "category": "organization"
+        },
+        {
+          "start": 220,
+          "end": 236,
+          "category": "person"
+        },
+        {
+          "start": 313,
+          "end": 322,
+          "category": "passport"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-registre-mobilite-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Mutation | dossier Z-2100-AB | NIR 2 90 01 75 000 150 24\r\nTitulaire : Héloïse Fougétoile | Date de naissance : 11-02-1990\r\nUnité d’accueil : Galets de Cuivre | SIRET 000 021 006 00002\r\nCoordonnées vérifiées : +33 (0)1 99 00 00 50 / liaison+2100@bureau-21.invalid\r\nImmatriculation du véhicule affecté : XX-151-ZZ.",
+      "entities": [
+        {
+          "start": 19,
+          "end": 28,
+          "category": "case_id"
+        },
+        {
+          "start": 35,
+          "end": 56,
+          "category": "nir"
+        },
+        {
+          "start": 70,
+          "end": 94,
+          "category": "person"
+        },
+        {
+          "start": 117,
+          "end": 127,
+          "category": "date"
+        },
+        {
+          "start": 150,
+          "end": 166,
+          "category": "organization"
+        },
+        {
+          "start": 175,
+          "end": 192,
+          "category": "siret"
+        },
+        {
+          "start": 221,
+          "end": 241,
+          "category": "phone_number"
+        },
+        {
+          "start": 244,
+          "end": 274,
+          "category": "email"
+        },
+        {
+          "start": 316,
+          "end": 325,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-registre-mobilite-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Mutation | dossier Z-2101-AB | NIR 2 90 01 75 000 151 23\r\nTitulaire : Rémi D’Ailesève | Date de naissance : 12-02-1990\r\nUnité d’accueil : Canopée Lilas | SIRET 000 021 014 00006\r\nCoordonnées vérifiées : +33 (0)1 99 00 00 51 / liaison+2101@bureau-21.invalid\r\nImmatriculation du véhicule affecté : XX-152-ZZ.",
+      "entities": [
+        {
+          "start": 19,
+          "end": 28,
+          "category": "case_id"
+        },
+        {
+          "start": 35,
+          "end": 56,
+          "category": "nir"
+        },
+        {
+          "start": 70,
+          "end": 91,
+          "category": "person"
+        },
+        {
+          "start": 114,
+          "end": 124,
+          "category": "date"
+        },
+        {
+          "start": 147,
+          "end": 161,
+          "category": "organization"
+        },
+        {
+          "start": 170,
+          "end": 187,
+          "category": "siret"
+        },
+        {
+          "start": 216,
+          "end": 236,
+          "category": "phone_number"
+        },
+        {
+          "start": 239,
+          "end": 269,
+          "category": "email"
+        },
+        {
+          "start": 311,
+          "end": 320,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-registre-mobilite-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Mutation | dossier Z-2102-AB | NIR 2 90 01 75 000 152 22\r\nTitulaire : Oumayma Montélace | Date de naissance : 13-02-1990\r\nUnité d’accueil : Trait de Marée | SIRET 000 021 022 00009\r\nCoordonnées vérifiées : +33 (0)1 99 00 00 52 / liaison+2102@bureau-21.invalid\r\nImmatriculation du véhicule affecté : XX-153-ZZ.",
+      "entities": [
+        {
+          "start": 19,
+          "end": 28,
+          "category": "case_id"
+        },
+        {
+          "start": 35,
+          "end": 56,
+          "category": "nir"
+        },
+        {
+          "start": 70,
+          "end": 89,
+          "category": "person"
+        },
+        {
+          "start": 112,
+          "end": 122,
+          "category": "date"
+        },
+        {
+          "start": 145,
+          "end": 160,
+          "category": "organization"
+        },
+        {
+          "start": 169,
+          "end": 186,
+          "category": "siret"
+        },
+        {
+          "start": 215,
+          "end": 235,
+          "category": "phone_number"
+        },
+        {
+          "start": 238,
+          "end": 268,
+          "category": "email"
+        },
+        {
+          "start": 310,
+          "end": 319,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-registre-mobilite-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Mutation | dossier Z-2103-AB | NIR 2 90 01 75 000 153 21\r\nTitulaire : Loïc Dorséclat | Date de naissance : 14-02-1990\r\nUnité d’accueil : Studios Axone | SIRET 000 021 030 00002\r\nCoordonnées vérifiées : +33 (0)1 99 00 00 53 / liaison+2103@bureau-21.invalid\r\nImmatriculation du véhicule affecté : XX-154-ZZ.",
+      "entities": [
+        {
+          "start": 19,
+          "end": 28,
+          "category": "case_id"
+        },
+        {
+          "start": 35,
+          "end": 56,
+          "category": "nir"
+        },
+        {
+          "start": 70,
+          "end": 88,
+          "category": "person"
+        },
+        {
+          "start": 111,
+          "end": 121,
+          "category": "date"
+        },
+        {
+          "start": 144,
+          "end": 157,
+          "category": "organization"
+        },
+        {
+          "start": 166,
+          "end": 183,
+          "category": "siret"
+        },
+        {
+          "start": 212,
+          "end": 232,
+          "category": "phone_number"
+        },
+        {
+          "start": 235,
+          "end": 265,
+          "category": "email"
+        },
+        {
+          "start": 307,
+          "end": 316,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-registre-mobilite-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Mutation | dossier Z-2104-AB | NIR 2 90 01 75 000 154 20\r\nTitulaire : Ana-Maria Neigefort | Date de naissance : 15-02-1990\r\nUnité d’accueil : Écluse des Brumes | SIRET 000 021 048 00004\r\nCoordonnées vérifiées : +33 (0)1 99 00 00 54 / liaison+2104@bureau-21.invalid\r\nImmatriculation du véhicule affecté : XX-155-ZZ.",
+      "entities": [
+        {
+          "start": 19,
+          "end": 28,
+          "category": "case_id"
+        },
+        {
+          "start": 35,
+          "end": 56,
+          "category": "nir"
+        },
+        {
+          "start": 70,
+          "end": 89,
+          "category": "person"
+        },
+        {
+          "start": 112,
+          "end": 122,
+          "category": "date"
+        },
+        {
+          "start": 145,
+          "end": 163,
+          "category": "organization"
+        },
+        {
+          "start": 172,
+          "end": 189,
+          "category": "siret"
+        },
+        {
+          "start": 218,
+          "end": 238,
+          "category": "phone_number"
+        },
+        {
+          "start": 241,
+          "end": 271,
+          "category": "email"
+        },
+        {
+          "start": 313,
+          "end": 322,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-transcription-audit-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "SPEAKER_01 : Je suis Héloïse Fougétoile, le rapport de Galets de Cuivre n’a pas encore été relu. Avant d’ouvrir le débat je rappelle les consignes. Les observations sont consignées dans l’ordre des prises de parole. Pour éviter les erreurs de transcription, chaque intervenant épelle les termes techniques. Nous réservons une section séparée à la définition des questions posées. Nous reviendrons sur la répartition des pièces et les éventuelles demandes de vérification après le premier tour. Les avis qui n’appellent pas de réponse seront regroupés à la fin. SPEAKER_02 : Je suis Célian Voilebrune. Je propose un ordre de lecture commun. Les pièces ajoutées après la clôture ne font pas partie du lot en cours. La feuille de synthèse pourra être ajustée lors de la relecture finale. Veuillez garder la même numérotation pour le tableau et ses annexes. Les divergences de forme ne seront examinées que si elles affectent le sens de la proposition soumise. SPEAKER_03 : merci, vous pouvez rappeler H. Fougétoile au 01 99 00 00 50. SPEAKER_01 : HÉLOÏSE FOUGÉTOILE, présent. Pour ouvrir mon espace utilisez acces_2200 et le lien individuel https://espace-22.invalid/u/2200. Le local de Albi ferme tôt.",
+      "entities": [
+        {
+          "start": 21,
+          "end": 42,
+          "category": "person"
+        },
+        {
+          "start": 58,
+          "end": 74,
+          "category": "organization"
+        },
+        {
+          "start": 613,
+          "end": 631,
+          "category": "person"
+        },
+        {
+          "start": 1040,
+          "end": 1054,
+          "category": "person"
+        },
+        {
+          "start": 1058,
+          "end": 1072,
+          "category": "phone_number"
+        },
+        {
+          "start": 1087,
+          "end": 1108,
+          "category": "person"
+        },
+        {
+          "start": 1152,
+          "end": 1162,
+          "category": "username"
+        },
+        {
+          "start": 1185,
+          "end": 1217,
+          "category": "url"
+        },
+        {
+          "start": 1231,
+          "end": 1235,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-transcription-audit-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "SPEAKER_01 : Je suis Rémi D’Ailesève, le rapport de Canopée Lilas n’a pas encore été relu. Avant d’ouvrir le débat je rappelle les consignes. Les observations sont consignées dans l’ordre des prises de parole. Pour éviter les erreurs de transcription, chaque intervenant épelle les termes techniques. Nous réservons une section séparée à la définition des questions posées. Nous reviendrons sur la répartition des pièces et les éventuelles demandes de vérification après le premier tour. Les avis qui n’appellent pas de réponse seront regroupés à la fin. SPEAKER_02 : Je suis Agathe Duneclaire. Je propose un ordre de lecture commun. Les pièces ajoutées après la clôture ne font pas partie du lot en cours. La feuille de synthèse pourra être ajustée lors de la relecture finale. Veuillez garder la même numérotation pour le tableau et ses annexes. Les divergences de forme ne seront examinées que si elles affectent le sens de la proposition soumise. SPEAKER_03 : merci, vous pouvez rappeler R. D’Ailesève au 01 99 00 00 51. SPEAKER_01 : RÉMI D’AILESÈVE, présent. Pour ouvrir mon espace utilisez acces_2201 et le lien individuel https://espace-22.invalid/u/2201. Le local de Metz ferme tôt.",
+      "entities": [
+        {
+          "start": 21,
+          "end": 40,
+          "category": "person"
+        },
+        {
+          "start": 56,
+          "end": 70,
+          "category": "organization"
+        },
+        {
+          "start": 609,
+          "end": 626,
+          "category": "person"
+        },
+        {
+          "start": 1035,
+          "end": 1051,
+          "category": "person"
+        },
+        {
+          "start": 1055,
+          "end": 1069,
+          "category": "phone_number"
+        },
+        {
+          "start": 1084,
+          "end": 1103,
+          "category": "person"
+        },
+        {
+          "start": 1147,
+          "end": 1157,
+          "category": "username"
+        },
+        {
+          "start": 1180,
+          "end": 1212,
+          "category": "url"
+        },
+        {
+          "start": 1226,
+          "end": 1230,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-transcription-audit-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "SPEAKER_01 : Je suis Oumayma Montélace, le rapport de Trait de Marée n’a pas encore été relu. Avant d’ouvrir le débat je rappelle les consignes. Les observations sont consignées dans l’ordre des prises de parole. Pour éviter les erreurs de transcription, chaque intervenant épelle les termes techniques. Nous réservons une section séparée à la définition des questions posées. Nous reviendrons sur la répartition des pièces et les éventuelles demandes de vérification après le premier tour. Les avis qui n’appellent pas de réponse seront regroupés à la fin. SPEAKER_02 : Je suis Mina Pervenchelot. Je propose un ordre de lecture commun. Les pièces ajoutées après la clôture ne font pas partie du lot en cours. La feuille de synthèse pourra être ajustée lors de la relecture finale. Veuillez garder la même numérotation pour le tableau et ses annexes. Les divergences de forme ne seront examinées que si elles affectent le sens de la proposition soumise. SPEAKER_03 : merci, vous pouvez rappeler O. Montélace au 01 99 00 00 52. SPEAKER_01 : OUMAYMA MONTÉLACE, présent. Pour ouvrir mon espace utilisez acces_2202 et le lien individuel https://espace-22.invalid/u/2202. Le local de Orléans ferme tôt.",
+      "entities": [
+        {
+          "start": 21,
+          "end": 39,
+          "category": "person"
+        },
+        {
+          "start": 55,
+          "end": 70,
+          "category": "organization"
+        },
+        {
+          "start": 609,
+          "end": 626,
+          "category": "person"
+        },
+        {
+          "start": 1035,
+          "end": 1048,
+          "category": "person"
+        },
+        {
+          "start": 1052,
+          "end": 1066,
+          "category": "phone_number"
+        },
+        {
+          "start": 1081,
+          "end": 1099,
+          "category": "person"
+        },
+        {
+          "start": 1143,
+          "end": 1153,
+          "category": "username"
+        },
+        {
+          "start": 1176,
+          "end": 1208,
+          "category": "url"
+        },
+        {
+          "start": 1222,
+          "end": 1230,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-transcription-audit-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "SPEAKER_01 : Je suis Loïc Dorséclat, le rapport de Studios Axone n’a pas encore été relu. Avant d’ouvrir le débat je rappelle les consignes. Les observations sont consignées dans l’ordre des prises de parole. Pour éviter les erreurs de transcription, chaque intervenant épelle les termes techniques. Nous réservons une section séparée à la définition des questions posées. Nous reviendrons sur la répartition des pièces et les éventuelles demandes de vérification après le premier tour. Les avis qui n’appellent pas de réponse seront regroupés à la fin. SPEAKER_02 : Je suis Olivier Lustrève. Je propose un ordre de lecture commun. Les pièces ajoutées après la clôture ne font pas partie du lot en cours. La feuille de synthèse pourra être ajustée lors de la relecture finale. Veuillez garder la même numérotation pour le tableau et ses annexes. Les divergences de forme ne seront examinées que si elles affectent le sens de la proposition soumise. SPEAKER_03 : merci, vous pouvez rappeler L. Dorséclat au 01 99 00 00 53. SPEAKER_01 : LOÏC DORSÉCLAT, présent. Pour ouvrir mon espace utilisez acces_2203 et le lien individuel https://espace-22.invalid/u/2203. Le local de Brest ferme tôt.",
+      "entities": [
+        {
+          "start": 21,
+          "end": 37,
+          "category": "person"
+        },
+        {
+          "start": 53,
+          "end": 66,
+          "category": "organization"
+        },
+        {
+          "start": 605,
+          "end": 622,
+          "category": "person"
+        },
+        {
+          "start": 1031,
+          "end": 1044,
+          "category": "person"
+        },
+        {
+          "start": 1048,
+          "end": 1062,
+          "category": "phone_number"
+        },
+        {
+          "start": 1077,
+          "end": 1093,
+          "category": "person"
+        },
+        {
+          "start": 1137,
+          "end": 1147,
+          "category": "username"
+        },
+        {
+          "start": 1170,
+          "end": 1202,
+          "category": "url"
+        },
+        {
+          "start": 1216,
+          "end": 1221,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-transcription-audit-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "SPEAKER_01 : Je suis Ana-Maria Neigefort, le rapport de Écluse des Brumes n’a pas encore été relu. Avant d’ouvrir le débat je rappelle les consignes. Les observations sont consignées dans l’ordre des prises de parole. Pour éviter les erreurs de transcription, chaque intervenant épelle les termes techniques. Nous réservons une section séparée à la définition des questions posées. Nous reviendrons sur la répartition des pièces et les éventuelles demandes de vérification après le premier tour. Les avis qui n’appellent pas de réponse seront regroupés à la fin. SPEAKER_02 : Je suis Aïcha Nacrevent. Je propose un ordre de lecture commun. Les pièces ajoutées après la clôture ne font pas partie du lot en cours. La feuille de synthèse pourra être ajustée lors de la relecture finale. Veuillez garder la même numérotation pour le tableau et ses annexes. Les divergences de forme ne seront examinées que si elles affectent le sens de la proposition soumise. SPEAKER_03 : merci, vous pouvez rappeler A. Neigefort au 01 99 00 00 54. SPEAKER_01 : ANA-MARIA NEIGEFORT, présent. Pour ouvrir mon espace utilisez acces_2204 et le lien individuel https://espace-22.invalid/u/2204. Le local de Toulon ferme tôt.",
+      "entities": [
+        {
+          "start": 21,
+          "end": 40,
+          "category": "person"
+        },
+        {
+          "start": 56,
+          "end": 74,
+          "category": "organization"
+        },
+        {
+          "start": 613,
+          "end": 629,
+          "category": "person"
+        },
+        {
+          "start": 1038,
+          "end": 1050,
+          "category": "person"
+        },
+        {
+          "start": 1054,
+          "end": 1068,
+          "category": "phone_number"
+        },
+        {
+          "start": 1083,
+          "end": 1102,
+          "category": "person"
+        },
+        {
+          "start": 1146,
+          "end": 1156,
+          "category": "username"
+        },
+        {
+          "start": 1179,
+          "end": 1211,
+          "category": "url"
+        },
+        {
+          "start": 1225,
+          "end": 1231,
+          "category": "location"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-plan-confidentiel-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Cartouche de diffusion\nÉmis par : Galets de Cuivre (SIREN 000023002)\nDest. : Héloïse Fougétoile, 01.99.00.00.50\nEn copie : Fougétoile ; Célian Voilebrune\nSite : 11 passage des Ormes d’Étain, 00000 Albi\nNote : l’expression « les parties » s’emploie ici au sens contractuel.",
+      "entities": [
+        {
+          "start": 35,
+          "end": 51,
+          "category": "organization"
+        },
+        {
+          "start": 59,
+          "end": 68,
+          "category": "siren"
+        },
+        {
+          "start": 78,
+          "end": 99,
+          "category": "person"
+        },
+        {
+          "start": 101,
+          "end": 115,
+          "category": "phone_number"
+        },
+        {
+          "start": 127,
+          "end": 138,
+          "category": "person"
+        },
+        {
+          "start": 141,
+          "end": 159,
+          "category": "person"
+        },
+        {
+          "start": 167,
+          "end": 210,
+          "category": "address"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-plan-confidentiel-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Cartouche de diffusion\nÉmis par : Canopée Lilas (SIREN 000023010)\nDest. : Rémi D’Ailesève, 01.99.00.00.51\nEn copie : D’Ailesève ; Agathe Duneclaire\nSite : 12 rue du Verger Miroir, 00000 Metz\nNote : l’expression « les parties » s’emploie ici au sens contractuel.",
+      "entities": [
+        {
+          "start": 35,
+          "end": 49,
+          "category": "organization"
+        },
+        {
+          "start": 57,
+          "end": 66,
+          "category": "siren"
+        },
+        {
+          "start": 76,
+          "end": 95,
+          "category": "person"
+        },
+        {
+          "start": 97,
+          "end": 111,
+          "category": "phone_number"
+        },
+        {
+          "start": 123,
+          "end": 136,
+          "category": "person"
+        },
+        {
+          "start": 139,
+          "end": 156,
+          "category": "person"
+        },
+        {
+          "start": 164,
+          "end": 199,
+          "category": "address"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-plan-confidentiel-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Cartouche de diffusion\nÉmis par : Trait de Marée (SIREN 000023028)\nDest. : Oumayma Montélace, 01.99.00.00.52\nEn copie : Montélace ; Mina Pervenchelot\nSite : 13 route des Hirondelles Mauves, 00000 Orléans\nNote : l’expression « les parties » s’emploie ici au sens contractuel.",
+      "entities": [
+        {
+          "start": 35,
+          "end": 50,
+          "category": "organization"
+        },
+        {
+          "start": 58,
+          "end": 67,
+          "category": "siren"
+        },
+        {
+          "start": 77,
+          "end": 95,
+          "category": "person"
+        },
+        {
+          "start": 97,
+          "end": 111,
+          "category": "phone_number"
+        },
+        {
+          "start": 123,
+          "end": 133,
+          "category": "person"
+        },
+        {
+          "start": 136,
+          "end": 153,
+          "category": "person"
+        },
+        {
+          "start": 161,
+          "end": 208,
+          "category": "address"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-plan-confidentiel-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Cartouche de diffusion\nÉmis par : Studios Axone (SIREN 000023036)\nDest. : Loïc Dorséclat, 01.99.00.00.53\nEn copie : Dorséclat ; Olivier Lustrève\nSite : 14 place de la Lune Pâle, 00000 Brest\nNote : l’expression « les parties » s’emploie ici au sens contractuel.",
+      "entities": [
+        {
+          "start": 35,
+          "end": 48,
+          "category": "organization"
+        },
+        {
+          "start": 56,
+          "end": 65,
+          "category": "siren"
+        },
+        {
+          "start": 75,
+          "end": 91,
+          "category": "person"
+        },
+        {
+          "start": 93,
+          "end": 107,
+          "category": "phone_number"
+        },
+        {
+          "start": 119,
+          "end": 129,
+          "category": "person"
+        },
+        {
+          "start": 132,
+          "end": 149,
+          "category": "person"
+        },
+        {
+          "start": 157,
+          "end": 195,
+          "category": "address"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-plan-confidentiel-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Cartouche de diffusion\nÉmis par : Écluse des Brumes (SIREN 000023044)\nDest. : Ana-Maria Neigefort, 01.99.00.00.54\nEn copie : Neigefort ; Aïcha Nacrevent\nSite : 15 cours des Sources d’Argile, 00000 Toulon\nNote : l’expression « les parties » s’emploie ici au sens contractuel.",
+      "entities": [
+        {
+          "start": 35,
+          "end": 53,
+          "category": "organization"
+        },
+        {
+          "start": 61,
+          "end": 70,
+          "category": "siren"
+        },
+        {
+          "start": 80,
+          "end": 99,
+          "category": "person"
+        },
+        {
+          "start": 101,
+          "end": 115,
+          "category": "phone_number"
+        },
+        {
+          "start": 127,
+          "end": 136,
+          "category": "person"
+        },
+        {
+          "start": 139,
+          "end": 155,
+          "category": "person"
+        },
+        {
+          "start": 163,
+          "end": 208,
+          "category": "address"
+        }
+      ],
+      "critical": false
+    },
+    {
+      "id": "m2b-manuel-sans-pii-1",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Instruction de contrôle 2400\nLot de démonstration 00012345678901 ; essai daté du 2029-12-30. La colonne « Personne » doit rester vide. La ligne 12/34567 présente un format de référence fictif, hors dossier. Les parties peuvent signer au moyen du formulaire vierge.",
+      "entities": [],
+      "critical": false
+    },
+    {
+      "id": "m2b-manuel-sans-pii-2",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Instruction de contrôle 2401\nLot de démonstration 00012345678901 ; essai daté du 2029-12-30. La colonne « Personne » doit rester vide. La ligne 12/34567 présente un format de référence fictif, hors dossier. Les parties peuvent signer au moyen du formulaire vierge.",
+      "entities": [],
+      "critical": false
+    },
+    {
+      "id": "m2b-manuel-sans-pii-3",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Instruction de contrôle 2402\nLot de démonstration 00012345678901 ; essai daté du 2029-12-30. La colonne « Personne » doit rester vide. La ligne 12/34567 présente un format de référence fictif, hors dossier. Les parties peuvent signer au moyen du formulaire vierge.",
+      "entities": [],
+      "critical": false
+    },
+    {
+      "id": "m2b-manuel-sans-pii-4",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Instruction de contrôle 2403\nLot de démonstration 00012345678901 ; essai daté du 2029-12-30. La colonne « Personne » doit rester vide. La ligne 12/34567 présente un format de référence fictif, hors dossier. Les parties peuvent signer au moyen du formulaire vierge.",
+      "entities": [],
+      "critical": false
+    },
+    {
+      "id": "m2b-manuel-sans-pii-5",
+      "corpus": "m2b-historical",
+      "split": "regression",
+      "text": "Instruction de contrôle 2404\nLot de démonstration 00012345678901 ; essai daté du 2029-12-30. La colonne « Personne » doit rester vide. La ligne 12/34567 présente un format de référence fictif, hors dossier. Les parties peuvent signer au moyen du formulaire vierge.",
+      "entities": [],
+      "critical": false
+    },
+    {
+      "id": "fr-001",
+      "corpus": "pseudocraft-fr",
+      "split": "regression",
+      "text": "Contact : atelier@exemple.invalid\nTéléphone : 01 00 00 00 08\nMontant : 405,72 €\n",
+      "entities": [
+        {
+          "start": 10,
+          "end": 33,
+          "category": "email"
+        },
+        {
+          "start": 48,
+          "end": 62,
+          "category": "phone_number"
+        }
+      ],
+      "critical": true,
+      "protected": [
+        {
+          "start": 73,
+          "end": 83
+        }
+      ],
+      "identity": [],
+      "expect_review": false
+    },
+    {
+      "id": "fr-002",
+      "corpus": "pseudocraft-fr",
+      "split": "regression",
+      "text": "Identifiant RH : EMP-00418\nImmatriculation : ZZ-219-ZZ\n",
+      "entities": [
+        {
+          "start": 17,
+          "end": 26,
+          "category": "employee_id"
+        },
+        {
+          "start": 45,
+          "end": 54,
+          "category": "license_plate"
+        }
+      ],
+      "critical": false,
+      "protected": [],
+      "identity": [],
+      "expect_review": false
+    },
+    {
+      "id": "legal-001",
+      "corpus": "pseudocraft-legal",
+      "split": "regression",
+      "text": "Salariée : Éva Rivebrume\nLe préavis demeure fixé à 3 mois.\nSalaire brut mensuel : 2 418,40 €\nRéf. dossier : 24/00735\n",
+      "entities": [
+        {
+          "start": 12,
+          "end": 26,
+          "category": "person"
+        },
+        {
+          "start": 116,
+          "end": 124,
+          "category": "case_id"
+        }
+      ],
+      "critical": false,
+      "protected": [
+        {
+          "start": 56,
+          "end": 62
+        },
+        {
+          "start": 87,
+          "end": 99
+        }
+      ],
+      "identity": [],
+      "expect_review": false
+    },
+    {
+      "id": "identity-001",
+      "corpus": "pseudocraft-identity",
+      "split": "regression",
+      "text": "Élève : Maëlle Valdombre\nDate de naissance : 2014-09-10\nÉlève : Maëlle\n",
+      "entities": [
+        {
+          "start": 10,
+          "end": 27,
+          "category": "person"
+        },
+        {
+          "start": 48,
+          "end": 58,
+          "category": "date"
+        },
+        {
+          "start": 69,
+          "end": 76,
+          "category": "person"
+        }
+      ],
+      "critical": false,
+      "protected": [],
+      "identity": [
+        {
+          "start": 10,
+          "end": 27,
+          "group": 1,
+          "token": 0
+        },
+        {
+          "start": 69,
+          "end": 76,
+          "group": 1,
+          "token": 0
+        }
+      ],
+      "expect_review": false
+    },
+    {
+      "id": "identity-002",
+      "corpus": "pseudocraft-identity",
+      "split": "regression",
+      "text": "Élève : Maëlle Valdombre\nÉlève : Maëlle Bordefleur\nÉlève : Maëlle\n",
+      "entities": [
+        {
+          "start": 10,
+          "end": 27,
+          "category": "person"
+        },
+        {
+          "start": 38,
+          "end": 56,
+          "category": "person"
+        }
+      ],
+      "critical": true,
+      "protected": [],
+      "identity": [],
+      "expect_review": true
+    },
+    {
+      "id": "ocr-text-001",
+      "corpus": "pseudocraft-ocr-text",
+      "split": "regression",
+      "text": "Bulletin scolaire\nÉlève : Sélène Rocheciel\nDate de naissance : 2014-09-10\nContact : service@exemple.invalid\n[PASSAGE ILLISIBLE NON TRANSCRIT]\n",
+      "entities": [
+        {
+          "start": 28,
+          "end": 46,
+          "category": "person"
+        },
+        {
+          "start": 67,
+          "end": 77,
+          "category": "date"
+        },
+        {
+          "start": 88,
+          "end": 111,
+          "category": "email"
+        }
+      ],
+      "critical": false,
+      "protected": [
+        {
+          "start": 112,
+          "end": 145
+        }
+      ],
+      "identity": [],
+      "expect_review": false
+    },
+    {
+      "id": "tables-text-001",
+      "corpus": "pseudocraft-tables-text",
+      "split": "regression",
+      "text": "Article\tQuantité\nClasseur bleu\t23\nFeutre gris\t47\nContact : caisse@exemple.invalid\n",
+      "entities": [
+        {
+          "start": 60,
+          "end": 82,
+          "category": "email"
+        }
+      ],
+      "critical": true,
+      "protected": [
+        {
+          "start": 18,
+          "end": 34
+        },
+        {
+          "start": 35,
+          "end": 49
+        }
+      ],
+      "identity": [],
+      "expect_review": false
+    }
+  ]
+}
