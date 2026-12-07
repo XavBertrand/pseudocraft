@@ -1,7 +1,10 @@
 name: PseudoCraft Windows TXT experimental
 
 on:
+  pull_request:
+    branches: [develop, master]
   push:
+    branches: [develop, master]
     paths:
       - '.github/workflows/windows-experimental.yml'
       - 'Cargo.toml'
