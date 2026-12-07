@@ -27,6 +27,22 @@ fn driving_label() -> String {
     )
 }
 
+/// Closed, same-line grammar for an explicitly numbered driving field.
+fn bridged_driving_label() -> String {
+    let space = r"[\p{Zs}]{1,4}";
+    let title = driving_title().replace(' ', space);
+    let determiner = format!(r"(?:du|de(?:{space}(?:la|mon|ton|son|notre|votre|leur|ce))?)");
+    let verb = format!(
+        r"(?:est{space}(?:requis|nécessaire|demandé|obligatoire)|doit{space}être{space}(?:indiqué|fourni|renseigné))"
+    );
+    let purpose = format!(
+        r"(?:{space}pour{space}(?:la|le|une|un){space}(?:vérification|contrôle|validation)(?:{space}(?:administrati(?:f|ve)|interne))?)?"
+    );
+    format!(
+        r"{NUMBER}{space}{determiner}{space}{title}{space}{verb}{purpose}[\p{{Zs}}]{{0,4}}:[\p{{Zs}}]{{0,8}}"
+    )
+}
+
 fn patterns() -> &'static [(Category, Regex)] {
     static RULES: LazyLock<Vec<(Category, Regex)>> = LazyLock::new(|| {
         let nir_body = format!(
@@ -80,9 +96,16 @@ fn patterns() -> &'static [(Category, Regex)] {
             } else {
                 "est"
             };
-            let re = Regex::new(&format!(
-                r"(?i)\b(?<label>{label})(?:{SEP}(?:{connector}[\p{{Zs}}]+)?|[\p{{Zs}}]+indiqu[eé](?:[\p{{Zs}}]+(?:au|sur le)[\p{{Zs}}]+[\p{{L}}]{{1,24}})?[\p{{Zs}}]+est[\p{{Zs}}]+)(?<v>{value})"
-            )).expect("static direct identifier rules");
+            let prefix = format!(
+                r"(?<label>{label})(?:{SEP}(?:{connector}[\p{{Zs}}]+)?|[\p{{Zs}}]+indiqu[eé](?:[\p{{Zs}}]+(?:au|sur le)[\p{{Zs}}]+[\p{{L}}]{{1,24}})?[\p{{Zs}}]+est[\p{{Zs}}]+)"
+            );
+            let prefix = if category == Category::DrivingLicence {
+                format!(r"(?:{prefix}|{})", bridged_driving_label())
+            } else {
+                prefix
+            };
+            let re = Regex::new(&format!(r"(?i)\b{prefix}(?<v>{value})"))
+                .expect("static direct identifier rules");
             (category, re)
         })
         .collect()
@@ -121,7 +144,6 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
                 .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '\u{2010}' | '\u{2011}' | '.'))
                 .collect();
             let digits = compact.bytes().filter(u8::is_ascii_digit).count();
-            let label = captures.name("label").expect("label capture").as_str();
             let accepted = match category {
                 Category::Nir => {
                     rules::valid_nir(&compact.to_ascii_uppercase())
@@ -131,7 +153,11 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
                         ) && rules::usual_nir_shape(&compact))
                 }
                 Category::CreditCard => {
-                    let label = label.to_lowercase();
+                    let label = captures
+                        .name("label")
+                        .expect("label capture")
+                        .as_str()
+                        .to_lowercase();
                     let weak = label.starts_with("card")
                         || (label.ends_with("carte") && !label.starts_with("carte "));
                     let checksum = rules::luhn(compact.bytes());
@@ -188,8 +214,9 @@ fn accented_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
         );
         let explicit = r"[\p{Zs}]{0,8}[:=][\p{Zs}]{0,8}";
         let unit = r"(?:[0-9]|[\p{Latin}&&\p{Lu}]\p{M}{0,2})";
+        let bridged = bridged_driving_label();
         Regex::new(&format!(
-            r"(?i)\b(?:{numbered}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?|{title}{explicit})(?-i:(?<v>{unit}(?:[.\x{{2010}}\x{{2011}}-]?{unit}){{16,35}}))"
+            r"(?i)\b(?:{numbered}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?|{title}{explicit}|{bridged})(?-i:(?<v>{unit}(?:[.\x{{2010}}\x{{2011}}-]?{unit}){{16,35}}))"
         ))
         .expect("static accented direct identifier rule")
     });
@@ -232,14 +259,18 @@ fn accented_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
 fn grouped_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
     static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
         let label = driving_label().replace(' ', r"[\p{Zs}]+");
+        let bridged = bridged_driving_label();
         Regex::new(&format!(
-            r"(?im)\b{label}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?(?-i:(?<v>{GROUPED_DRIVING}))(?:[\p{{Zs}}]{{0,8}}[;,|)\r\n]|[.](?:[\p{{Zs}}]|$)|[\p{{Zs}}]+(?-i:[a-z])|[\p{{Zs}}]{{0,8}}$)"
+            r"(?im)\b(?:{label}{SEP}(?:{DRIVING_CONNECTOR}[\p{{Zs}}]+)?|(?<bridge>{bridged}))(?-i:(?<v>{GROUPED_DRIVING}))(?:[\p{{Zs}}]{{0,8}}[;,|)\r\n]|[.](?:[\p{{Zs}}]|$)|[\p{{Zs}}]+(?-i:[a-z])|[\p{{Zs}}]{{0,8}}$)"
         )).unwrap()
     });
     LABELLED.captures_iter(text).filter_map(|capture| {
         let v = capture.name("v")?;
         let raw = v.as_str();
-        (raw.contains(char::is_whitespace) && driving_shape(raw)).then_some(Detection {
+        (raw.contains(char::is_whitespace)
+            && driving_shape(raw)
+            && (capture.name("bridge").is_none() || whole_field_value(text, v.start(), v.end())))
+        .then_some(Detection {
             span: ByteSpan {
                 start: v.start(),
                 end: v.end(),
@@ -413,6 +444,65 @@ mod tests {
             "Numéro du titre de conduite W8.DR.2022.000314.SÉPIA Q7",
         ] {
             assert!(detect(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn short_driving_field_bridge_keeps_existing_formats_and_utf8_offsets() {
+        for (label, value, end) in [
+            (
+                "Préambule : le numéro de votre permis de conduire est requis pour la vérification\u{202f}:",
+                "R4 ALP 66 FR 2090 8 103442 NUAGE",
+                ".\nDossier suivant",
+            ),
+            (
+                "Numéro du titre de conduite est demandé pour le contrôle interne :",
+                "LX37-912A",
+                "; facture suivante.",
+            ),
+            (
+                "N° de son permis de conduire doit être fourni :",
+                "W8.DR.2022.000314.SE\u{301}PIA",
+                "; montant : 1 270,09 €",
+            ),
+        ] {
+            let text = format!("{label} {value}{end}");
+            let hits = detect(&text);
+            assert_eq!(hits.len(), 1, "{label}");
+            assert_eq!(hits[0].category, Category::DrivingLicence);
+            let start = label.len() + 1;
+            assert_eq!(
+                hits[0].span,
+                ByteSpan {
+                    start,
+                    end: start + value.len()
+                }
+            );
+            assert_eq!(hits[0].span.slice(&text).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn driving_field_bridge_does_not_consume_untyped_or_ambiguous_values() {
+        let v = "R4 ALP 66 FR 2090 8 103442 NUAGE";
+        for text in [
+            format!("Numéro de facture est requis pour la vérification : {v}."),
+            format!(
+                "Numéro de votre permis de conduire est requis pour la vérification de la commande : {v}."
+            ),
+            format!("Numéro du permis de conduire est requis ; numéro de facture : {v}."),
+            format!(
+                "Numéro de votre permis de conduire est demandé pour un contrôle interne : {v} €."
+            ),
+            format!("Numéro du permis de conduire ou la référence du dossier est requis : {v}."),
+            format!("Veuillez fournir la copie de son {v}."),
+            format!("Numéro d’identification : {v}."),
+            format!("Numéro du permis de conduire est requis pour la vérification = {v}."),
+            format!("Numéro du permis de conduire est requis\npour la vérification : {v}."),
+            "Numéro du titre de conduite est demandé : 123,45 €".to_owned(),
+            "Numéro du permis de conduire est requis : AB12/54321".to_owned(),
+        ] {
+            assert!(detect(&text).is_empty(), "{text}");
         }
     }
 
