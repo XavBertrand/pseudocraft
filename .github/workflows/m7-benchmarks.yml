@@ -1,0 +1,81 @@
+name: M7 · Qualification quantitative
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Profil public à mesurer (full avant publication)
+        type: choice
+        options: [smoke, regression, full]
+        default: full
+      reference:
+        description: SHA de référence facultatif (sinon premier parent)
+        type: string
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m7-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      REFERENCE_SHA: ${{ github.event.pull_request.base.sha || inputs.reference }}
+      BENCH_PROFILE: ${{ github.event_name == 'pull_request' && 'regression' || inputs.profile || 'full' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Select Windows Rust toolchain
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Freeze the evaluator and both engine revisions
+        id: prepare
+        run: ./scripts/run-m7-ci.ps1 -Mode Prepare
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/m7-assets
+          key: m7-windows-x64-assets-v1-${{ steps.prepare.outputs.assets_key }}
+      - name: Verify the public corpus, model and runtime; compare both engines
+        run: ./scripts/run-m7-ci.ps1 -Mode Run
+      - name: Append the quantitative report to the job summary
+        if: always()
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'm7-reports/comparison.md'
+          if (Test-Path -LiteralPath $report -PathType Leaf) {
+            Get-Content -LiteralPath $report -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } else {
+            'M7: comparaison indisponible. Consulter les étapes de préparation et de mesure.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Archive quantitative reports only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-qualification-windows
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/m7-reports/baseline.json
+            ${{ runner.temp }}/m7-reports/baseline.md
+            ${{ runner.temp }}/m7-reports/candidate.json
+            ${{ runner.temp }}/m7-reports/candidate.md
+            ${{ runner.temp }}/m7-reports/baseline-resources.json
+            ${{ runner.temp }}/m7-reports/candidate-resources.json
+            ${{ runner.temp }}/m7-reports/comparison.json
+            ${{ runner.temp }}/m7-reports/comparison.md
