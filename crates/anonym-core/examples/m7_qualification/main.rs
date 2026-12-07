@@ -57,6 +57,8 @@ struct Counts {
     overlap: usize,
     residual: usize,
     exported_gold: usize,
+    #[serde(default)]
+    literal_visible: usize,
 }
 impl Counts {
     fn add(&mut self, rhs: Self) {
@@ -66,6 +68,7 @@ impl Counts {
         self.overlap += rhs.overlap;
         self.residual += rhs.residual;
         self.exported_gold += rhs.exported_gold;
+        self.literal_visible += rhs.literal_visible;
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -447,6 +450,41 @@ fn fully_covered(
     end >= span.end
 }
 
+/// Search the actual artifact for the full annotated surface, ignoring case but not
+/// punctuation or accents. A match wholly inside a replacement for a different
+/// source span is not charged to this source occurrence (legitimate alias).
+fn literal_visible(
+    span: ByteSpan,
+    replacements: &[anonym_core::txt::ReplacementSpan],
+    input: &str,
+    output: &str,
+) -> bool {
+    let Some(surface) = input.get(span.start..span.end) else {
+        return false;
+    };
+    let Ok(search) = regex::RegexBuilder::new(&regex::escape(surface))
+        .case_insensitive(true)
+        .build()
+    else {
+        return false;
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let left_boundary = surface.chars().next().is_some_and(word);
+    let right_boundary = surface.chars().next_back().is_some_and(word);
+    search.find_iter(output).any(|hit| {
+        if (left_boundary && output[..hit.start()].chars().next_back().is_some_and(word))
+            || (right_boundary && output[hit.end()..].chars().next().is_some_and(word))
+        {
+            return false;
+        }
+        !replacements.iter().any(|r| {
+            r.output.start <= hit.start()
+                && hit.end() <= r.output.end
+                && !intersects(r.source, span)
+        })
+    })
+}
+
 fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
     let mut row = ResultRow {
         id: case.id.clone(),
@@ -538,6 +576,10 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
         counters.residual = spans
             .iter()
             .filter(|&&s| !fully_covered(s, replacements, &case.text, output))
+            .count();
+        counters.literal_visible = spans
+            .iter()
+            .filter(|&&s| literal_visible(s, replacements, &case.text, output))
             .count();
     }
     row.retention_errors = case
@@ -693,6 +735,16 @@ fn markdown(report: &Report) -> String {
         report.model_load_ms,
         report.process_ms
     );
+    let literal_docs = report
+        .rows
+        .iter()
+        .filter(|row| row.by_category.values().any(|c| c.literal_visible > 0))
+        .count();
+    let _ = writeln!(
+        text,
+        "- Surface originale entière retrouvée dans la sortie : {}/{}, dans {literal_docs}/{exports} exports (hors alias étrangers).",
+        all.literal_visible, all.exported_gold
+    );
     let cpu_seconds = report
         .cpu_user_system_ticks
         .zip(report.cpu_ticks_per_second)
@@ -816,6 +868,7 @@ fn compare(base: &Report, candidate: &Report) -> Result<serde_json::Value, &'sta
             y.exact < x.exact
                 || y.overlap < x.overlap
                 || y.residual > x.residual
+                || y.literal_visible > x.literal_visible
                 || y.predicted.saturating_sub(y.exact) > x.predicted.saturating_sub(x.exact)
         };
         for category in flags {
@@ -948,6 +1001,16 @@ mod tests {
         assert!(!fully_covered(span(0, 3), &changes, "Eva", "Eva"));
         assert!(fully_covered(span(0, 3), &changes, "Eva", "Ada"));
         assert!(!fully_covered(span(0, 4), &changes, "Evaa", "Adaa"));
+    }
+    #[test]
+    fn exact_surface_residual_ignores_alias_of_another_person_and_word_substrings() {
+        let changes = [anonym_core::txt::ReplacementSpan {
+            source: span(4, 8),
+            output: span(4, 7),
+        }];
+        assert!(!literal_visible(span(0, 3), &changes, "Eva Noé", "Ada EVA"));
+        assert!(!literal_visible(span(0, 3), &[], "Eva Noé", "Evaine"));
+        assert!(literal_visible(span(0, 3), &[], "Eva Noé", "EVA !"));
     }
     #[test]
     fn unicode_gold_requires_byte_boundaries_and_no_touch_as_overlap() {

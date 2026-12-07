@@ -118,3 +118,47 @@ mauvaises associations numériques et les fausses grilles). L’adaptateur M7
 expose les comptes à côté du CER/WER **historique** Linux, sans fusionner les
 séries. Ces artefacts ne contiennent ni projection Markdown de document ni
 binaire.
+
+## Campagnes externes
+
+Le manifeste [externe](external-corpora.json) et son adaptateur unique
+conservent les partitions officielles, vérifient taille et SHA-256 avant
+conversion, valident les offsets UTF-8 et documentent les classes omises.
+Le JSON matérialisé et les sorties locales de Presidio ne doivent pas entrer
+dans Git. Les statistiques agrégées seules peuvent être publiées.
+
+```sh
+python -m pip install 'pyarrow==26.0.1'
+python benchmarks/m7/external_corpora.py --fetch --datasets gretel-fr-finance fr-pii-bench openpii-fr --profile baseline --cache /tmp/m7-public-cache --output /tmp/m7-public.json --stats /tmp/m7-public-counts.json
+cargo run --release --locked -p anonym-core --features native --example m7_qualification -- run full /tmp/m7-public.json MODEL_DIR ORT_FILE /tmp/m7-pc.json /tmp/m7-pc.md
+# Dans un venv de recherche Python 3.12 séparé :
+python -m pip install -r benchmarks/m7/presidio-requirements.txt
+python benchmarks/m7/presidio_fr.py /tmp/m7-public.json /tmp/m7-ps.json
+python benchmarks/m7/compare_engines.py --corpus /tmp/m7-public.json --pseudocraft /tmp/m7-pc.json --presidio /tmp/m7-ps.json --json /tmp/m7-cmp.json --markdown /tmp/m7-cmp.md
+```
+
+- **À chaque PR** : 96 textes externes (48 finance Gretel et 48 juridiques
+  FR-PII-Bench), déterministes, sur le candidat et sa référence, dans un
+  rapport séparé du corpus critique interne. Pas de téléchargement OpenPII
+  de 1 Go pour chaque PR.
+- **Hebdomadaire / avant release** : profil `full` de la tâche GitHub Actions
+  M7, à lancer manuellement avant de publier une version. Elle ajoute la
+  partition FR d’OpenPII, vérifie les sources du cache et archive uniquement
+  les rapports. La première campagne locale `baseline` est une photographie
+  intermédiaire (2 400 OpenPII + 743 autres). Le calendrier GitHub s’active
+  quand le workflow est sur la branche par défaut.
+- **Presidio** : stock FR CPU et spaCy `fr_core_news_md`, sans règles adaptées
+  après lecture des résultats. Rapport sur la taxonomie complète (les catégories
+  non couvertes comptent comme telles) et sur les classes partagées. Le
+  texte, les labels gold et les identifiants ne sont pas communiqués à un
+  service externe ; le modèle ne reçoit que le texte. Le fichier de transit
+  contient des offsets et reste local. Comparer les résidus de provenance
+  seulement si les octets redigés par Presidio concordent avec la projection
+  de ses intervalles ; sa redaction n’est pas réversible.
+- **Surface visible** : en complément du contrôle par provenance, PseudoCraft
+  cherche la valeur annotée entière dans le texte effectivement produit, avec
+  insensibilité à la casse et frontières Unicode. Ne pas attribuer à A un alias
+  émis pour B si la correspondance est entièrement dans la plage remplacée de B.
+  Ce compte ne couvre ni les fuites partielles, ni les variantes de ponctuation
+  ou d’accent, ni le risque de réidentification. Rapporter séparément les
+  blocages et les sorties réellement produites.

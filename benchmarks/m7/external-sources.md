@@ -90,3 +90,61 @@ ambiguous labels are counted and omitted. **A prediction on unprojected gold
 may be counted as an apparent false positive.** Keep that limitation alongside
 any reported score; the result is not the benchmark owner's scorer. These
 development dependencies are not shipped with PseudoCraft.
+
+## État des sources demandées et portes d’entrée
+
+- **[FR-PII-Bench v0](https://huggingface.co/datasets/JaqueBill/fr-pii-bench)** :
+  licence CC BY 4.0, 300 documents juridiques/administratifs synthétiques dans
+  l’unique partition publiée, étiquetée `train`. Intégré comme test externe
+  descriptif, pas comme holdout officiel. Les 55 mentions `FISCAL` ne sont pas
+  assimilées au NIR, ni à un autre identifiant français.
+- **[OpenPII 1.5M](https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1.5m)** :
+  CC BY 4.0, distinct de 300k. Validation officielle : 326 463 lignes ; 25 946
+  francophones dont 8 639 étiquetées `fr` et région `FR`. Adaptateur validé
+  sur le fichier natif épinglé, y compris les surfaces et les offsets. La
+  campagne initiale retient 2 400 cas FR ; le profil complet couvre la
+  partition FR admissible. Les prénoms/noms séparés ne sont pas fusionnés dans
+  le gold, et les éléments isolés d’adresse ou `SOCIALNUM` non typés ne
+  deviennent pas automatiquement des adresses/NIR français.
+- **[French-PII-Eval](https://huggingface.co/datasets/TheoDB/french-pii-eval)** :
+  2 500 cas de test sur la révision `22bbc3ed23f2df8e661fcd2fde637661bbb553a3`.
+  Pas de licence déclarée ni de fichier de licence trouvé. La lignée inclut
+  TypicaAI, Isotonic (dérivé d’AI4Privacy) et Dataiku. Pas de cache ni de score
+  avant clarification des droits ; ne pas l’additionner comme preuve
+  indépendante de la famille AI4Privacy.
+- **AI4Privacy 300k** : manifeste accessible, fichiers de validation français
+  repérés mais non téléchargés dans M7, droit d’usage adapté non établi.
+- **PII-INDEXBENCH** : l’[alternative des auteurs](https://anonymous.4open.science/api/repo/PII_index-07E3/file/ARTIFACT_MANIFEST.json)
+  contient effectivement le code, mais ni corpus ni tables de correspondance.
+  Le CSV officiel retourne 404 ; impossible de vérifier la version 1.2 et
+  reproduire honnêtement le score Hexagone. Ne pas prendre la publication
+  du vendeur pour une autorisation de réutiliser un autre artefact.
+- **[PII-Bench](https://github.com/shenhao-stu/PII-Bench)** : source épinglée à
+  `b28c1345d8264b08510d8fba4528cbd70a4bbe24`, données CC BY 4.0 et
+  scoreur Apache-2.0. Les quatre fichiers nettoyés publics ont été lus et
+  vérifiés (2 842 lignes mais 1 421 descriptions distinctes ; `hard` reprend
+  des descriptions des autres partitions). La tâche officielle 1 score des
+  ensembles de valeurs par rôle/sujet ; les tâches 2/3 sont guidées par une
+  requête. À exécuter dans une piste séparée, pas dans le micro-F1 des offsets
+  français. Ne pas former un holdout en mélangeant les lignes.
+- **[TAB](https://github.com/NorskRegnesentral/text-anonymization-benchmark)** :
+  MIT, cas réels de la CEDH en anglais, train/dev/test officiels ; le fichier
+  test auteur vérifié contient 127 cas (révision
+  `558e09e26d6b36f5f78440074e6a233946d98bd9`,
+  SHA-256 `cd0f0f15f84a8739654c7cf30c6be8ce27b051ef73974d39d792a0cb8c846379`).
+  Plusieurs annotations par document, distinction direct/quasi-identifiant et
+  coréférence ; scorer séparément selon le protocole officiel, sans fusionner
+  les annotateurs. Données réelles hors CI et hors dépôt.
+- **RAT-Bench** : artefacts anglais des auteurs effectivement récupérés,
+  100 cas par niveau (révision données
+  `e439e9171dd43c5e26d91b678e3df6264fea5239`). Pas d’annotation exhaustive
+  de chaque intervalle, pas de population FR. Le test doit rester une
+  étude distincte de réidentification, avec population PUMS pondérée et
+  adversaire explicitement définis. Le fichier d’exemple n’est pas le corpus
+  de population complet et ne suffit pas pour reproduire les résultats.
+
+Le [manifeste d’ingestion](external-corpora.json) fixe les versions, tailles,
+empreintes, partitions et attributions exploitables. Aucun doublon exact
+après NFKC, casefold et normalisation des espaces n’a été trouvé entre Gretel,
+FR-PII-Bench et la partition FR entière d’OpenPII. Cela n’exclut pas les
+générateurs de gabarits ressemblants ou les doublons approximatifs.
