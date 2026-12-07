@@ -1,6 +1,6 @@
 use super::{
-    ByteSpan, Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping,
-    ReplacementSpan, TxtError,
+    ByteSpan, Category, Detection, DetectionReport, OcrNirField, ProcessingResult,
+    PseudonymMapping, ReplacementSpan, TxtError,
     date::ParsedDate,
     decode,
     detection::{Form, Identity, detect_with_history},
@@ -236,7 +236,19 @@ impl TxtSession {
         input: &[u8],
         model: &mut dyn super::InferenceEngine,
     ) -> Result<DetectionReport, TxtError> {
-        let mut report = detect_with_history(input, model, Some(&self.revision.dictionary))?;
+        self.detect_ocr_nir(input, model, &[])
+    }
+
+    /// Run inspection with optional exact, page-bound OCR field evidence.
+    /// No source bytes or offsets are rewritten.
+    pub fn detect_ocr_nir(
+        &self,
+        input: &[u8],
+        model: &mut dyn super::InferenceEngine,
+        fields: &[OcrNirField],
+    ) -> Result<DetectionReport, TxtError> {
+        let mut report =
+            detect_with_history(input, model, Some(&self.revision.dictionary), fields)?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
         Ok(report)
     }

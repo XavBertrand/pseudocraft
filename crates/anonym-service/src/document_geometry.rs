@@ -8,9 +8,13 @@ mod mapping;
 pub mod native_table;
 #[cfg(feature = "ocr-preview")]
 mod ocr;
+#[cfg(feature = "ocr-preview")]
+mod ocr_nir;
 pub use mapping::{Placement, map_replacements};
 #[cfg(feature = "ocr-preview")]
 pub use ocr::GeneratedPage;
+#[cfg(feature = "ocr-preview")]
+pub(crate) use ocr_nir::fields as ocr_nir_fields;
 
 pub const VERSION: u16 = 2;
 

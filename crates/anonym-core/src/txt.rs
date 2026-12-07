@@ -11,6 +11,7 @@ mod review;
 mod rules;
 mod surface;
 
+pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
 pub use review::{
@@ -71,6 +72,16 @@ impl ByteSpan {
         }
         text.get(self.start..self.end).ok_or(TxtError::InvalidSpan)
     }
+}
+
+/// Byte-exact OCR evidence from the local importer.
+/// `end_proven` requires a geometrically separable value, not text adjacency.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OcrNirField {
+    pub page: ByteSpan,
+    pub label: Option<ByteSpan>,
+    pub value: ByteSpan,
+    pub end_proven: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
