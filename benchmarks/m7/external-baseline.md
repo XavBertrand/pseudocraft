@@ -108,3 +108,7 @@ partiels peuvent suffire à empêcher une correspondance intégrale sans préser
 la confidentialité. Pour la future PR algorithmique, commencer par la détection
 des NIR selon leur contexte, puis les dates et les identifiants d’entreprise ;
 le cas des adresses demande d’examiner les frontières. Pas de correction dans M7.
+
+La campagne de 3 143 textes a terminé dans Actions. Voir [le rapport
+multicorpus complet](campaign-results.md), [les matrices et gains par
+combinaison](campaign-impact.md) et [la feuille de route M7.1–M7.4](engine-roadmap.md).

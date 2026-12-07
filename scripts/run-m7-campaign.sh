@@ -42,6 +42,8 @@ python benchmarks/m7/external_corpora.py --fetch --datasets gretel-fr-finance fr
     --profile "$profile" --cache "$cache/public" --output "$work/public.json" --stats "$out/corpus-stats.json"
 cargo run --release --locked -p anonym-core --features native --example m7_qualification -- run full \
     "$work/public.json" "$cache/gliner-model" "$work/libonnxruntime.so" "$out/pseudocraft.json" "$out/pseudocraft.md"
+python benchmarks/m7/residual_impact.py --report "$out/pseudocraft.json" --metadata "$out/corpus-stats.json" \
+    --json "$out/residual-impact.json" --markdown "$out/residual-impact.md"
 python benchmarks/m7/presidio_fr.py "$work/public.json" "$work/spans.json"
 python benchmarks/m7/compare_engines.py --corpus "$work/public.json" --pseudocraft "$out/pseudocraft.json" \
     --presidio "$work/spans.json" --json "$out/comparison.json" --markdown "$out/comparison.md"

@@ -73,6 +73,10 @@ jobs:
           if (Test-Path -LiteralPath $external -PathType Leaf) {
             Get-Content -LiteralPath $external -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
           }
+          $impact = Join-Path $env:RUNNER_TEMP 'm7-reports/external-residual-impact.md'
+          if (Test-Path -LiteralPath $impact -PathType Leaf) {
+            Get-Content -LiteralPath $impact -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
       - name: Archive quantitative reports only
         if: always()
         uses: actions/upload-artifact@v7
@@ -99,3 +103,5 @@ jobs:
             ${{ runner.temp }}/m7-reports/external-comparison.json
             ${{ runner.temp }}/m7-reports/external-comparison.md
             ${{ runner.temp }}/m7-reports/external-nir-rule-trace.json
+            ${{ runner.temp }}/m7-reports/external-residual-impact.json
+            ${{ runner.temp }}/m7-reports/external-residual-impact.md

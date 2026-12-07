@@ -222,6 +222,8 @@ if ($env:BENCH_EXTERNAL -ne 'off') {
         Invoke-Measurement $base baseline $basePins $externalCorpus 'full' 'external-'
         Invoke-Measurement $root candidate $headPins $externalCorpus 'full' 'external-'
         Compare-Reports 'external-'
+        python (Join-Path $root 'benchmarks/m7/residual_impact.py') --report (Join-Path $reports 'external-candidate.json') --metadata (Join-Path $reports 'external-corpus-stats.json') --json (Join-Path $reports 'external-residual-impact.json') --markdown (Join-Path $reports 'external-residual-impact.md')
+        if ($LASTEXITCODE -ne 0) { throw 'Residual impact report could not be generated.' }
     } finally {
         Remove-Item -LiteralPath $externalCorpus -Force
     }

@@ -47,6 +47,9 @@ jobs:
           elif test -f "$RUNNER_TEMP/m7-campaign-reports/pseudocraft.md"; then
             cat "$RUNNER_TEMP/m7-campaign-reports/pseudocraft.md" >> "$GITHUB_STEP_SUMMARY"
           fi
+          if test -f "$RUNNER_TEMP/m7-campaign-reports/residual-impact.md"; then
+            cat "$RUNNER_TEMP/m7-campaign-reports/residual-impact.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Archive counts and benchmark metadata only
         if: always()
         uses: actions/upload-artifact@v7
@@ -60,3 +63,5 @@ jobs:
             ${{ runner.temp }}/m7-campaign-reports/pseudocraft.md
             ${{ runner.temp }}/m7-campaign-reports/comparison.json
             ${{ runner.temp }}/m7-campaign-reports/comparison.md
+            ${{ runner.temp }}/m7-campaign-reports/residual-impact.json
+            ${{ runner.temp }}/m7-campaign-reports/residual-impact.md
