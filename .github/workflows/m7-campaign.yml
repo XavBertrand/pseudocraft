@@ -5,6 +5,7 @@ on:
       - '.github/workflows/m7-campaign.yml'
       - 'scripts/run-m7-campaign.sh'
       - 'benchmarks/m7/external-corpora.json'
+      - 'crates/anonym-core/src/txt/critical_fields.rs'
   workflow_dispatch:
     inputs:
       profile:
