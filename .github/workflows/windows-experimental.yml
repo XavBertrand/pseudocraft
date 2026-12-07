@@ -18,6 +18,8 @@ on:
       - 'tools/m2/*.json'
       - 'tools/m2/local-model.sha256'
       - 'tools/m3b/**'
+      - 'scripts/run-m7-pdf-e2e.ps1'
+      - 'benchmarks/m7/prepare_pdf_e2e.py'
       - 'docs/milestones/C01-tasks.md'
       - 'docs/milestones/M3B-tasks.md'
   workflow_dispatch:
@@ -105,8 +107,24 @@ jobs:
           $bins = 'target/x86_64-pc-windows-msvc/release/examples'
           py -3 research/layout-md/m6c4/benchmark.py --baseline-cli "$bins/native_table_qualification.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          py -3 research/layout-md/m6c4/benchmark.py --cli "$bins/pdfium_geometry_diagnostic.exe" --assets "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS" --aggregates-only --score-cli "$bins/pdfium_geometry_score.exe"
+          $geometryEvidence = Join-Path $env:RUNNER_TEMP 'm7-confined-geometry-source.json'
+          py -3 research/layout-md/m6c4/benchmark.py --cli "$bins/pdfium_geometry_diagnostic.exe" --assets "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS" --aggregates-only --score-cli "$bins/pdfium_geometry_score.exe" | Set-Content -Encoding utf8 -LiteralPath $geometryEvidence
+          $geometryExit = $LASTEXITCODE
+          Get-Content -Raw -LiteralPath $geometryEvidence
+          if ($geometryExit -ne 0) { exit $geometryExit }
+          $geometryReport = Join-Path $env:RUNNER_TEMP 'm7-pdf-evidence.md'
+          py -3 benchmarks/m7/aggregate_pdf_evidence.py --historical-ocr research/pdf-compat/qualification-synthetic.json --confined-geometry $geometryEvidence --json (Join-Path $env:RUNNER_TEMP 'm7-pdf-evidence.json') --markdown $geometryReport
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw -LiteralPath $geometryReport | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Archive aggregate M7 PDF evidence (no documents)
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-pdf-evidence-windows
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/m7-pdf-evidence.json
+            ${{ runner.temp }}/m7-pdf-evidence.md
       - name: Check and test experimental Rust commands on Windows
         run: |
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
@@ -147,6 +165,19 @@ jobs:
           foreach ($file in $runtime.files.Keys) {
             Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
           }
+      - name: Qualify native and LPAC OCR PDF-to-pseudonymized-TXT export
+        if: ${{ github.event.repository.private == false }}
+        shell: pwsh
+        run: |
+          ./scripts/run-m7-pdf-e2e.ps1 -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') -Report 'target/m7-pdf-e2e.json'
+      - name: Archive aggregate M7 PDF-to-export evidence (no documents)
+        if: ${{ !cancelled() && hashFiles('target/m7-pdf-e2e.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-pdf-e2e-windows
+          retention-days: 90
+          if-no-files-found: error
+          path: target/m7-pdf-e2e.json
       - name: Collect notices for the exact Windows dependency graph
         run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
       - name: Build and test the independent Windows prerequisite diagnostic

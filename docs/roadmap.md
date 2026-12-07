@@ -1,5 +1,16 @@
 # Roadmap et critères d’acceptation
 
+## Priorité transversale M7 : qualification quantitative
+
+Avant d’élargir le périmètre fonctionnel, mesurer le moteur de production sur des corpus versionnés et automatiser les comparaisons de non-régression. Chantier séparé de la PR #27 ; le travail M6 et ses critères restent inchangés.
+
+1. Faire tourner le banc TXT avec les ressources ONNX de production, constituer la référence et rendre la comparaison visible dans les PR.
+2. Étendre la qualification indépendante francophone et juridique, puis comparer des moteurs locaux sur les mêmes partitions et la même taxonomie.
+3. Relier les mesures OCR, de géométrie et d’export au banc Windows LPAC ; qualifier les documents privés uniquement en local.
+4. Fixer les seuils statistiques après mesure de leur sensibilité ; conserver comme invariants les cas critiques, la restauration exacte et le confinement.
+
+[Protocole M7](../benchmarks/m7/README.md)
+
 **Gate produit actuel.** Terminer l’acceptation M4 du TXT Windows sur le package exact, avec la [qualification C01E](milestones/C01E-qualification.md). M0 est accepté, M1 a établi le workspace et le démarrage de la démo, M2 a qualifié le backend CPU, M2B a évalué la détection et M3A/M3B ont établi le TXT headless et intégré. Les [preuves et mesures historiques](PROJECT_STATE.md) et la [checklist M4](milestones/M4-tasks.md) restent en vigueur. M4A/M4B/M4C étaient des projets et deviennent C09/C10/C11. La persistance prévue en M5 passe à C01. La consolidation M6 devient C17. [Roadmap historique](https://github.com/XavBertrand/pseudocraft/blob/162161406641a011d716ea36b0a19b1e02b3311d/docs/roadmap.md)
 
 **M4E TXT.** M4E.1 terminé sur les captures A/B figées. M4E.2A à M4E.2C terminés dans le moteur TXT et vérifiés par les régressions déterministes. M4E.2C ajoute la compatibilité des dictionnaires et une décision obligatoire pour les identifiants structurés ambigus. M4E.3 terminé pour l’arbitrage des spans et les variantes de personnes et d’organisations corroborées. M4E.4 récupère les alias corroborés dans le document courant et soumet les identités ambiguës à une décision obligatoire. M4E.5 réutilise les identités du dossier à la révision attendue, soumet les conflits de propriété à la revue et préserve la restauration des anciens exports. Le benchmark épinglé Linux et Windows couvre 253/253 points de code annotés, avec 0/7 mentions résiduelles et 3/3 paires interdocuments évaluables cohérentes. Une quatrième paire présente un écart de délimitation. Les tests natifs DPAPI sur le poste de développement sont passés. La qualification du package Windows exact reste ouverte. [Baseline](benchmarks/M4E-txt-baseline.md) · [Validation M4E.4](benchmarks/M4E.4-contextual-aliases.md) · [Rapport M4E.5](benchmarks/M4E.5-cross-document.md)

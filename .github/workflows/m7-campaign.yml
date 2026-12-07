@@ -1,0 +1,67 @@
+name: M7 · Campagne externe et Presidio
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/m7-campaign.yml'
+      - 'scripts/run-m7-campaign.sh'
+      - 'benchmarks/m7/external-corpora.json'
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        description: 'Campagne française par échantillon ou partition complète'
+        options: [baseline, full]
+        default: baseline
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m7-campaign-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compare-engines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      M7_CAMPAIGN_PROFILE: ${{ inputs.profile || 'baseline' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/m7-campaign-cache
+          key: m7-campaign-public-v1-${{ hashFiles('benchmarks/m7/external-corpora.json', 'tools/m3b/model-release.json', 'tools/m2/local-model.sha256') }}
+      - name: Evaluate both engines on pinned public synthetic documents
+        run: bash scripts/run-m7-campaign.sh
+      - name: Write consolidated job summary
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/m7-campaign-reports/comparison.md"; then
+            cat "$RUNNER_TEMP/m7-campaign-reports/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+          elif test -f "$RUNNER_TEMP/m7-campaign-reports/pseudocraft.md"; then
+            cat "$RUNNER_TEMP/m7-campaign-reports/pseudocraft.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if test -f "$RUNNER_TEMP/m7-campaign-reports/residual-impact.md"; then
+            cat "$RUNNER_TEMP/m7-campaign-reports/residual-impact.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Archive counts and benchmark metadata only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m7-public-synthetic-campaign
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/m7-campaign-reports/corpus-stats.json
+            ${{ runner.temp }}/m7-campaign-reports/pseudocraft.json
+            ${{ runner.temp }}/m7-campaign-reports/pseudocraft.md
+            ${{ runner.temp }}/m7-campaign-reports/comparison.json
+            ${{ runner.temp }}/m7-campaign-reports/comparison.md
+            ${{ runner.temp }}/m7-campaign-reports/residual-impact.json
+            ${{ runner.temp }}/m7-campaign-reports/residual-impact.md

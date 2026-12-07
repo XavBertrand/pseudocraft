@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "datasets": {
+    "gretel-fr-finance": {
+      "adapter": "gretel",
+      "license": "Apache-2.0",
+      "attribution": "Gretel; synthetic_pii_finance_multilingual",
+      "revision": "3a44850c478f01b157b0ba0f02013a55920007de",
+      "official_partition": "France_test",
+      "url": "https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual/resolve/3a44850c478f01b157b0ba0f02013a55920007de/data/France_test-00000-of-00001.parquet",
+      "file": "gretel-fr-finance.parquet",
+      "bytes": 397822,
+      "sha256": "39fc2777822bbecab2d89bb23cbed40d9825ff4117897b8b025c02287f4ba845",
+      "rows": 443,
+      "pr_limit": 48,
+      "baseline_limit": 443
+    },
+    "fr-pii-bench": {
+      "adapter": "fr_legal",
+      "license": "CC-BY-4.0",
+      "attribution": "JaqueBill; FR-PII-Bench v0",
+      "revision": "5476b0a489249047a478083ac856a328d0e4d2c3",
+      "official_partition": "train (only published partition)",
+      "url": "https://huggingface.co/datasets/JaqueBill/fr-pii-bench/resolve/5476b0a489249047a478083ac856a328d0e4d2c3/fr_pii_bench_v0.jsonl",
+      "file": "fr-pii-bench.jsonl",
+      "bytes": 304578,
+      "sha256": "8b828450534ed43c640f616502c8a6e49b59eefb33032eac951948dcf9e8f9f6",
+      "rows": 300,
+      "pr_limit": 48,
+      "baseline_limit": 300
+    },
+    "openpii-fr": {
+      "adapter": "openpii",
+      "license": "CC-BY-4.0",
+      "attribution": "Ai4Privacy / Ai Suisse SA; OpenPII 1.5M",
+      "revision": "a785eb528e28be2693c3718a27e066970de5dadb",
+      "official_partition": "validation (filtered to language=fr, region=FR)",
+      "url": "https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1.5m/resolve/a785eb528e28be2693c3718a27e066970de5dadb/data/validation.jsonl",
+      "file": "openpii-validation.jsonl",
+      "bytes": 1065720636,
+      "sha256": "efc7012475c55e76e0930d23d4643931b37424efb9b976dbc3cac9a649a17a5b",
+      "rows": 326463,
+      "pr_limit": 128,
+      "baseline_limit": 2400
+    }
+  }
+}
