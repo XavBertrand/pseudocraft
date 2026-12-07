@@ -39,6 +39,10 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (DrivingLicence, r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?permis[\p{Zs}]+de[\p{Zs}]+conduire(?:[\p{Zs}]+n[°º])?(?:[\p{Zs}]*[:=])?[\p{Zs}]*(?:\r?\n[\p{Zs}]{0,20})?(?<v>[0-9]{2}[A-Z]{2}[0-9]{5,8}|[0-9]{12})"),
             (Passport, r"(?i)\bpasseport(?:[ \t]+n[°º])?[ :\t]+(?<v>[0-9]{2}[A-Z]{2}[0-9]{5})"),
             (LicensePlate, r"(?i)(?<v>[A-Z]{2}-[0-9]{3}-[A-Z]{2})"),
+            (Address, r"(?ix)\b(?:domicili[ée](?:e|s|es)?|r[ée]sidant(?:e|s|es)?)[\p{Zs}]+(?:au|à[\p{Zs}]+la|à|en)[\p{Zs}]+
+                (?<v>(?:(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|passage|cours)[\p{Zs}]+
+                [\p{L}\p{M}'’-]+(?:[\p{Zs}]+[\p{L}\p{M}'’-]+){0,7}|(?-i:\p{Lu}[\p{L}\p{M}'’-]{2,36}))
+                [\p{Zs}]+[0-9]{1,5})(?:,[\p{Zs}]+\p{L}|[;.]|$)"),
             (Address, r"(?ix)
                 (?<v>(?:(?:bâtiment|immeuble|résidence)[\x20\t]+[\p{L}\p{M}0-9'-]+[\x20\t]*\r?\n)?
                 [0-9]{1,5}(?:[\x20\t]*(?:bis|ter|quater))?[\x20\t]+

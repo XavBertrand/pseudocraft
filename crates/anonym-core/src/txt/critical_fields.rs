@@ -4,12 +4,21 @@ use super::{ByteSpan, Category, Confidence, Detection, DetectionSource, rules, s
 use regex::Regex;
 use std::sync::LazyLock;
 
-const NUMBER: &str = r"(?:num[eé]ro|n[°ºo]\.?|n\.)";
+const NUMBER: &str = r"(?:num[eé]ro|number|n[°ºo]\.?|n\.)";
 const SEP: &str = r"(?:[\p{Zs}]{0,8}[:=–—-][\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?|[\p{Zs}]{0,8}\r?\n[\p{Zs}]{0,24}|[\p{Zs}]{1,8}|[\p{Zs}]{0,8}\t[\p{Zs}]{0,8})";
 const GAP: &str = r"(?:[\p{Zs}]{0,3}|[\p{Zs}]{0,2}[-\x{2010}\x{2011}][\p{Zs}]{0,2})";
 const ID: &str = r"(?:[0-9]{3}(?:[\p{Zs}-]?[0-9]{3}){3}|[0-9]{2}[\p{Zs}]?[A-Z]{2}[\p{Zs}]?[0-9]{5,8}|[A-Z0-9](?:[A-Z0-9-]{5,16})[A-Z0-9])";
 const PASSPORT: &str = r"[A-Z0-9](?:[A-Z0-9]|[\p{Zs}]{1,2}){5,17}[A-Z0-9]";
-const CARD: &str = r"(?:[3-6][0-9]{3}(?:[\p{Zs}-]?[0-9]{4}){3}|3[0-9]{3}[\p{Zs}-]?[0-9]{6}[\p{Zs}-]?[0-9]{5}|[3-6][0-9]{12,18})";
+const CARD: &str = r"(?:[0-9][\p{Zs}\x{2010}\x{2011}-]?){12,18}[0-9]";
+const LONG_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\x{2010}\x{2011}-]{15,46}[A-Z0-9]";
+const GROUPED_DRIVING: &str = r"[A-Z0-9][A-Z0-9.\p{Zs}\x{2010}\x{2011}-]{16,47}[A-Z0-9]";
+
+fn driving_label() -> String {
+    let licence = r"(?:permis (?:de )?conduire|titre de conduite|driving licen[cs]e|driver(?:['’]s)? licen[cs]e)";
+    format!(
+        r"(?:(?:{NUMBER}|r[eé]f[eé]rence) (?:du |de (?:la )?)?{licence}|{NUMBER} (?:du|de) permis|{licence}(?: {NUMBER})?)"
+    )
+}
 
 fn patterns() -> &'static [(Category, Regex)] {
     static RULES: LazyLock<Vec<(Category, Regex)>> = LazyLock::new(|| {
@@ -17,18 +26,26 @@ fn patterns() -> &'static [(Category, Regex)] {
             r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}(?:{GAP}[0-9]{{2}})?"
         );
         let person_title = r"(?:carte(?: nationale)? d['’]identit[ée]|CNI)";
-        let licence = r"(?:permis (?:de )?conduire|titre de conduite|driving licen[cs]e)";
-        let card = r"(?:carte (?:bancaire|de (?:paiement|cr[eé]dit|d[eé]bit))|CB|(?:credit|debit|payment) card)";
+        let social = r"(?:s[eé]curit[eé] sociale|s[eé]cu\.?|assur[eé] social)";
+        let staff = format!(
+            r"(?:{NUMBER}|identifiant|matricule|ID) (?:d['’]|(?:de|du) )?(?:employ[eé]e?|salari[eé]e?|personnel)"
+        );
+        let card = r"(?:carte (?:bancaire|de (?:paiement|cr[eé]dit|d[eé]bit))|CB|(?:credit|debit|payment) card|PAN)";
         [
             (
                 Category::Nir,
-                format!(r"(?:NIR|(?:{NUMBER} (?:d['’]inscription au r[eé]pertoire|(?:de )?(?:s[eé]curit[eé] sociale|s[eé]cu\.?|assur[eé] social))))"),
+                format!(r"(?:NIR(?: {NUMBER})?|{NUMBER} (?:d['’]inscription au r[eé]pertoire|(?:de )?{social})|{social}(?:[\p{{Zs}}]*[:–—,-])? (?:(?:sous|avec) (?:le )?)?{NUMBER})"),
                 nir_body,
             ),
             (
                 Category::DrivingLicence,
-                format!(r"(?:(?:{NUMBER}|r[eé]f[eé]rence) (?:du |de (?:la )?)?{licence}|{NUMBER} du permis|{licence}(?: {NUMBER})?)"),
-                ID.into(),
+                driving_label(),
+                format!(r"(?:{LONG_DRIVING}|{ID})"),
+            ),
+            (
+                Category::EmployeeId,
+                staff,
+                r"[A-Z0-9][A-Z0-9._/-]{2,22}[A-Z0-9]".into(),
             ),
             (
                 Category::IdentityCard,
@@ -42,7 +59,7 @@ fn patterns() -> &'static [(Category, Regex)] {
             ),
             (
                 Category::CreditCard,
-                format!(r"(?:(?:{NUMBER} (?:de (?:sa |la )?)?)?{card}(?: {NUMBER})?|card {NUMBER})"),
+                format!(r"(?:(?:{NUMBER} (?:de (?:sa |la )?)?)?{card}(?: {NUMBER})?|card {NUMBER}|{NUMBER} (?:de |de la )carte)"),
                 CARD.into(),
             ),
         ]
@@ -99,7 +116,7 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
             }
             let compact: String = raw
                 .chars()
-                .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '\u{2010}' | '\u{2011}'))
+                .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '\u{2010}' | '\u{2011}' | '.'))
                 .collect();
             let digits = compact.bytes().filter(u8::is_ascii_digit).count();
             let label = captures.name("label").expect("label capture").as_str();
@@ -112,15 +129,17 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
                         ) && rules::usual_nir_shape(&compact))
                 }
                 Category::CreditCard => {
-                    let explicit = !label
-                        .split_whitespace()
-                        .next()
-                        .is_some_and(|word| word.eq_ignore_ascii_case("card"));
-                    (13..=19).contains(&digits) && (explicit || rules::luhn(compact.bytes()))
+                    let label = label.to_lowercase();
+                    let weak = label.starts_with("card")
+                        || (label.ends_with("carte") && !label.starts_with("carte "));
+                    let checksum = rules::luhn(compact.bytes());
+                    card_shape(raw, digits, checksum) && (!weak || checksum)
                 }
                 Category::Passport => passport_shape(raw),
-                Category::IdentityCard | Category::DrivingLicence => {
-                    (7..=16).contains(&compact.len()) && digits >= 4
+                Category::DrivingLicence => driving_shape(raw),
+                Category::IdentityCard => (7..=16).contains(&compact.len()) && digits >= 4,
+                Category::EmployeeId => {
+                    digits >= 2 && compact.bytes().any(|b| b.is_ascii_alphabetic())
                 }
                 _ => false,
             };
@@ -138,7 +157,65 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
             }
         }
     }
+    result.extend(grouped_driving_fields(text));
     result
+}
+
+/// Spaced long references are valid only as an entire explicitly labelled
+/// field; never join tokens across an arbitrary stretch of running text.
+fn grouped_driving_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
+        let label = driving_label().replace(' ', r"[\p{Zs}]+");
+        Regex::new(&format!(
+            r"(?im)\b{label}{SEP}(?:est[\p{{Zs}}]+)?(?-i:(?<v>{GROUPED_DRIVING}))(?:[\p{{Zs}}]{{0,8}}[;,|)\r\n]|[.](?:[\p{{Zs}}]|$)|[\p{{Zs}}]+(?-i:[a-z])|[\p{{Zs}}]{{0,8}}$)"
+        )).unwrap()
+    });
+    LABELLED.captures_iter(text).filter_map(|capture| {
+        let v = capture.name("v")?;
+        let raw = v.as_str();
+        (raw.contains(char::is_whitespace) && driving_shape(raw)).then_some(Detection {
+            span: ByteSpan {
+                start: v.start(),
+                end: v.end(),
+            },
+            category: Category::DrivingLicence,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
+}
+
+fn driving_shape(raw: &str) -> bool {
+    let len = raw.bytes().filter(u8::is_ascii_alphanumeric).count();
+    let digits = raw.bytes().filter(u8::is_ascii_digit).count();
+    let alph = len - digits;
+    if (7..=16).contains(&len) {
+        return digits >= 4;
+    }
+    (17..=36).contains(&len)
+        && digits >= 7
+        && alph >= 2
+        && raw
+            .split(|c: char| c.is_whitespace() || matches!(c, '.' | '-' | '\u{2010}' | '\u{2011}'))
+            .filter(|s| !s.is_empty())
+            .count()
+            <= 9
+}
+
+fn card_shape(raw: &str, digits: usize, checksum: bool) -> bool {
+    if !(13..=19).contains(&digits) {
+        return false;
+    }
+    let parts: Vec<_> = raw
+        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '\u{2010}' | '\u{2011}'))
+        .map(str::len)
+        .collect();
+    // Complete compact PANs, conventional groups of four, and the 4-6-5
+    // profile are evidence. A whole compact id followed by "-123" is not
+    // silently treated as a longer PAN.
+    matches!(parts.as_slice(), [_] | [4, 6, 5] | [4, 4, 4, 1..=4])
+        || (checksum && matches!(parts.as_slice(), [4, 4, 4, 4, 1..=3]))
 }
 
 fn passport_shape(raw: &str) -> bool {
@@ -191,6 +268,52 @@ mod tests {
     }
 
     #[test]
+    fn inverse_labels_and_long_fields_stay_on_the_exact_value() {
+        let body = "2760676998000";
+        let n = body.parse::<u64>().unwrap();
+        let nir = format!("{body}{:02}", 97 - n % 97);
+        let cases = [
+            (
+                format!("Sécurité sociale, sous le numéro : {nir}; facture QF-8841"),
+                nir.as_str(),
+                Category::Nir,
+            ),
+            (
+                "Permis de conduire : X9.RZP.72.JM.2008.2.001284.RIVAGE; TVA 22,40 €".into(),
+                "X9.RZP.72.JM.2008.2.001284.RIVAGE",
+                Category::DrivingLicence,
+            ),
+            (
+                "Titre de conduite : XT8 R4 2128 008234 MISTRAL; dossier F-774".into(),
+                "XT8 R4 2128 008234 MISTRAL",
+                Category::DrivingLicence,
+            ),
+            (
+                "ID d’employée : EXZ180047; facture 45-118".into(),
+                "EXZ180047",
+                Category::EmployeeId,
+            ),
+            (
+                "Le numéro du permis de conduire est XT8 R4 2128 008234 MISTRAL puis classé."
+                    .into(),
+                "XT8 R4 2128 008234 MISTRAL",
+                Category::DrivingLicence,
+            ),
+            (
+                "Payment card number = 4000-0000-0000-0000-006".into(),
+                "4000-0000-0000-0000-006",
+                Category::CreditCard,
+            ),
+        ];
+        for (text, value, category) in cases {
+            let hits = detect(&text);
+            assert_eq!(hits.len(), 1, "{category:?}");
+            assert_eq!(hits[0].category, category);
+            assert_eq!(hits[0].span.slice(&text).unwrap(), value);
+        }
+    }
+
+    #[test]
     fn unrelated_codes_and_boundaries_remain_literal() {
         for text in [
             "Carte d'identité du produit : PRD-992155",
@@ -212,6 +335,12 @@ mod tests {
             "Clause 16 du contrat ; article L. 1234-9 du Code du travail",
             "Référence de facture : FRX78120925 ; virement prévu le 24/09/2027",
             "carte d’identité\t\tAAA88219B",
+            "Certificat de conformité : XT8 R4 2128 008234 MISTRAL",
+            "Référence de facture : R7.AAB.41.K2.2028.9.381102.AURORE",
+            "N° carte de fidélité : 4000 0000 0000 0000",
+            "Numéro de carte : 4000 0000 0000 0000",
+            "Sécurité sociale : taux de reversement 15,33 %",
+            "Identifiant de l’article : EXZ180047",
         ] {
             assert!(detect(text).is_empty(), "{text}");
         }
