@@ -30,8 +30,22 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (Email, r"(?i)(?<v>[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63})"),
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
             (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
-            (Siren, r"(?i)\bSIREN[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2})"),
-            (Date, r"(?i)\b(?:date[\p{Zs}]+de[\p{Zs}]+naissance[\p{Zs}]*:?|né(?:e)?[\p{Zs}]+le)[\p{Zs}\t]+(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})"),
+            (Siren, concat!(
+                r"(?ix)\b(?:",
+                r"SIREN(?:[\p{Zs}\t]+n[°º])?(?:[\p{Zs}\t]{0,16}[:=][\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r"|RCS(?:[\p{Zs}]+(?:de[\p{Zs}]+|d['’])(?:[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}]+){0,3}[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}\t]{1,16}sous[\p{Zs}]+le|(?:[\p{Zs}\t]{1,16}sous[\p{Zs}]+le)?)",
+                r"[\p{Zs}\t]{1,16}(?:numéro|n[°º])[\p{Zs}\t]{0,16}:?[\p{Zs}\t]{0,16}",
+                r")(?<v>[0-9]{3}(?:[\x20\x{a0}\x{202f}]?[0-9]{3}){2})",
+            )),
+            (Date, concat!(
+                r"(?imx)(?:",
+                r"\bdate[\p{Zs}\t]+de[\p{Zs}\t]+naissance(?:[\p{Zs}]+(?:du[\p{Zs}]+titulaire|de[\p{Zs}]+la[\p{Zs}]+personne))?",
+                r"(?:[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}(?:\r?\n[\p{Zs}\t]{0,16})?|[\p{Zs}\t]{0,16}\r?\n[\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r"|(?:^|[|\t])[\p{Zs}\t]{0,16}naissance[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}",
+                r"|\bn(?:é|e\p{M}?)(?:e|\(e\)|[·.]e)?[\p{Zs}]{1,8}le(?:[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r")",
+                r"(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})",
+            )),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
             (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
@@ -724,8 +738,9 @@ fn french_iban_shape(value: &str) -> bool {
 
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     match category {
-        Category::Siren | Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
-        Category::Date => parse_date(value).is_some(),
+        Category::Siren => siren_value_end(after) && luhn(value.bytes().filter(u8::is_ascii_digit)),
+        Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
+        Category::Date => birth_context_is_personal(before) && parse_date(value).is_some(),
         Category::PhoneNumber => {
             // Avoid compact stock references. Explicit international prefixes and grouped numbers
             // carry evidence independently of field labels.
@@ -772,6 +787,61 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
         }
         _ => true,
     }
+}
+
+// No prefix of a longer grouped ID may seed or receive a SIREN replacement.
+fn siren_value_end(after: &str) -> bool {
+    let tail = after.trim_start_matches(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
+    let tail = tail.strip_prefix(['-', '.', '/', ',']).unwrap_or(tail);
+    !tail.starts_with(char::is_numeric)
+}
+
+// An exact repeat can be useful but cannot override a nearby business label.
+// Deterministically bound field values are still detected independently.
+pub(super) fn contextual_repeat_allowed(category: Category, before: &str, after: &str) -> bool {
+    static BUSINESS_DATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)\b(?:embauche|embauché[e]?|licenciement|licencié[e]?|ancienneté|",
+            r"échéance|audience|jugement|ordonnance|arrêt|décision|signature|signé[e]?|",
+            r"contrat|facture|facturation|prise[\p{Zs}]+d['’]effet|réception|dépôt|réunion)",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-]{1,24}){0,5}[\p{Zs}\t:=-]*$",
+        ))
+        .unwrap()
+    });
+    static BUSINESS_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)\b(?:facture|commande|dossier|montant|référence|cote|inventaire|stock)",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-º°]{1,24}){0,6}[\p{Zs}\t:=-]*$",
+        ))
+        .unwrap()
+    });
+    let field = before
+        .rsplit(['\r', '\n', ';', '|', '\t'])
+        .next()
+        .unwrap_or(before);
+    match category {
+        Category::Date => birth_context_is_personal(field) && !BUSINESS_DATE.is_match(field),
+        Category::Siren => siren_value_end(after) && !BUSINESS_NUMBER.is_match(field),
+        _ => true,
+    }
+}
+
+// Birth verbs also describe an organization's founding. Exclude an explicit
+// organizational or project subject without weakening the exact field labels.
+fn birth_context_is_personal(before: &str) -> bool {
+    static ORGANIZATION_BIRTH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)(?:^|[.;:|])[\p{Zs}\t]*",
+            r"(?:l['’](?:entreprise|association|organisation|institution)|",
+            r"(?:la|une)[\p{Zs}]+(?:société|structure|compagnie)|",
+            r"(?:le|un)[\p{Zs}]+(?:groupe|projet|service|dispositif))",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-]{1,30}){0,5}[\p{Zs}]+(?:est|était|fut)[\p{Zs}]+",
+            r"n(?:é|e\p{M}?)(?:e|\(e\)|[·.]e)?[\p{Zs}]+le[\p{Zs}\t:]*$",
+        ))
+        .unwrap()
+    });
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or(before);
+    !ORGANIZATION_BIRTH.is_match(line)
 }
 
 pub(super) fn luhn(digits: impl DoubleEndedIterator<Item = u8>) -> bool {

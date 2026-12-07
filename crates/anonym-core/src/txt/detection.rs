@@ -1332,6 +1332,9 @@ fn propagate(
         });
         let list_entry = lists.entry(text, span).is_some();
         let applicable = entries.iter().filter(|((category, identity), evidence)| {
+            if !rules::contextual_repeat_allowed(*category, &text[..start], &text[end..]) {
+                return false;
+            }
             let school_context = *category == Category::Person
                 && matches!(identity.form, Form::Given | Form::Surname)
                 && same_role_owners.is_some_and(|owners| owners.contains(&identity.canonical));
