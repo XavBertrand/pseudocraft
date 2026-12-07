@@ -1,4 +1,4 @@
-//! Synthetic-only, aggregate-only Windows PDF -> text export qualification.
+//! Aggregate-only Windows PDF -> text export qualification.
 #[cfg(not(all(windows, feature = "ocr-preview", feature = "native-test-support")))]
 fn main() -> std::process::ExitCode {
     eprintln!("M7 PDF: native Windows and features ocr-preview,native-test-support are required");
@@ -207,26 +207,7 @@ mod native {
     fn generated(page: &ocr_preview::Page) -> Option<String> {
         use ocr_preview::structure::{Coverage, Notice};
         const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
-        if page.image.is_empty()
-            || matches!(page.coverage, ocr_preview::Coverage::NotProcessed)
-            || page.notices.iter().any(|n| {
-                matches!(
-                    *n,
-                    "recognition_unavailable"
-                        | "empty_raster_transcript"
-                        | "raster_budget"
-                        | "page_not_admitted"
-                        | "render_unavailable"
-                        | "empty_transcript"
-                )
-            })
-            || page.structure.notices.iter().any(|n| {
-                matches!(
-                    n,
-                    Notice::InvalidGeometry | Notice::AnalysisLimit | Notice::UncoveredRegion
-                )
-            })
-        {
+        if page.requires_transcription_override() {
             return None;
         }
         if page.structure.coverage == Coverage::VerifiedNative {
@@ -304,6 +285,36 @@ mod native {
                         Err(_) => return Ok(result),
                     };
                     result["rendered_pages"] = json!(i + 1);
+                    let recognized = page
+                        .lines
+                        .iter()
+                        .filter(|line| !line.text.trim().is_empty())
+                        .count() as u64;
+                    result["recognized_lines"] =
+                        json!(result["recognized_lines"].as_u64().unwrap_or(0) + recognized);
+                    let reasons: Vec<_> = page
+                        .notices
+                        .iter()
+                        .filter(|notice| {
+                            matches!(
+                                **notice,
+                                "recognition_unavailable"
+                                    | "ocr_detection_budget"
+                                    | "ocr_recognition_budget"
+                                    | "ocr_model_unavailable"
+                                    | "ocr_execution_failed"
+                                    | "ocr_partial_result"
+                                    | "empty_raster_transcript"
+                                    | "raster_budget"
+                                    | "page_not_admitted"
+                                    | "render_unavailable"
+                                    | "empty_transcript"
+                            )
+                        })
+                        .collect();
+                    if !reasons.is_empty() {
+                        result["reading_notices"] = json!(reasons);
+                    }
                     match generated(&page) {
                         Some(s) => {
                             observed.push(s.clone());
@@ -392,9 +403,22 @@ mod native {
             return Err("invalid compile-time worker pin");
         }
         let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-        let [manifest_path, assets, ocr_assets, detector, runtime] = args.as_slice() else {
-            return Err("usage: MANIFEST WORKER_ASSETS OCR_ASSETS GLINER_DIR ORT_DLL");
+        let (private, inputs) = match args.split_first() {
+            Some((flag, rest)) if flag.as_os_str() == "--local-private" => (true, rest),
+            _ => (false, args.as_slice()),
         };
+        let [manifest_path, assets, ocr_assets, detector, runtime] = inputs else {
+            return Err(
+                "usage: [--local-private] MANIFEST WORKER_ASSETS OCR_ASSETS GLINER_DIR ORT_DLL",
+            );
+        };
+        if private
+            && ["CI", "GITHUB_ACTIONS", "RUNNER_TEMP"]
+                .iter()
+                .any(|key| std::env::var_os(key).is_some())
+        {
+            return Err("private qualification unavailable on CI");
+        }
         let mut data = Vec::new();
         fs::File::open(manifest_path)
             .map_err(|_| "manifest unavailable")?
@@ -406,7 +430,7 @@ mod native {
         }
         let manifest: Manifest = serde_json::from_slice(&data).map_err(|_| "malformed manifest")?;
         if manifest.version != 1
-            || !manifest.synthetic_only
+            || manifest.synthetic_only == private
             || manifest.cases.is_empty()
             || manifest.cases.len() > 128
             || manifest.cases.iter().any(|c| !valid(c))
@@ -418,7 +442,7 @@ mod native {
                 .len()
                 != manifest.cases.len()
         {
-            return Err("invalid synthetic manifest");
+            return Err("invalid qualification manifest");
         }
         let root = manifest_path
             .parent()
@@ -514,7 +538,7 @@ mod native {
         }
         println!(
             "{}",
-            json!({"schema":1,"synthetic_only":true,
+            json!({"schema":1,"synthetic_only":!private,
              "worker_pinned":true,"observable":"durable_txt_export_native_dpapi",
              "exact_surface_case_sensitive":true,"documents":rows.len(), "exported":exports,
              "failures":failures, "totals":totals, "cases":rows})
