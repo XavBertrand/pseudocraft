@@ -73,16 +73,42 @@ const tableAttemptReasons: Record<string, string> = {
   insufficientSupport: "pas assez de cellules corroborées",
 };
 
+const ocrFailures = [
+  ["ocr_detection_budget", "Limite atteinte pendant la détection des zones de texte."],
+  ["ocr_recognition_budget", "Limite atteinte pendant la reconnaissance des lignes."],
+  ["ocr_model_unavailable", "Modèle OCR indisponible."],
+  ["ocr_execution_failed", "Erreur pendant la lecture automatique."],
+  ["recognition_unavailable", "La lecture automatique n’a pas abouti."],
+] as const;
+
+function ocrFailure(page: OcrPreviewPage) {
+  return ocrFailures.find(([code]) => page.notices?.includes(code));
+}
+
 function usefulWarnings(page: OcrPreviewPage) {
   const has = (code: string) => page.notices?.includes(code);
   const structure = page.structure?.notices ?? [];
   const warnings: string[] = [];
+  const failure = ocrFailure(page);
+  const hasText = page.lines.some(({ text }) => text.trim());
   if (!page.image) warnings.push("L’original ne peut pas être affiché. Laissez cette page de côté pour continuer.");
-  else if (page.coverage === "not_processed" || !page.lines.some(({ text }) => text.trim())) {
+  else if (failure) {
+    const [code] = failure;
+    if (code === "ocr_detection_budget" || code === "ocr_recognition_budget") {
+      warnings.push("La lecture automatique a atteint sa limite sur cette page. Vérifiez le texte et complétez-le avant de continuer.");
+    } else if (code === "ocr_model_unavailable") {
+      warnings.push("Le modèle de lecture n’est pas disponible. Vérifiez les modèles locaux avant de réessayer.");
+    } else {
+      warnings.push("La lecture automatique a échoué. Vérifiez l’original et complétez le texte avant de continuer.");
+    }
+    if (has("ocr_partial_result")) warnings.push("Le texte affiché ne couvre qu’une partie de la page.");
+  } else if (has("unreadable_lines") || structure.includes("unreadableRegion") || has("ocr_partial_result")
+    || (has("empty_raster_transcript") && hasText)) {
+    warnings.push(hasText
+      ? "Des passages n’ont pas été lus. Complétez-les ou signalez-les dans le texte."
+      : "Des zones ont été détectées, mais leur texte n’a pas pu être lu. Vérifiez l’original.");
+  } else if (page.coverage === "not_processed" || !hasText) {
     warnings.push("Aucun texte exploitable n’a été lu. Vérifiez la page et complétez le texte à la main.");
-  } else if (has("unreadable_lines") || has("empty_raster_transcript") || has("recognition_unavailable")
-    || has("raster_budget") || has("page_not_admitted") || structure.includes("unreadableRegion")) {
-    warnings.push("Des passages n’ont pas été lus. Complétez-les ou signalez-les dans le texte.");
   }
   if (page.image && (has("mixed_raster_only") || has("native_unverified"))) {
     warnings.push("Comparez aussi le texte imprimé à l’original, y compris le texte présent dans les images.");
@@ -148,8 +174,11 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
   const overrides = Object.values(drafts);
   const omissions = overrides.filter((entry) => entry.resolution === "omitted").length;
   const invalid = overrides.some((entry) => entry.resolution === "transcribed" && !entry.text.trim());
+  const failure = ocrFailure(page);
+  const needsTranscription = Boolean(failure || page.notices?.includes("ocr_partial_result"));
   const ready = !invalid && omissions !== page.pageCount &&
-    (resolution === "omitted" || Boolean(page.image && (draft ? text.trim() : page.lines.some(({ text }) => text.trim()))));
+    (resolution === "omitted" || Boolean(page.image && (draft ? text.trim()
+      : !needsTranscription && page.lines.some(({ text }) => text.trim()))));
   const tabKeys = ["comparison", "options"] as const;
   const selectTab = (next: typeof tabKeys[number]) => setTab(next);
   const keyboardTab = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -200,7 +229,9 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
       <div>
         <p className="eyebrow">01 / Préparer le document</p>
         <h3 ref={title} tabIndex={-1}>Vérifier le texte du document</h3>
-        <p>Vous pouvez comparer et corriger le texte, ou utiliser directement la lecture proposée. L’original ne change pas.</p>
+        <p>{needsTranscription
+          ? "Vérifiez l’original et transcrivez les passages manquants, ou écartez la page. L’original ne change pas."
+          : "Vous pouvez comparer et corriger le texte, ou utiliser directement la lecture proposée. L’original ne change pas."}</p>
       </div>
       <button type="button" className="button" disabled={busy} onClick={() => {
         if (Object.keys(drafts).length && !closeConfirmed) setCloseConfirmed(true);
@@ -347,6 +378,13 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
       <dl>
         {page.pageKind && <><dt>Type de page</dt><dd>{pageLabels[page.pageKind]}</dd></>}
         {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
+        {failure && <><dt>Arrêt de la lecture OCR</dt><dd>{failure[1]}</dd></>}
+        {page.notices?.includes("ocr_partial_result") && <><dt>Transcription</dt><dd>Partielle : le texte affiché ne couvre pas toute la page.</dd></>}
+        {!failure && (page.notices?.includes("empty_raster_transcript") || page.notices?.includes("empty_transcript"))
+          && <><dt>Lecture OCR</dt><dd>Aucun texte exploitable dans la zone analysée.</dd></>}
+        {!page.notices?.includes("ocr_partial_result")
+          && (page.notices?.includes("unreadable_lines") || page.structure?.notices?.includes("unreadableRegion"))
+          && <><dt>Transcription</dt><dd>Certaines zones détectées n’ont pas pu être lues.</dd></>}
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
         {page.tatr && <><dt>{page.tatr.status === "nativeQuantities" ? "Quantités du PDF natif" : "Table Transformer"}</dt><dd>{page.tatr.status === "nativeQuantities" ? `${page.tatr.quantityRows} quantité(s) sur ${page.tatr.quantityExpected} rattachée(s) aux articles dans ${page.tatr.corroborated} tableau(x).`

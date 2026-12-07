@@ -74,6 +74,7 @@ const messages: Record<ServiceError, string> = {
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
+  ocr_model_missing: "This PDF needs OCR. Install or import the OCR models in Options → Local models, then reopen the document.",
   ocr_model_download: "The OCR model download failed. Check your connection and try again.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
