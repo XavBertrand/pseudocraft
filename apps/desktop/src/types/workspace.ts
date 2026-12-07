@@ -64,8 +64,8 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation";
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet";
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
@@ -153,6 +153,7 @@ export type DocumentRecord =
     destinationPath: string;
     processedAt: number;
     format: string;
+    outputFormat?: string;
     substitutions: number | null;
   };
 
@@ -216,6 +217,31 @@ export interface OcrPreviewPage {
   pageCount: number;
   image: string;
   lines: { text: string; bounds: [number, number, number, number] }[];
+  tatr?: { status: string; detected: number; proposals: number; corroborated: number; issues?: string[]; previewOcrCells?: number; splitLines?: number; adjustedGrids?: number; contrastGrids?: number; rectangularGrids?: number; bandedGrids?: number; nativeGrids?: number; quantityRows?: number; quantityExpected?: number };
+  tableHints?: { method: "vector" | "slanet" | "tatrVerified" | "tatrCandidate"; rows: number[][]; cells?: (string | null)[][]; spans?: [number, number][][] }[];
+  tableReview?: {
+    status: "notNeeded" | "geometry" | "unsupportedOrientation" | "modelMissing" | "modelInvalid"
+      | "noTable" | "inferenceFailed" | "unverifiedCells" | "reconstructed";
+    attempts: number;
+    rows: number;
+    columns: number;
+    assigned: number;
+    native: number;
+    rechecks: number;
+    cellReads?: number;
+    guided?: boolean;
+    recropSkipped?: "noReliableExtent" | "notUsefulSize" | "alreadyTried";
+    details?: ({
+      region: "contentBand" | "textExtent" | "fullPage" | "predictedTable" | "alignedRows";
+      sourcePixels: [number, number];
+      fittedPixels: [number, number];
+      paddedPixels: [number, number];
+      predictedCells: number | null;
+      predictedSpans: number | null;
+      usableBoxes: number | null;
+      reason: string | null;
+    } | null)[];
+  };
   pageKind?: "native" | "scanned" | "mixed" | "indeterminate";
   coverage?: "needs_review" | "not_processed";
   notices?: string[];
@@ -225,7 +251,7 @@ export interface OcrPreviewPage {
     text?: string;
     coverage?: "verifiedNative" | "unverified" | "needsReview";
     layout?: "lines" | "columns" | "tableCandidate" | "ambiguous";
-    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit")[];
+    notices?: ("noText" | "unreadableRegion" | "invalidGeometry" | "ambiguousLayout" | "unverifiedTable" | "analysisLimit" | "conflictingSources")[];
   } | null;
   orientation?: {
     applied: OcrRotation;

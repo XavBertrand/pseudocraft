@@ -167,12 +167,174 @@ impl GeneratedPage {
                 });
             }
         }
+        #[cfg(any(windows, test))]
+        if let Some(dims) = ev.display_points {
+            page.tables = tables_from_transcript(&text, preview, &elements, dims);
+        }
         Self {
             text: Zeroizing::new(text),
             page,
             elements,
         }
     }
+}
+
+/// Only original line indices from a geometrically corroborated proposal
+/// may enter the reviewed document. Map them to whole authoritative
+/// intervals, never by re-searching the text or using the preview strings.
+#[cfg(any(windows, test))]
+fn tables_from_transcript(
+    text: &str,
+    preview: &Preview,
+    elements: &[Element],
+    [w, h]: [f32; 2],
+) -> Vec<super::Table> {
+    use super::{Cell, CellContent, Table};
+    let project = |[l, t, r, b]: [f32; 4]| [l * w, t * h, r * w, b * h];
+    let mut local = preview.evidence.tatr_tables.clone();
+    if local.is_empty() {
+        // Plain vector hints already have unique source-line IDs. Keep this
+        // narrow adapter to the rectangle+single-line profile of that path.
+        for hint in preview.table_hints.iter().filter(|h| h.method == "vector") {
+            let Some(first) = hint.rows.first() else {
+                continue;
+            };
+            let mut cells = Vec::new();
+            for (r, row) in hint.rows.iter().enumerate() {
+                for (c, &id) in row.iter().enumerate() {
+                    let Some(line) = preview.lines.get(id) else {
+                        continue;
+                    };
+                    cells.push(crate::ocr_preview::tatr_review::LocatedCell {
+                        bounds: line.bounds,
+                        row: r,
+                        col: c,
+                        rs: 1,
+                        cs: 1,
+                        lines: vec![id],
+                    });
+                }
+            }
+            if cells.len() != hint.rows.len() * first.len() {
+                continue;
+            }
+            let bounds = cells.iter().map(|c| c.bounds).reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+            if let Some(bounds) = bounds {
+                local.push(crate::ocr_preview::tatr_review::LocatedTable {
+                    bounds,
+                    rows: hint.rows.len(),
+                    cols: first.len(),
+                    cells,
+                });
+            }
+        }
+    }
+    if local.is_empty() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::with_capacity(preview.lines.len());
+    if preview.structure.coverage == structure::Coverage::VerifiedNative
+        && text == preview.structure.text
+    {
+        if preview.structure.lines.len() != preview.lines.len() {
+            return Vec::new();
+        }
+        ranges.extend(
+            preview
+                .structure
+                .lines
+                .iter()
+                .map(|l| Some((l.start, l.end))),
+        );
+    } else {
+        let mut cursor = 0;
+        for (i, line) in preview.lines.iter().enumerate() {
+            if i > 0 {
+                if text.get(cursor..cursor + 1) != Some("\n") {
+                    return Vec::new();
+                }
+                cursor += 1;
+            }
+            let body = if line.text.trim().is_empty() {
+                UNREADABLE
+            } else {
+                &line.text
+            };
+            if text.get(cursor..cursor + body.len()) != Some(body) {
+                return Vec::new();
+            }
+            ranges.push((body != UNREADABLE).then_some((cursor, cursor + body.len())));
+            cursor += body.len();
+        }
+    }
+    let indices = |j: usize| -> Option<Vec<usize>> {
+        let (start, end) = ranges.get(j).copied().flatten()?;
+        let first = elements.partition_point(|e| e.bytes.end <= start);
+        let last = elements.partition_point(|e| e.bytes.start < end);
+        if first >= last
+            || elements.get(first)?.bytes.start != start
+            || elements.get(last - 1)?.bytes.end != end
+        {
+            return None;
+        }
+        Some((first..last).collect())
+    };
+    let mut claimed = std::collections::BTreeSet::new();
+    let mut result = Vec::new();
+    for t in local {
+        let mut own = std::collections::BTreeSet::new();
+        let cells = t
+            .cells
+            .into_iter()
+            .map(|c| {
+                let content = if c.lines.is_empty() {
+                    CellContent::Empty
+                } else {
+                    let ids = c
+                        .lines
+                        .into_iter()
+                        .map(indices)
+                        .collect::<Option<Vec<_>>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>();
+                    if ids.is_empty()
+                        || ids
+                            .iter()
+                            .any(|&id| claimed.contains(&id) || !own.insert(id))
+                    {
+                        return None;
+                    }
+                    CellContent::Elements(ids)
+                };
+                Some(Cell {
+                    bounds: project(c.bounds),
+                    row: c.row as u32,
+                    column: c.col as u32,
+                    row_span: c.rs as u32,
+                    column_span: c.cs as u32,
+                    content,
+                })
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(cells) = cells {
+            claimed.extend(own);
+            result.push(Table {
+                bounds: project(t.bounds),
+                rows: t.rows as u32,
+                columns: t.cols as u32,
+                cells,
+            });
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -221,6 +383,10 @@ mod tests {
             structure,
             pdf_crop: [0.; 4],
             pdf_rotation: 0,
+            table_hints: Vec::new(),
+            table_review: Default::default(),
+            #[cfg(windows)]
+            tatr: None,
             evidence: PageEvidence {
                 native_glyphs: vec![crate::ocr_preview::NativeGlyph {
                     start: 2,

@@ -75,7 +75,9 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             });
         }
     }
-    let fields = school_fields(text);
+    let mut fields = school_fields(text);
+    fields.extend(school_report_ocr_fields(text));
+    fields.sort_by_key(|field| field.span.start);
     let address_fields: Vec<_> = fields
         .iter()
         .filter(|field| field.category == Category::Address)
@@ -276,6 +278,145 @@ fn school_fields(text: &str) -> Vec<Detection> {
                 });
             }
         }
+    }
+    result
+}
+
+// A school report may print the subject as SURNAME Given above a
+// standalone INE and a date of birth. Require all neighbourhood clues.
+static SCHOOL_REPORT_TITLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?im)^[\p{Zs}]*(?:livret|bulletin)[\p{Zs}]+scolaire\b").unwrap());
+static SCHOOL_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?m)^[\p{Zs}]*(?<name>(?<last>[\p{Lu}\p{M}'’\-]+(?:[\p{Zs}]+[\p{Lu}\p{M}'’\-]+){0,3})",
+        r"[\p{Zs}]+(?<first>\p{Lu}[\p{L}\p{M}'’\-]{1,39}(?:[\p{Zs}]+\p{Lu}[\p{L}\p{M}'’\-]{1,39}){0,2}))",
+        r"[\p{Zs}]+\([0-9][A-Z0-9]{0,4}\)[\p{Zs}]*\r?\n",
+        r"[\p{Zs}]*(?<v>[0-9]{9}[A-Z]{2})[\p{Zs}]*\r?\n",
+        r"[\p{Zs}]*(?i:née?[\p{Zs}]+le)[\p{Zs}]+",
+        r"(?:[0-9]{1,2}[/-][0-9]{1,2}[/-][0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2})\b",
+    )).unwrap()
+});
+
+fn school_title_near<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
+    lines
+        .take(12)
+        .any(|line| SCHOOL_REPORT_TITLE.is_match(line))
+}
+
+pub(super) struct SchoolSubject<'a> {
+    pub name: &'a str,
+    pub given: &'a str,
+    pub surname: &'a str,
+    pub start: usize,
+    pub end: usize,
+}
+
+pub(super) fn school_subject(text: &str) -> Option<SchoolSubject<'_>> {
+    let mut subjects = SCHOOL_SUBJECT.captures_iter(text).filter(|c| {
+        let start = c.get(0).expect("whole match").start();
+        school_title_near(text[..start].lines().rev())
+    });
+    let row = subjects.next()?;
+    // Multiple headers are intentionally not resolved automatically.
+    if subjects.next().is_some() {
+        return None;
+    }
+    let full = row.name("name")?;
+    if !row.name("first")?.as_str().chars().any(char::is_lowercase) {
+        return None;
+    }
+    Some(SchoolSubject {
+        name: full.as_str(),
+        given: row.name("first")?.as_str(),
+        surname: row.name("last")?.as_str(),
+        start: full.start(),
+        end: row.get(0)?.end(),
+    })
+}
+
+pub(super) fn school_subject_ranges(text: &str, from: usize) -> Vec<ByteSpan> {
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)^[\p{Zs}]*(?:suivi[\p{Zs}]+des[\p{Zs}]+acquis[\p{Zs}]+scolaires[\p{Zs}]+de[\p{Zs}]+l['’]élève|synthèse[\p{Zs}]+de[\p{Zs}]+l['’]évolution[\p{Zs}]+des[\p{Zs}]+acquis[\p{Zs}]+scolaires)\b").unwrap()
+    });
+    static STOP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)(?:^[^\r\n]{0,130}\bappréciations[\p{Zs}]+du[\p{Zs}]+groupe[\p{Zs}]+classe\b|^[\p{Zs}]*(?:professeur[\p{Zs}]+principal|professeure[\p{Zs}]+principale|communication[\p{Zs}]+avec[\p{Zs}]+la[\p{Zs}]+famille|vie[\p{Zs}]+scolaire|date,[\p{Zs}]+nom[\p{Zs}]+et[\p{Zs}]+signature)\b)").unwrap()
+    });
+    let tail = &text[from..];
+    let end = STOP.find(tail).map_or(tail.len(), |m| m.start());
+    let mut ranges = Vec::new();
+    if let Some(first) = HEADING.find(&tail[..end]) {
+        ranges.push(ByteSpan {
+            start: from + first.end(),
+            end: from + end,
+        });
+    }
+    ranges
+}
+
+fn school_report_ocr_fields(text: &str) -> Vec<Detection> {
+    // The tight, lowercase prefix stuck to a postcode is typical OCR noise.
+    // Only use this fallback in a nearby school header and keep the match
+    // inside the two complete address lines.
+    static NOISY_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^[\p{Zs}]*(?<v>[0-9]{1,5}(?:[\p{Zs}]*(?i:bis|ter))?[\p{Zs}]+",
+            r"(?i:rue|avenue|boulevard|impasse|allée|chemin|route|place|quai|passage|cours)[\p{Zs}]+",
+            r"[\p{L}\p{M}'’\-]+(?:[\p{Zs}]+[\p{L}\p{M}'’\-]+){0,7}[\p{Zs}]*\r?\n[\p{Zs}]*",
+            r"\p{Ll}[\p{Ll}\p{M}]{0,7}[0-9]{5}[\p{Zs}]+",
+            r"\p{Lu}[\p{Lu}\p{M}'’\-]{1,35}(?:[\p{Zs}]+\p{Lu}[\p{Lu}\p{M}'’\-]{1,35}){0,3}",
+            r"(?:[\p{Zs}]+(?i:cedex)(?:[\p{Zs}]+[0-9]{1,2})?)?)[\p{Zs}]*\r?$",
+        )).unwrap()
+    });
+    let mut result = Vec::new();
+    for row in SCHOOL_SUBJECT.captures_iter(text) {
+        let whole = row.get(0).expect("whole match");
+        if !school_title_near(text[..whole.start()].lines().rev()) {
+            continue;
+        }
+        for (field, category) in [("name", Category::Person), ("v", Category::StudentId)] {
+            let value = row.name(field).expect("school field");
+            if category == Category::Person
+                && !row
+                    .name("first")
+                    .expect("first name")
+                    .as_str()
+                    .chars()
+                    .any(char::is_lowercase)
+            {
+                continue;
+            }
+            result.push(Detection {
+                span: ByteSpan {
+                    start: value.start(),
+                    end: value.end(),
+                },
+                category,
+                confidence: Confidence(1.),
+                source: DetectionSource::Rule,
+                identity: None,
+            });
+        }
+    }
+    for row in NOISY_ADDRESS.captures_iter(text) {
+        let whole = row.get(0).expect("whole match");
+        if !text[whole.end()..]
+            .lines()
+            .take(16)
+            .any(|line| SCHOOL_REPORT_TITLE.is_match(line))
+        {
+            continue;
+        }
+        let value = row.name("v").expect("address");
+        result.push(Detection {
+            span: ByteSpan {
+                start: value.start(),
+                end: value.end(),
+            },
+            category: Category::Address,
+            confidence: Confidence(1.),
+            source: DetectionSource::Rule,
+            identity: None,
+        });
     }
     result
 }

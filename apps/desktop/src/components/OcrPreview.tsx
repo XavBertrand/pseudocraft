@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { OcrApprovalPage, OcrPreviewPage, OcrRotation } from "../types/workspace";
 
 const pageLabels: Record<NonNullable<OcrPreviewPage["pageKind"]>, string> = {
@@ -11,6 +11,67 @@ const rotationOptions: ReadonlyArray<["auto" | OcrRotation, string]> = [
 const handwrittenMarker = "[ZONE MANUSCRITE NON TRANSCRITE]";
 const unreadableMarker = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 const pageOmittedMarker = "[PAGE NON TRANSCRITE]";
+
+const tatrIssues: Record<string, string> = {
+  overlappingRegions: "Plusieurs régions se chevauchent.",
+  invalidCrop: "Impossible de recadrer la région.",
+  structureUnavailable: "Le modèle n’a pas pu lire la structure.",
+  invalidGrid: "Lignes, colonnes ou fusions incohérentes.",
+  textCrossesCells: "Des lignes de texte traversent plusieurs cellules.",
+  unreadableText: "Une ligne de texte est illisible.",
+  uncoveredRows: "Le texte ne couvre pas toutes les lignes du tableau.",
+  unverifiedBorders: "Certaines bordures détectées ne concordent pas avec l’image.",
+  unverifiedEmptyCell: "Une cellule sans texte attribué contient des marques visibles.",
+  unverifiedQuantities: "Certaines quantités restent à vérifier dans le PDF original.",
+  unverifiedPositionedText: "Le texte positionné ne confirme pas la séparation des cellules.",
+  noCellText: "Aucun texte n’a pu être attribué à cette proposition.",
+};
+
+function tableReviewLabel(result: NonNullable<OcrPreviewPage["tableReview"]>) {
+  switch (result.status) {
+    case "notNeeded": return "Non sollicité";
+    case "geometry": return "Non sollicité : grille géométrique retenue";
+    case "unsupportedOrientation": return "Non sollicité pour cette orientation";
+    case "modelMissing": return "Modèle local absent";
+    case "modelInvalid": return "Modèle local invalide ou non chargeable";
+    case "noTable": return `Exécuté (${result.attempts} essai(s)) : aucune grille exploitable`;
+    case "inferenceFailed": return `Échec du moteur (${result.attempts} essai(s))`;
+    case "unverifiedCells": return `Grille proposée (${result.rows} × ${result.columns}), associations non vérifiées`;
+    case "reconstructed": return `Grille proposée (${result.rows} × ${result.columns}) : ${result.assigned} cellules renseignées, dont ${result.native} avec texte natif`;
+  }
+}
+
+const tableAttemptRegions: Record<string, string> = {
+  contentBand: "zone de contenu", textExtent: "zone de texte", fullPage: "page entière",
+  predictedTable: "recadrage du tableau proposé",
+  alignedRows: "rangées aux colonnes récurrentes",
+};
+
+const tableAttemptReasons: Record<string, string> = {
+  imageUnavailable: "image indisponible",
+  runtimeFailure: "échec de l’inférence",
+  invalidOutput: "sortie du modèle invalide",
+  noCellTokens: "le modèle ne propose aucune cellule",
+  unexpectedTableToken: "séquence de structure inattendue",
+  truncatedStructure: "structure interrompue avant sa fermeture",
+  gridLimit: "grille au-delà des limites prises en charge (32 lignes, 12 colonnes)",
+  tableTooSmall: "grille trop petite pour être vérifiée (moins de 3 lignes ou 2 colonnes)",
+  incompleteRows: "rangées de largeurs incompatibles après prise en compte des fusions",
+  invalidSpan: "fusion mal formée, superposée ou au-delà de la dernière rangée",
+  missingMergedBox: "boîte manquante pour une cellule fusionnée",
+  missingRowBox: "pas de boîte indépendante pour établir la position d’une rangée",
+  missingColumnBox: "pas de boîte indépendante pour établir la position d’une colonne",
+  weakTokens: "structure proposée avec une confiance insuffisante",
+  invalidCellBoxes: "coordonnées de cellules absentes ou incompatibles",
+  rowOrder: "ordre des lignes incohérent",
+  columnOrder: "colonnes ou fusions incompatibles avec les positions",
+  independentColumns: "la page ressemble à des colonnes indépendantes",
+  unreadableRegion: "passage illisible dans le tableau",
+  multipleOwners: "plusieurs fragments revendiquent la même cellule",
+  conflictingText: "désaccord entre texte PDF et OCR",
+  unmatchedText: "texte non rattaché à une cellule sans ambiguïté",
+  insufficientSupport: "pas assez de cellules corroborées",
+};
 
 function usefulWarnings(page: OcrPreviewPage) {
   const has = (code: string) => page.notices?.includes(code);
@@ -26,11 +87,17 @@ function usefulWarnings(page: OcrPreviewPage) {
   if (page.image && (has("mixed_raster_only") || has("native_unverified"))) {
     warnings.push("Comparez aussi le texte imprimé à l’original, y compris le texte présent dans les images.");
   }
+  if (structure.includes("conflictingSources")) {
+    warnings.push("La lecture automatique et le texte du PDF ne concordent pas partout. Comparez les passages concernés à l’original.");
+  }
   if (page.orientation?.status === "uncertain" || has("rotation_uncertain")) {
     warnings.push("Vérifiez le sens de lecture. Si besoin, tournez la page et relancez la lecture.");
   }
   if ((page.structure?.layout && page.structure.layout !== "lines") || structure.includes("ambiguousLayout")) {
     warnings.push("Vérifiez l’ordre des colonnes et à quelle ligne appartiennent les valeurs des tableaux.");
+  }
+  if (page.tableReview?.status === "unverifiedCells") {
+    warnings.push("Le tableau n’a pas pu être reconstitué de façon fiable. Son texte reste disponible sans grille.");
   }
   if (page.image && (has("raster_reduced_resolution") || structure.includes("analysisLimit") || structure.includes("invalidGeometry"))) {
     warnings.push("Certains détails peuvent manquer. Comparez les petits caractères à l’original.");
@@ -101,6 +168,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
     : page.orientation?.status === "manual" ? page.orientation.applied : "auto";
   const canRotate = onRotation && page.image && page.orientation &&
     (page.pageKind !== "native" || page.notices?.includes("native_unverified"));
+  const tables = page.tableHints ?? [];
   const changed = Boolean(draft);
   const canTranscribe = Boolean(page.image);
   const revisit = (to: number) => {
@@ -254,6 +322,26 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
           setOmitConfirmed(null);
         }}>{omitConfirmed === page.pageVersion ? "Confirmer l’omission de cette page" : "Omettre cette page du résultat"}</button>
       </details>)}
+    {resolution !== "omitted" && text === initialText && tables.map((table, tableIndex) => (
+      <details className="ocr-disclosure" key={tableIndex}>
+        <summary>{tables.length === 1 ? "Aperçu du tableau" : `Aperçu du tableau ${tableIndex + 1}`}</summary>
+        {table.method === "tatrCandidate" ? (
+          <p>Proposition expérimentale Table Transformer, non vérifiée. Elle n’est pas utilisée pour l’export.</p>
+        ) : (
+          <p>Structure proposée, à comparer avec l’original. Seule une structure vérifiée peut être reprise dans l’export.</p>
+        )}
+        <div style={{ overflowX: "auto" }}>
+          <table aria-label={tables.length === 1 ? "Proposition de structure du tableau" : `Proposition de structure du tableau ${tableIndex + 1}`}>
+            <tbody>{(table.cells ?? table.rows.map((row) => row.map((line) => page.lines[line]?.text ?? null))).map((row, i) => <tr key={i}>
+              {row.map((line, j) => <td key={j} rowSpan={table.spans?.[i]?.[j]?.[0]}
+                colSpan={table.spans?.[i]?.[j]?.[1]} style={{ border: "1px solid currentColor", padding: "0.35rem", whiteSpace: "pre-line" }}>
+                {line ?? "Non renseignée"}
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </details>
+    ))}
     <details className="ocr-disclosure ocr-diagnostics">
       <summary>Diagnostic de lecture</summary>
       <dl>
@@ -261,6 +349,40 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
         {page.coverage && <><dt>Couverture</dt><dd>{page.coverage}</dd></>}
         {page.orientation && <><dt>Rotation appliquée</dt><dd>{page.orientation.applied}° ({page.orientation.status})</dd></>}
         {page.orientation?.confidence != null && <><dt>Confiance de l’orientation</dt><dd>{page.orientation.confidence}</dd></>}
+        {page.tatr && <><dt>{page.tatr.status === "nativeQuantities" ? "Quantités du PDF natif" : "Table Transformer"}</dt><dd>{page.tatr.status === "nativeQuantities" ? `${page.tatr.quantityRows} quantité(s) sur ${page.tatr.quantityExpected} rattachée(s) aux articles dans ${page.tatr.corroborated} tableau(x).`
+          : page.tatr.status === "modelsUnavailable" ? "Modèles locaux absents ou non vérifiés"
+          : page.tatr.status === "inferenceUnavailable" ? "Reconnaissance indisponible"
+          : page.tatr.status === "budget" ? "Trop de régions à examiner"
+          : `${page.tatr.detected} région(s), ${page.tatr.proposals} proposition(s), ${page.tatr.corroborated} grille(s) corroborée(s)`}
+          {page.tatr.issues?.length ? <ul>{page.tatr.issues.map((issue) =>
+            <li key={issue}>{tatrIssues[issue] ?? "Vérification incomplète."}</li>
+          )}</ul> : null}
+          {Boolean(page.tatr.adjustedGrids) && <p>{page.tatr.adjustedGrids} grille(s) recalée(s) sur les traits visibles.</p>}
+          {Boolean(page.tatr.rectangularGrids) && <p>{page.tatr.rectangularGrids} grille(s) reconstruite(s) à partir des contours jointifs.</p>}
+          {Boolean(page.tatr.bandedGrids) && <p>{page.tatr.bandedGrids} grille(s) reconstruite(s) à partir de rangées séparées.</p>}
+          {Boolean(page.tatr.contrastGrids) && <p>{page.tatr.contrastGrids} grille(s) confirmée(s) par les contours visibles et le texte positionné.</p>}
+          {Boolean(page.tatr.nativeGrids) && <p>{page.tatr.nativeGrids} grille(s) remplie(s) à partir du texte natif plutôt que de l’OCR pleine page.</p>}
+          {Boolean(page.tatr.splitLines) && <p>{page.tatr.splitLines} ligne(s) relue(s) et répartie(s) dans les cellules sans changer les mots.</p>}
+          {Boolean(page.tatr.previewOcrCells) && <p>{page.tatr.previewOcrCells} cellule(s) relue(s) pour l’aperçu uniquement.</p>}
+        </dd></>}
+        {page.tableReview && <><dt>SLANet+</dt><dd>{tableReviewLabel(page.tableReview)}</dd>
+          {page.tableReview.details?.filter((attempt) => attempt !== null).map((attempt, i) => <Fragment key={i}>
+            <dt>Essai {i + 1} : {tableAttemptRegions[attempt.region]}</dt>
+            <dd>{attempt.sourcePixels.join(" × ")} px avant traitement
+              {attempt.paddedPixels[0] > 0 && <> ; {attempt.fittedPixels.join(" × ")} px utiles dans l’entrée {attempt.paddedPixels.join(" × ")} px</>}
+              {attempt.predictedCells !== null && <> ; {attempt.predictedCells} cellules prédites, {attempt.usableBoxes ?? "?"} boîtes valides</>}
+              {Boolean(attempt.predictedSpans) && <> ; {attempt.predictedSpans} fusions proposées</>}
+              {" ; "}{attempt.reason ? tableAttemptReasons[attempt.reason] ?? "rejet non classé" : "grille retenue"}</dd>
+          </Fragment>)}
+          {page.tableReview.recropSkipped && <><dt>Recadrage du tableau</dt><dd>{{
+            noReliableExtent: "Pas assez de boîtes valides pour localiser la zone.",
+            notUsefulSize: "La zone proposée est trop petite ou trop proche de la page entière.",
+            alreadyTried: "Une zone équivalente a déjà été essayée.",
+          }[page.tableReview.recropSkipped]}</dd></>}
+          {page.tableReview.guided && <><dt>Lecture du tableau</dt><dd>Guidée par les cellules</dd></>}
+          {Boolean(page.tableReview.cellReads) && <><dt>Lectures OCR dans les cellules</dt><dd>{page.tableReview.cellReads}</dd></>}
+          {page.tableReview.rechecks > 0 && <><dt>Relectures OCR ciblées</dt><dd>{page.tableReview.rechecks}</dd></>}
+        </>}
         {page.structure?.layout && <><dt>Mise en page</dt><dd>{page.structure.layout}</dd></>}
         {page.notices && page.notices.length > 0 && <><dt>Alertes de lecture</dt><dd>{page.notices.join(", ")}</dd></>}
         {page.structure?.notices && page.structure.notices.length > 0 && <><dt>Alertes de mise en page</dt><dd>{page.structure.notices.join(", ")}</dd></>}

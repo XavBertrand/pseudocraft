@@ -498,7 +498,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setDraft(null);
         if (record.state !== "published") throw "recovery_required";
         setDestination("history");
-        const format = record.format === "pdf" ? "PDF" : "TXT";
+        const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
         setNotice({ text: `Fichier ${format} exporté.` });
         try {
           await refreshHistory(selection);
@@ -525,7 +525,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       try {
         await backend[action](selection, id);
         const record = active?.documents.find(({ id: operationId }) => operationId === id);
-        const format = record?.error === null && record.format === "pdf" ? "PDF" : "TXT";
+        const format = record?.error === null && record.outputFormat === "md"
+          ? "Markdown"
+          : record?.error === null && record.format === "pdf" ? "PDF" : "TXT";
         text = action === "verify" ? "Fichier vérifié." : action === "reveal" ? "Dossier d’export ouvert." : `Fichier ${format} copié dans le presse-papiers.`;
       } catch (error) {
         text = messageFor(error, "Le fichier exporté n’a pas pu être vérifié.", true);

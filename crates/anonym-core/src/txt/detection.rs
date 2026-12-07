@@ -1067,6 +1067,23 @@ fn propagate(
 ) -> Result<Propagated, TxtError> {
     let lists = AliasLists::find(text);
     let mut people = person_owners(text, &seeds, &lists);
+    let subject = rules::school_subject(text).filter(|subject| {
+        seeds.iter().any(|seed| {
+            seed.category == Category::Person
+                && seed.source == DetectionSource::Rule
+                && seed.span.start == subject.start
+                && seed.span.end == subject.start + subject.name.len()
+        })
+    });
+    let subject_owner = subject
+        .as_ref()
+        .map(|s| canonical(&format!("{} {}", s.given, s.surname)));
+    if let Some(subject) = &subject
+        && let Some(owner) = &subject_owner
+    {
+        people.insert(canonical(subject.name), owner.clone());
+        people.insert(owner.clone(), owner.clone());
+    }
     let mut organizations = organization_owners(text, &seeds);
     let mut conflicts = history.map_or_else(BTreeMap::new, |history| {
         reconcile_history(text, &seeds, history, &mut people, &mut organizations)
@@ -1200,6 +1217,15 @@ fn propagate(
     if let Some(history) = history {
         claims.include_history(history);
     }
+    let scoped_subject = subject.zip(subject_owner).and_then(|(subject, owner)| {
+        (people.get(&canonical(subject.name)) == Some(&owner)).then(|| {
+            (
+                canonical(subject.given),
+                owner,
+                rules::school_subject_ranges(text, subject.end),
+            )
+        })
+    });
     let patterns = claims.aliases;
     let matcher = AhoCorasick::new(patterns.keys()).map_err(|_| TxtError::Integrity)?;
     let assignments: Vec<_> = patterns.values().collect();
@@ -1248,6 +1274,45 @@ fn propagate(
             .entry(text, span)
             .and_then(|index| list_owners.get(&index));
         let entries = assignments[found.pattern().as_usize()];
+        // A one-word model hit is evidence of sensitivity, not a second
+        // person. In individual school observations only, a uniquely
+        // anchored student can own that exact, capitalised given name.
+        if let Some((given, owner, ranges)) = &scoped_subject {
+            let surface = &text[start..end];
+            let scoped = regular_boundary
+                && surface.starts_with(char::is_uppercase)
+                && canonical(surface) == *given
+                && ranges.iter().any(|r| r.start <= start && end <= r.end)
+                && school_observation_verb(text, start, end)
+                && repeated_person_context(text, span)
+                && !conflicts.contains_key(&span)
+                && !entries.iter().any(|((kind, id), ev)| {
+                    *kind == Category::Person
+                        && id.canonical != *owner
+                        && (id.form != Form::Full || id.canonical != *given || ev.historical)
+                })
+                && entries.keys().any(|(kind, id)| {
+                    *kind == Category::Person && id.canonical == *owner && id.form == Form::Given
+                })
+                && overlaps().all(|s| s.category == Category::Person && s.span == span);
+            if scoped {
+                alias_owners
+                    .entry((Category::Person, given.clone()))
+                    .or_default()
+                    .insert(owner.clone());
+                additions.push(Detection {
+                    span,
+                    category: Category::Person,
+                    confidence: Confidence(1.0),
+                    source: DetectionSource::Propagation,
+                    identity: Some(Identity {
+                        canonical: owner.clone(),
+                        form: Form::Given,
+                    }),
+                });
+                continue;
+            }
+        }
         let same_role_owners = (!school_owners.is_empty())
             .then(|| rules::school_person_role(&text[..start]))
             .flatten()
@@ -1562,6 +1627,33 @@ fn propagate(
         }
     }
     Ok((entities, reviews, conflicts))
+}
+
+fn school_observation_verb(text: &str, start: usize, end: usize) -> bool {
+    static VERB: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:participe|fournit|obtient|est|doit|progresse|fait|peut|poursuit|",
+            r"semble|dispose|gagne|travaille|s['’]implique|a|avait)\b"
+        ))
+        .unwrap()
+    });
+    let horizontal = |c: char| c.is_whitespace() && !c.is_control();
+    let after = &text[end..];
+    let trimmed = after.trim_start_matches(horizontal);
+    if trimmed.len() < after.len() && VERB.is_match(trimmed) {
+        return true;
+    }
+    // Recognised comments may wrap mid-sentence. Accept a single line
+    // wrap after an inline given name, not a standalone adjacent cell.
+    let before = text[..start]
+        .rsplit(['\t', '\n', '\r'])
+        .next()
+        .unwrap_or("");
+    before.split_whitespace().take(3).count() == 3
+        && trimmed
+            .strip_prefix("\r\n")
+            .or_else(|| trimmed.strip_prefix('\n'))
+            .is_some_and(|next| VERB.is_match(next.trim_start_matches(horizontal)))
 }
 
 fn name_parts(parts: &[&str]) -> bool {

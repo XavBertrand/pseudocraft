@@ -206,6 +206,11 @@ describe("persistent TXT desktop workspace", () => {
         { text: "", bounds: [0.1, 0.3, 0.8, 0.4] },
       ],
       notices: ["unreadable_lines"],
+      structure: {
+        lines: [{ source: "native" }, { source: "ocr" }],
+        coverage: "needsReview",
+        notices: ["conflictingSources"],
+      },
     };
     const next = {
       ...page, page: 1, pageVersion: 11, pageKind: "mixed", notices: ["unreadable_lines", "mixed_raster_only"],
@@ -233,6 +238,7 @@ describe("persistent TXT desktop workspace", () => {
     const proceed = () => within(review).getByRole<HTMLButtonElement>("button", { name: "Pseudonymiser le document" });
     expect(within(review).getByRole("img").getAttribute("alt")).toBe("Vue d’origine de la page 1");
     expect(editor().value).toBe("A1ice Exemple\n[PASSAGE ILLISIBLE NON TRANSCRIT]");
+    expect(within(review).getByText(/le texte du PDF ne concordent pas partout/)).toBeTruthy();
     expect((within(review).getByText("Diagnostic de lecture").parentElement as HTMLDetailsElement).open).toBe(false);
     expect(within(review).getByText(/Des passages n’ont pas été lus/)).toBeTruthy();
     fireEvent.click(within(review).getByRole("button", { name: "Afficher les zones à vérifier (1)" }));
@@ -415,6 +421,91 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Relancer la lecture"));
     await waitFor(() => expect(service.ocrPreviewPage).toHaveBeenLastCalledWith(selection, 0, undefined, 3, true));
     expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("shows a proposed table without changing the editable projection and hides it after edits", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [
+        { text: "Ligne A", bounds: [0.1, 0.1, 0.3, 0.2] },
+        { text: "74,54", bounds: [0.6, 0.1, 0.8, 0.2] },
+        { text: "Hors tableau", bounds: [0.1, 0.8, 0.8, 0.9] },
+      ],
+      tableHints: [{ method: "slanet", rows: [], cells: [["Ligne A", "74,54", null]], spans: [[[1, 2], [1, 1], [1, 1]]] }],
+      tableReview: { status: "reconstructed", attempts: 2, rows: 1, columns: 4, assigned: 2, native: 1, rechecks: 1, guided: true, cellReads: 3,
+        details: [
+          { region: "fullPage", sourcePixels: [1240, 1700], fittedPixels: [356, 488], paddedPixels: [488, 488],
+            predictedCells: 14, predictedSpans: 2, usableBoxes: 10, reason: "incompleteRows" },
+          { region: "predictedTable", sourcePixels: [1130, 700], fittedPixels: [488, 302], paddedPixels: [488, 488],
+            predictedCells: 3, predictedSpans: 1, usableBoxes: 2, reason: null },
+        ] },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    review.getByText("Aperçu du tableau").closest("details")!.open = true;
+    const grid = review.getByRole("table", { name: "Proposition de structure du tableau" });
+    expect(within(grid).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["Ligne A", "74,54", "Non renseignée"]);
+    review.getByText("Diagnostic de lecture").closest("details")!.open = true;
+    expect(review.getByText(/1 × 4.*2 cellules renseignées.*1 avec texte natif/)).toBeTruthy();
+    expect(review.getByText("Guidée par les cellules")).toBeTruthy();
+    expect(review.getByText("Lectures OCR dans les cellules").nextElementSibling?.textContent).toBe("3");
+    expect(within(grid).getAllByRole("cell")[0].getAttribute("colspan")).toBe("2");
+    expect(review.getByText(/1240 × 1700 px avant traitement.*14 cellules prédites.*rangées de largeurs incompatibles/)).toBeTruthy();
+    expect(review.getByText(/Essai 2 : recadrage du tableau proposé/)).toBeTruthy();
+    expect(review.getByText(/1130 × 700 px avant traitement.*3 cellules prédites.*grille retenue/)).toBeTruthy();
+    expect(editor.value).toBe("Ligne A\n74,54\nHors tableau");
+    fireEvent.change(editor, { target: { value: "Texte corrigé" } });
+    expect(review.queryByText("Aperçu du tableau")).toBeNull();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("explains rejected Table Transformer proposals without replacing the approved text", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Projection originale", bounds: [0.1, 0.1, 0.8, 0.2] }],
+      tableHints: [{ method: "tatrCandidate", rows: [], cells: [["Lecture locale"]], spans: [[[1, 1]]] }],
+      tatr: { status: "reviewOnly", detected: 1, proposals: 1, corroborated: 0,
+        issues: ["textCrossesCells", "unverifiedBorders"], previewOcrCells: 1 },
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Projection originale");
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    review.getByText("Diagnostic de lecture").closest("details")!.open = true;
+    review.getByText("Aperçu du tableau").closest("details")!.open = true;
+    expect(review.getByText("Des lignes de texte traversent plusieurs cellules.")).toBeTruthy();
+    expect(review.getByText("Certaines bordures détectées ne concordent pas avec l’image.")).toBeTruthy();
+    expect(review.getByText(/1 cellule.*relue.*aperçu uniquement/)).toBeTruthy();
+    expect(review.getByText(/Elle n’est pas utilisée pour l’export/)).toBeTruthy();
+  });
+
+  it("renders three disjoint table previews without changing the transcript", async () => {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 5, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [
+        { text: "Alpha", bounds: [0.1, 0.1, 0.2, 0.2] },
+        { text: "Bêta", bounds: [0.4, 0.1, 0.5, 0.2] },
+        { text: "Gamma", bounds: [0.7, 0.1, 0.8, 0.2] },
+      ],
+      tableHints: [0, 1, 2].map((line) => ({ method: "vector", rows: [[line]] })),
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" }).value).toBe("Alpha\nBêta\nGamma");
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    for (const [i, expected] of ["Alpha", "Bêta", "Gamma"].entries()) {
+      review.getByText(`Aperçu du tableau ${i+1}`).closest("details")!.open = true;
+      const table = review.getByRole("table", { name: `Proposition de structure du tableau ${i+1}` });
+      expect(within(table).getByRole("cell").textContent).toBe(expected);
+    }
   });
 
   it("inserts a handwritten marker where explicitly selected without removing neighbouring print", async () => {

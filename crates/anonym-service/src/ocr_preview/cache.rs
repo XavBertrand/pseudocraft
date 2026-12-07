@@ -40,6 +40,18 @@ pub(super) const ORIENTATION: Asset = Asset {
     url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/PP-LCNet_x1_0_doc_ori.onnx",
 };
 
+/// Optional table-structure model. Provisioning is offline-only.
+pub const SLANET_NAME: &str = "slanet-plus.onnx";
+pub const SLANET_BYTES: u64 = 7_782_138;
+pub const SLANET_SHA256: &str = "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da";
+
+const SLANET: Asset = Asset {
+    name: SLANET_NAME,
+    bytes: SLANET_BYTES,
+    sha256: SLANET_SHA256,
+    url: "",
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Local,
@@ -88,6 +100,31 @@ pub fn base_ready(dir: &Path) -> Result<bool, Error> {
 
 pub fn orientation_ready(dir: &Path) -> Result<bool, Error> {
     valid(&dir.join(ORIENTATION.name), ORIENTATION)
+}
+
+/// A missing optional model is not an error. An existing file with the
+/// wrong size/hash is reported explicitly, not mistaken for an absent model.
+pub fn slanet_ready(dir: &Path) -> Result<bool, Error> {
+    let path = dir.join(SLANET.name);
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            if valid(&path, SLANET)? {
+                Ok(true)
+            } else {
+                Err(Error::Integrity)
+            }
+        }
+        Ok(_) => Err(Error::Local),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(Error::Local),
+    }
+}
+
+/// Import the pinned table-structure model from a local ONNX file. The
+/// selected name is irrelevant; publish only verified bytes to the cache.
+pub fn import_slanet(dir: &Path, source: &Path) -> Result<(), Error> {
+    import_files(dir, &[(SLANET, source.to_path_buf())])
 }
 
 /// Install only the two exact pinned OCR files. Verify and stage both before
@@ -339,6 +376,42 @@ mod tests {
         assert!(!orientation_ready(cache.path()).unwrap());
         import_orientation(cache.path(), &source.join(ORIENTATION.name)).unwrap();
         assert!(orientation_ready(cache.path()).unwrap());
+    }
+
+    #[test]
+    fn optional_slanet_distinguishes_missing_and_invalid_without_touching_base_ocr() {
+        let cache = tempfile::tempdir().unwrap();
+        let corrupt = cache.path().join(SLANET_NAME);
+        assert_eq!(slanet_ready(cache.path()), Ok(false));
+        fs::write(&corrupt, b"wrong bytes").unwrap();
+        assert_eq!(slanet_ready(cache.path()), Err(Error::Integrity));
+        assert_eq!(base_ready(cache.path()), Ok(false));
+
+        // Use the correct size so the import must verify the SHA-256.
+        let source = tempfile::NamedTempFile::new().unwrap();
+        source.as_file().set_len(SLANET_BYTES).unwrap();
+        // Windows opens verified inputs with FILE_SHARE_READ only.
+        // Close the fixture's write handle but keep its path until cleanup.
+        let source = source.into_temp_path();
+        assert_eq!(import_slanet(cache.path(), &source), Err(Error::Integrity));
+        assert_eq!(fs::read(corrupt).unwrap(), b"wrong bytes");
+        assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    #[ignore = "requires a local copy of the exact pinned public SLANet+ weights"]
+    fn imports_slanet_offline_and_accepts_prior_manual_install() {
+        let source = std::path::PathBuf::from(
+            std::env::var_os("PSEUDOCRAFT_OFFLINE_SLANET_TEST_FILE").unwrap(),
+        );
+        let cache = tempfile::tempdir().unwrap();
+        import_slanet(cache.path(), &source).unwrap();
+        assert_eq!(slanet_ready(cache.path()), Ok(true));
+        assert_eq!(base_ready(cache.path()), Ok(false));
+
+        let old_cache = tempfile::tempdir().unwrap();
+        fs::copy(source, old_cache.path().join(SLANET_NAME)).unwrap();
+        assert_eq!(slanet_ready(old_cache.path()), Ok(true));
     }
 
     #[test]

@@ -79,6 +79,21 @@ pub(super) struct GeometryV1 {
     strokes: Vec<[[i32; 2]; 2]>,
 }
 
+#[cfg(windows)]
+impl GeometryV1 {
+    pub(super) fn displayed_strokes(&self) -> Vec<[[f32; 2]; 2]> {
+        // The zero-rotation coordinate mapping is already shared with the
+        // positioned native layer. Do not mix frames on other pages.
+        if !self.complete || self.rotation != 0 {
+            return Vec::new();
+        }
+        self.strokes
+            .iter()
+            .map(|edge| edge.map(|point| point.map(|coord| coord as f32 / GRID as f32)))
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NativeV1 {
@@ -111,6 +126,39 @@ struct Candidate {
 }
 
 impl NativeV1 {
+    #[cfg(windows)]
+    pub(super) fn displayed_image_inventory(&self) -> Option<Vec<[f32; 4]>> {
+        (!self.object_inventory_incomplete).then(|| {
+            self.image_bounds
+                .iter()
+                .map(|b| b.map(|coord| coord as f32 / GRID as f32))
+                .collect()
+        })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn positioned(&self) -> Vec<super::table_review::Text> {
+        self.lines
+            .iter()
+            .map(|line| super::table_review::Text {
+                text: line.text.clone(),
+                bounds: line.bounds.map(|coord| coord as f32 / GRID as f32),
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn transcript_candidates(&self) -> Vec<super::structure::SourceLine> {
+        self.lines
+            .iter()
+            .map(|line| super::structure::SourceLine {
+                text: line.text.clone(),
+                bounds: line.bounds.map(|coord| coord as f32 / GRID as f32),
+                source: super::structure::Source::Native,
+            })
+            .collect()
+    }
+
     #[cfg(windows)]
     pub(super) fn text_bytes(&self) -> usize {
         self.lines.iter().map(|l| l.text.len()).sum()
@@ -225,7 +273,7 @@ fn displayed_rect([l, t, r, b]: [f32; 4], rotation: u16, [w, h]: [f32; 2]) -> [f
     rect(display([l, t]), display([r, b]))
 }
 
-fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f32; 4]>) {
+pub(super) fn page_metrics(geom: GeometryV1, native: NativeV1) -> (Page, dg::Frame, Vec<[f32; 4]>) {
     let candidate = !native.lines.is_empty();
     let raster = !native.image_bounds.is_empty();
     let kind = match (candidate, raster, native.object_inventory_incomplete) {

@@ -242,10 +242,11 @@ impl Document {
         engine: &mut Reader,
         page: usize,
         manual: Option<QuarterTurn>,
+        table_review: bool,
     ) -> Result<Page, Error> {
         let meta = self.pages.get(page).ok_or(Error::OutOfRange)?;
-        // The broker offers geometry and pixels only; native evidence, if
-        // any, comes from the independently bounded PDFCraft text proof.
+        // The strict PDFCraft path may prove native coverage. PDFium's
+        // positioned candidates can only corroborate individual rendered lines.
         let mut result = Page {
             page,
             page_count: self.page_count(),
@@ -254,6 +255,9 @@ impl Document {
             lines: Vec::new(),
             coverage: Coverage::NotProcessed,
             notices: vec!["pdfium_raster_review"],
+            table_hints: Vec::new(),
+            table_review: Default::default(),
+            tatr: None,
             orientation: Decision::unavailable(),
             structure: structure::analyze(Vec::new(), PageKind::Unknown),
             // Coordinates for this route are fractions of the rendered frame
@@ -300,6 +304,10 @@ impl Document {
                 result.notices.push("verified_native_preserved");
                 let decision = manual.map_or_else(Decision::unavailable, Decision::manual);
                 finish(&mut result, decision, structure, Some(admission));
+                if table_review {
+                    let native = self.table_native(&result);
+                    self.add_table_review(engine, &frame, &mut result, native);
+                }
                 return Ok(result);
             }
             Some(HybridPage::Targeted {
@@ -338,6 +346,10 @@ impl Document {
                         structure::analyze_with_line_order(orderable, PageKind::Mixed);
                     result.evidence.native_glyphs = place_native_glyphs(glyphs, order, &structure);
                     finish(&mut result, decision, structure, Some(admission));
+                    if table_review {
+                        let native = self.table_native(&result);
+                        self.add_table_review(engine, &frame, &mut result, native);
+                    }
                     return Ok(result);
                 }
                 // Failed targeted recognition must not silently return only
@@ -346,19 +358,249 @@ impl Document {
             }
             None => (),
         }
-        match engine.recognize_worker_frame(frame, manual) {
+        let mut native = None;
+        match engine.recognize_worker_frame(frame.clone(), manual) {
             Ok(read) => {
                 result.evidence.ocr = Some(OcrTransform::new(
                     dimensions,
                     None,
                     read.orientation.applied,
                 ));
-                finish(&mut result, read.orientation, read.structure, None);
+                let mut structure = read.structure;
+                if read.orientation.applied == QuarterTurn::Deg0 {
+                    native = self.native_candidates(page);
+                    if let Some(native) = &native {
+                        let candidates = native.transcript_candidates();
+                        let count;
+                        (structure, count) =
+                            native_review::prefer(structure, &candidates, |bounds, expected| {
+                                corroborate_crop(engine, &frame, bounds, expected)
+                            });
+                        if count > 0 {
+                            result.notices.push("corroborated_native_preserved");
+                        }
+                    }
+                }
+                finish(&mut result, read.orientation, structure, None);
             }
-            Err(_) => result.notices.push("recognition_unavailable"),
+            Err(_) => {
+                result.notices.push("recognition_unavailable");
+                if table_review {
+                    native = self.table_native(&result);
+                }
+            }
+        }
+        if table_review {
+            self.add_table_review(engine, &frame, &mut result, native);
         }
         Ok(result)
     }
+
+    fn native_candidates(&mut self, page: usize) -> Option<diagnostic::NativeV1> {
+        let g = self.pages.get(page)?.geometry()?;
+        let bytes = self
+            .sandbox
+            .request(self.stage.path(), &self.pdf, Request::NativeV1 { page })
+            .ok()
+            .map(zeroize::Zeroizing::new)?;
+        diagnostic::native_frame(&bytes, page, [g.width_pt, g.height_pt]).ok()
+    }
+
+    fn table_native(&mut self, page: &Page) -> Option<diagnostic::NativeV1> {
+        if page.orientation.applied != QuarterTurn::Deg0 {
+            return None;
+        }
+        self.native_candidates(page.page)
+    }
+
+    fn add_table_review(
+        &mut self,
+        engine: &mut Reader,
+        frame: &Frame,
+        page: &mut Page,
+        native: Option<diagnostic::NativeV1>,
+    ) {
+        use self::diagnostic::{geometry_frame, page_metrics};
+        use super::table_review::Status;
+
+        if page.orientation.applied != QuarterTurn::Deg0 {
+            page.table_review.status = Status::UnsupportedOrientation;
+            return;
+        }
+        let Some(g) = self.pages[page.page].geometry() else {
+            return;
+        };
+        let dims = [g.width_pt, g.height_pt];
+        let positioned = native
+            .as_ref()
+            .map_or_else(Vec::new, diagnostic::NativeV1::positioned);
+        let images = native
+            .as_ref()
+            .and_then(diagnostic::NativeV1::displayed_image_inventory);
+        let mut strokes = Vec::new();
+        if let Some(native) = native
+            && let Ok(raw) = self.sandbox.request(
+                self.stage.path(),
+                &self.pdf,
+                Request::GeometryV1 { page: page.page },
+            )
+            && let Ok(geometry) = geometry_frame(&raw, page.page, dims)
+        {
+            strokes = geometry.displayed_strokes();
+            let (geometry, _, bounds) = page_metrics(geometry, native);
+            let hints = table_review::vector(&page.structure, &geometry, &bounds, dims);
+            if !hints.is_empty() {
+                page.table_hints = hints;
+                page.table_review.status = Status::Geometry;
+                return;
+            }
+        }
+        let allow_splits = page.evidence.native_glyphs.is_empty()
+            && page.evidence.pdf_viewport.is_none()
+            && page.structure.coverage != structure::Coverage::VerifiedNative;
+        let reading = tatr_review::ReadingEvidence {
+            positioned: &positioned,
+            known_images: images.as_deref(),
+            allow_reflow: allow_splits,
+            allow_verified_empty_rows: false,
+        };
+        if let Some(mut models) = engine.take_table_transformer() {
+            let (hints, tables, report) = tatr_review::analyze(
+                &mut models,
+                frame,
+                &mut page.structure,
+                reading,
+                &strokes,
+                |bounds| tatr_review::read_table_cell(engine, frame, bounds),
+            );
+            engine.tatr = Some(models);
+            if report.native_grids > 0 || report.split_lines > 0 {
+                use_structure_lines(page);
+            }
+            page.tatr = Some(report);
+            page.table_hints = hints;
+            if !tables.is_empty() {
+                page.evidence.tatr_tables = tables;
+                return;
+            }
+        } else {
+            page.tatr = Some(TatrReport {
+                status: "modelsUnavailable",
+                ..Default::default()
+            });
+        }
+        let (hints, tables, quantities, expected) =
+            tatr_review::quantity::analyze(frame, &mut page.structure, &reading);
+        if quantities > 0 {
+            use_structure_lines(page);
+            page.tatr = Some(TatrReport {
+                status: "nativeQuantities",
+                detected: tables.len(),
+                proposals: tables.len(),
+                corroborated: tables.len(),
+                native_grids: tables.len(),
+                quantity_rows: quantities,
+                quantity_expected: expected,
+                issues: if quantities < expected {
+                    vec!["unverifiedQuantities"]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            });
+            page.table_hints = hints;
+            page.evidence.tatr_tables = tables;
+            return;
+        }
+        if !page.table_hints.is_empty() {
+            return;
+        }
+        // Do not require aligned rows, native eligibility, or a previous
+        // text-only candidate. Layout::Ambiguous is a normal fallback input.
+        if let Some(mut fallback) = engine.table_fallback.take() {
+            let (hint, report) =
+                fallback.suggest(frame, &page.structure, &positioned, |bounds, expected| {
+                    match expected {
+                        Some(text) => {
+                            corroborate_crop(engine, frame, bounds, text).then(|| text.to_owned())
+                        }
+                        None => read_cell_crop(engine, frame, bounds),
+                    }
+                });
+            page.table_hints.extend(hint);
+            page.table_review = report;
+            engine.table_fallback = Some(fallback);
+        }
+    }
+}
+
+fn use_structure_lines(page: &mut Page) {
+    page.lines = page
+        .structure
+        .lines
+        .iter()
+        .map(|line| Line {
+            text: line.text.clone(),
+            bounds: line.bounds,
+            pdf_bounds: None,
+        })
+        .collect();
+}
+
+fn corroborate_crop(
+    engine: &mut Reader,
+    frame: &Frame,
+    [l, t, r, b]: [f32; 4],
+    expected: &str,
+) -> bool {
+    let [w, h] = frame.dimensions();
+    let region = RasterRegion {
+        left: ((l * w as f32).floor() as u32).saturating_sub(2),
+        top: ((t * h as f32).floor() as u32).saturating_sub(2),
+        right: ((r * w as f32).ceil() as u32).saturating_add(2).min(w),
+        bottom: ((b * h as f32).ceil() as u32).saturating_add(2).min(h),
+    };
+    if region.w() > 900 || region.h() > 180 {
+        return false;
+    }
+    let Some(crop) = frame.crop(region) else {
+        return false;
+    };
+    let [w, h] = crop.dimensions();
+    let Ok(lines) = engine.read(crop.pixels(), w, h) else {
+        return false;
+    };
+    matches!(
+        lines.as_slice(),
+        [line] if !line.text.trim().is_empty()
+            && line.text.split_whitespace().eq(expected.split_whitespace())
+    )
+}
+
+fn read_cell_crop(engine: &mut Reader, frame: &Frame, [l, t, r, b]: [f32; 4]) -> Option<String> {
+    let [w, h] = frame.dimensions();
+    // Inward rounding on the horizontal axis cannot read a neighbouring
+    // cell. The crop has already been intersected with the source OCR line.
+    let region = RasterRegion {
+        left: (l * w as f32).ceil() as u32,
+        top: (t * h as f32).ceil() as u32,
+        right: (r * w as f32).floor() as u32,
+        bottom: (b * h as f32).floor() as u32,
+    };
+    if region.left >= region.right
+        || region.top >= region.bottom
+        || region.w() > 900
+        || region.h() > 180
+    {
+        return None;
+    }
+    let crop = frame.crop(region)?;
+    let [w, h] = crop.dimensions();
+    let mut lines = engine.read(crop.pixels(), w, h).ok()?;
+    if lines.len() != 1 {
+        return None;
+    }
+    lines.pop().map(|line| line.text)
 }
 
 fn finish(
