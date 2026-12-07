@@ -1,5 +1,6 @@
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionSource,
+    date::{ParsedDate, date_value_pattern},
     identity::person_name,
     protected::tabular_header_labels,
     surface::{boundary, canonical},
@@ -44,7 +45,9 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
                 r"|(?:^|[|\t])[\p{Zs}\t]{0,16}naissance[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}",
                 r"|\bn(?:é|e\p{M}?)(?:e|\(e\)|[·.]e)?[\p{Zs}]{1,8}le(?:[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
                 r")",
-                r"(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})",
+                "(?<v>",
+                date_value_pattern!(),
+                ")",
             )),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
@@ -740,7 +743,11 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     match category {
         Category::Siren => siren_value_end(after) && luhn(value.bytes().filter(u8::is_ascii_digit)),
         Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
-        Category::Date => birth_context_is_personal(before) && parse_date(value).is_some(),
+        Category::Date => {
+            birth_context_is_personal(before)
+                && date_value_end(after)
+                && ParsedDate::parse(value).is_some()
+        }
         Category::PhoneNumber => {
             // Avoid compact stock references. Explicit international prefixes and grouped numbers
             // carry evidence independently of field labels.
@@ -789,11 +796,25 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     }
 }
 
+// A period ending a sentence is allowed, but not another numeric component.
+fn date_value_end(after: &str) -> bool {
+    after
+        .strip_prefix(['/', '-', '.'])
+        .is_none_or(|tail| !tail.starts_with(char::is_numeric))
+}
+
 // No prefix of a longer grouped ID may seed or receive a SIREN replacement.
 fn siren_value_end(after: &str) -> bool {
-    let tail = after.trim_start_matches([' ', '\u{a0}', '\u{202f}']);
-    let tail = tail.strip_prefix(['-', '.', '/', ',']).unwrap_or(tail);
+    const SPACES: [char; 3] = [' ', '\u{a0}', '\u{202f}'];
+    let tail = after.trim_start_matches(SPACES);
     !tail.starts_with(char::is_numeric)
+        && !tail.strip_prefix(['-', '.', '/']).is_some_and(|next| {
+            next.trim_start_matches(SPACES)
+                .starts_with(char::is_numeric)
+        })
+        && !tail
+            .strip_prefix(',')
+            .is_some_and(|next| next.starts_with(char::is_numeric))
 }
 
 // An exact repeat can be useful but cannot override a nearby business label.
@@ -820,7 +841,11 @@ pub(super) fn contextual_repeat_allowed(category: Category, before: &str, after:
         .next()
         .unwrap_or(before);
     match category {
-        Category::Date => birth_context_is_personal(field) && !BUSINESS_DATE.is_match(field),
+        Category::Date => {
+            date_value_end(after)
+                && birth_context_is_personal(field)
+                && !BUSINESS_DATE.is_match(field)
+        }
         Category::Siren => siren_value_end(after) && !BUSINESS_NUMBER.is_match(field),
         _ => true,
     }

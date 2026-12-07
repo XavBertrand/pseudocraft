@@ -1,6 +1,8 @@
 use super::{
     ByteSpan, Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping,
-    ReplacementSpan, TxtError, decode,
+    ReplacementSpan, TxtError,
+    date::ParsedDate,
+    decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
     review::{masked_owner_id, separate_owner},
@@ -749,15 +751,8 @@ fn assign(
                     render_name(detection.category, &base, form, surface, attempt, allocated)
                 }
                 Category::Date => {
-                    let shifted = parse_date(surface)
-                        .and_then(|date| {
-                            date.checked_add(Duration::days(
-                                dictionary.date_shift.expect("date shift"),
-                            ))
-                        })
-                        .filter(|date| (1..=9999).contains(&date.year()))
-                        .ok_or(TxtError::PseudonymExhausted)?;
-                    date_surface(surface, shifted)
+                    shifted_date_surface(surface, dictionary.date_shift.expect("date shift"))
+                        .ok_or(TxtError::PseudonymExhausted)?
                 }
                 Category::Address => address(surface, number),
                 _ => preserve_whitespace(surface, generate(detection.category, surface, number)),
@@ -1268,6 +1263,20 @@ fn preserve_whitespace(original: &str, value: String) -> String {
     } else {
         layout(original, &value)
     }
+}
+
+// Preserve the exact output of previous dictionary versions for old surfaces.
+// The validator in snapshot.rs uses this same deterministic derivation.
+fn shifted_date_surface(surface: &str, days: i64) -> Option<String> {
+    let shift = |date: time::Date| {
+        date.checked_add(Duration::days(days))
+            .filter(|date| (1..=9999).contains(&date.year()))
+    };
+    if let Some(legacy) = parse_date(surface) {
+        return Some(date_surface(surface, shift(legacy)?));
+    }
+    let parsed = ParsedDate::parse(surface)?;
+    Some(parsed.render(shift(parsed.date)?, style))
 }
 
 fn date_surface(surface: &str, date: time::Date) -> String {

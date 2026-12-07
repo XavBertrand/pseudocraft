@@ -78,3 +78,25 @@ fn requires_registry_binding_luhn_and_the_entire_siren_value() {
         .collect();
     assert_eq!(numbers, ["638\u{202f}274\u{202f}910", "684726136"]);
 }
+
+#[test]
+fn rejects_partial_grouped_siren_values_and_round_trips_verified_fields() {
+    let source = concat!(
+        "RCS sous le numéro 638\u{202f}274\u{202f}910.\n",
+        "SIREN : 684726136 - 12345 ; facture n° 421083926.\n",
+        "Commande n° 684726136 ; prix 52,80 €.\n",
+    );
+    let mut session = TxtSession::with_seed([71; 32]);
+    let result = process(source.as_bytes(), &mut NoPredictions, &mut session).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(output.contains("SIREN : 684726136 - 12345 ; facture n° 421083926."));
+    assert!(output.contains("Commande n° 684726136 ; prix 52,80 €."));
+    let mappings: Vec<_> = session
+        .mappings()
+        .filter(|m| m.category == Category::Siren)
+        .collect();
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].original, "638\u{202f}274\u{202f}910");
+    assert_eq!(mappings[0].pseudonym.matches('\u{202f}').count(), 2);
+    assert_eq!(session.restore(output).plain_text, source);
+}

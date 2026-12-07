@@ -1,6 +1,6 @@
 use super::{
-    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, date_surface,
-    explains_key, neutral_identity, parse_date, preserve_whitespace, surname,
+    Category, Dictionary, Key, Revision, TxtError, TxtSession, canonical, explains_key,
+    neutral_identity, preserve_whitespace, shifted_date_surface, surname,
 };
 use crate::txt::{
     detection::Form,
@@ -14,7 +14,6 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, LazyLock},
 };
-use time::Duration;
 
 const LEGACY_VERSION: u32 = 1;
 const STRUCTURAL_SUFFIX_VERSION: u32 = 2;
@@ -187,11 +186,10 @@ impl TxtSession {
                 return Err(TxtError::Integrity);
             }
             if category == Category::Date {
-                let shifted = parse_date(&original)
-                    .and_then(|date| date.checked_add(Duration::days(date_shift?)))
-                    .filter(|date| (1..=9999).contains(&date.year()))
-                    .ok_or(TxtError::Integrity)?;
-                if preserve_whitespace(&original, date_surface(&original, shifted)) != pseudonym {
+                let expected =
+                    shifted_date_surface(&original, date_shift.ok_or(TxtError::Integrity)?)
+                        .ok_or(TxtError::Integrity)?;
+                if preserve_whitespace(&original, expected) != pseudonym {
                     return Err(TxtError::Integrity);
                 }
             }

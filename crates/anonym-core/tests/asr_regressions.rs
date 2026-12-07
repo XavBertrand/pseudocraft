@@ -111,3 +111,65 @@ fn near_spellings_are_not_merged_without_independent_identity_evidence() {
     assert!(names.iter().all(|name| !rewritten.contains(name)));
     assert_eq!(session.restore(rewritten).plain_text, source);
 }
+
+#[test]
+fn expanded_birth_formats_leave_professional_chronology_exactly_intact() {
+    let source = concat!(
+        "État civil : l’intéressé est né(e) le 29.02.1996.\r\n",
+        "Date de naissance : 07 September 1977\r\n",
+        "Date de naissance : 1er août 2000\r\n",
+        "Date de naissance : 31.02.2020\r\n",
+        "Date de naissance : 01.02.2020.123\r\n",
+        "Date de naissance : [à compléter]\r\n",
+        "Embauche le 04.03.2019 ; licenciement le 13 March 2023 ; ancienneté au 12.02.2012.\r\n",
+        "Échéance le 1er juin 2024 ; jugement du 17 January 2018 ; contrat du 03.04.2005.\r\n",
+        "Facture FA-30074 : 418,90 € ; référence dossier 761520000.\r\n",
+    );
+    let mut session = TxtSession::with_seed([113; 32]);
+    let output = process(source.as_bytes(), &mut Predictions(&[]), &mut session).unwrap();
+    let dates: Vec<_> = session
+        .mappings()
+        .filter(|m| m.category == Category::Date)
+        .collect();
+    assert_eq!(dates.len(), 3);
+    let mut expected = source.to_owned();
+    for value in ["29.02.1996", "07 September 1977", "1er août 2000"] {
+        let mapping = dates.iter().find(|m| m.original == value).unwrap();
+        assert_ne!(mapping.original, mapping.pseudonym);
+        expected = expected.replace(value, &mapping.pseudonym);
+    }
+    assert_eq!(output.bytes, expected.as_bytes());
+    assert_eq!(session.restore(&expected).plain_text, source);
+}
+
+#[test]
+fn birth_date_snapshot_revalidates_exact_replacements_and_legacy_month_style() {
+    use anonym_core::txt::TxtError;
+
+    let source = "Date de naissance : 29.02.1996.\nDate de naissance : 07 September 1977.\n";
+    let mut session = TxtSession::with_seed([114; 32]);
+    let output = process(source.as_bytes(), &mut Predictions(&[]), &mut session).unwrap();
+    let text = std::str::from_utf8(&output.bytes).unwrap();
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(reopened.restore(text).plain_text, source);
+
+    let mut corrupt = serde_json::to_value(session.snapshot()).unwrap();
+    corrupt["substitutions"][0]["pseudonym"] = "04.05.1967".into();
+    assert!(matches!(
+        TxtSession::from_snapshot(serde_json::from_value(corrupt).unwrap()),
+        Err(TxtError::Integrity)
+    ));
+
+    let mut legacy = serde_json::to_value(session.snapshot()).unwrap();
+    legacy["date_shift"] = 366.into();
+    legacy["substitutions"] = serde_json::json!([{
+        "category": "date",
+        "original": "29 Février 2000",
+        "pseudonym": "01 mars 2001"
+    }]);
+    let reopened = TxtSession::from_snapshot(serde_json::from_value(legacy).unwrap()).unwrap();
+    assert_eq!(
+        reopened.restore("01 mars 2001").plain_text,
+        "29 Février 2000"
+    );
+}
