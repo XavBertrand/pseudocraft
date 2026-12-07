@@ -110,3 +110,11 @@ avant d’examiner les résultats. Avant de fixer des seuils, mesurer variabilit
 et intervalles par bootstrap **de documents** et publier les effectifs par classe.
 
 Voir [étude des sources externes](external-sources.md).
+
+[Première baseline TXT](first-baseline.md). Le job Windows existant archive
+aussi les agrégats de sa qualification géométrique LPAC. Les contrôles
+bloquants de la géométrie restent ceux du scoreur d’origine (y compris les
+mauvaises associations numériques et les fausses grilles). L’adaptateur M7
+expose les comptes à côté du CER/WER **historique** Linux, sans fusionner les
+séries. Ces artefacts ne contiennent ni projection Markdown de document ni
+binaire.
