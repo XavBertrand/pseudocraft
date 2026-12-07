@@ -296,11 +296,14 @@ def markdown(results):
         def timing(key, scale=1):
             values = [result["performance"][side][key] for side in ("avant", "après")]
             return " → ".join(f"{n / scale:.2f}" if n is not None else "n/a" for n in values)
+        host_a, host_b = (result["performance"][side]["host"] for side in ("avant", "après"))
+        host_note = (" Matériel différent : aucun delta de performance attribuable au moteur."
+                     if host_a != host_b else "")
         lines.extend(["", f"CPU processus (s) : {timing('cpu_seconds')} ; pic RSS (Mio) : "
                       f"{timing('peak_rss_bytes', 2**20)} ; médiane/p95 moteur (ms) : "
                       f"{timing('median_engine_ms')} / {timing('p95_engine_ms')}. "
                       "Mesures descriptives, pas un seuil de performance. "
-                      "Pas de comparaison de processus complet s’il y a découpage.",
+                      "Pas de comparaison de processus complet s’il y a découpage." + host_note,
                       "", "Régressions techniques ou métier : " +
                       (json.dumps(result["regressions"], ensure_ascii=False) if result["regressions"] else "aucune mesurée."), ""])
     return "\n".join(lines)

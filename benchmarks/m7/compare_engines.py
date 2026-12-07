@@ -12,7 +12,7 @@ KEYS = ("gold", "predicted", "exact", "overlap", "residual", "exported_gold")
 SAFE = re.compile(r"[A-Za-z0-9_-]{1,120}\Z")
 CAUSES = ("ignored", "partial_mask", "detected_not_replaced", "replacement_retains_surface")
 HIGH_RISK = {"nir", "iban", "credit_card", "bank_account", "passport", "driving_licence", "employee_id", "student_id"}
-LABELS = set("person organization location address email phone_number date iban nir siren siret username case_id credit_card bank_account license_plate passport url employee_id student_id driving_licence".split())
+LABELS = set("person organization location address email phone_number date iban nir siren siret username case_id credit_card bank_account license_plate passport url employee_id student_id driving_licence identity_card".split())
 
 
 def fraction(numerator, denominator):
