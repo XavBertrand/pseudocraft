@@ -52,3 +52,30 @@ NIR](risk-qualification.md).
 - Comparer chaque changement à la même référence de code et de modèle,
   en apportant les effectifs et les blocages. Ne pas déclarer généralisé
   un gain mesuré uniquement sur les trois sources déjà diagnostiquées.
+
+
+## Critères permanents pour les PR moteur
+
+- Publier un avant/après sur **tous** les corpus de régression à versions,
+  annotations et méthodes de score identiques, puis un résultat distinct sur
+  un lot de qualification indépendant. Figer ce lot avant tout changement
+  de règles en M7.1 ; ne pas s’en servir pour les ajuster.
+- Afficher les exports sans résidu annoté à la fois parmi les exports et
+  parmi tous les documents tentés. Afficher aussi le taux de fuite critique
+  parmi les exports évalués, ainsi que les taux de revue obligatoire et
+  d’erreur technique parmi tous les documents tentés. Garder les effectifs
+  et les cas non évalués visibles.
+- Suivre la sur-pseudonymisation et la préservation des informations métier
+  annotées, en plus de la détection et de la restauration exacte. Ne pas
+  accepter un gain de sûreté qui ne vient que d’un surcroît d’abstention.
+
+## M7.3 – Diagnostic des erreurs d’intégrité à la réécriture
+
+Distinguer les causes internes actuellement regroupées sous
+`TxtError::Integrity` avec des codes de diagnostic non nominatifs, sans
+journaliser les valeurs, le texte ni le dictionnaire. Ajouter des tests de
+régression pour les onze cas OpenPII épinglés dans le [bilan M7.0](m7.0-closeout.md).
+Une meilleure explication ne doit jamais autoriser un export si la
+réécriture ou sa restauration ne satisfait pas les gardes d’intégrité.
+Les tests doivent vérifier à la fois le motif rapporté et l’absence
+d’export lorsque l’intégrité n’est pas démontrée.
