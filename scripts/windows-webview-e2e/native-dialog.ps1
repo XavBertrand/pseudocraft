@@ -87,17 +87,31 @@ function Submit-SaveViaAccessibility([IntPtr]$Dialog, [int]$OwnerPid, [string]$F
     $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $edit = [System.Windows.Automation.ControlType]::Edit
-    # In the modern common dialog, the filename edit is scoped to the
-    # filename host. Do not select any Edit by name or by position.
+    # Depending on the common dialog provider, the filename ID can be
+    # exposed on the edit itself or on its container.
     $hosts = @('FileNameControlHost', '1148') | ForEach-Object {
         $root.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($id, $_)) |
             ForEach-Object { $_ }
     }
     $fields = @($hosts | ForEach-Object {
+        if ($_.Current.ControlType -eq $edit) { $_ }
         $_.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit)) |
             ForEach-Object { $_ }
     } | Where-Object { $_.Current.ProcessId -eq $OwnerPid -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen } |
         Group-Object -Property { $_.GetRuntimeId() -join ':' } | ForEach-Object { $_.Group[0] })
+    if ($fields.Count -eq 0) {
+        # Some save dialogs expose the filename edit directly with the
+        # shell's edit ID. Require its filename label as well as that ID.
+        $fields = @($root.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit)) |
+            ForEach-Object { $_ } | Where-Object {
+                $current = $_.Current
+                $current.ProcessId -eq $OwnerPid -and $current.IsEnabled -and !$current.IsOffscreen -and
+                    $current.AutomationId -eq '1001' -and (
+                        $current.Name -match '^(File name|Nom du fichier)\s*:?$' -or
+                        ($null -ne $current.LabeledBy -and
+                            $current.LabeledBy.Current.Name -match '^(File name|Nom du fichier)\s*:?$'))
+            })
+    }
     if ($fields.Count -ne 1) { return 'accessibility_filename_unavailable' }
     $okType = [System.Windows.Automation.ControlType]::Button
     $okCondition = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(

@@ -617,8 +617,10 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     assert_selection_count(driver, 1)
     driver.step("detaching the selected occurrence while preserving the original group alias")
     driver.button("Dissocier")
-    driver.locate(second + "[@data-export-state='unavailable' and not(@data-identity-owner)]")
-    check("detaching one mention changed the other group's pseudonym", alias_value(driver, group) == first)
+    remaining = first_exact + "/ancestor::*[contains(@class,'identity-map-group')][1]"
+    wait_alias(driver, remaining, first)
+    detached_alias = alias_value(driver, second, not_alias=first)
+    check("detaching one mention did not prepare a distinct pseudonym", detached_alias)
     driver.step("selecting the detached occurrence for recategorization")
     clear_map_selection(driver)
     driver.click(second_row)
