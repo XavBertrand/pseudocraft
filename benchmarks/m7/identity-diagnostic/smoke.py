@@ -47,6 +47,35 @@ def main():
         assert private["source"] == text
         assert private["replacements"][0]["source"] == {"start": start, "end": end}
         assert private["replacements"][0]["pseudonym"] != marked
+        analysis_dir = root / "analysis"
+        analysis_dir.mkdir(mode=0o700)
+        query = root / "query.txt"
+        query.write_text(marked, encoding="utf-8")
+        analyzer = [sys.executable, str(Path(__file__).with_name("analyze.py")),
+                    "--report", str(detailed_dir / "identity-private.json")]
+        found = subprocess.run(analyzer + ["--out", str(analysis_dir), "--query-file", str(query)],
+                               capture_output=True, timeout=30, check=False)
+        assert found.returncode == 0, "offline analysis of a real diagnostic report failed"
+        for name in ("analyse-aggregate.json", "analyse-aggregate.md"):
+            for marker in (marked.encode(), b"XX-2048", b"982676313", source.name.encode()):
+                assert marker not in (analysis_dir / name).read_bytes()
+        assert json.loads((analysis_dir / "FOCUS.json").read_bytes()) == [{"start": start, "end": end}]
+        compiled = root / "compiled"
+        compiled.mkdir(mode=0o700)
+        prepare = analyzer + ["--out", str(compiled), "--txt", str(source), "--annotations", str(gold)]
+        result = subprocess.run(prepare, capture_output=True, timeout=30, check=False)
+        assert result.returncode == 0, "compiling exact references from local annotations failed"
+        assert json.loads((compiled / "ORACLE.json").read_bytes()) == json.loads(oracle.read_bytes())
+        replay_dir = root / "replayed"
+        replay_dir.mkdir(mode=0o700)
+        replay = subprocess.run([str(binary), "--txt", str(source), "--out", str(replay_dir),
+                                 "--gold", str(compiled / "GOLD.json"), "--oracle",
+                                 str(compiled / "ORACLE.json")], capture_output=True,
+                                timeout=30, check=False)
+        assert replay.returncode == 0, "compiled oracle could not be replayed"
+        measures = json.loads((replay_dir / "identity-aggregate.json").read_bytes())
+        assert measures["reference_scores"]["exact_typed_matches"] == 1
+        assert measures["strict_rewrite"] == "rewritten_and_reversed"
     print("M7.3 synthetic CLI/opt-in/confidentiality smoke: PASS")
 
 

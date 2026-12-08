@@ -121,3 +121,120 @@ non-détection.
   ne pas assimiler ces chiffres à ceux de l’application ni comparer entre
   machines. La mesure inclut l’instrumentation. Une série de référence doit
   isoler l’effet du traçage, avec modèles et fichier identiques.
+
+## Exploiter un rapport déjà produit, sans refaire l’inférence
+
+Depuis le dépôt, avec **Python 3.11** (bibliothèque standard, aucun `pip`) :
+
+```bash
+ANALYSE="benchmarks/m7/identity-diagnostic/analyze.py"
+REPORT="/chemin/prive/identity-private.json"
+SORTIE="$(mktemp -d "$HOME/pc-analyse.XXXXXXXX")"
+python3 "$ANALYSE" --report "$REPORT" --out "$SORTIE" --find --private-details
+```
+
+Sous Windows natif :
+
+```powershell
+$Analyse = ".\benchmarks\m7\identity-diagnostic\analyze.py"
+$Report = "C:\chemin\prive\identity-private.json"
+$Sortie = Join-Path $env:LOCALAPPDATA ("PC-Analyse-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $Sortie | Out-Null
+py -3.11 $Analyse --report $Report --out $Sortie --find --private-details
+```
+
+Omettre `--find` pour la seule ventilation du document, et `--private-details`
+pour ne produire que les agrégats. Avec `--find`, taper le nom dans la saisie
+masquée, pas dans la ligne de commande. Pour automatiser, remplacer cette
+option par `--query-file` avec un fichier UTF-8 privé. La recherche est
+littérale sur des mots entiers, ignore la casse, accepte les différences
+d’espacement (y compris les retours à la ligne), mais pas les accents ou
+graphies différents. Relancer **l’analyse du rapport**, pas le moteur, pour
+chaque variante. Elle donne tous les intervalles en octets, sans normaliser
+le texte source.
+
+- **`analyse-aggregate.md` et `analyse-aggregate.json`** : seuls fichiers
+  conçus pour être partagés, sous réserve des règles du dossier. Les motifs
+  officiels (`identifier`, `ambiguous_identity`, `identity_conflict`) sont
+  comptés une fois par décision, avec sa catégorie. Zéro candidat compatible
+  signifie zéro dans le plan de revue, pas une preuve d’absence d’identité.
+- **`occurrences-locales.json`** : contexte, emplacement, étapes et valeurs
+  proposées ; `exact`, `overlap` et `related` distinguent l’intervalle exact,
+  un chevauchement et une relation explicitement tracée (par exemple le
+  gagnant d’un arbitrage). Les groupes de la trace et les groupes proposés
+  par le plan ont des numérotations différentes.
+- **`anomalies-locales.json`** (optionnel) : décisions et indices au même
+  intervalle ; formes identiques après casse, ponctuation et civilité simple
+  réparties entre groupes proposés. Ce dernier signal peut aussi indiquer un
+  homonyme. Il ne couvre ni toutes les graphies ni les rapprochements flous.
+- **`FOCUS.json`** : premiers 128 intervalles ciblés ; au-delà, les suivants
+  sont écrits dans `FOCUS-02.json`, etc. Utiliser un fichier par rejeu avec
+  l’option existante `--focus`. Pas de fichier si aucun résultat et aucun
+  rejeu automatique. **Ne partager ni ces fichiers ni les autres sorties
+  locales.**
+
+**Interprétation.** Dans `seed_resolve`, `overlapping_winner` prouve
+qu’un autre intervalle a gagné à cette étape, pas lequel des critères
+(priorité de source, confiance, longueur ou départage) a décidé à lui
+seul. La matrice indique les sources lorsque le gagnant est retrouvable.
+`seed_containment.no_single_contained_model_fragment` regroupe plusieurs
+conditions : aucun recouvrement, plusieurs recouvrements ou fragment
+incompatible (source, catégorie, limites, etc.). Ce code ne prouve pas une
+fragmentation à lui seul. Dans `consolidation`,
+`covered_model_fragment`, `covered_review` et `exact_duplicate_of_seed`
+sont des suppressions documentées, pas nécessairement des échecs. Pour le
+rattachement, lire les signaux `identity_claim`, `propagation` et
+`recovery`. Un signal apparié par intervalle et catégorie est un indice,
+pas la cause unique de la décision ; les signaux sans catégorie sont
+décomptés séparément. Une absence de signal reste non expliquée.
+Les événements peuvent se répéter pour une même mention. Ne pas soustraire
+`seed_output` de `seed_input` pour compter des erreurs.
+
+**Scores bruts plafonnés.** Les statistiques donnent séparément les
+événements conservés, perdus par plafond et exclus par focus. Si des
+scores sont absents, le rapport existant ne permet pas de les récupérer.
+Relancer avec `--focus` seulement si ces scores sont nécessaires pour
+trancher entre détection et arbitrage. Même alors, contrôler le compteur
+`dropped` et tenir compte du découpage/tokenisation des fenêtres.
+Un score brut n’est pas à lui seul une décision du moteur.
+
+### Préparer une petite expérience oracle locale
+
+1. Choisir quelques identités (inclure un homonyme ou une variante difficile).
+   Faire la recherche pour chaque graphie et ouvrir
+   `ANNOTATIONS-a-relire.json` dans le dossier privé. Si possible, annoter
+   en relisant **le texte original**, avant de regarder le parcours prédit.
+   Combiner les intervalles des différents brouillons dans un fichier de
+   travail privé. Ajouter les variantes manquantes si nécessaire, sans
+   prendre les sorties du moteur pour référence.
+2. Relire le contexte de chaque occurrence. Garder uniquement les
+   occurrences annotées, remplir `category` (`person` ou `organization`)
+   et `owner` (entier positif arbitraire, commun aux variantes d’une même
+   personne ou organisation, différent pour les homonymes). Ne pas deviner
+   si l’identité est indéterminable. Ajouter éventuellement dans
+   `legal_negative` des intervalles `{start, end}` à préserver.
+3. Dans un **autre** dossier privé vide, générer les entrées :
+
+   ```bash
+   REF="$(mktemp -d "$HOME/pc-oracle.XXXXXXXX")"
+   python3 "$ANALYSE" --report "$REPORT" --txt "$TXT" \
+     --annotations "$ANNOTATIONS" --out "$REF"
+   ESSAI="$(mktemp -d "$HOME/pc-oracle-run.XXXXXXXX")"
+   ./scripts/run-m73-identity-diagnostic.sh --txt "$TXT" \
+     --oracle "$REF/ORACLE.json" --gold "$REF/GOLD.json" --out "$ESSAI"
+   ```
+
+   Sous PowerShell : `py -3.11 $Analyse --report $Report --txt $Txt
+   --annotations $Annotations --out $Ref`, puis
+   `& .\target\release\m73-identity-diagnostic.exe --txt $Txt
+   --oracle "$Ref\ORACLE.json" --gold "$Ref\GOLD.json" --out $Essai`.
+   Créer les dossiers privés `$Ref` et `$Essai` au préalable.
+
+La conversion vérifie que le TXT correspond octet pour octet au corps du
+diagnostic après son éventuel BOM et rejette les intervalles hors limites,
+les chevauchements et les annotations non confirmées. Utiliser ensuite ce
+même TXT pour rejouer. Limite oracle existante : 1 Mio de TXT et 4 096
+annotations. Le résolveur ne reçoit que les intervalles et catégories ;
+les groupes de référence restent dans `GOLD.json`. Un petit lot ciblé
+sert à juger la cohérence des mentions annotées, **pas** à mesurer un
+rappel global ni à qualifier la confidentialité d’un document complet.
