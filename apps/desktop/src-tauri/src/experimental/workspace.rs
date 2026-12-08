@@ -77,6 +77,7 @@ struct DocumentViewDetails {
     substitutions: Option<u64>,
     can_edit_mappings: bool,
     review_snapshot_too_large: bool,
+    history_hidden: bool,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -94,6 +95,7 @@ impl From<ExportRecord> for DocumentView {
                 substitutions: record.document.statistics.get("substitutions").copied(),
                 can_edit_mappings: false,
                 review_snapshot_too_large: false,
+                history_hidden: false,
             }),
             error: None,
         }
@@ -373,13 +375,14 @@ impl Workspace {
         let mut documents: Vec<_> = store
             .list_exports(&case.id)?
             .into_iter()
-            .map(|id| match store.export_record(&id) {
-                Ok(record) => {
+            .map(|id| match store.export_record_with_history(&id) {
+                Ok((record, hidden)) => {
                     let has_snapshot = record.state == ExportState::Published
                         && store.has_review_snapshot(&id).unwrap_or_default();
                     let mut view = DocumentView::from(record);
                     if let Some(details) = &mut view.details {
                         details.can_edit_mappings = has_snapshot;
+                        details.history_hidden = hidden;
                         details.review_snapshot_too_large = details.state == ExportState::Published
                             && store.review_snapshot_too_large(&id).unwrap_or_default();
                     }
@@ -853,6 +856,18 @@ impl Workspace {
             return Err(Error::NotExported);
         }
         Ok(store)
+    }
+
+    pub fn set_export_history_hidden(
+        &mut self,
+        selection: &Selection,
+        operation_id: &str,
+        hidden: bool,
+    ) -> Result<CaseView, Error> {
+        self.require_selection(selection)?;
+        self.write_store()?
+            .set_export_history_hidden(&selection.case_id, operation_id, hidden)?;
+        self.snapshot(selection)
     }
 
     pub fn verify(&self, selection: &Selection, operation_id: &str) -> Result<(), Error> {

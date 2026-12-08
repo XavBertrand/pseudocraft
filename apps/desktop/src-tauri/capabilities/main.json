@@ -34,6 +34,7 @@
     "allow-delete-case",
     "allow-case-history",
     "allow-reopen-case-mappings",
-    "allow-verify-case-export"
+    "allow-verify-case-export",
+    "allow-set-experimental-export-history-hidden"
   ]
 }

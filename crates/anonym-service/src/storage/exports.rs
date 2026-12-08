@@ -1054,6 +1054,19 @@ impl Store {
         Err(StoreError::ProtectionUnavailable.into())
     }
 
+    pub fn export_record_with_history(&self, _: &str) -> Result<(ExportRecord, bool), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn set_export_history_hidden(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<(), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn verify_export(&self, _: &str) -> Result<(), ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }

@@ -31,6 +31,7 @@ fn main() {
             "case_history",
             "reopen_case_mappings",
             "verify_case_export",
+            "set_experimental_export_history_hidden",
         ]),
     ))
     .expect("valid PseudoCraft Tauri configuration");

@@ -639,6 +639,21 @@ async fn export_txt(
 }
 
 #[tauri::command]
+async fn set_experimental_export_history_hidden(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+    hidden: bool,
+) -> Result<CaseView, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .set_export_history_hidden(&selection, &operation_id, hidden)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn verify_case_export(
     app: AppHandle,
     selection: Selection,
@@ -833,6 +848,7 @@ pub fn run() {
             cancel_txt_review,
             export_txt,
             verify_case_export,
+            set_experimental_export_history_hidden,
             deanonymize_text,
             reveal_in_folder,
             copy_file_to_clipboard,

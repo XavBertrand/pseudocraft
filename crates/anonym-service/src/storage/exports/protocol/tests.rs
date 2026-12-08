@@ -577,7 +577,7 @@ fn v1_migrates_with_history_and_rolls_back_on_invalid_schema() {
         .connection
         .execute_batch(
             "DROP TRIGGER case_with_unresolved_export;
-         DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents; PRAGMA user_version = 1;",
+         DROP TABLE export_history_visibility; DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents; PRAGMA user_version = 1;",
         )
         .unwrap();
     drop(store);
@@ -588,7 +588,7 @@ fn v1_migrates_with_history_and_rolls_back_on_invalid_schema() {
         .connection
         .execute_batch(
             "DROP TRIGGER case_with_unresolved_export;
-         DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents;
+         DROP TABLE export_history_visibility; DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents;
          CREATE TABLE exports (old INTEGER); PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -1837,7 +1837,7 @@ fn v2_preserves_existing_exports_and_records_snapshot_size_limit_without_blockin
     let mut store = setup.store();
     store
         .connection
-        .execute_batch("DROP TABLE review_snapshots; PRAGMA user_version = 2;")
+        .execute_batch("DROP TABLE export_history_visibility; DROP TABLE review_snapshots; PRAGMA user_version = 2;")
         .unwrap();
     drop(store);
     store = setup.store();
@@ -1866,4 +1866,54 @@ fn v2_preserves_existing_exports_and_records_snapshot_size_limit_without_blockin
         store.reopen_review(&setup.case_id, &record.revision_id, &record.id),
         Err(ExportError::OperationNotFound)
     ));
+}
+
+#[test]
+fn export_history_visibility_migrates_persists_and_preserves_restoration() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    store
+        .connection
+        .execute_batch("DROP TABLE export_history_visibility; PRAGMA user_version = 3;")
+        .unwrap();
+    drop(store);
+
+    store = setup.store();
+    let id = &setup.old.id;
+    assert!(!store.export_record_with_history(id).unwrap().1);
+    let other = store.create_case("Other synthetic case").unwrap();
+    assert_eq!(
+        store.set_export_history_hidden(&other.id, id, true),
+        Err(ExportError::OperationNotFound)
+    );
+
+    // A missing artifact deliberately does not prevent changing this UI metadata.
+    let target = &setup.old.document.destination_path;
+    let moved = target.with_extension("test-moved");
+    fs::rename(target, &moved).unwrap();
+    store
+        .set_export_history_hidden(&setup.case_id, id, true)
+        .unwrap();
+    assert!(!target.exists());
+    fs::rename(moved, target).unwrap();
+    drop(store);
+
+    store = setup.store();
+    let (record, hidden) = store.export_record_with_history(id).unwrap();
+    assert!(hidden);
+    assert_eq!(record.revision_id, setup.old.revision_id);
+    assert_eq!(store.list_exports(&setup.case_id).unwrap(), [id.as_str()]);
+    setup.assert_history(&store);
+    assert_eq!(
+        store.set_export_history_hidden(&other.id, id, false),
+        Err(ExportError::OperationNotFound)
+    );
+    store
+        .set_export_history_hidden(&setup.case_id, id, false)
+        .unwrap();
+    drop(store);
+
+    let store = setup.store();
+    assert!(!store.export_record_with_history(id).unwrap().1);
+    setup.assert_history(&store);
 }
