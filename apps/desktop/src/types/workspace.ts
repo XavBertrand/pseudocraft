@@ -114,6 +114,9 @@ export interface ReviewDraft {
     separated: number[];
     decisions: (ReviewDecision | null)[];
     mapping: MappingEdit[];
+    reclassified?: ManualSpan[];
+    merged?: MergedReviewMention[];
+    canonical_labels?: CanonicalLabel[];
   };
 }
 
@@ -129,11 +132,23 @@ export interface MappingEdit {
   target: MappingTarget;
 }
 
+export interface CanonicalLabel {
+  target: MappingTarget;
+  label: string;
+}
+
+export interface MergedReviewMention extends ManualSpan {
+  fragments: Pick<ManualSpan, "start" | "end">[];
+}
+
 export interface ReviewEdits {
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
   mapping?: MappingEdit[];
+  reclassified?: ManualSpan[];
+  merged?: MergedReviewMention[];
+  canonical_labels?: CanonicalLabel[];
   decisions?: (ReviewDecision | { action: "automatic" })[];
 }
 

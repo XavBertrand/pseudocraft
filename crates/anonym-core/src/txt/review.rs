@@ -118,6 +118,12 @@ pub(super) fn identity_category(category: Category) -> bool {
     matches!(category, Category::Person | Category::Organization)
 }
 
+/// Explicit mapping can group locations without changing detection or the
+/// decision protocol. Other categories have format-specific pseudonyms.
+pub(super) fn mapping_category(category: Category) -> bool {
+    identity_category(category) || category == Category::Location
+}
+
 impl DetectionReport {
     /// Apply one explicit choice per pending range, bound to the workspace's review plan.
     pub fn resolve_review(
@@ -189,7 +195,7 @@ impl DetectionReport {
         span: ByteSpan,
         category: Category,
     ) -> Result<(), TxtError> {
-        if !identity_category(category)
+        if !mapping_category(category)
             || !self
                 .entities
                 .iter()
@@ -228,7 +234,7 @@ impl DetectionReport {
                 .binary_search_by_key(&span, Detection::span)
                 .ok()
                 .map(|index| &self.entities[index])
-                .filter(|item| identity_category(item.category))
+                .filter(|item| mapping_category(item.category))
                 .filter(|item| {
                     !matches!(
                         self.review_choices.get(&item.span),
@@ -364,7 +370,8 @@ impl IdentityChoice {
 }
 
 pub(super) fn valid_custom_alias(alias: &str, category: Category) -> bool {
-    !alias.is_empty()
+    mapping_category(category)
+        && !alias.is_empty()
         && alias.len() <= 160
         && alias == alias.trim()
         && alias.chars().all(|c| {

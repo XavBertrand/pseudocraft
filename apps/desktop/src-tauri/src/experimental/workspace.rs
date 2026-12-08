@@ -1,4 +1,5 @@
 use super::Error;
+mod canonical_labels;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
@@ -156,6 +157,12 @@ pub struct ReviewEdits {
     decisions: Vec<ReviewDecision>,
     #[serde(default)]
     mapping: Vec<MappingEdit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reclassified: Vec<ManualSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merged: Vec<MergedMention>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    canonical_labels: Vec<CanonicalLabel>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -168,6 +175,22 @@ struct ManualSpan {
     separate: bool,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MergedMention {
+    start: usize,
+    end: usize,
+    category: Category,
+    fragments: Vec<ByteSpan>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CanonicalLabel {
+    target: MappingTarget,
+    label: String,
+}
+
 #[derive(Clone, Serialize)]
 struct HistoricalEdits {
     excluded: Vec<usize>,
@@ -175,6 +198,12 @@ struct HistoricalEdits {
     separated: Vec<usize>,
     mapping: Vec<MappingEdit>,
     decisions: Vec<Option<ReviewDecision>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reclassified: Vec<ManualSpan>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    merged: Vec<MergedMention>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    canonical_labels: Vec<CanonicalLabel>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -539,19 +568,40 @@ impl Workspace {
             })
             .map(|(item, _)| item.span())
             .collect();
+        let direct = resolve_direct_edits(
+            &draft,
+            &stored.edits,
+            &excluded.iter().copied().collect(),
+            &separated.iter().copied().collect(),
+        )
+        .map_err(|_| Error::HistoricalReviewConflict)?;
         let mut mapping = stored.edits.mapping;
         mapping.retain_mut(|edit| {
-            let known = automatic.iter().any(|(span, _)| span == &edit.span)
-                || resolved_pending.contains(&edit.span)
-                || stored
-                    .edits
-                    .added
-                    .iter()
-                    .any(|item| item.start == edit.span.start && item.end == edit.span.end);
+            let known = direct
+                .replacements
+                .iter()
+                .any(|item| item.span() == edit.span)
+                || (!direct.consumed.contains(&edit.span)
+                    && (automatic.iter().any(|(span, _)| span == &edit.span)
+                        || resolved_pending.contains(&edit.span)
+                        || stored
+                            .edits
+                            .added
+                            .iter()
+                            .any(|item| item.span() == edit.span)));
             let restored = known && plan.restore_mapping(&stored.keys, edit);
             reconcile |= !restored;
             restored
         });
+        let mut canonical_labels = stored.edits.canonical_labels;
+        for label in &mut canonical_labels {
+            let mut reference = MappingEdit {
+                span: ByteSpan { start: 0, end: 0 },
+                target: label.target.clone(),
+            };
+            reconcile |= !plan.restore_mapping(&stored.keys, &mut reference);
+            label.target = reference.target;
+        }
         // Do not partially rebase a relationship graph. Reconciliation needs
         // clear user action, not silently dropping or reassigning saved edits.
         if reconcile {
@@ -563,6 +613,9 @@ impl Workspace {
             decisions,
             mapping,
             added: stored.edits.added,
+            reclassified: stored.edits.reclassified,
+            merged: stored.edits.merged,
+            canonical_labels,
         };
         let mut view = review_view(selection, &revision_id, &draft, &plan)?;
         view.historical_edits = Some(historical_edits.clone());
@@ -1107,6 +1160,144 @@ fn automatic_keys(draft: &TxtDraft) -> Vec<(ByteSpan, Category)> {
         .collect()
 }
 
+impl ManualSpan {
+    fn span(&self) -> ByteSpan {
+        ByteSpan {
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirectEdits {
+    consumed: BTreeSet<ByteSpan>,
+    replacements: Vec<ManualSpan>,
+}
+
+fn direct_category(category: Category) -> bool {
+    matches!(
+        category,
+        Category::Person | Category::Organization | Category::Location | Category::Address
+    )
+}
+
+fn resolve_direct_edits(
+    draft: &TxtDraft,
+    edits: &ReviewEdits,
+    excluded: &BTreeSet<usize>,
+    separated: &BTreeSet<usize>,
+) -> Result<DirectEdits, Error> {
+    let count = edits.reclassified.len().saturating_add(edits.merged.len());
+    let mut result = DirectEdits::default();
+    if count == 0 {
+        return Ok(result);
+    }
+    if count > 4096 || edits.added.len() > MAX_INPUT {
+        return Err(Error::InvalidReview);
+    }
+    let text = draft.text();
+    let report = draft.report();
+    let mut sources: Vec<_> = report
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.span(), item.category(), Some(index)))
+        .chain(
+            edits
+                .added
+                .iter()
+                .map(|item| (item.span(), item.category, None)),
+        )
+        .collect();
+    sources.sort_unstable_by_key(|(span, _, _)| *span);
+    if sources.iter().any(|(span, _, _)| {
+        span.start >= span.end
+            || text
+                .get(span.start..span.end)
+                .is_none_or(|value| value.trim() != value)
+    }) || sources
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        return Err(Error::InvalidReview);
+    }
+    let eligible = |category: Category, index: Option<usize>| {
+        direct_category(category)
+            && !category.requires_masking()
+            && index.is_none_or(|i| !excluded.contains(&i) && !separated.contains(&i))
+    };
+    for label in &edits.reclassified {
+        let span = label.span();
+        let index = sources
+            .binary_search_by_key(&span, |(span, _, _)| *span)
+            .map_err(|_| Error::InvalidReview)?;
+        let (_, original, automatic_index) = sources[index];
+        if !eligible(original, automatic_index)
+            || !direct_category(label.category)
+            || label.category == original
+            || report.overlaps_pending_review(span)
+            || !result.consumed.insert(span)
+        {
+            return Err(Error::InvalidReview);
+        }
+        result.replacements.push(label.clone());
+    }
+    for merge in &edits.merged {
+        const MAX_FRAGMENTS: usize = 64;
+        let span = ByteSpan {
+            start: merge.start,
+            end: merge.end,
+        };
+        if !(2..=MAX_FRAGMENTS).contains(&merge.fragments.len()) {
+            return Err(Error::InvalidReview);
+        }
+        let mut fragments = merge.fragments.clone();
+        fragments.sort_unstable();
+        if fragments
+            .first()
+            .is_none_or(|item| item.start != span.start)
+            || fragments.last().is_none_or(|item| item.end != span.end)
+            || !direct_category(merge.category)
+            || !matches!(text.get(span.start..span.end), Some(value) if !value.is_empty() && value.len() <= 4096 && value.trim() == value)
+            || report.overlaps_pending_review(span)
+        {
+            return Err(Error::InvalidReview);
+        }
+        let start = sources.partition_point(|(item, _, _)| item.end <= span.start);
+        let end = sources.partition_point(|(item, _, _)| item.start < span.end);
+        if end - start != fragments.len()
+            || sources[start..end].iter().zip(&fragments).any(
+                |((item, category, index), fragment)| {
+                    item != fragment
+                        || !eligible(*category, *index)
+                        || !result.consumed.insert(*item)
+                },
+            )
+            || fragments.windows(2).any(|pair| {
+                text.get(pair[0].end..pair[1].start).is_none_or(|gap| {
+                    gap.len() > 32
+                        || !gap.chars().all(|c| {
+                            (c.is_whitespace()
+                                && !c.is_control()
+                                && !matches!(c, '\u{2028}' | '\u{2029}'))
+                                || matches!(c, '-' | '‐' | '‑' | '–' | '\'' | '’')
+                        })
+                })
+            })
+        {
+            return Err(Error::InvalidReview);
+        }
+        result.replacements.push(ManualSpan {
+            start: span.start,
+            end: span.end,
+            category: merge.category,
+            separate: false,
+        });
+    }
+    Ok(result)
+}
+
 fn apply_edits(
     draft: &TxtDraft,
     plan: &ReviewPlan,
@@ -1124,22 +1315,25 @@ fn apply_edits(
     {
         return Err(Error::InvalidReview);
     }
+    let direct = resolve_direct_edits(draft, &edits, &excluded, &separated)?;
     let mut report = draft.report().clone();
     for index in separated {
         let entity = &draft.report().entities[index];
         report.separate_occurrence(entity.span(), entity.category())?;
     }
     let mut index = 0;
-    report.entities.retain(|_| {
-        let keep = !excluded.contains(&index);
+    report.entities.retain(|item| {
+        let keep = !excluded.contains(&index) && !direct.consumed.contains(&item.span());
         index += 1;
         keep
     });
-    for added in edits.added {
-        let span = ByteSpan {
-            start: added.start,
-            end: added.end,
-        };
+    for added in edits
+        .added
+        .iter()
+        .filter(|item| !direct.consumed.contains(&item.span()))
+        .chain(&direct.replacements)
+    {
+        let span = added.span();
         if report.overlaps_pending_review(span) {
             return Err(Error::InvalidReview);
         }
@@ -1169,6 +1363,7 @@ fn apply_edits(
     if report.entities.is_empty() {
         return Err(Error::NoSubstitutions);
     }
+    canonical_labels::validate_canonical_labels(plan, &report, &edits)?;
     report.apply_mapping(plan, &edits.mapping)?;
     Ok((report, automatic_masks))
 }

@@ -463,3 +463,67 @@ fn explicit_alias_replacement_validates_collisions_and_keeps_each_export_restora
     assert_eq!(regen.restore(&output_generated).plain_text, source);
     assert_eq!(baseline.restore(&previous).plain_text, source);
 }
+
+#[test]
+fn explicit_location_group_is_reversible_and_never_accepts_another_category() {
+    use anonym_core::txt::{ByteSpan, MappingEdit, MappingTarget};
+
+    let source = "Valfroide accueille Albremont. Alice Monval signe.";
+    let fixture = [
+        ("Valfroide", "location", 0.97),
+        ("Albremont", "location", 0.97),
+        ("Alice Monval", "person", 0.97),
+    ];
+    let span = |value: &str| {
+        let start = source.find(value).unwrap();
+        ByteSpan {
+            start,
+            end: start + value.len(),
+        }
+    };
+    let mut session = TxtSession::with_seed([42; 32]);
+    let first = process(source.as_bytes(), &mut Model(&fixture), &mut session).unwrap();
+    let historical = session.snapshot();
+    let mut report = session
+        .detect(source.as_bytes(), &mut Model(&fixture))
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    report
+        .resolve_export_review(source.as_bytes(), &plan, &[], &known)
+        .unwrap();
+
+    let anchor = span("Valfroide");
+    let suggestion = session
+        .suggest_review_alias(source.as_bytes(), &report, anchor, Category::Location, &[])
+        .unwrap();
+    let target = MappingTarget::Replacement {
+        anchor,
+        generation: 1,
+        alias: Some(suggestion.alias),
+    };
+    let edit = |value: &str| MappingEdit {
+        span: span(value),
+        target: target.clone(),
+    };
+    assert!(matches!(
+        report.apply_mapping(&plan, &[edit("Valfroide"), edit("Alice Monval")]),
+        Err(TxtError::InvalidSpan)
+    ));
+    report
+        .apply_mapping(&plan, &[edit("Valfroide"), edit("Albremont")])
+        .unwrap();
+    let second = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&second.bytes).unwrap();
+    assert_eq!(output.matches(&suggestion.rendered).count(), 2);
+    assert!(!output.contains("Valfroide") && !output.contains("Albremont"));
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(reopened.restore(output).plain_text, source);
+    let old_output = std::str::from_utf8(&first.bytes).unwrap();
+    let historical = TxtSession::from_snapshot(historical).unwrap();
+    assert_eq!(historical.restore(old_output).plain_text, source);
+    assert!(reopened.preserves(&historical));
+    assert_ne!(first.bytes, second.bytes);
+}

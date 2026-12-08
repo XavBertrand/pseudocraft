@@ -1226,6 +1226,9 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
         separated: edits.separated,
         mapping: edits.mapping,
         decisions: edits.decisions.into_iter().collect::<Option<_>>().unwrap(),
+        reclassified: edits.reclassified,
+        merged: edits.merged,
+        canonical_labels: edits.canonical_labels,
     };
     let unchanged = workspace
         .approve(&reopened_case.selection, &reopened.token, edits.clone())
@@ -1403,4 +1406,342 @@ fn guarded_map_is_read_only_and_binds_the_exact_text_and_restoration() {
             .plain_text,
         text
     );
+}
+
+#[test]
+fn direct_occurrence_edits_round_trip_and_reopen_without_moving_source_offsets() {
+    struct PersonFixture;
+    impl InferenceEngine for PersonFixture {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(input
+                .text
+                .find("Roche Valmont")
+                .map(|start| EntitySpan {
+                    start,
+                    end: start + "Roche Valmont".len(),
+                    label: "person".into(),
+                    score: 0.99,
+                })
+                .into_iter()
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "Événement : Roche Valmont. Secteur : Mireval‑Clairmont. Contact : relais@preuve.invalid.\nSuite.";
+    fs::write(&source, original).unwrap();
+    let span = |value: &str| {
+        let start = original.find(value).unwrap();
+        ByteSpan {
+            start,
+            end: start + value.len(),
+        }
+    };
+    let manual = |span: ByteSpan, category| ManualSpan {
+        start: span.start,
+        end: span.end,
+        category,
+        separate: false,
+    };
+    let label = span("Roche Valmont");
+    let first = span("Mireval");
+    let second = span("Clairmont");
+    let complete = span("Mireval‑Clairmont");
+    let critical = span("relais@preuve.invalid");
+
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let selection = &case.selection;
+    let inspection = workspace.import_revision(selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&source, &mut PersonFixture).unwrap();
+    let review = workspace.begin(selection, revision, draft).unwrap();
+    assert!(review.entities.iter().any(|item| item.start == label.start
+        && item.end == label.end
+        && item.category == Category::Person));
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|item| item.start == critical.start
+                && item.end == critical.end
+                && item.category == Category::Email
+                && !item.may_exclude)
+    );
+
+    let reclass = |range| ReviewEdits {
+        reclassified: vec![manual(range, Category::Organization)],
+        ..ReviewEdits::default()
+    };
+    let invalid = |workspace: &mut Workspace, edits: ReviewEdits| {
+        assert!(matches!(
+            workspace.approve(selection, &review.token, edits),
+            Err(Error::InvalidReview)
+        ))
+    };
+    invalid(&mut workspace, reclass(critical));
+    invalid(
+        &mut workspace,
+        reclass(ByteSpan {
+            start: label.start + 1,
+            end: label.end,
+        }),
+    );
+    invalid(
+        &mut workspace,
+        ReviewEdits {
+            added: vec![manual(first, Category::Location)],
+            merged: vec![MergedMention {
+                start: first.start,
+                end: critical.end,
+                category: Category::Person,
+                fragments: vec![first, critical],
+            }],
+            ..ReviewEdits::default()
+        },
+    );
+    let across_words = span("Suite");
+    invalid(
+        &mut workspace,
+        ReviewEdits {
+            added: vec![
+                manual(first, Category::Location),
+                manual(across_words, Category::Person),
+            ],
+            merged: vec![MergedMention {
+                start: first.start,
+                end: across_words.end,
+                category: Category::Person,
+                fragments: vec![first, across_words],
+            }],
+            ..ReviewEdits::default()
+        },
+    );
+    let edits = ReviewEdits {
+        reclassified: vec![manual(label, Category::Organization)],
+        added: vec![
+            manual(first, Category::Location),
+            manual(second, Category::Location),
+        ],
+        merged: vec![MergedMention {
+            start: complete.start,
+            end: complete.end,
+            category: Category::Organization,
+            fragments: vec![second, first],
+        }],
+        mapping: vec![
+            MappingEdit {
+                span: label,
+                target: MappingTarget::Replacement {
+                    anchor: label,
+                    generation: 1,
+                    alias: Some("Codal Cabinet".into()),
+                },
+            },
+            MappingEdit {
+                span: complete,
+                target: MappingTarget::Replacement {
+                    anchor: complete,
+                    generation: 1,
+                    alias: Some("Ardélia Conseil".into()),
+                },
+            },
+        ],
+        ..ReviewEdits::default()
+    };
+    let approved = workspace.approve(selection, &review.token, edits).unwrap();
+    assert_eq!(approved.substitutions, 3);
+    for value in [
+        "Roche Valmont",
+        "Mireval",
+        "Clairmont",
+        "relais@preuve.invalid",
+    ] {
+        assert!(!approved.text.contains(value));
+    }
+    let record = workspace
+        .export(selection, &review.token, root.path(), "historique.anon.txt")
+        .unwrap();
+    let revision_id = record.details.unwrap().revision_id;
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let view = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    let review = workspace
+        .reopen_mappings(&view.selection, &record.id)
+        .unwrap();
+    assert_eq!(review.text, original);
+    let restored = review.historical_edits.unwrap();
+    assert_eq!(restored.reclassified[0].span(), label);
+    assert_eq!(restored.reclassified[0].category, Category::Organization);
+    assert_eq!(restored.merged[0].fragments, vec![second, first]);
+    assert_eq!(restored.mapping.len(), 2);
+    let duplicate = workspace
+        .approve(
+            &view.selection,
+            &review.token,
+            ReviewEdits {
+                reclassified: restored.reclassified,
+                merged: restored.merged,
+                added: restored.added,
+                mapping: restored.mapping,
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(duplicate.text, approved.text);
+    let history = RestoreTarget {
+        revision_id,
+        operation_id: Some(record.id),
+    };
+    assert_eq!(
+        workspace
+            .restore(&view.selection, &history, &approved.text)
+            .unwrap()
+            .plain_text,
+        original
+    );
+}
+
+#[test]
+fn direct_merge_rejects_line_tab_and_literal_word_gaps_without_a_new_revision() {
+    let long_gap = " ".repeat(33);
+    for gap in ["\r\n", "\t", " si ", " 12 ", "\u{2028}", long_gap.as_str()] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        let text = format!("Cavriel{gap}Valmeric");
+        fs::write(&source, &text).unwrap();
+        let mut workspace = open(&root.path().join("cases.db"));
+        let case = workspace.create("Dossier fictif").unwrap();
+        let review = analyze(&mut workspace, &case.selection, &source);
+        assert!(review.entities.is_empty() && review.identifier_reviews.is_empty());
+        let first = ByteSpan {
+            start: 0,
+            end: "Cavriel".len(),
+        };
+        let second = ByteSpan {
+            start: first.end + gap.len(),
+            end: text.len(),
+        };
+        let edits = ReviewEdits {
+            added: [first, second]
+                .into_iter()
+                .map(|span| ManualSpan {
+                    start: span.start,
+                    end: span.end,
+                    category: Category::Person,
+                    separate: false,
+                })
+                .collect(),
+            merged: vec![MergedMention {
+                start: 0,
+                end: text.len(),
+                category: Category::Person,
+                fragments: vec![first, second],
+            }],
+            ..ReviewEdits::default()
+        };
+        assert!(matches!(
+            workspace.approve(&case.selection, &review.token, edits),
+            Err(Error::InvalidReview)
+        ));
+        assert_eq!(
+            workspace
+                .snapshot(&case.selection)
+                .unwrap()
+                .case
+                .active_revision,
+            case.case.active_revision
+        );
+    }
+}
+
+#[test]
+fn original_name_metadata_is_scope_validated_and_reopens_without_changing_the_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("nom.txt");
+    let original = "Céleste Arven conserve ce dossier.";
+    let span = ByteSpan {
+        start: 0,
+        end: "Céleste Arven".len(),
+    };
+    fs::write(&source, original).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let target = MappingTarget::New { anchor: span };
+    let mut edits = ReviewEdits {
+        added: vec![ManualSpan {
+            start: span.start,
+            end: span.end,
+            category: Category::Person,
+            separate: false,
+        }],
+        mapping: vec![MappingEdit {
+            span,
+            target: target.clone(),
+        }],
+        canonical_labels: vec![CanonicalLabel {
+            target: MappingTarget::Existing { group: usize::MAX },
+            label: "Référente synthétique".into(),
+        }],
+        ..ReviewEdits::default()
+    };
+    assert!(matches!(
+        workspace.approve_review(&case.selection, &review.token, edits.clone(), true, None),
+        Err(Error::InvalidReview)
+    ));
+    edits.canonical_labels[0].target = target;
+    let staged = workspace
+        .approve_review(&case.selection, &review.token, edits.clone(), true, None)
+        .unwrap();
+    let Approval::Prepared { prepared } = staged else {
+        panic!("no map");
+    };
+    assert_eq!(prepared.replacements.len(), 1);
+    let replacement = &prepared.replacements[0].replacement;
+    assert_ne!(replacement, &edits.canonical_labels[0].label);
+    let Approval::Approved(approved) = workspace
+        .approve_review(
+            &case.selection,
+            &review.token,
+            edits,
+            false,
+            Some(&prepared.stamp),
+        )
+        .unwrap()
+    else {
+        panic!("unchanged plan not approved");
+    };
+    let output = workspace
+        .export(
+            &case.selection,
+            &review.token,
+            root.path(),
+            &approved.filename,
+        )
+        .unwrap();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(case.case.id.clone())).unwrap().unwrap();
+    let reopened = workspace
+        .reopen_mappings(&reopened_case.selection, &output.id)
+        .unwrap();
+    let saved = reopened.historical_edits.unwrap();
+    assert_eq!(saved.canonical_labels[0].label, "Référente synthétique");
+    let restored = workspace
+        .restore(
+            &reopened_case.selection,
+            &RestoreTarget {
+                revision_id: output.details.unwrap().revision_id,
+                operation_id: Some(output.id),
+            },
+            &approved.text,
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text, original);
 }

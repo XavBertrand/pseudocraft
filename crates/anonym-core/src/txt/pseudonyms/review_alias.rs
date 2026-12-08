@@ -5,7 +5,7 @@ use super::{
 };
 use crate::txt::{
     SuggestedReviewAlias,
-    review::{IdentityChoice, valid_custom_alias},
+    review::{IdentityChoice, mapping_category, valid_custom_alias},
 };
 use sha2::Digest;
 use std::collections::BTreeSet;
@@ -29,7 +29,7 @@ impl TxtSession {
         let (text, _) = decode(input)?;
         let surface = span.slice(text)?;
         if surface.trim() != surface
-            || !matches!(category, Category::Person | Category::Organization)
+            || !mapping_category(category)
             || current_aliases.len() > 4096
             || current_aliases.iter().any(|alias| alias.len() > 512)
         {

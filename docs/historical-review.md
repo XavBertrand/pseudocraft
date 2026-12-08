@@ -71,3 +71,32 @@ réintégrables ; les pseudonymes d'identité restent modifiables.
 Le retrait de l'historique est accessible à côté de « Copier le fichier ».
 Il modifie seulement la visibilité de l'export, sans effacer le fichier
 ou son dictionnaire.
+
+## Correction des identités directement dans la carte
+
+Le nom original est le libellé principal. Le pseudonyme n'est pas utilisé
+comme nom réel ; une correction du nom canonique est une métadonnée locale
+de la revue et ne modifie ni la substitution, ni les anciens exports.
+Une recherche accent-insensible couvre toutes les identités compatibles
+connues de la revue, pas seulement les suggestions de la mention. Ctrl/⌘
+permet la sélection de plusieurs mentions ou de plusieurs groupes, puis
+« Regrouper » applique le même rattachement à la sélection. La revue
+ne fait plus défiler les questions automatiquement. Un choix n'est confirmé
+par l'application native qu'après vérification du plan courant dans Rust.
+
+Les personnes, organisations et lieux peuvent être rattachés, séparés ou
+regroupés. Les adresses peuvent être recatégorisées si l'occurrence est
+éligible. Les dates, identifiants et autres valeurs à format spécifique
+conservent leurs traitements et leurs décisions obligatoires. La fusion
+des fragments d'un nom est différente d'un regroupement d'identités :
+Rust vérifie les fragments, les offsets UTF-8 et les séparateurs, et refuse
+d'absorber une autre mention, un mot, une colonne ou un retour à la ligne.
+« Séparer les fragments » retire la fusion sans effacer le texte source.
+En cas de doute entre deux homonymes, le contexte de chaque occurrence
+reste visible ; aucun regroupement n'est appliqué implicitement.
+
+Un lien est une substitution d'export. Le produit ne stocke pas de liens
+contextuels indépendants : on conserve une expression générique (« son
+père », une fonction) en la laissant dans le texte sans la rattacher.
+Le format de l'instantané existant accepte les nouveaux champs facultatifs.
+Aucune modification de GLiNER, de l'OCR, ni des gardes de sortie.

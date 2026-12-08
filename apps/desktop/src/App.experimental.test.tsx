@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage,
+  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -1642,5 +1642,55 @@ it("keeps the selection open and reports a native alias error where the Add acti
   fireEvent.click(within(form).getByRole("button", { name: "Ajouter cette mention" }));
   expect(await within(form).findByRole("alert")).toBeTruthy();
   expect(within(form).getByText("GABARIT")).toBeTruthy();
+  expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("resolves several ambiguities from the map without requiring a recommended identity or reopening their questions", async () => {
+  const service = backend();
+  const values = ["Noé Brumel", "Léo Brumel", "M. Brumel", "N. Brumel", "Jeune Brumel"];
+  const text = values.join("\n");
+  const spans = values.map(value => {
+    const start = new TextEncoder().encode(text.slice(0, text.indexOf(value))).length;
+    return { start, end: start + new TextEncoder().encode(value).length, category: "person" as const };
+  });
+  const targets = ["Adrien Hivernal", "Bastien Clerval"];
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text,
+    entities: spans.slice(0, 2).map((span, i) => ({ ...span, index: i, source: "model", group: i, pseudonym: targets[i] })),
+    identifierReviews: spans.slice(2).map(span => ({
+      ...span, reason: "ambiguous_identity",
+      candidates: [{ id: 1, original: values[1], pseudonym: targets[1], saved: false, compatible: true }],
+    })),
+  }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "direct", replacements: [
+      ...spans.slice(0, 2).map((span, i) => ({ ...span, replacement: targets[i] })),
+      ...(edits.mapping ?? []).map(edit => ({ ...edit.span, category: "person", replacement: "Hivernal" } as const)),
+    ] },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  await map.findByText("Adrien Hivernal");
+  const picks = [2, 3].map(i => {
+    const { start, end } = spans[i];
+    return (screen.getByRole("region", { name: "Carte des identités" })
+      .querySelector(`[data-mention-key="${start}:${end}"]`) as HTMLButtonElement);
+  });
+  fireEvent.click(picks[0]);
+  fireEvent.click(picks[1], { ctrlKey: true });
+  expect(map.queryByRole("region", { name: "À qui appartient ce passage ?" })).toBeNull();
+  fireEvent.click(map.getByRole("button", { name: "Regrouper" }));
+  fireEvent.change(map.getByLabelText("Rechercher une identité"), { target: { value: "Noe" } });
+  fireEvent.click(map.getByRole("button", { name: /Noé Brumel.*Adrien Hivernal/ }));
+  await waitFor(() => {
+    const last = vi.mocked(service.prepareReview!).mock.lastCall?.[2];
+    expect(last?.decisions).toEqual([{ action: "separate" }, { action: "separate" }, { action: "automatic" }]);
+    expect(last?.mapping).toEqual(spans.slice(2, 4).map(({ start, end }) => ({
+      span: { start, end }, target: { kind: "existing", group: 0 },
+    })));
+  });
+  expect(map.queryByRole("button", { name: "Suggestions facultatives" })).toBeNull();
+  expect(button("Exporter le TXT").disabled).toBe(true);
   expect(service.approve).not.toHaveBeenCalled();
 });
