@@ -489,6 +489,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       showAliasError(error);
     }
   }
+  const activeCount = onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length;
+  const excludedCount = mapRows.filter(row => row.status === "excluded").length;
   const range = conflict?.conflict;
   const affected = (item: Range) => item.start === range?.start && item.end === range.end;
   const issueAdded = added.findIndex(affected);
@@ -726,15 +728,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         <div className="review-summary">
           <div className="review-counts" role="status">
             <span>{approved ? copy.confirmed(approved.substitutions) : tr(
-              `${onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length} substitution(s) active(s)`,
-              `${onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length} active replacement(s)`)}</span>
+              `${activeCount} ${activeCount === 1 ? "substitution active" : "substitutions actives"}`,
+              `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && unresolved.length > 0 ? "review-count-pending" : "review-decided"}>
               {copy.remaining(approved ? 0 : unresolved.length + unmapped)}
             </span>
             {!approved && <span>{tr(
-              `${mapRows.filter(row => row.status === "excluded").length} écartée(s)`,
-              `${mapRows.filter(row => row.status === "excluded").length} excluded`)}</span>}
+              `${excludedCount} ${excludedCount === 1 ? "écartée" : "écartées"}`,
+              `${excludedCount} excluded`)}</span>}
             {approved && <span>{copy.allResolved}</span>}
           </div>
 
@@ -749,7 +751,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
           : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
             : copy.needSubstitution}</p>
-        {preparationError != null && !approved && <div role="alert">
+        {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
           <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
             language === "fr" ? messageFor(preparationError, "", true)
               : englishReviewErrors[preparationError as ServiceError] ?? ""

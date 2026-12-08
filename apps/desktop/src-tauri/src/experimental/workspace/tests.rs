@@ -1299,3 +1299,84 @@ fn legacy_export_has_no_review_but_its_exact_restoration_is_preserved() {
         .unwrap();
     assert_eq!(restored.plain_text, FIRST);
 }
+
+#[test]
+fn guarded_map_is_read_only_and_binds_the_exact_text_and_restoration() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let source = root.path().join("synthetic.txt");
+    let text = "Contact : premier@bureau.invalid. Téléphone : 06 23 45 67 89.";
+    fs::write(&source, text).unwrap();
+    let case = workspace.create("Dossier synthétique").unwrap();
+    let scope = &case.selection;
+    let review = analyze(&mut workspace, scope, &source);
+    let Approval::Prepared { prepared } = workspace
+        .approve_review(scope, &review.token, ReviewEdits::default(), true, None)
+        .unwrap()
+    else {
+        panic!("no prepared map");
+    };
+    assert_eq!(prepared.replacements.len(), 2);
+    assert_eq!(
+        workspace.snapshot(scope).unwrap().case.active_revision,
+        case.case.active_revision
+    );
+    let Approval::Prepared {
+        prepared: refreshed,
+    } = workspace
+        .approve_review(
+            scope,
+            &review.token,
+            ReviewEdits::default(),
+            false,
+            Some(&"0".repeat(64)),
+        )
+        .unwrap()
+    else {
+        panic!("a stale map must not be approved");
+    };
+    assert_eq!(prepared.stamp, refreshed.stamp);
+    assert!(matches!(
+        workspace.export_directory(scope, &review.token),
+        Err(Error::ReviewPending)
+    ));
+    let Approval::Approved(approved) = workspace
+        .approve_review(
+            scope,
+            &review.token,
+            ReviewEdits::default(),
+            false,
+            Some(&refreshed.stamp),
+        )
+        .unwrap()
+    else {
+        panic!("unchanged map was not approved");
+    };
+    let mut cursor = 0;
+    let mut projected = String::new();
+    for item in prepared.replacements {
+        projected.push_str(&text[cursor..item.span.start]);
+        projected.push_str(&item.replacement);
+        cursor = item.span.end;
+    }
+    projected.push_str(&text[cursor..]);
+    assert_eq!(approved.text, projected);
+    let exported = workspace
+        .export(scope, &review.token, root.path(), &approved.filename)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join(&approved.filename)).unwrap(),
+        projected
+    );
+    let restore = RestoreTarget {
+        revision_id: exported.details.unwrap().revision_id,
+        operation_id: Some(review.token),
+    };
+    assert_eq!(
+        workspace
+            .restore(scope, &restore, &projected)
+            .unwrap()
+            .plain_text,
+        text
+    );
+}

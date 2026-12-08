@@ -741,7 +741,7 @@ describe("persistent TXT desktop workspace", () => {
     expect(preview.querySelector("mark")?.textContent).toBe("Éloïse");
     expect(service.exportFile).not.toHaveBeenCalled();
     const map = within(screen.getByRole("region", { name: "Carte des identités" }));
-    expect(map.getByText("Substitutions proposées")).toBeTruthy();
+    expect(map.getByText("Substitutions à l’export")).toBeTruthy();
     fireEvent.click(map.getByRole("button", { name: "Écarter le faux positif : Éloïse" }));
     expect(button("Aperçu avant export").disabled).toBe(true);
     preview = within(review).getByLabelText("Texte original du document");
@@ -934,64 +934,84 @@ describe("persistent TXT desktop workspace", () => {
     });
   });
 
-  it("leaves an automatic structured substitution editable without requiring a decision", async () => {
+  it("shows guarded structured replacements as active without confirming them individually", async () => {
     const service = backend();
-    const text = "IBAN : FR00 0000 0000 0000 0000 0000 000";
-    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
-      ...draft, text,
-      entities: [{ index: 0, start: 7, end: text.length, category: "iban", source: "model" }],
+    const text = "Adresse : rue du Test";
+    const span = { start: 10, end: text.length, category: "address" as const };
+    const exact = "avenue des Lilas";
+    service.prepareReview = vi.fn(async (_selection, _token, edits) => ({
+      prepared: { stamp: "stamp", replacements: edits.excluded.length ? [] : [{ ...span, replacement: exact }] },
     }));
-    await openFirst(service);
-    fireEvent.click(button(/Glisser un fichier TXT/));
-    const approve = await screen.findByRole<HTMLButtonElement>("button", { name: "Aperçu avant export" });
-    expect(approve.disabled).toBe(false);
-    expect(screen.getByText("Aucune décision à prendre.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remplacer cette valeur" })).toBeNull();
-    const map = within(screen.getByRole("region", { name: "Carte des identités" }));
-    expect(map.getByText("Calculé à la validation")).toBeTruthy();
-    expect(screen.queryByText("Substitutions automatiques")).toBeNull();
-    fireEvent.click(map.getByRole("button", { name: /^Écarter le faux positif : FR00/ }));
-    expect(approve.disabled).toBe(true);
-    fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "excluded" } });
-    expect(map.getByText("Reste en clair")).toBeTruthy();
-    expect(map.queryByText("Calculé à la validation")).toBeNull();
-    fireEvent.click(map.getByRole("button", { name: /^Réintégrer : FR00/ }));
-    expect(approve.disabled).toBe(false);
-  });
-
-  it("keeps typed proposals, future substitutions, and pending decisions in one filterable map", async () => {
-    const service = backend();
-    const text = "Personne Exemple; rue du Test; 44556677";
-    const address = "rue du Test";
-    const start = text.indexOf(address);
-    const identifier = text.indexOf("44556677");
     vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
-      ...draft, text,
-      entities: [
-        { index: 0, start: 0, end: 16, category: "person", source: "model", group: 0, pseudonym: "Lina Démo" },
-        { index: 1, start, end: start + address.length, category: "address", source: "rule", pseudonym: "avenue Fictive" },
-      ],
-      identifierReviews: [
-        { start: identifier, end: identifier + 8, category: "bank_account", reason: "identifier", candidates: [] },
-      ],
+      ...draft, text, entities: [{ index: 0, ...span, source: "rule", pseudonym: "ancienne proposition" }],
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
-    expect(map.getByText("Adresse postale · Proposition")).toBeTruthy();
-    expect(map.getByText("avenue Fictive")).toBeTruthy();
+    const address = await map.findByText(exact);
+    expect(address.closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("active");
+    expect(screen.getByText("1 substitution active")).toBeTruthy();
+    expect(screen.getByText("Aucune décision à prendre.")).toBeTruthy();
+    expect(map.queryByText("ancienne proposition")).toBeNull();
+    expect(screen.queryByText("Substitutions automatiques")).toBeNull();
+    expect(button("Aperçu avant export").disabled).toBe(false);
+    fireEvent.click(map.getByRole("button", { name: /^Écarter le faux positif : rue/ }));
+    expect(button("Aperçu avant export").disabled).toBe(true);
+    fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "excluded" } });
+    expect(map.getByText("Reste en clair").closest(".identity-map-group")?.querySelector("svg")).toBeNull();
+    fireEvent.click(map.getByRole("button", { name: /^Réintégrer : rue/ }));
+    await waitFor(() => expect(button("Aperçu avant export").disabled).toBe(false));
+  });
+
+  it("does not export an updated plan until the refreshed map is shown", async () => {
+    const service = backend();
+    const text = "Personne Exemple; rue du Test; 44556677";
+    const start = text.indexOf("rue du Test");
+    const id = text.indexOf("44556677");
+    const person = { start: 0, end: 16, category: "person" as const };
+    const address = { start, end: start + 11, category: "address" as const };
+    const bank = { start: id, end: id + 8, category: "bank_account" as const };
+    const base = [
+      { ...person, replacement: "Lina Démo" },
+      { ...address, replacement: "avenue Fictive" },
+    ];
+    service.prepareReview = vi.fn(async (_selection, _token, edits) => ({
+      prepared: { stamp: "initial", replacements: [
+        ...base, ...(edits.decisions?.[0].action === "substitute" ? [{ ...bank, replacement: "compte vérifié" }] : []),
+      ] },
+    }));
+    vi.mocked(service.approve).mockResolvedValueOnce({ prepared: { stamp: "revised", replacements: [
+      ...base, { ...bank, replacement: "compte actualisé" },
+    ] } });
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text, entities: [
+        { index: 0, ...person, source: "model", group: 0, pseudonym: "Lina Démo" },
+        { index: 1, ...address, source: "rule" },
+      ], identifierReviews: [{ ...bank, reason: "identifier", candidates: [] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+    await map.findByText("avenue Fictive");
+    const direct = button("Exporter le TXT");
+    expect(direct.disabled).toBe(true);
     fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "bank_account" } });
-    expect(map.queryByText("Lina Démo")).toBeNull();
-    expect(map.getByText("À décider")).toBeTruthy();
     const row = map.getByRole("button", { name: /^44556677/ });
-    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.closest(".identity-map-group")?.getAttribute("data-export-state")).toBe("pending");
     fireEvent.click(row);
-    expect(row.getAttribute("aria-expanded")).toBe("true");
     const inline = map.getByRole("region", { name: "Faut-il masquer ce passage ?" });
     fireEvent.click(within(inline).getByRole("button", { name: "Remplacer cette valeur" }));
-    expect(map.getByText("Calculé à la validation")).toBeTruthy();
+    await map.findByText("compte vérifié");
     expect(service.approve).not.toHaveBeenCalled();
-    expect(button("Exporter le TXT").disabled).toBe(false);
+    fireEvent.click(direct);
+    await map.findByText("compte actualisé");
+    expect(service.exportFile).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("La carte a été actualisée");
+    fireEvent.click(direct);
+    await waitFor(() => expect(service.exportFile).toHaveBeenCalledOnce());
+    expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, {
+      excluded: [], added: [], decisions: [{ action: "substitute" }],
+    }, "revised");
   });
 
   it("shows the affected occurrence and sends the specific identity, separate and keep decisions", async () => {
