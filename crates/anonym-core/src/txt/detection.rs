@@ -1,3 +1,23 @@
+#[cfg(feature = "identity-diagnostics")]
+use super::identity_diagnostics::{self as diagnostics, Event, Reason, Stage};
+
+macro_rules! trace_detection {
+    ($item:expr, $stage:ident, $reason:ident) => {
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::emit(|| Event::detection($item, Stage::$stage, Reason::$reason));
+    };
+}
+
+macro_rules! trace_related {
+    ($item:expr, $stage:expr, $reason:ident, $related:expr) => {
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::emit(|| Event {
+            related_span: Some($related),
+            ..Event::detection($item, $stage, Reason::$reason)
+        });
+    };
+}
+
 use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, OcrNirField,
@@ -90,8 +110,23 @@ pub(super) fn detect_with_history(
     let protected = ProtectedRanges::find(text);
     let mut candidates = rules::detections(text);
     let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
-    verified_identifiers.retain(|item| !protected.overlaps(item.span));
-    identifier_reviews.retain(|item| !protected.overlaps(item.span));
+    #[cfg(feature = "identity-diagnostics")]
+    for item in candidates
+        .iter()
+        .chain(&verified_identifiers)
+        .chain(&identifier_reviews)
+    {
+        trace_detection!(item, Rules, Proposed);
+    }
+    let unprotected_rule = |item: &Detection| {
+        let keep = !protected.overlaps(item.span);
+        if !keep {
+            trace_detection!(item, RuleFiltering, ProtectedRange);
+        }
+        keep
+    };
+    verified_identifiers.retain(unprotected_rule);
+    identifier_reviews.retain(unprotected_rule);
     if !ocr_nir_fields.is_empty() && ocr_nir_fields.len() <= 1024 {
         let overlaps =
             |left: ByteSpan, right: ByteSpan| left.start < right.end && right.start < left.end;
@@ -166,7 +201,7 @@ pub(super) fn detect_with_history(
     );
     reserved.extend(identifier_reviews.iter().cloned());
     reserved.sort_by_key(Detection::span);
-    candidates.retain(|candidate| !protected.overlaps(candidate.span));
+    candidates.retain(unprotected_rule);
     let mut account_reserved = verified_identifiers.clone();
     account_reserved.extend(identifier_reviews.iter().cloned());
     account_reserved.sort_by_key(Detection::span);
@@ -199,14 +234,38 @@ pub(super) fn detect_with_history(
         labels: &labels,
         threshold: 0.55,
     })? {
-        span.surface(text)?;
+        span.surface(text).inspect_err(|_error| {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| Event {
+                source: Some(DetectionSource::Model),
+                ..Event::span(
+                    Stage::ModelAdmission,
+                    Reason::InvalidByteSpan,
+                    ByteSpan {
+                        start: span.start,
+                        end: span.end,
+                    },
+                )
+            });
+        })?;
         let category = LABELS
             .iter()
             .find_map(|&(label, category)| (label == span.label).then_some(category))
-            .ok_or(InferenceError::InvalidOutput)?;
-        if span.score <= 0.55 {
-            continue;
-        }
+            .ok_or(InferenceError::InvalidOutput)
+            .inspect_err(|_error| {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::emit(|| Event {
+                    source: Some(DetectionSource::Model),
+                    ..Event::span(
+                        Stage::ModelAdmission,
+                        Reason::InvalidModelLabel,
+                        ByteSpan {
+                            start: span.start,
+                            end: span.end,
+                        },
+                    )
+                });
+            })?;
         let mut detection = Detection {
             span: ByteSpan {
                 start: span.start,
@@ -217,6 +276,13 @@ pub(super) fn detect_with_history(
             source: DetectionSource::Model,
             identity: None,
         };
+        trace_detection!(&detection, ModelAdmission, Proposed);
+        if span.score <= 0.55 {
+            trace_detection!(&detection, ModelAdmission, BelowOrEqualThreshold);
+            continue;
+        }
+        #[cfg(feature = "identity-diagnostics")]
+        let initial_span = detection.span;
         refine(text, &mut detection, &protected);
         if category == Category::Iban
             && let Ok(surface) = detection.span.slice(text)
@@ -233,6 +299,12 @@ pub(super) fn detect_with_history(
                     .is_none_or(|next| next.start != prefix.start)
                 && rules::separate_phone_tail(text, prefix, detection.span.end)
             {
+                trace_related!(
+                    &detection,
+                    Stage::ModelAdmission,
+                    SeparatePhoneField,
+                    prefix
+                );
                 continue;
             }
         }
@@ -243,33 +315,62 @@ pub(super) fn detect_with_history(
         if let Some(completed) = completed_organization {
             detection.span = completed;
         }
-        if let Ok(surface) = detection.span.slice(text)
-            && !protected.overlaps(detection.span)
-            && !reserved_overlaps(detection.span)
-            && surface.chars().any(char::is_alphanumeric)
-            && (category != Category::Person || !person_coordination(surface))
-            && !(category == Category::Person
-                && matches!(
-                    canonical(surface).as_str(),
-                    "les parties"
-                        | "parties"
-                        | "la partie"
-                        | "maître"
-                        | "maitre"
-                        | "madame"
-                        | "monsieur"
-                ))
+        #[cfg(feature = "identity-diagnostics")]
+        if initial_span != detection.span {
+            trace_related!(&detection, Stage::ModelAdmission, Refined, initial_span);
+        }
+        let Ok(surface) = detection.span.slice(text) else {
+            trace_detection!(&detection, ModelAdmission, InvalidByteSpan);
+            continue;
+        };
+        if protected.overlaps(detection.span) {
+            trace_detection!(&detection, ModelAdmission, ProtectedRange);
+            continue;
+        }
+        if reserved_overlaps(detection.span) {
+            trace_detection!(&detection, ModelAdmission, ReservedRange);
+            continue;
+        }
+        if !surface.chars().any(char::is_alphanumeric) {
+            trace_detection!(&detection, ModelAdmission, NotAlphanumeric);
+            continue;
+        }
+        if category == Category::Person && person_coordination(surface) {
+            trace_detection!(&detection, ModelAdmission, CoordinatedNames);
+            continue;
+        }
+        if category == Category::Person
+            && matches!(
+                canonical(surface).as_str(),
+                "les parties"
+                    | "parties"
+                    | "la partie"
+                    | "maître"
+                    | "maitre"
+                    | "madame"
+                    | "monsieur"
+            )
         {
-            let ByteSpan { start, end } = detection.span;
-            let validation = if completed_organization.is_some() {
-                rules::ModelValidation::Review
-            } else {
-                rules::validate_model(category, surface, &text[..start], &text[end..])
-            };
-            match validation {
-                rules::ModelValidation::Accept => candidates.push(detection),
-                rules::ModelValidation::Review => identifier_reviews.push(detection),
-                rules::ModelValidation::Reject => {}
+            trace_detection!(&detection, ModelAdmission, NotAName);
+            continue;
+        }
+        let ByteSpan { start, end } = detection.span;
+        let validation = if completed_organization.is_some() {
+            rules::ModelValidation::Review
+        } else {
+            rules::validate_model(category, surface, &text[..start], &text[end..])
+        };
+        match validation {
+            rules::ModelValidation::Accept => {
+                trace_detection!(&detection, ModelAdmission, Accepted);
+                candidates.push(detection);
+            }
+            rules::ModelValidation::Review => {
+                trace_detection!(&detection, ModelAdmission, ReviewRequired);
+                identifier_reviews.push(detection);
+            }
+            rules::ModelValidation::Reject => {
+                trace_detection!(&detection, ModelAdmission, ModelValidationReject);
             }
         }
     }
@@ -278,7 +379,20 @@ pub(super) fn detect_with_history(
     // Withhold automatic candidates overlapping any pending identifier. This
     // also keeps those candidates from seeding document-wide propagation.
     without_review_overlaps(&mut candidates, &identifier_reviews);
+    #[cfg(feature = "identity-diagnostics")]
+    {
+        for item in &identifier_reviews {
+            trace_detection!(item, IdentifierReview, ReviewRequired);
+        }
+        for item in &candidates {
+            trace_detection!(item, SeedInput, Proposed);
+        }
+    }
     let seeds = resolve_seeds(text, candidates);
+    #[cfg(feature = "identity-diagnostics")]
+    for item in &seeds {
+        trace_detection!(item, SeedOutput, Accepted);
+    }
     let (mut entities, mut alias_reviews, mut identity_claims) =
         propagate(text, seeds, &protected, history)?;
     without_review_overlaps(&mut alias_reviews, &reserved);
@@ -296,6 +410,20 @@ pub(super) fn detect_with_history(
         identifier_reviews.push(item.detection);
     }
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
+    #[cfg(feature = "identity-diagnostics")]
+    {
+        for item in &entities {
+            diagnostics::emit_identity(item, Stage::FinalEntity, Reason::Accepted, None);
+        }
+        for item in &identifier_reviews {
+            diagnostics::emit_identity(
+                item,
+                Stage::FinalReview,
+                Reason::ReviewRequired,
+                identity_claims.get(&item.span).map(Vec::len),
+            );
+        }
+    }
     Ok(DetectionReport {
         entities,
         identifier_reviews,
@@ -347,7 +475,7 @@ fn complete_organization_word(text: &str, span: ByteSpan) -> Option<ByteSpan> {
     })
 }
 
-fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: &[Detection]) {
+pub(super) fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: &[Detection]) {
     if reviews.is_empty() {
         return;
     }
@@ -361,10 +489,14 @@ fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: &[Detection
         {
             furthest_end = furthest_end.max(review.span.end);
         }
-        furthest_end <= candidate.span.start
+        let keep = furthest_end <= candidate.span.start
             && reviews
                 .peek()
-                .is_none_or(|review| review.span.start >= candidate.span.end)
+                .is_none_or(|review| review.span.start >= candidate.span.end);
+        if !keep {
+            trace_detection!(candidate, RuleFiltering, PendingReviewOverlap);
+        }
+        keep
     });
 }
 
@@ -450,7 +582,10 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
     }
 }
 
-fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
+fn resolve(
+    mut candidates: Vec<Detection>,
+    #[cfg(feature = "identity-diagnostics")] stage: Stage,
+) -> Vec<Detection> {
     candidates.sort_by(|a, b| {
         // A contextual, seed-backed alias beats a model category disagreement.
         let priority = |item: &Detection| match (item.source, &item.identity) {
@@ -480,13 +615,16 @@ fn resolve(mut candidates: Vec<Detection>) -> Vec<Detection> {
     });
     let mut accepted = BTreeMap::<usize, Detection>::new();
     for candidate in candidates {
-        if accepted
+        if let Some((_, _winner)) = accepted
             .range(..candidate.span.end)
             .next_back()
-            .is_some_and(|(_, item)| item.span.end > candidate.span.start)
+            .filter(|(_, item)| item.span.end > candidate.span.start)
         {
+            trace_related!(&candidate, stage, OverlappingWinner, _winner.span);
             continue;
         }
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::emit_identity(&candidate, stage, Reason::Accepted, None);
         accepted.insert(candidate.span.start, candidate);
     }
     accepted.into_values().collect()
@@ -545,12 +683,13 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
             let surface = &text[start..end];
             let parts: Vec<_> = surface.split_whitespace().collect();
             if !boundary(text, start, end, true) {
+                trace_detection!(item, SeedContainment, Boundary);
                 return false;
             }
             let repeated = witnesses
                 .get(&(item.category, canonical(surface)))
                 .is_some_and(|&(first_end, last_start)| first_end <= start || last_start >= end);
-            match item.category {
+            let qualifies = match item.category {
                 Category::Person => {
                     name_parts(&parts) && (repeated || titled_name(text, start, end))
                 }
@@ -562,23 +701,32 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
                                 && bounded_end(text, end)))
                 }
                 _ => false,
+            };
+            if !qualifies {
+                trace_detection!(item, SeedContainment, MissingCorroboration);
             }
+            qualifies
         })
         .cloned()
         .collect();
     complete.sort_by_key(|item| (Reverse(item.span.end - item.span.start), item.span));
 
-    let mut accepted: BTreeMap<_, _> = resolve(candidates)
-        .into_iter()
-        .map(|item| (item.span.start, item))
-        .collect();
+    let mut accepted: BTreeMap<_, _> = resolve(
+        candidates,
+        #[cfg(feature = "identity-diagnostics")]
+        Stage::SeedResolve,
+    )
+    .into_iter()
+    .map(|item| (item.span.start, item))
+    .collect();
     for item in complete {
         let ByteSpan { start, end } = item.span;
-        if accepted
+        if let Some((_, _winner)) = accepted
             .range(..start)
             .next_back()
-            .is_some_and(|(_, prev)| prev.span.end > start)
+            .filter(|(_, prev)| prev.span.end > start)
         {
+            trace_related!(&item, Stage::SeedContainment, CrossingSpan, _winner.span);
             continue;
         }
         // Never join several accepted people, even if a model labels the
@@ -592,8 +740,16 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
             && fragment.span != item.span
         {
             let fragment_start = fragment.span.start;
+            trace_related!(
+                &item,
+                Stage::SeedContainment,
+                ReplacedContainedModelFragment,
+                fragment.span
+            );
             accepted.remove(&fragment_start);
             accepted.insert(start, item);
+        } else {
+            trace_detection!(&item, SeedContainment, NoSingleContainedModelFragment);
         }
     }
     accepted.into_values().collect()
@@ -1108,13 +1264,13 @@ fn organization_stem(stem: &str) -> bool {
         )
 }
 
-type Propagated = (
+pub(super) type Propagated = (
     Vec<Detection>,
     Vec<Detection>,
     BTreeMap<ByteSpan, Vec<Identity>>,
 );
 
-fn propagate(
+pub(super) fn propagate(
     text: &str,
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
@@ -1207,6 +1363,24 @@ fn propagate(
             if organization_seed(surface) {
                 organization_aliases(&mut claims, surface, owner, &text[seed.span.end..]);
             }
+        }
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    for seed in &seeds {
+        if matches!(
+            seed.category,
+            Category::Person | Category::Organization | Category::Location
+        ) {
+            let owners = conflicts.get(&seed.span);
+            let reason = if owners.is_some() {
+                Reason::HistoricalConflict
+            } else if seed.identity.is_some() {
+                Reason::OwnerLinked
+            } else {
+                Reason::Standalone
+            };
+            diagnostics::emit_identity(seed, Stage::IdentityClaim, reason, owners.map(Vec::len));
         }
     }
 
@@ -1308,6 +1482,18 @@ fn propagate(
         let span = ByteSpan { start, end };
         let regular_boundary = boundary(text, start, end, true);
         if (!regular_boundary && !elided_repeat(text, span)) || protected.overlaps(span) {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| {
+                Event::span(
+                    Stage::Propagation,
+                    if protected.overlaps(span) {
+                        Reason::ProtectedRange
+                    } else {
+                        Reason::AliasBoundary
+                    },
+                    span,
+                )
+            });
             continue;
         }
         let first = seeds.partition_point(|seed| seed.span.end <= start);
@@ -1322,6 +1508,8 @@ fn propagate(
                 || seed.source == DetectionSource::Rule
                 || structured(seed.category)
         }) {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| Event::span(Stage::Propagation, Reason::OverlappingSeed, span));
             continue;
         }
 
@@ -1351,6 +1539,10 @@ fn propagate(
                 })
                 && overlaps().all(|s| s.category == Category::Person && s.span == span);
             if scoped {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::emit(|| {
+                    Event::span(Stage::Propagation, Reason::ScopedGivenName, span)
+                });
                 alias_owners
                     .entry((Category::Person, given.clone()))
                     .or_default()
@@ -1427,6 +1619,10 @@ fn propagate(
                 .map(|(_, identity)| &identity.canonical)
                 .collect();
             if owners.len() > 1 {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::emit(|| {
+                    Event::span(Stage::Propagation, Reason::SharedGivenName, span)
+                });
                 reviews.push(Detection {
                     span,
                     category: Category::Person,
@@ -1441,6 +1637,10 @@ fn propagate(
                 .iter()
                 .find(|((category, _), evidence)| evidence.reviewed && exact_model(*category))
         {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| {
+                Event::span(Stage::Propagation, Reason::UnqualifiedReviewedAlias, span)
+            });
             reviews.push(Detection {
                 span,
                 category,
@@ -1491,10 +1691,16 @@ fn propagate(
                 || overlaps().next().is_some()
                 || !repeated_person_context(text, span)
             {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::emit(|| Event::span(Stage::Propagation, Reason::RepeatContext, span));
                 continue;
             }
             let mut matching = fallback();
             let Some(((category, identity), evidence)) = matching.next() else {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::emit(|| {
+                    Event::span(Stage::Propagation, Reason::NoCompatibleEvidence, span)
+                });
                 continue;
             };
             let contradicted = repeat_cues
@@ -1516,8 +1722,10 @@ fn propagate(
                 identity: exact.then(|| identity.clone()),
             };
             if exact {
+                trace_detection!(&detection, Propagation, RepeatedExact);
                 additions.push(detection);
             } else {
+                trace_detection!(&detection, Propagation, RepeatedUncertain);
                 reviews.push(detection);
             }
             continue;
@@ -1526,6 +1734,11 @@ fn propagate(
             category != other_category || identity.canonical != other.canonical
         });
         if !has_strong_owner {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| Event {
+                category: Some(*category),
+                ..Event::span(Stage::Propagation, Reason::NoStrongOwner, span)
+            });
             continue;
         }
         // A spelled professional title is sufficient only in combination with
@@ -1546,6 +1759,21 @@ fn propagate(
                 && identity.form != Form::Full
                 && overlaps().any(|seed| seed.category != Category::Organization))
         {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| Event {
+                category: Some(*category),
+                ..Event::span(
+                    Stage::Propagation,
+                    if ambiguous {
+                        Reason::MultipleOwners
+                    } else if person_title_conflict {
+                        Reason::ContradictoryPersonTitle
+                    } else {
+                        Reason::ConflictingCategory
+                    },
+                    span,
+                )
+            });
             reviews.push(Detection {
                 span,
                 category: *category,
@@ -1565,6 +1793,11 @@ fn propagate(
                 .is_some_and(|width| bounded_end(text, end + width))
                 || preceding_legal_form(&text[..start]).is_some())
         {
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::emit(|| Event {
+                category: Some(*category),
+                ..Event::span(Stage::Propagation, Reason::IncompleteLegalForm, span)
+            });
             continue;
         }
         if identity.form != Form::Full {
@@ -1587,6 +1820,7 @@ fn propagate(
             .get(&(candidate.category, canonical(surface)))
             .is_some_and(|owners| owners.len() > 1)
         {
+            trace_detection!(candidate, Propagation, MultipleOwners);
             let mut review = candidate.clone();
             review.identity = None;
             reviews.push(review);
@@ -1621,11 +1855,15 @@ fn propagate(
         }
     }
     additions.retain(|item| {
-        !seeds
+        let keep = !seeds
             .binary_search_by_key(&item.span.start, |seed| seed.span.start)
             .is_ok_and(|index| {
                 seeds[index].span == item.span && seeds[index].category == item.category
-            })
+            });
+        if !keep {
+            trace_detection!(item, Consolidation, ExactDuplicateOfSeed);
+        }
+        keep
     });
     // Replace strictly contained same-category model fragments using corroborated full names.
     let full: BTreeMap<_, _> = additions
@@ -1644,22 +1882,34 @@ fn propagate(
         .unwrap_or_default();
     seeds.retain(|seed| {
         let earliest = seed.span.end.saturating_sub(max_width);
-        seed.source != DetectionSource::Model
+        let keep = seed.source != DetectionSource::Model
             || earliest > seed.span.start
             || !full
                 .range(earliest..=seed.span.start)
-                .any(|(_, item)| item.span.end >= seed.span.end && item.category == seed.category)
+                .any(|(_, item)| item.span.end >= seed.span.end && item.category == seed.category);
+        if !keep {
+            trace_detection!(seed, Consolidation, CoveredModelFragment);
+        }
+        keep
     });
     seeds.extend(additions);
-    let entities = resolve(seeds);
+    let entities = resolve(
+        seeds,
+        #[cfg(feature = "identity-diagnostics")]
+        Stage::Consolidation,
+    );
     // A longer, corroborated identity may already cover a possible short form.
     reviews.retain(|review| {
         let i = entities.partition_point(|item| item.span.end <= review.span.start);
-        entities.get(i).is_none_or(|item| {
+        let keep = entities.get(i).is_none_or(|item| {
             item.span.start > review.span.start
                 || item.span.end < review.span.end
                 || item.span == review.span
-        })
+        });
+        if !keep {
+            trace_detection!(review, Consolidation, CoveredReview);
+        }
+        keep
     });
     if let Some(history) = history {
         for item in &entities {
@@ -1674,7 +1924,11 @@ fn propagate(
             }
         }
     }
-    let reviews = resolve(reviews);
+    let reviews = resolve(
+        reviews,
+        #[cfg(feature = "identity-diagnostics")]
+        Stage::IdentifierReview,
+    );
     for item in &reviews {
         let candidates = conflicts.entry(item.span).or_default();
         candidates.extend(item.identity.clone());
