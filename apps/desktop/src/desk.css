@@ -310,8 +310,8 @@ dialog::backdrop { background: #132d25a6; }
 .identity-icon { min-width: 1.4rem; min-height: 1.4rem; display: inline-grid; place-items: center; color: var(--forest-dark); }
 .identity-icon:hover, .identity-icon:focus-visible { background: var(--mint); border-radius: .3rem; }
 .identity-map-connector svg { display: block; width: 100%; overflow: visible; }
-.identity-map-connector svg path { fill: none; stroke: var(--identity-color); stroke-width: 1.7px; vector-effect: non-scaling-stroke; }
-.identity-map-muted .identity-map-connector { opacity: .20; }
+.identity-map-connector svg path { fill: none; stroke: var(--identity-color, var(--forest)); stroke-width: 1.7px; vector-effect: non-scaling-stroke; }
+.identity-map-muted .identity-map-connector { opacity: .48; }
 .identity-map-target.identity-drop-ready { border-style: dashed; outline: 1px solid var(--identity-color); }
 .identity-map-target.identity-drop-active { outline: 2px solid var(--identity-color); background: color-mix(in srgb, var(--identity-color) 20%, white); }
 .identity-row-menu { position: absolute; right: .15rem; }
@@ -380,3 +380,11 @@ dialog::backdrop { background: #132d25a6; }
 .identity-field-replacement strong { font-size: .82rem; }
 
 #review-inline-decision h2 { scroll-margin-block-start: 8rem; }
+.identity-map-group[data-export-state="pending"] .identity-map-connector path:not(.identity-arrowhead) { stroke-dasharray: 2 4; stroke-linecap: round; }
+.identity-map-result { display: grid; min-width: 0; gap: .12rem; }
+.identity-export-reason { color: var(--muted); overflow-wrap: anywhere; padding-inline: .4rem; }
+.identity-export-legend { display: flex; flex-wrap: wrap; gap: .25rem .7rem; margin: 0; padding: 0; color: var(--muted); font-size: .73rem; list-style: none; }
+.identity-export-legend li { display: inline-flex; align-items: center; gap: .3rem; }
+.identity-export-legend li span { width: .9rem; border-block-start: 2px solid var(--forest); }
+.identity-export-legend li span[data-export-state="pending"] { border-block-start-style: dotted; }
+.identity-export-legend li span[data-export-state="excluded"], .identity-export-legend li span[data-export-state="unavailable"] { display: none; }

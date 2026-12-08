@@ -12,6 +12,8 @@ export type MapRow = {
   canRemove?: boolean;
   decision?: boolean;
   replacement?: string;
+  exportState?: "active" | "pending" | "excluded" | "unavailable";
+  replacementReason?: string;
   manual?: boolean;
   target?: MappingTarget; status: "automatic" | "confirmed" | "pending" | "excluded";
 };
@@ -101,9 +103,30 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
         || (filter === "decisions" && row.decision && row.status === "pending")
         || (filter === "other" && !isIdentity(row)))
       && row.value.toLowerCase().includes(search.trim().toLowerCase())));
+  const labels = new Map(aliases.map(alias => [targetKey(alias.target), alias]));
+  function replacementFor(row: MapRow) {
+    // When the caller supplies the export state, only its exact per-span
+    // value is authoritative. Never fall back to a grouped alias spelling.
+    if (row.exportState !== undefined) return row.exportState === "active" ? row.replacement : undefined;
+    return row.replacement ?? (row.target && labels.get(targetKey(row.target))?.label);
+  }
+  function exportStateFor(row: MapRow) {
+    if (row.status === "excluded" || row.exportState === "excluded") return "excluded";
+    if (row.exportState !== undefined) {
+      // A malformed/incomplete active result can't create an export arrow.
+      return row.exportState === "active" && !row.replacement?.trim() ? "unavailable" : row.exportState;
+    }
+    if (replacementFor(row)) return "active";
+    return row.status === "pending" ? "pending" : "unavailable";
+  }
+  function groupKeyFor(row: MapRow) {
+    return row.target && row.status !== "excluded" ? JSON.stringify([
+      targetKey(row.target), exportStateFor(row), replacementFor(row) ?? null, row.replacementReason ?? null,
+    ]) : row.key;
+  }
   const duplicates = new Map<string, MapRow[]>();
   for (const row of visible) {
-    const key = row.target && row.status !== "excluded" ? JSON.stringify([targetKey(row.target), row.value]) : row.key;
+    const key = row.target && row.status !== "excluded" ? JSON.stringify([groupKeyFor(row), row.value]) : row.key;
     const items = duplicates.get(key) ?? [];
     items.push(row);
     duplicates.set(key, items);
@@ -114,8 +137,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   });
   const grouped = new Map<string, typeof compact>();
   for (const entry of compact.filter(({ row }, index) => index < limit || row.key === decisionKey)) {
-    const key = entry.row.target ? targetKey(entry.row.target)
-      : isIdentity(entry.row) && !entry.row.decision ? entry.row.status : entry.row.key;
+    const key = groupKeyFor(entry.row);
     const group = grouped.get(key) ?? [];
     group.push(entry);
     grouped.set(key, group);
@@ -140,7 +162,10 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     }
     return matches;
   }, [text, query, rows]);
-  const labels = new Map(aliases.map(alias => [targetKey(alias.target), alias]));
+  const shownTargets = new Set([...grouped.values()].flatMap(group => {
+    const target = group[0].row.target;
+    return target ? [targetKey(target)] : [];
+  }));
   const contextAlias = active?.target && labels.get(targetKey(active.target));
   const targets = useMemo(() => aliases.filter(alias => selected.length === 0
     || selected.every(row => row.category === alias.category)), [aliases, selected]);
@@ -150,20 +175,22 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     setPicked(new Set());
   }
 
-  function aliasButton(alias: MapAlias, group: MapRow[]) {
+  function aliasButton(alias: MapAlias, group: MapRow[], panel?: { id: string; label: string; category?: string }) {
     const key = targetKey(alias.target);
+    const panelKey = panel?.id ?? key;
+    const displayed = panel?.label ?? alias.label;
     const dragged = dragging ? lookup.get(dragging) : undefined;
     const dragRows = dragged && (picked.has(dragged.key) ? selected : [dragged]);
     const canDrop = !!dragRows?.every(row => row.category === alias.category && row.status !== "excluded");
     const editable = (counts.get(key) ?? 0) > 0;
-    return <div key={key} className={`identity-map-target ${dragging && canDrop ? "identity-drop-ready" : ""} ${dropTarget === key ? "identity-drop-active" : ""}`}
+    return <div key={panelKey} className={`identity-map-target ${dragging && canDrop ? "identity-drop-ready" : ""} ${dropTarget === panelKey ? "identity-drop-active" : ""}`}
       style={{ "--identity-color": identityColor(alias) } as CSSProperties}
       onMouseEnter={() => setHighlight(key)} onMouseLeave={() => setHighlight(undefined)}
       onFocus={() => setHighlight(key)} onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setHighlight(undefined);
       }}
       onDragOver={event => {
-        if (!disabled && canDrop) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(key); }
+        if (!disabled && canDrop) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(panelKey); }
       }}
       onDragLeave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(undefined);
@@ -175,28 +202,29 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
         link(picked.has(row.key) ? selected : [row], alias.target);
         setDragging(undefined); setDropTarget(undefined);
       }}>
-      {editing?.key === key ? <form className="identity-alias-editor" onSubmit={event => {
+      {editing?.key === panelKey ? <form className="identity-alias-editor" onSubmit={event => {
         event.preventDefault();
         if (editing.value.trim()) { onAlias(alias, editing.value.trim()); setEditing(undefined); }
       }}>
         <input aria-label={tr("Nouveau pseudonyme", "New pseudonym")} autoFocus value={editing.value} maxLength={100}
-          onChange={event => setEditing({ key, value: event.target.value })} />
+          onChange={event => setEditing({ key: panelKey, value: event.target.value })} />
         <button type="submit" className="text-button" disabled={disabled || !editing.value.trim()}>{tr("Valider", "Apply")}</button>
         <button type="button" className="text-button" onClick={() => setEditing(undefined)}>{tr("Annuler", "Cancel")}</button>
       </form> : <>
         <button type="button" className="identity-map-alias" disabled={disabled || (selected.length > 0 && !selected.every(row => row.category === alias.category))}
-          title={alias.label} onClick={() => {
+          title={displayed} onClick={() => {
             if (selected.length > 0) link(selected, alias.target);
             else if (group.length > 0) {
               setOver(group[0].key);
               setPicked(new Set(rows.filter(row => row.target && targetKey(row.target) === key).map(row => row.key)));
             }
-          }}><strong id={`identity-alias-${key}`}>{alias.label}</strong><small>{counts.get(key) ?? 0} {tr("mention(s)", "mention(s)")}</small></button>
+          }}><strong id={`identity-replacement-${panelKey}`}>{displayed}</strong>
+          <small>{panel?.category && `${panel.category} · `}{counts.get(key) ?? 0} {tr("mention(s)", "mention(s)")}</small></button>
         {editable && <div className="identity-alias-actions">
           <button type="button" className="identity-icon" disabled={disabled}
             aria-label={tr(`Modifier le pseudonyme : ${alias.label}`, `Edit pseudonym: ${alias.label}`)}
             title={tr("Modifier le pseudonyme", "Edit pseudonym")}
-            onClick={() => setEditing({ key, value: alias.target.kind === "replacement" ? alias.target.alias ?? "" : alias.target.kind === "new" ? "" : alias.label })}>
+            onClick={() => setEditing({ key: panelKey, value: alias.target.kind === "replacement" ? alias.target.alias ?? "" : alias.target.kind === "new" ? "" : alias.label })}>
             <Pencil size={14} aria-hidden="true" />
           </button>
           <button type="button" className="identity-icon" disabled={disabled}
@@ -283,7 +311,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     <p className="identity-map-totals" role="status">{rows.length} {tr("mentions", "mentions")} · {counts.size} {tr("identités", "identities")}</p>
     <div className="identity-map-labels"><strong>{tr("Mentions originales", "Original mentions")}</strong><span aria-hidden="true">→</span>
       <div className="identity-map-column-title">
-        <strong>{tr("Substitutions proposées", "Proposed replacements")}</strong>
+        <strong>{tr("Substitutions à l’export", "Export replacements")}</strong>
         <button type="button" className={`button identity-new ${dragging ? "identity-drop-ready" : ""} ${dropTarget === "new-identity" ? "identity-drop-active" : ""}`}
           disabled={disabled}
           onClick={() => {
@@ -304,16 +332,35 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           }}><Plus size={14} aria-hidden="true" />{tr("Nouvelle identité", "New identity")}</button>
       </div>
     </div>
+    <ul className="identity-export-legend" aria-label={tr("Légende des substitutions", "Replacement legend")}>
+      <li><span data-export-state="active" aria-hidden="true" />{tr("Flèche pleine : remplacée", "Solid arrow: replaced")}</li>
+      <li><span data-export-state="pending" aria-hidden="true" />{tr("Pointillés : décision attendue", "Dotted arrow: decision needed")}</li>
+      <li><span data-export-state="excluded" aria-hidden="true" />{tr("Sans flèche : laissée en clair", "No arrow: left visible")}</li>
+      <li><span data-export-state="unavailable" aria-hidden="true" />{tr("Sans flèche : substitution indisponible", "No arrow: replacement unavailable")}</li>
+    </ul>
     {needsSelection && <p role="status">{tr("Sélectionnez une ou plusieurs mentions du même type, ou glissez-les ici.", "Select mentions of the same type, or drag them here.")}</p>}
     {[...grouped].map(([key, group]) => {
-      const alias = labels.get(key);
+      const first = group[0].row;
+      const identityKey = first.target && targetKey(first.target);
+      const alias = identityKey ? labels.get(identityKey) : undefined;
+      const colorKey = identityKey ?? key;
       const lineEnd = (group.length * rowHeight) / 2;
-      const single = group.length === 1 ? group[0].row : undefined;
-      return <Fragment key={key}><div className={`identity-map-group ${(highlight ?? synchronizedHighlight) && (highlight ?? synchronizedHighlight) !== key ? "identity-map-muted" : ""} ${alias ? "identity-linked" : ""}`}
+      const exportState = exportStateFor(first);
+      const replacementId = first.key;
+      const category = categoryLabels?.[first.category] ?? first.category;
+      const stateLabel = exportState === "excluded" ? tr("Reste en clair", "Remains visible")
+        : exportState === "pending" ? tr("À décider", "Needs a decision")
+          : exportState === "unavailable" ? tr("Aucune substitution disponible", "No replacement available")
+            : tr("Substituée", "Replaced");
+      const replacement = exportState === "active" ? replacementFor(first) : undefined;
+      const label = replacement ?? stateLabel;
+      const showArrow = exportState === "active" || exportState === "pending";
+      return <Fragment key={first.key}><div data-export-state={exportState}
+        className={`identity-map-group ${(highlight ?? synchronizedHighlight) && (highlight ?? synchronizedHighlight) !== colorKey ? "identity-map-muted" : ""} ${alias ? "identity-linked" : ""}`}
         style={{ "--identity-color": alias ? identityColor(alias) : undefined } as CSSProperties}>
         <ul>{group.map(({ row, key: occurrenceGroup, count, opened }) => <li key={row.key} className={`identity-map-row ${count > 1 ? "identity-row-folded" : ""} ${focused === row.key ? "identity-row-focused" : ""}`}>
           <button type="button" className="identity-map-mention" aria-pressed={picked.has(row.key)} draggable={!disabled && row.status !== "excluded" && isIdentity(row)}
-            title={row.value} aria-describedby={alias ? `identity-alias-${key}` : undefined}
+            title={row.value} aria-describedby={`identity-replacement-${replacementId}`}
             aria-expanded={row.decision ? decisionKey === row.key : undefined}
             aria-controls={row.decision && decisionKey === row.key ? "review-inline-decision" : undefined}
             onDragStart={event => {
@@ -323,9 +370,9 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
               setDragging(row.key);
             }}
             onDragEnd={() => { setDragging(undefined); setDropTarget(undefined); }}
-            onMouseEnter={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key, false); }}
+            onMouseEnter={() => { setOver(row.key); setHighlight(colorKey); onFocusMention(row.key, false); }}
             onMouseLeave={() => setHighlight(undefined)}
-            onFocus={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key); }}
+            onFocus={() => { setOver(row.key); setHighlight(colorKey); onFocusMention(row.key); }}
             onBlur={event => { if (!event.currentTarget.closest("li")?.contains(event.relatedTarget)) setHighlight(undefined); }}
             onClick={() => {
               setOver(row.key); onFocusMention(row.key);
@@ -362,26 +409,25 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           </div>
         </li>)}</ul>
         <div className="identity-map-connector" aria-hidden="true">
-          {alias && <svg style={{ height: group.length * rowHeight }} viewBox={`0 0 100 ${group.length * rowHeight}`} preserveAspectRatio="none">
+          {showArrow && <svg style={{ height: group.length * rowHeight }} viewBox={`0 0 100 ${group.length * rowHeight}`} preserveAspectRatio="none">
             {group.map(({row}, i) => <path key={row.key} d={`M 0 ${(i + .5) * rowHeight} C 44 ${(i + .5) * rowHeight}, 56 ${lineEnd}, 99 ${lineEnd}`} />)}
-            <path d={`M 92 ${lineEnd - 3} L 99 ${lineEnd} L 92 ${lineEnd + 3}`} />
+            <path className="identity-arrowhead" d={`M 92 ${lineEnd - 3} L 99 ${lineEnd} L 92 ${lineEnd + 3}`} />
           </svg>}
         </div>
-        {alias ? aliasButton(alias, group.map(entry => entry.row))
-          : single && (!isIdentity(single) || single.decision) ? <div className="identity-field-replacement">
-            <small>{categoryLabels?.[single.category] ?? single.category}
-              {single.replacement && single.status !== "excluded" && ` · ${tr("Proposition", "Proposal")}`}</small>
-            <strong>{single.status === "excluded" ? tr("Reste en clair", "Remains visible")
-              : single.replacement ?? (single.status === "pending" ? tr("À décider", "Needs a decision")
-                : tr("Calculé à la validation", "Computed at approval"))}</strong>
-          </div>
-          : <p>{key === "excluded" ? tr("Non pseudonymisées", "Not pseudonymized") : tr("Non associées", "Unassigned")}</p>}
+        {alias && exportState !== "excluded" ? <div className="identity-map-result">
+          {aliasButton(alias, group.map(entry => entry.row), { id: replacementId, label, category })}
+          {first.replacementReason && <small className="identity-export-reason">{first.replacementReason}</small>}
+        </div> : <div className="identity-field-replacement">
+          <small>{category}{exportState === "active" && ` · ${stateLabel}`}</small>
+          <strong id={`identity-replacement-${replacementId}`}>{label}</strong>
+          {first.replacementReason && <small>{first.replacementReason}</small>}
+        </div>}
       </div>
       {group.some(({ row }) => row.key === decisionKey) && decisionCard}</Fragment>;
     })}
-    {(selected.length > 0 || dragging) && aliases.some(alias => !grouped.has(targetKey(alias.target))) && <div className="identity-map-group">
+    {(selected.length > 0 || dragging) && aliases.some(alias => !shownTargets.has(targetKey(alias.target))) && <div className="identity-map-group">
       <span>{tr("Autres alias disponibles", "Other available aliases")}</span><span aria-hidden="true">→</span>
-      <div className="review-controls">{targets.filter(alias => !grouped.has(targetKey(alias.target))).slice(0, 60).map(alias => aliasButton(alias, []))}</div>
+      <div className="review-controls">{targets.filter(alias => !shownTargets.has(targetKey(alias.target))).slice(0, 60).map(alias => aliasButton(alias, []))}</div>
     </div>}
     {compact.length > limit && <button type="button" className="button" onClick={() => setLimit(limit + 60)}>{tr("Voir davantage", "Show more")} ({compact.length - limit})</button>}
     {selected.length > 0 && <div className="review-controls">
