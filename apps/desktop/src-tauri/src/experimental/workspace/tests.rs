@@ -1044,6 +1044,15 @@ fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
 
 #[test]
 fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restart() {
+    historical_markdown_round_trip(false);
+}
+
+#[test]
+fn historical_markdown_replays_pending_recategorization_and_mapping_after_restart() {
+    historical_markdown_round_trip(true);
+}
+
+fn historical_markdown_round_trip(recategorize: bool) {
     use anonym_core::txt::MappingTarget;
     use anonym_service::{OcrReviewedPage, document::OcrReviewSource};
 
@@ -1157,6 +1166,23 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
             },
         });
     }
+    if recategorize {
+        let destination = review
+            .entities
+            .iter()
+            .find(|item| &review.text[item.start..item.end] == "Toulouse")
+            .unwrap()
+            .proposal
+            .as_ref()
+            .unwrap()
+            .group;
+        // The review decision changes the pending category before applying
+        // the explicit association to an existing identity of that category.
+        decisions[0] = ReviewDecision::ReclassifyIdentity {
+            category: Category::Location,
+        };
+        mappings[0].target = MappingTarget::Existing { group: destination };
+    }
     mappings.push(MappingEdit {
         span: manual,
         target: MappingTarget::Replacement {
@@ -1192,6 +1218,20 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
         .unwrap();
     let first_revision = first.details.unwrap().revision_id;
     let first_bytes = fs::read_to_string(root.path().join("ancien.md")).unwrap();
+    assert_eq!(
+        workspace
+            .restore(
+                scope,
+                &RestoreTarget {
+                    revision_id: first_revision.clone(),
+                    operation_id: Some(first.id.clone()),
+                },
+                &first_bytes,
+            )
+            .unwrap()
+            .plain_text,
+        text
+    );
 
     // Advance the dossier independently before reopening the historical item.
     let later = root.path().join("suite.txt");
@@ -1222,6 +1262,31 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
     assert_eq!(edits.added.len(), 1);
     assert_eq!(edits.mapping.len(), 3);
     assert!(edits.decisions.iter().all(Option::is_some));
+    if recategorize {
+        assert!(matches!(
+            edits.decisions[0],
+            Some(ReviewDecision::ReclassifyIdentity {
+                category: Category::Location
+            })
+        ));
+        assert_eq!(
+            edits.mapping[0].span,
+            ByteSpan {
+                start: reopened.identifier_reviews[0].entity.start,
+                end: reopened.identifier_reviews[0].entity.end,
+            }
+        );
+        let destination = reopened
+            .entities
+            .iter()
+            .find(|item| &reopened.text[item.start..item.end] == "Toulouse")
+            .unwrap()
+            .proposal
+            .as_ref()
+            .unwrap()
+            .group;
+        assert!(edits.mapping[0].target == MappingTarget::Existing { group: destination });
+    }
     let mut edits = ReviewEdits {
         excluded: edits.excluded,
         added: edits.added,
@@ -1272,6 +1337,10 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
             "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf"
         )
     );
+    let id = reopened_case.selection.case_id.clone();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(id)).unwrap().unwrap();
     for (id, revision_id, output) in [
         (first.id, first_revision, first_bytes),
         (second.id, second_revision, second_bytes),

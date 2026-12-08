@@ -113,6 +113,10 @@ class Driver:
               visible_alerts: [...document.querySelectorAll('[role=alert]')].filter(n => n.getClientRects().length).length,
               selection_alert: one('.review-selection-action [role=alert]'),
               draft_alert: one('.review-card [role=alert]'),
+              preparation_rejected: one('.review-action-bar [role=alert]'),
+              footer_rejected: one('.review-footer [role=alert]'),
+              active_groups: document.querySelectorAll('.identity-map-group[data-export-state="active"]').length,
+              unresolved_groups: document.querySelectorAll('.identity-map-group[data-export-state="pending"]').length,
             };
         """)
         raise Failure("visible enabled control unavailable; " + json.dumps(state, sort_keys=True))
@@ -176,16 +180,74 @@ class Driver:
     def drag(self, source, destination):
         start, end = self.locate(source), self.locate(destination)
         self.scroll_to(start)
-        self.pointer([
-            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {W3C_ELEMENT_FIELD: start}},
-            {"type": "pointerDown", "button": 0},
-            {"type": "pointerMove", "duration": 130, "x": 12, "y": 0, "origin": "pointer"},
-            {"type": "pointerMove", "duration": 300, "x": -5, "y": 0, "origin": {W3C_ELEMENT_FIELD: end}},
-            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {W3C_ELEMENT_FIELD: end}},
-            {"type": "pause", "duration": 200},
-            {"type": "pointerUp", "button": 0},
-        ])
+        # WebDriver element origins are not a promise that both endpoint
+        # centres are visible inside the independently scrolling map. Choose
+        # and verify both viewport points before initiating any pointer input.
+        points = self.script("""
+            const [source, target] = arguments;
+            function hit(node, yOffset = 0) {
+                const r = node.getBoundingClientRect();
+                const x = Math.round(r.left + Math.min(20, r.width / 2));
+                const y = Math.round(r.top + r.height / 2 + yOffset);
+                return {x, y, visible: node.contains(document.elementFromPoint(x, y))};
+            }
+            const graph = source.closest('.identity-map-graph');
+            if (graph && !hit(target).visible) {
+                const bounds = graph.getBoundingClientRect();
+                const endpoint = target.getBoundingClientRect();
+                const center = endpoint.top + endpoint.height / 2;
+                if (center < bounds.top + 18) graph.scrollTop += center - bounds.top - 18;
+                if (center > bounds.bottom - 18) graph.scrollTop += center - bounds.bottom + 18;
+            }
+            return [hit(source), hit(target)];
+        """, {W3C_ELEMENT_FIELD: start}, {W3C_ELEMENT_FIELD: end})
+        check("drag fixture does not expose both hit-testable endpoints", all(p["visible"] for p in points))
+        first, last = points
+        # Capture only fixed labels/booleans, not HTML, pseudonyms, coordinates
+        # or selection contents. Listeners observe genuine WebDriver input.
+        self.script("""
+            const [source, target] = arguments;
+            const trace = {downOnSource: false, moved: false, upOverTarget: false,
+              nativeDrag: false, cancelled: false, compatibleAtRelease: false};
+            const observe = event => {
+              if (event.type === 'pointerdown') trace.downOnSource = source.contains(event.target) && event.isTrusted;
+              if (event.type === 'pointermove' && (event.buttons & 1)) trace.moved ||= event.isTrusted;
+              if (event.type === 'dragstart') trace.nativeDrag = true;
+              if (event.type === 'pointercancel') trace.cancelled = true;
+              if (event.type === 'pointerup') {
+                trace.upOverTarget = target.contains(document.elementFromPoint(event.clientX, event.clientY)) && event.isTrusted;
+                trace.compatibleAtRelease = !!target.closest('.identity-drop-active');
+              }
+            };
+            const types = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dragstart'];
+            for (const type of types) window.addEventListener(type, observe, true);
+            window.__syntheticPcDragTrace = () => {
+                for (const type of types) window.removeEventListener(type, observe, true);
+                delete window.__syntheticPcDragTrace;
+                return trace;
+            };
+        """, {W3C_ELEMENT_FIELD: start}, {W3C_ELEMENT_FIELD: end})
+        def move(point, duration, dx=0):
+            return {"type": "pointerMove", "duration": duration,
+                    "x": point["x"] + dx, "y": point["y"], "origin": "viewport"}
+        try:
+            self.pointer([
+                move(first, 100),
+                {"type": "pointerDown", "button": 0},
+                move(first, 130, 12),
+                move(last, 350),
+                {"type": "pause", "duration": 200},
+                {"type": "pointerUp", "button": 0},
+            ])
+        finally:
+            trace = self.script("return window.__syntheticPcDragTrace?.()")
+            print("WebView2 drag input: " + json.dumps(trace, sort_keys=True), flush=True)
         self.actions += 1
+        check("trusted pointer input missed the drag source", trace and trace["downOnSource"])
+        check("trusted pointer input never moved with the primary button down", trace["moved"])
+        check("WebView2 redirected the internal drag into a native drag", not trace["nativeDrag"] and not trace["cancelled"])
+        check("trusted pointer release missed the drag destination", trace["upOverTarget"])
+        check("product did not mark the destination as a compatible drop", trace["compatibleAtRelease"])
 
     def button(self, text):
         self.click(f"//button[normalize-space(.)='{text}']")
@@ -315,21 +377,25 @@ def run(args, driver):
     wait_active_count(before + 2)
     # Regeneration, reassignment, then a different final concrete alias. The
     # association counters prove both ranges remain linked after these edits.
-    driver.step("regenerating and editing the active pseudonym")
+    driver.step("clicking the active pseudonym generation control")
     driver.click(group + "//button[starts-with(@aria-label,'Générer un autre pseudonyme')]")
+    driver.step("waiting for Rust to prepare a different active pseudonym")
     generated = alias_value(driver, group, not_alias=alias)
     check("regenerated alias did not change", generated and generated != alias)
+    driver.step("editing the first custom pseudonym")
     set_alias(driver, group, "Alice Montrival")
+    driver.step("editing the second custom pseudonym")
     set_alias(driver, group, "Luc Valdepin")
     check("both occurrences should retain the edited alias", alias_value(driver, group) == "Luc Valdepin")
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
+    first_emitted = emitted_alias(driver, mention_row("gabarit"))
 
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
     driver.step("exporting the first Markdown revision")
     old_bytes, old_projection = save(driver, exe, export)
-    old_export_alias = verify_export(old_bytes, "Luc Valdepin")
+    verify_export(old_bytes, first_emitted)
     check("confirmed map value differs from preview or Markdown",
           field in old_projection and field in old_bytes.decode("utf-8-sig")
           and email_mention not in old_projection)
@@ -357,24 +423,27 @@ def run(args, driver):
     )
     check("history reopen changed the accepted source", accepted == reopened)
     check("history reopen lost the prior alias", alias_value(driver, group) == "Luc Valdepin")
+    check("history reopen lost the prior rendered value", emitted_alias(driver, mention_row("gabarit")) == first_emitted)
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
     check("history reopen reintroduced the removed manual mention", not driver.script(
         "return [...document.querySelectorAll('.identity-map-mention')].some(item => item.firstElementChild.textContent === 'repère')"
     ))
 
     set_alias(driver, group, "Emma Brumeflor")
+    second_emitted = emitted_alias(driver, mention_row("gabarit"))
+    check("second revision reused the first rendered alias", first_emitted != second_emitted)
     export_v2 = work / "synthetic-v2.anon.md"
     driver.step("exporting the second Markdown revision")
     new_bytes, new_projection = save(driver, exe, export_v2)
-    new_export_alias = verify_export(new_bytes, "Emma Brumeflor")
+    verify_export(new_bytes, second_emitted)
     check("old Markdown export changed", export.read_bytes() == old_bytes)
     driver.step("restoring both historical Markdown revisions")
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     restored = "//div[@role='region' and @aria-label='Texte restauré']"
     for name, known_alias, projection in (
-        (export.name, old_export_alias, old_projection),
-        (export_v2.name, new_export_alias, new_projection),
+        (export.name, first_emitted, old_projection),
+        (export_v2.name, second_emitted, new_projection),
     ):
         driver.locate("//select[@id='restoration-export']")
         choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(name) + ")]")
@@ -427,6 +496,7 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='manual']")
     first_row = mention_row("gabarit")
     second_row = mention_row("repère")
+    target_rendered = emitted_alias(driver, second_row)
     keys = driver.script("""
         return [...document.querySelectorAll('pre mark[data-mention]')]
           .filter(mark => mark.textContent === arguments[0])
@@ -445,9 +515,12 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     start_gesture = driver.actions
     driver.drag(first_exact, second_row)
     single_drag_actions = driver.actions - start_gesture
+    driver.step("verifying the single-drag assignment and prepared destination alias")
     moved_group = first_exact + "/ancestor::*[contains(@class,'identity-map-group')][1]"
     driver.locate(moved_group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(target_alias)}]")
     check("drag did not retain the destination alias", alias_value(driver, moved_group) == target_alias)
+    check("drag changed the exact destination replacement", emitted_alias(driver, second_row) == target_rendered)
+    check("drag reused a reverse key for a different source spelling", emitted_alias(driver, first_exact) != target_rendered)
     unchanged = f"{first_row}[@data-mention-key={literal(keys[1])}]/ancestor::*[contains(@class,'identity-map-group')][1]"
     check("drag moved an occurrence that was not selected", alias_value(driver, unchanged) == first)
     colors = driver.script("""
@@ -488,8 +561,10 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     start_gesture = driver.actions
     driver.drag(first_exact, second_row)
     multi_drag_actions = driver.actions - start_gesture
+    driver.step("verifying the multi-drag assignment and prepared destination alias")
     wait_folded_alias(driver, group, target_alias)
     check("multi-drag altered the destination pseudonym", alias_value(driver, second) == target_alias)
+    check("multi-drag changed the exact destination replacement", emitted_alias(driver, second_row) == target_rendered)
     driver.button("Annuler l’action")
     wait_folded_alias(driver, group, first)
     driver.button("Rétablir l’action")
@@ -694,6 +769,20 @@ def alias_value(driver, group, not_alias=None):
     return driver.text(alias)
 
 
+def emitted_alias(driver, row):
+    # The canonical identity label is not a literal replacement. The map
+    # publishes the actual Rust-prepared spelling in the occurrence tooltip;
+    # e.g. a one-word lowercase source can emit a hyphenated lowercase name.
+    element = {W3C_ELEMENT_FIELD: driver.locate(row)}
+    emitted = driver.script("""
+        const title = arguments[0].title;
+        const split = title.lastIndexOf(' → ');
+        return split >= 0 ? title.slice(split + 3) : null;
+    """, element)
+    check("no exact prepared replacement on synthetic mention", emitted)
+    return emitted
+
+
 def clear_map_selection(driver):
     clear = "//button[normalize-space(.)='Désélectionner']"
     if driver.optional(clear):
@@ -744,13 +833,11 @@ def save(driver, exe, destination):
     return destination.read_bytes(), projection
 
 
-def verify_export(source, alias):
+def verify_export(source, emitted):
     content = source.decode("utf-8-sig")
-    hits = re.findall(re.escape(alias), content, flags=re.IGNORECASE)
-    check("manual alias not emitted exactly twice", len(hits) == 2 and hits[0] == hits[1])
+    check("prepared occurrence spelling not emitted exactly twice", content.count(emitted) == 2)
     check("export retains originals or loses business anchors", "gabarit" not in content.lower()
           and "Lila Verne" not in content and "321" in content and "repère" in content)
-    return hits[0]
 
 
 def process_ids(exe):

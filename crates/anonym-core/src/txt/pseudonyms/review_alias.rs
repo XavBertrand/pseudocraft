@@ -112,6 +112,7 @@ impl TxtSession {
                     form,
                 },
                 base: base.clone(),
+                anchor: true,
             };
             match assign_reviewed(
                 &self.seed,

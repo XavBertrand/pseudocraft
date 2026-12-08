@@ -5,7 +5,7 @@ use super::{
     decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
-    review::{masked_owner_id, separate_owner},
+    review::{IdentityChoice, masked_owner_id, separate_owner},
     rules::{MONTHS, iso_date_fields, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -565,19 +565,56 @@ fn assign_report(
         .keys()
         .map(|key| canonical(key))
         .collect();
+    // A previous occurrence moved onto an explicitly named identity must
+    // not consume its destination's already prepared reversible spelling.
+    // Allocate that anchor just before its first member, and only if the
+    // anchor is later in the source. Keep all other assignment order and
+    // the exact reverse-key collision checks.
+    let anchors: BTreeMap<_, _> = report
+        .entities
+        .iter()
+        .filter_map(|item| match report.review_choices.get(&item.span) {
+            Some(choice @ IdentityChoice::Custom { anchor: true, .. }) => {
+                Some((choice.owner_and_form().0, (item, choice)))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut prepared_anchors = BTreeMap::new();
     report
         .entities
         .iter()
         .map(|item| match report.review_choices.get(&item.span) {
-            Some(choice) => assign_reviewed(
-                seed,
-                dictionary,
-                text,
-                original,
-                item,
-                choice,
-                &mut reserved,
-            ),
+            Some(choice) => {
+                if let Some(emitted) = prepared_anchors.remove(&item.span) {
+                    return Ok(emitted);
+                }
+                if let IdentityChoice::Custom { anchor: false, .. } = choice
+                    && let Some(&(anchor, anchor_choice)) = anchors.get(choice.owner_and_form().0)
+                    && anchor.span > item.span
+                    && let std::collections::btree_map::Entry::Vacant(slot) =
+                        prepared_anchors.entry(anchor.span)
+                {
+                    slot.insert(assign_reviewed(
+                        seed,
+                        dictionary,
+                        text,
+                        original,
+                        anchor,
+                        anchor_choice,
+                        &mut reserved,
+                    )?);
+                }
+                assign_reviewed(
+                    seed,
+                    dictionary,
+                    text,
+                    original,
+                    item,
+                    choice,
+                    &mut reserved,
+                )
+            }
             None => Ok(automatic.next().expect("assigned automatic occurrence")),
         })
         .collect()

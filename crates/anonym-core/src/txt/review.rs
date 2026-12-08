@@ -106,7 +106,11 @@ pub(super) enum IdentityChoice {
     Separate(String),
     Mask(String),
     Link(Identity),
-    Custom { identity: Identity, base: String },
+    Custom {
+        identity: Identity,
+        base: String,
+        anchor: bool,
+    },
 }
 
 const SEPARATE_PREFIX: &str = "\0review-";
@@ -371,7 +375,11 @@ impl DetectionReport {
             choices.insert(
                 edit.span,
                 match custom {
-                    Some(base) => IdentityChoice::Custom { identity, base },
+                    Some(base) => IdentityChoice::Custom {
+                        identity,
+                        base,
+                        anchor: matches!(&edit.target, MappingTarget::Replacement { anchor, .. } if *anchor == edit.span),
+                    },
                     None => IdentityChoice::Link(identity),
                 },
             );

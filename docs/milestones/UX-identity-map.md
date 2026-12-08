@@ -144,3 +144,56 @@ chaîne ne sont pas inversibles sans information supplémentaire. Le
 traitement d’une réponse LLM qui modifie la ponctuation, la casse ou
 le nombre de mots demande une stratégie explicite d’ambiguïté,
 distincte de la restauration exacte de l’export.
+
+## Requalification ciblée après l’audit de la PR #33
+
+La base de reproduction est le candidat audité `9560f848337fd30d3ad4676ceecdd88e51cf851e`.
+La campagne existante est verte contre `develop` sur 3 143 textes : 2 455
+restaurations exactes, 401 exports critiques historiques inchangés. Le
+[job Windows audité](https://github.com/XavBertrand/pseudocraft/actions/runs/48108344034/job/147626155027)
+était vert au niveau global mais les deux scénarios WebView2 échouaient.
+
+La reprise rejetait `HistoricalReviewConflict` quand un rattachement enregistré
+visait une mention en attente recatégorisée. Le plan rétablissait correctement
+la décision sur son intervalle d’origine, mais le filtre de reprise ne savait
+conserver un rattachement que pour les décisions de lien ou de séparation.
+La correction reconnaît la recatégorisation déjà réautorisée par le plan sur
+l’intervalle exact et conserve le contrôle de compatibilité du rattachement à la
+préparation de l’export. Les permissions explicites de laisser en clair ne
+sont toujours pas rejouées.
+
+Le scénario de régression a reproduit la même erreur avant correction et a
+réussi après correction dans un banc local Linux (protection de test seulement,
+pas DPAPI). Le contrôle historique de rattachement sans recatégorisation réussit
+avant et après. La confirmation en DPAPI réelle est indépendante.
+
+Le déplacement vers un alias préparé révélait aussi un défaut de l'affectation
+manuelle : si la mention déplacée se situait avant la destination, elle pouvait
+consommer la clé réversible déjà affichée pour la destination. Le garde rejetait
+alors correctement la modification. L'alias explicite de la destination est
+maintenant réservé dans ce seul cas, sans changer l'ordre de la projection ni
+la résolution automatique. Les formes originales différentes gardent des clés
+inverses distinctes. Le banc WebView2 distingue désormais le nom affiché de
+l'identité et la forme exacte réellement écrite dans le Markdown.
+
+### Preuves à relire sur le nouveau candidat exact
+
+- Dans `windows-experimental`, le test Rust nommé
+  `historical_markdown_replays_pending_recategorization_and_mapping_after_restart`
+  utilise une base protégée par DPAPI native. Il vérifie l’export Markdown,
+  la reprise du rattachement après réouverture du stockage, l’export d’une
+  deuxième révision et la restauration indépendante des deux fichiers. L’étape
+  de reproduction sur l’ancien `workspace.rs` doit avec ce même test retourner
+  `HistoricalReviewConflict`. Une erreur de compilation n’est pas une preuve
+  de reproduction. La copie de qualification est rétablie avant le packaging.
+- Les scénarios WebView2 avec le vrai exécutable et des données synthétiques
+  doivent atteindre la régénération, le déplacement simple et multiple avec
+  conservation de l’alias de destination, puis la reprise après arrêt et
+  relance du processus, le nouvel export et la restauration des deux versions.
+  Vérifier la conclusion WebView2 explicite, pas seulement la compilation.
+- Vérifier le contrôle strict et la campagne complète sur le nouveau candidat
+  contre sa base `develop`. Le précédent feu vert ne couvre pas ce nouveau SHA.
+
+Ces preuves sont distinctes : rouvrir le stockage dans un test Rust ne remplace
+pas le redémarrage de l’application. Aucun changement de GLiNER, OCR,
+confinement ou résolution automatique des identités ; pas d’écrasement de fichier.

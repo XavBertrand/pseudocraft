@@ -622,3 +622,58 @@ fn explicit_location_group_is_reversible_and_never_accepts_another_category() {
     assert!(reopened.preserves(&historical));
     assert_ne!(first.bytes, second.bytes);
 }
+
+#[test]
+fn explicit_alias_keeps_the_destination_spelling_after_an_earlier_mention_is_linked() {
+    use anonym_core::txt::{ByteSpan, Category, Detection, MappingEdit, MappingTarget};
+    let text = "Le gabarit reste à relire. Cette page porte un repère de suivi.";
+    let span = |word: &str| {
+        let start = text.find(word).unwrap();
+        ByteSpan {
+            start,
+            end: start + word.len(),
+        }
+    };
+    let moved = span("gabarit");
+    let destination = span("repère");
+    let session = TxtSession::with_seed([44; 32]);
+    let mut report = session.detect(text.as_bytes(), &mut Model(&[])).unwrap();
+    let plan = session
+        .prepare_review(text.as_bytes(), &mut report)
+        .unwrap();
+    let suggestion = session
+        .suggest_review_alias(text.as_bytes(), &report, destination, Category::Person, &[])
+        .unwrap();
+    let mut resolved = report.clone();
+    resolved
+        .resolve_export_review(text.as_bytes(), &plan, &[], &report)
+        .unwrap();
+    resolved
+        .entities
+        .extend([moved, destination].map(|span| Detection::manual(span, Category::Person)));
+    let target = MappingTarget::Replacement {
+        anchor: destination,
+        generation: 1,
+        alias: Some(suggestion.alias),
+    };
+    resolved
+        .apply_mapping(
+            &plan,
+            &[moved, destination].map(|span| MappingEdit {
+                span,
+                target: target.clone(),
+            }),
+        )
+        .unwrap();
+    let mut session = session;
+    let rewritten = session.rewrite(text.as_bytes(), resolved).unwrap();
+    let output = String::from_utf8(rewritten.bytes).unwrap();
+    let restored = session.restore(&output);
+    assert_eq!(restored.plain_text, text);
+    let at_destination = restored
+        .segments
+        .iter()
+        .find(|segment| segment.original_pseudonym.is_some() && segment.text == "repère")
+        .and_then(|segment| segment.original_pseudonym.as_deref());
+    assert_eq!(at_destination, Some(suggestion.rendered.as_str()));
+}

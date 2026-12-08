@@ -558,20 +558,24 @@ impl Workspace {
         reconcile |= excluded.len() != stored.edits.excluded.len()
             || separated.len() != stored.edits.separated.len();
         let decisions = plan.restore_decisions(&stored.keys, &stored.edits.decisions);
-        // A mapping can apply to a pending mention after an explicit valid
-        // link or separation. Only restore it if that decision still resolves
-        // against the same source span and the current plan; an old Keep
-        // decision (or a link no longer compatible) must never be reused.
+        // Replay mappings only for pending decisions that retain the exact
+        // source span as a mappable entity. Reclassification is authorized by
+        // restore_decisions against the current plan and rechecked with the
+        // mapping when preparing any new export; it is not permission to Keep.
         let resolved_pending: BTreeSet<_> = draft
             .report()
             .identifier_reviews()
             .iter()
             .zip(&decisions)
-            .filter(|(_, decision)| {
-                matches!(
-                    decision,
-                    Some(ReviewDecision::Link { .. } | ReviewDecision::Separate)
-                )
+            .filter(|(item, decision)| match decision {
+                Some(ReviewDecision::Link { .. } | ReviewDecision::Separate) => true,
+                Some(ReviewDecision::ReclassifyIdentity { category }) => {
+                    matches!(
+                        *category,
+                        Category::Person | Category::Organization | Category::Location
+                    ) && *category != item.category()
+                }
+                _ => false,
             })
             .map(|(item, _)| item.span())
             .collect();
