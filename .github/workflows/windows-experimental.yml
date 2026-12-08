@@ -22,6 +22,7 @@ on:
       - 'tools/m2/local-model.sha256'
       - 'tools/m3b/**'
       - 'scripts/run-m7-pdf-e2e.ps1'
+      - 'scripts/windows-webview-e2e/**'
       - 'benchmarks/m7/prepare_pdf_e2e.py'
       - 'docs/milestones/C01-tasks.md'
       - 'docs/milestones/M3B-tasks.md'
@@ -194,6 +195,25 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Qualify the actual Windows Tauri UI and native WebView2 (synthetic only)
+        id: webview-qualification
+        if: ${{ github.event.repository.private == false }}
+        # This is an independently observable qualification, not evidence that
+        # an ephemeral hosted desktop supports native dialogs until proven.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
+      - name: Record the independent native Windows UI outcome
+        if: ${{ !cancelled() && steps.webview-qualification.outcome != 'skipped' }}
+        env:
+          NATIVE_UI_STATUS: ${{ steps.webview-qualification.outcome }}
+        run: |
+          "### Interface Windows native (WebView2) · $env:NATIVE_UI_STATUS" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($env:NATIVE_UI_STATUS -ne 'success') {
+            '::warning::Native Windows UI was not qualified. This is separate from Rust, package and frontend test outcomes.' | Write-Host
+            'Non qualifiée. Les autres contrôles Windows ne remplacent pas ce parcours.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }
       - name: Verify the actual Windows PE dependency inventory
         run: ./tools/m3b/inspect-windows-imports.ps1 -Stage target/experimental-package -Evidence target/windows-pe-imports.json
       - name: Create the portable ZIP
