@@ -403,6 +403,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  function startNewDocument() {
+    if (!storageReady || !active || blocked || draft || approved || ocr || deleting || hasInterrupted) return;
+    setDestination("protect");
+    void pick();
+  }
+
   async function pick() {
     if (!selection) return;
     await run("import", async () => {
@@ -442,7 +448,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             return;
           }
           setApproved(result);
-          setFilename(result.filename);
+          setFilename(draft.ocrReviewed ? result.filename.replace(/\.(?:pdf|txt)$/i, ".md") : result.filename);
         } else {
           await backend.cancel(draft.selection, draft.token);
           setApproved(null);
@@ -667,7 +673,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           <div id="section-history" hidden={destination !== "history"}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration}
-              onImport={() => setDestination("protect")} />
+              onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={destination !== "restore"}>
             <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}

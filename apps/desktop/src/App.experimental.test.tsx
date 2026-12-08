@@ -225,7 +225,7 @@ describe("persistent TXT desktop workspace", () => {
     service.ocrPreviewPage = vi.fn(async (_, index) => index === 1 ? next : page);
     service.approveOcrReview = vi.fn().mockRejectedValueOnce("model_missing").mockResolvedValue(ocrReview);
     vi.mocked(service.approve).mockResolvedValue({ token: draft.token, filename: "scan-synthetique.anon.pdf", substitutions: 1, text: "Hélène Martin\nReste du texte" });
-    vi.mocked(service.exportFile).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\scan-synthetique.anon.pdf", format: "pdf" });
+    vi.mocked(service.exportFile).mockResolvedValueOnce(null).mockResolvedValue({ ...published, destinationPath: "C:\\Sorties\\scan-synthetique.anon.pdf", format: "pdf" });
     await openFirst(service);
     const sidebar = screen.getByRole("complementary", { name: "Dossiers" });
     fireEvent.click(button(/Glisser un fichier TXT/));
@@ -277,7 +277,12 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.pickDocument).toHaveBeenCalledOnce();
     expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(button("Aperçu avant export"));
-    await screen.findByRole("button", { name: "Exporter le PDF" });
+    await screen.findByRole("button", { name: "Exporter le Markdown" });
+    expect(screen.getByText("scan-synthetique.anon.md")).toBeTruthy();
+    fireEvent.click(button("Exporter le Markdown"));
+    await screen.findByText("Export annulé.");
+    expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "scan-synthetique.anon.md");
+    expect(button("Exporter le Markdown").disabled).toBe(false);
     expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
     const format = screen.getByRole("combobox", { name: "Format d’export" });
@@ -289,6 +294,15 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
     expect(service.exportFile).toHaveBeenCalledWith(selection, draft.token, "scan-synthetique.anon.pdf");
+
+    vi.mocked(service.pickDocument).mockResolvedValue(null);
+    await waitFor(() => expect(button("Nouveau document").disabled).toBe(false));
+    fireEvent.click(button("Nouveau document"));
+    await screen.findByText("Import annulé.");
+    expect(service.pickDocument).toHaveBeenCalledTimes(2);
+    expect(service.pickDocument).toHaveBeenLastCalledWith(selection);
+    expect(screen.getByRole("heading", { name: "Pseudonymiser un document" })).toBeTruthy();
+    expect(button(first.name).getAttribute("aria-current")).toBe("true");
   });
 
   it("keeps M6 history and restoration separate from the OCR review", async () => {

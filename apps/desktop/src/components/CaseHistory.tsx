@@ -13,13 +13,14 @@ const status = {
 
 export const exportDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
-export function CaseHistory({ documents, disabled, checks, onAction, onRestore, onImport }: {
+export function CaseHistory({ documents, disabled, checks, onAction, onRestore, onImport, importDisabled }: {
   documents: DocumentRecord[];
   disabled: boolean;
   checks: Record<string, string>;
   onAction: (action: "verify" | "reveal" | "copyFile", id: string) => void;
   onRestore: (id: string) => void;
   onImport: () => void;
+  importDisabled: boolean;
 }) {
   const [query, setQuery] = useState("");
   const records = documents.filter((entry) => entry.error !== null || entry.state !== "published"
@@ -32,9 +33,8 @@ export function CaseHistory({ documents, disabled, checks, onAction, onRestore, 
       </label>}
     </div>
     <p className="panel-lead">Retrouvez les copies exportées et restaurez une réponse avec le dictionnaire utilisé pour un document précis.</p>
-    {!documents.length && <div className="history-empty"><FileText size={23} aria-hidden="true" /><p>Aucun document traité.</p>
-      <button type="button" className="button" disabled={disabled} onClick={onImport}>Préparer un document</button>
-    </div>}
+    <button type="button" className="button" disabled={disabled || importDisabled} onClick={onImport}>Nouveau document</button>
+    {!documents.length && <div className="history-empty"><FileText size={23} aria-hidden="true" /><p>Aucun document traité.</p></div>}
     {documents.length > 0 && records.length === 0 && <p role="status">Aucun fichier ne correspond à la recherche.</p>}
     <ul className="case-history">
       {records.map((entry) => (
@@ -47,7 +47,7 @@ export function CaseHistory({ documents, disabled, checks, onAction, onRestore, 
               <strong><FileText size={18} aria-hidden="true" /> {entry.sourceName}</strong>
               <span className={`history-status ${entry.state}`}>{status[entry.state]}</span>
             </div>
-            <p className="result-note">{exportDate.format(entry.processedAt)} · {entry.format.toUpperCase()}</p>
+            <p className="result-note">{exportDate.format(entry.processedAt)} · {(entry.outputFormat ?? entry.format).toUpperCase()}</p>
             <details>
               <summary>Informations de traitement</summary>
               <p className="export-path">{entry.destinationPath}</p>
