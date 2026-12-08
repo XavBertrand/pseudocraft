@@ -1281,8 +1281,9 @@ describe("persistent TXT desktop workspace", () => {
     goTo("Documents");
     const entry = screen.getByText(published.sourceName).closest("li")!;
     expect(within(entry.querySelector("details")!).getByText("Informations de traitement")).toBeTruthy();
-    fireEvent.click(within(entry).getByText("Informations de traitement"));
-    fireEvent.click(within(entry).getByRole("button", { name: "Retirer de l’historique" }));
+    const hide = within(entry).getByRole("button", { name: "Retirer de l’historique" });
+    expect(hide.parentElement).toBe(within(entry).getByRole("button", { name: "Copier le fichier" }).parentElement);
+    fireEvent.click(hide);
     await screen.findByText("Export retiré de l’historique. Le fichier reste sur le disque.");
     expect(screen.queryByRole("button", { name: "Ouvrir le dossier" })).toBeNull();
     expect(service.setExportHistoryHidden).toHaveBeenLastCalledWith(selection, published.id, true);

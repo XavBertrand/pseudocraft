@@ -89,6 +89,9 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
                 onClick={() => onReopen(entry.id)}>Modifier les mappings</button>}
               <button type="button" className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
               <button type="button" className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
+              {onVisibility && <button type="button" className="button" disabled={disabled}
+                title="Le fichier reste sur le disque et sa restauration reste disponible."
+                onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>}
             </div>}
             <details>
               <summary>Informations de traitement</summary>
@@ -96,11 +99,7 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               {entry.substitutions !== null && <p>{entry.substitutions} substitutions</p>}
               {entry.state === "published" && <button type="button" className="button" disabled={disabled}
                 onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>}
-              {entry.state === "published" && onVisibility && <>
-                <p>Retirer cet export de l’historique ne supprime pas le fichier sur le disque.</p>
-                <button type="button" className="button" disabled={disabled}
-                  onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>
-              </>}
+
             </details>
             {checks[entry.id] && <p className="feedback" role="status">{checks[entry.id]}</p>}
           </>}
