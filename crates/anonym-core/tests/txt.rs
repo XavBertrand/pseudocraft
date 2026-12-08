@@ -1974,6 +1974,70 @@ fn high_specificity_identifiers_mask_typo_keys_but_do_not_swallow_references() {
 }
 
 #[test]
+fn short_social_security_labels_mask_complete_payroll_values_and_restore_exactly() {
+    let conventional = "2 90 01 75 000 100 00";
+    let grouped = "1\u{202f}00\u{202f}02\u{202f}00\u{202f}000\u{202f}654\u{202f}00";
+    // Test body uses the synthetic department/commune code 00/000.
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let wrapped = "1-00-05-00-000-123-00";
+    let source = format!(
+        "Bulletin de salaire – mars 2026\r\nSS : {conventional}\r\nN° SS {grouped}\r\n\
+         Matricule interne : FIC-03\r\nNº S.S.\u{00a0}:\r\n {wrapped}\r\n\
+         N° de sécurité sociale : {conventional}\r\nNIR : {conventional}\r\n\
+         Salaire brut : 3 024,50 €\r\n\u{000c}Autre document\r\nNo\u{202f}S S：{valid}"
+    );
+    let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(
+        spans(&source, &report),
+        [
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, grouped.to_owned()),
+            (Category::Nir, wrapped.to_owned()),
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, conventional.to_owned()),
+            (Category::Nir, valid.clone()),
+        ]
+    );
+    let rewrite = session(109).rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&rewrite.bytes).unwrap();
+    for original in [conventional, grouped, wrapped, valid.as_str()] {
+        assert!(!output.contains(original));
+    }
+    assert!(output.contains("SS : "));
+    assert!(output.contains("N° SS "));
+    assert!(output.contains("No\u{202f}S S："));
+    assert!(output.contains("Salaire brut : 3 024,50 €"));
+    assert_eq!(rewrite.restore(output).plain_text, source);
+}
+
+#[test]
+fn ambiguous_short_social_security_labels_and_business_references_stay_visible() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let invalid = "2 90 01 75 000 100 00";
+    let source = format!(
+        "Bulletin de paie\nRéférence SS : {valid}\nFacture N° SS : {valid}\n\
+         Lot SS : {invalid}\nREF-SS : {valid}\nSS : {valid} €\nSS : {valid},50\n\
+         SS : {valid} 9\nSS : {valid}/ABC\nSS : {body}\nSS : 2 90 39 75 000 100 00\n\
+         SS : 2 90 01 75\t000 100 00\nMontant TTC : 4 200,50 €\n\
+         \u{000c}Registre des factures\nSS : {valid}\nSS : {invalid}"
+    );
+    let report = detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert!(
+        spans(&source, &report).is_empty(),
+        "{:?}",
+        spans(&source, &report)
+    );
+    let rewrite = session(109).rewrite(source.as_bytes(), report).unwrap();
+    assert_eq!(rewrite.bytes, source.as_bytes());
+}
+
+#[test]
 fn account_fragments_and_incompatible_nir_month_stay_for_review() {
     let short = "FR00 0000 0000";
     let card = "5555 5555 5555 4445";
@@ -2148,4 +2212,279 @@ fn explicit_domiciliation_protects_a_named_numbered_site_without_eating_charges(
     assert!(!output.contains(reference));
     assert!(output.contains("Cabinet 129,00 €"));
     assert_eq!(artifact.restore(output).plain_text, original);
+}
+
+fn ocr_nir_hint(
+    source: &str,
+    label: &str,
+    value: &str,
+    end_proven: bool,
+) -> anonym_core::txt::OcrNirField {
+    let span = |surface: &str| {
+        let start = source.find(surface).expect("fixture surface");
+        ByteSpan {
+            start,
+            end: start + surface.len(),
+        }
+    };
+    anonym_core::txt::OcrNirField {
+        label: Some(span(label)),
+        value: span(value),
+        page: ByteSpan {
+            start: 0,
+            end: source.len(),
+        },
+        end_proven,
+    }
+}
+
+#[test]
+fn ocr_nir_isolated_value_can_use_spatial_label_and_still_round_trip() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let value = format!("{body}{key:02}");
+    let text =
+        format!("Bulletin de salaire\nS.S.：\nIdentifiant voisin : 14012\n{value}\n4 200,50 €");
+    let mut active = session(109);
+    let mut model = Fixture(&[]);
+    let report = active.detect(text.as_bytes(), &mut model).unwrap();
+    assert!(spans(&text, &report).is_empty());
+    let hint = ocr_nir_hint(&text, "S.S.：", &value, true);
+    let report = active
+        .detect_ocr_nir(text.as_bytes(), &mut model, &[hint])
+        .unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(spans(&text, &report), [(Category::Nir, value.clone())]);
+    let result = active.rewrite(text.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains(&value));
+    assert!(output.contains("Identifiant voisin : 14012"));
+    assert!(output.contains("4 200,50 €"));
+    assert_eq!(result.restore(output).plain_text, text);
+}
+
+#[test]
+fn ocr_nir_unproven_end_blocks_export_pending_exact_choice() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    for (value, proven, neighbor) in [
+        ("2 90 01 75 000 100 00", false, " 98765"),
+        ("2 90 01 75 000 100 00", true, ""),
+        (valid.as_str(), true, " 98765"),
+    ] {
+        let text =
+            format!("Bulletin de paie\nSS : décalage\n{value}{neighbor}\nSalaire brut : 24,50 €");
+        let mut active = session(109);
+        let mut model = Fixture(&[]);
+        let hint = ocr_nir_hint(&text, "SS :", value, proven);
+        let detection = || {
+            active
+                .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+                .unwrap()
+        };
+        let report = detection();
+        let mut review = detection();
+        let [pending] = review.identifier_reviews() else {
+            panic!("expected an exact pending span")
+        };
+        assert_eq!(pending.span(), hint.value);
+        assert!(spans(&text, &review).is_empty());
+        assert!(matches!(
+            active.rewrite(text.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+        review.resolve_identifier_reviews(&[true]).unwrap();
+        let result = active.rewrite(text.as_bytes(), review).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(!output.contains(value));
+        assert!(output.contains(&format!("{neighbor}\n")));
+        assert!(output.contains("24,50 €"));
+        assert_eq!(result.restore(output).plain_text, text);
+        assert!(
+            active
+                .detect(text.as_bytes(), &mut model)
+                .unwrap()
+                .identifier_reviews()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn ocr_nir_rejects_token_substrings_amounts_wrong_page_and_competing_account() {
+    let value = "2 90 01 75 000 100 00";
+    let cases = [
+        format!("Bulletin de paie\nSS : {value}9"),
+        format!("Bulletin de paie\nSS : {value},50"),
+        format!("Bulletin de paie\nSS : {value} €"),
+        format!("Bulletin de paie\nSS : {value}/002"),
+        format!("Bulletin de paie\nDossier SS : {value}\n"),
+        format!("Bulletin de paie\nSS : \nMontant : {value}\n"),
+        format!("Facture\nSS : {value}\n"),
+        format!("Bulletin de paie\nIBAN : FR00 0000 {value}\nSS :"),
+    ];
+    for text in cases {
+        let hint = ocr_nir_hint(&text, "SS :", value, true);
+        let report = session(119)
+            .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+            .unwrap();
+        assert!(
+            !report
+                .entities
+                .iter()
+                .chain(report.identifier_reviews())
+                .any(|x| x.category() == Category::Nir),
+            "{text}"
+        );
+    }
+
+    let text = format!("Bulletin de paie\n\nSS : autre colonne\n{value}");
+    let mut hint = ocr_nir_hint(&text, "SS :", value, true);
+    hint.page.start = hint.label.unwrap().start;
+    let report = session(119)
+        .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+        .unwrap();
+    assert!(report.entities.is_empty() && report.identifier_reviews().is_empty());
+}
+
+#[test]
+fn ocr_nir_hint_does_not_downgrade_existing_exact_rule() {
+    let value = "2 90 01 75 000 100 00";
+    let text = format!("Bulletin de paie\nSS : {value}\n24,50 €");
+    let hint = ocr_nir_hint(&text, "SS :", value, false);
+    let active = session(119);
+    let report = active
+        .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+        .unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(spans(&text, &report), [(Category::Nir, value.to_owned())]);
+}
+
+#[test]
+fn ocr_nir_without_label_requires_independent_payroll_markers_and_never_automasks() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let invalid = format!("{body}00");
+    let payroll = "Bulletin de salaire\nCotisations sociales\nNet à payer";
+    for (context, prefix, value, suffix, end_proven, pending) in [
+        (payroll, "", valid.as_str(), " 14452", false, true),
+        (payroll, "", valid.as_str(), " 14452", true, false),
+        (payroll, "", invalid.as_str(), " 14452", false, false),
+        (payroll, "", valid.as_str(), "", false, false),
+        (payroll, "", valid.as_str(), ",50", false, false),
+        (payroll, "", valid.as_str(), " €", false, false),
+        (
+            payroll,
+            "IBAN : FR00 ",
+            valid.as_str(),
+            " 14452",
+            false,
+            false,
+        ),
+        (
+            payroll,
+            "Montant : ",
+            valid.as_str(),
+            " 14452",
+            false,
+            false,
+        ),
+        (
+            "Bulletin de salaire",
+            "",
+            valid.as_str(),
+            " 14452",
+            false,
+            false,
+        ),
+        (
+            "Bulletin de salaire\nCotisations",
+            "",
+            valid.as_str(),
+            " 14452",
+            false,
+            false,
+        ),
+        (
+            "Cotisations\nNet à payer",
+            "",
+            valid.as_str(),
+            " 14452",
+            false,
+            false,
+        ),
+    ] {
+        let text = format!("{context}\n{prefix}{value}{suffix}\n");
+        let start = text.find(value).unwrap();
+        let hint = anonym_core::txt::OcrNirField {
+            label: None,
+            page: ByteSpan {
+                start: 0,
+                end: text.len(),
+            },
+            value: ByteSpan {
+                start,
+                end: start + value.len(),
+            },
+            end_proven,
+        };
+        let report = session(119)
+            .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+            .unwrap();
+        assert!(
+            !report
+                .entities
+                .iter()
+                .any(|e| e.category() == Category::Nir)
+        );
+        assert_eq!(
+            report
+                .identifier_reviews()
+                .iter()
+                .filter(|e| e.category() == Category::Nir)
+                .map(|e| e.span())
+                .collect::<Vec<_>>(),
+            if pending { vec![hint.value] } else { vec![] },
+            "{context:?} {prefix:?} {suffix:?}",
+        );
+    }
+}
+
+#[test]
+fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
+    let body = "1000300000789";
+    let key = 97 - body.parse::<u64>().unwrap() % 97;
+    let valid = format!("{body}{key:02}");
+    let header = format!("Bulletin de salaire\n{valid} 14452\n");
+    let distant = format!("{}\nCotisations sociales\nNet à payer\n", "x".repeat(1500));
+    let text = format!("{header}{distant}");
+    let start = header.find(&valid).unwrap();
+    let value = ByteSpan {
+        start,
+        end: start + valid.len(),
+    };
+    for (page_end, expected) in [(header.len(), 0), (text.len(), 1)] {
+        let hint = anonym_core::txt::OcrNirField {
+            label: None,
+            page: ByteSpan {
+                start: 0,
+                end: page_end,
+            },
+            value,
+            end_proven: false,
+        };
+        let report = session(119)
+            .detect_ocr_nir(text.as_bytes(), &mut Fixture(&[]), &[hint])
+            .unwrap();
+        assert_eq!(
+            report
+                .identifier_reviews()
+                .iter()
+                .filter(|e| e.category() == Category::Nir)
+                .count(),
+            expected
+        );
+    }
 }

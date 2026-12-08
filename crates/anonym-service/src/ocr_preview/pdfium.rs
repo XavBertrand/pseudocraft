@@ -329,6 +329,9 @@ impl Document {
                     result.notices.push("verified_native_preserved");
                     if raster_lines.is_empty() {
                         result.notices.push("empty_raster_transcript");
+                        if !lines.is_empty() {
+                            result.notices.push("ocr_partial_result");
+                        }
                     }
                     let orderable = lines
                         .into_iter()
@@ -383,8 +386,8 @@ impl Document {
                 }
                 finish(&mut result, read.orientation, structure, None);
             }
-            Err(_) => {
-                result.notices.push("recognition_unavailable");
+            Err(error) => {
+                result.record_ocr_failure(error, false);
                 if table_review {
                     native = self.table_native(&result);
                 }
@@ -392,6 +395,11 @@ impl Document {
         }
         if table_review {
             self.add_table_review(engine, &frame, &mut result, native);
+        }
+        if matches!(result.coverage, Coverage::NotProcessed)
+            && result.lines.iter().any(|line| !line.text.trim().is_empty())
+        {
+            result.notices.push("ocr_partial_result");
         }
         Ok(result)
     }
@@ -567,7 +575,7 @@ fn corroborate_crop(
         return false;
     };
     let [w, h] = crop.dimensions();
-    let Ok(lines) = engine.read(crop.pixels(), w, h) else {
+    let Ok(lines) = engine.read_review_crop(crop.pixels(), w, h) else {
         return false;
     };
     matches!(
@@ -596,7 +604,7 @@ fn read_cell_crop(engine: &mut Reader, frame: &Frame, [l, t, r, b]: [f32; 4]) ->
     }
     let crop = frame.crop(region)?;
     let [w, h] = crop.dimensions();
-    let mut lines = engine.read(crop.pixels(), w, h).ok()?;
+    let mut lines = engine.read_review_crop(crop.pixels(), w, h).ok()?;
     if lines.len() != 1 {
         return None;
     }

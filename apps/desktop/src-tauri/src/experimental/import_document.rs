@@ -218,17 +218,13 @@ fn open_review(
                     .map_err(|_| Error::OcrAssetsMissing)?;
             }
             let reader = ocr_preview::Reader::load(&cache, &runtime).map_err(|error| {
-                if matches!(
-                    error,
-                    ocr_preview::Error::MissingAssets | ocr_preview::Error::BadAssets
-                ) {
-                    state.set_ocr_status(ModelStatus::Failed {
-                        error: Error::OcrModelInvalid,
-                    });
-                    Error::OcrModelInvalid
-                } else {
-                    error.into()
-                }
+                let error = match error {
+                    ocr_preview::Error::MissingAssets => Error::OcrModelMissing,
+                    ocr_preview::Error::BadAssets => Error::OcrModelInvalid,
+                    _ => return error.into(),
+                };
+                state.set_ocr_status(ModelStatus::Failed { error });
+                error
             })?;
             job.check()?;
             let mut session = OcrSession::new(

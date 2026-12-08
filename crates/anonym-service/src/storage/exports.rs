@@ -517,6 +517,26 @@ impl TxtInspection {
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
+        #[cfg(feature = "ocr-preview")]
+        let fields = pdf
+            .as_ref()
+            .filter(|evidence| evidence.ocr_pages.is_some())
+            .and_then(|evidence| evidence.geometry.as_ref())
+            .and_then(|geometry| {
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .map(|text| geometry::ocr_nir_fields(geometry, text))
+            })
+            .unwrap_or_default();
+        #[cfg(feature = "ocr-preview")]
+        let mut report = if fields.is_empty() {
+            self.revision.dictionary.detect(&bytes, model)?
+        } else {
+            self.revision
+                .dictionary
+                .detect_ocr_nir(&bytes, model, &fields)?
+        };
+        #[cfg(not(feature = "ocr-preview"))]
         let mut report = self.revision.dictionary.detect(&bytes, model)?;
         if pdf
             .as_ref()

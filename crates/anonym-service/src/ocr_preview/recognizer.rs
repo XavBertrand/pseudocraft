@@ -1,15 +1,128 @@
 //! Pinned OCR model loading, line detection and Latin recognition.
-use super::{Error, Line, MAX_LINES, cache, files, orientation::Classifier};
+use super::{Error, Line, MAX_RASTER_AREA, MAX_RASTER_SIDE, cache, files, orientation::Classifier};
 use ort::{session::Session, value::Tensor};
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufReader, Read},
     path::Path,
+    time::{Duration, Instant},
 };
 
 const MAX_WORDS: usize = 1500;
 const MAX_WIDTH: usize = 2048;
 const HEIGHT: usize = 48;
+const MIN_WIDTH: usize = 320;
+const MAX_CROP_HEIGHT: u32 = 180;
+// Prepared crops are processed in order, never as concurrent inference jobs.
+// Keeping the ONNX batch dimension at one preserves the existing padding and
+// CTC behavior and bounds the largest input tensor to roughly 1.13 MiB.
+const RECOGNITION_BATCH: usize = 32;
+const MAX_RASTER_LINES: usize = 360;
+// Former worst-case normalized work: 180 lines, each 2,048 units wide. A
+// densely typeset page can now have twice as many short lines, but cannot
+// submit more total normalized input to the recognizer than before.
+const MAX_TOTAL_WIDTH: usize = 180 * MAX_WIDTH;
+// Sum overlaps too: repeated/overlapping crops cost real resampling work.
+const MAX_TOTAL_CROP_PIXELS: usize = 6 * MAX_RASTER_AREA as usize;
+const MAX_TOTAL_TEXT_BYTES: usize = 4 * 1024 * 1024;
+const DETECTION_DEADLINE: Duration = Duration::from_secs(15);
+const PAGE_DEADLINE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+struct LineCrop {
+    pixels: [u32; 4],
+}
+
+impl LineCrop {
+    fn new([left, top, right, bottom]: [f32; 4], w: u32, h: u32) -> Result<Self, Error> {
+        if [left, top, right, bottom].iter().any(|x| !x.is_finite())
+            || left >= right
+            || top >= bottom
+        {
+            return Err(Error::Engine);
+        }
+        let pad = (bottom - top).mul_add(0.13, 1.0).ceil();
+        let pixels = [
+            (left - pad).floor().clamp(0.0, w as f32) as u32,
+            (top - pad).floor().clamp(0.0, h as f32) as u32,
+            (right + pad).ceil().clamp(0.0, w as f32) as u32,
+            (bottom + pad).ceil().clamp(0.0, h as f32) as u32,
+        ];
+        let [x0, y0, x1, y1] = pixels;
+        if x0 >= x1 || y0 >= y1 {
+            return Err(Error::Engine);
+        }
+        Ok(Self { pixels })
+    }
+
+    fn dimensions(self) -> (u32, u32) {
+        let [x0, y0, x1, y1] = self.pixels;
+        (x1 - x0, y1 - y0)
+    }
+}
+
+fn tensor_width(w: u32, h: u32) -> Option<(usize, usize)> {
+    if w == 0 || h == 0 || h > MAX_CROP_HEIGHT {
+        return None;
+    }
+    let active = (HEIGHT * w as usize).div_ceil(h as usize);
+    (active <= MAX_WIDTH).then_some((active, active.max(MIN_WIDTH)))
+}
+
+fn validate_recognition_budget(crops: &[LineCrop]) -> Result<(), Error> {
+    if crops.len() > MAX_RASTER_LINES {
+        return Err(Error::RecognitionLimit);
+    }
+    let (mut width, mut pixels) = (0, 0);
+    for &crop in crops {
+        let (w, h) = crop.dimensions();
+        if let Some((_, tensor_width)) = tensor_width(w, h) {
+            width += tensor_width;
+        }
+        pixels += w as usize * h as usize;
+        if width > MAX_TOTAL_WIDTH || pixels > MAX_TOTAL_CROP_PIXELS {
+            return Err(Error::RecognitionLimit);
+        }
+    }
+    Ok(())
+}
+
+fn enforce_deadline(start: Instant, max: Duration, error: Error) -> Result<(), Error> {
+    if start.elapsed() >= max {
+        Err(error)
+    } else {
+        Ok(())
+    }
+}
+
+fn recognize_batches(
+    crops: &[LineCrop],
+    start: Instant,
+    mut read_line: impl FnMut(LineCrop) -> Result<Option<Line>, Error>,
+) -> Result<Vec<Line>, Error> {
+    // All global size checks run before the first inference. On budget or
+    // execution failure never publish the prefix as a complete transcript.
+    validate_recognition_budget(crops)?;
+    let mut result = Vec::with_capacity(crops.len());
+    let mut text_bytes = 0;
+    for batch in crops.chunks(RECOGNITION_BATCH) {
+        for &crop in batch {
+            enforce_deadline(start, PAGE_DEADLINE, Error::RecognitionLimit)?;
+            let line = read_line(crop);
+            // Backends get only a bounded input, and deadline failures are
+            // checked even on the final line, after returning from inference.
+            enforce_deadline(start, PAGE_DEADLINE, Error::RecognitionLimit)?;
+            if let Some(line) = line? {
+                text_bytes += line.text.len();
+                if text_bytes > MAX_TOTAL_TEXT_BYTES {
+                    return Err(Error::RecognitionLimit);
+                }
+                result.push(line);
+            }
+        }
+    }
+    Ok(result)
+}
 
 pub struct Reader {
     detector: ocrs::OcrEngine,
@@ -113,6 +226,40 @@ impl Reader {
     }
 
     pub(super) fn read(&mut self, gray: &[u8], w: u32, h: u32) -> Result<Vec<Line>, Error> {
+        self.read_bounded(gray, w, h, MAX_RASTER_LINES)
+    }
+
+    #[cfg(any(windows, all(test, feature = "pdf-compat-research")))]
+    pub(super) fn read_review_crop(
+        &mut self,
+        gray: &[u8],
+        w: u32,
+        h: u32,
+    ) -> Result<Vec<Line>, Error> {
+        // Do not increase the existing budget for downstream table and
+        // native corroboration probes, which may call OCR repeatedly.
+        self.read_bounded(gray, w, h, 180)
+    }
+
+    fn read_bounded(
+        &mut self,
+        gray: &[u8],
+        w: u32,
+        h: u32,
+        line_limit: usize,
+    ) -> Result<Vec<Line>, Error> {
+        let started = Instant::now();
+        if w == 0
+            || h == 0
+            || w > MAX_RASTER_SIDE
+            || h > MAX_RASTER_SIDE
+            || w.checked_mul(h).is_none_or(|a| a > MAX_RASTER_AREA)
+        {
+            return Err(Error::DetectionLimit);
+        }
+        if gray.len() != (w * h) as usize {
+            return Err(Error::Engine);
+        }
         let input = self
             .detector
             .prepare_input(ocrs::ImageSource::from_bytes(gray, (w, h)).map_err(|_| Error::Engine)?)
@@ -120,88 +267,90 @@ impl Reader {
         let words = self
             .detector
             .detect_words(&input)
-            .map_err(|_| Error::Engine)?;
+            .map_err(|_| Error::Engine);
+        enforce_deadline(started, DETECTION_DEADLINE, Error::DetectionLimit)?;
+        let words = words?;
         if words.len() > MAX_WORDS {
-            return Err(Error::Limit);
+            return Err(Error::DetectionLimit);
         }
         let lines = self.detector.find_text_lines(&input, &words);
-        if lines.len() > MAX_LINES {
-            return Err(Error::Limit);
+        enforce_deadline(started, DETECTION_DEADLINE, Error::DetectionLimit)?;
+        if lines.len() > line_limit {
+            return Err(Error::RecognitionLimit);
         }
-        let mut result = Vec::with_capacity(lines.len());
-        for rects in lines {
-            let Some(rect) = rten_imageproc::bounding_rect(rects.iter()) else {
-                continue;
-            };
-            let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-            if [left, top, right, bottom].iter().any(|x| !x.is_finite())
-                || left >= right
-                || top >= bottom
-            {
-                return Err(Error::Engine);
-            }
-            let pad = (bottom - top).mul_add(0.13, 1.0).ceil();
-            let x0 = (left - pad).floor().clamp(0.0, w as f32) as u32;
-            let y0 = (top - pad).floor().clamp(0.0, h as f32) as u32;
-            let x1 = (right + pad).ceil().clamp(0.0, w as f32) as u32;
-            let y1 = (bottom + pad).ceil().clamp(0.0, h as f32) as u32;
-            if x0 >= x1 || y0 >= y1 {
-                continue;
-            }
-            let (cw, ch) = (x1 - x0, y1 - y0);
+        let crops = lines
+            .iter()
+            .map(|rects| {
+                let rect = rten_imageproc::bounding_rect(rects.iter()).ok_or(Error::Engine)?;
+                LineCrop::new([rect.left(), rect.top(), rect.right(), rect.bottom()], w, h)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(lines);
+        drop(words);
+        drop(input);
+
+        recognize_batches(&crops, started, |crop| self.read_crop(gray, w, h, crop))
+    }
+
+    fn read_crop(
+        &mut self,
+        gray: &[u8],
+        w: u32,
+        h: u32,
+        crop: LineCrop,
+    ) -> Result<Option<Line>, Error> {
+        let [x0, y0, x1, y1] = crop.pixels;
+        let (cw, ch) = crop.dimensions();
+        // Preserve a detected region on any read failure unless an
+        // independent pixel check identifies background only.
+        let text = if let Some((active, width)) = tensor_width(cw, ch) {
             let line = (y0..y1)
                 .flat_map(|y| {
                     let start = (y * w + x0) as usize;
                     gray[start..start + cw as usize].iter().copied()
                 })
                 .collect::<Vec<_>>();
-            // Preserve a detected region on any read failure unless an
-            // independent pixel check identifies background only.
-            let text = if let Some(data) = input_tensor(line, cw, ch) {
-                let (width, data) = data;
-                let tensor =
-                    Tensor::from_array(([1usize, 3, HEIGHT, width], data.into_boxed_slice()))
-                        .map_err(|_| Error::Engine)?;
-                let outputs = self
-                    .latin
-                    .run(ort::inputs![tensor].map_err(|_| Error::Engine)?)
-                    .map_err(|_| Error::Engine)?;
-                let (shape, scores) = outputs[0]
-                    .try_extract_raw_tensor::<f32>()
-                    .map_err(|_| Error::Engine)?;
-                if shape.len() != 3
-                    || shape[0] != 1
-                    || shape[2] != 504
-                    || scores.len() > 504 * MAX_WIDTH
-                {
-                    return Err(Error::Engine);
-                }
-                decode(scores, &self.alphabet)?
-            } else {
-                String::new()
-            };
-            // A detector box is not by itself evidence of text. Suppress
-            // only empty recognitions on a light, sparsely speckled raster
-            // patch. Keep all emitted characters, including punctuation.
-            if cw <= 900
-                && ch <= 180
-                && text.trim().is_empty()
-                && background_speckles(gray, w, [x0, y0, x1, y1])
+            let data = input_tensor(line, cw, ch, active, width).ok_or(Error::Engine)?;
+            let tensor = Tensor::from_array(([1usize, 3, HEIGHT, width], data.into_boxed_slice()))
+                .map_err(|_| Error::Engine)?;
+            let outputs = self
+                .latin
+                .run(ort::inputs![tensor].map_err(|_| Error::Engine)?)
+                .map_err(|_| Error::Engine)?;
+            let (shape, scores) = outputs[0]
+                .try_extract_raw_tensor::<f32>()
+                .map_err(|_| Error::Engine)?;
+            if shape.len() != 3
+                || shape[0] != 1
+                || shape[2] != 504
+                || scores.len() > 504 * MAX_WIDTH
             {
-                continue;
+                return Err(Error::Engine);
             }
-            result.push(Line {
-                text,
-                pdf_bounds: None,
-                bounds: [
-                    x0 as f32 / w as f32,
-                    y0 as f32 / h as f32,
-                    x1 as f32 / w as f32,
-                    y1 as f32 / h as f32,
-                ],
-            });
+            decode(scores, &self.alphabet)?
+        } else {
+            String::new()
+        };
+        // A detector box is not by itself evidence of text. Suppress
+        // only empty recognitions on a light, sparsely speckled raster
+        // patch. Keep all emitted characters, including punctuation.
+        if cw <= 900
+            && ch <= MAX_CROP_HEIGHT
+            && text.trim().is_empty()
+            && background_speckles(gray, w, crop.pixels)
+        {
+            return Ok(None);
         }
-        Ok(result)
+        Ok(Some(Line {
+            text,
+            pdf_bounds: None,
+            bounds: [
+                x0 as f32 / w as f32,
+                y0 as f32 / h as f32,
+                x1 as f32 / w as f32,
+                y1 as f32 / h as f32,
+            ],
+        }))
     }
 }
 
@@ -274,15 +423,7 @@ fn background_speckles(gray: &[u8], stride: u32, [l, t, r, b]: [u32; 4]) -> bool
     true
 }
 
-fn input_tensor(line: Vec<u8>, w: u32, h: u32) -> Option<(usize, Vec<f32>)> {
-    if w == 0 || h == 0 || h > 180 {
-        return None;
-    }
-    let active = (HEIGHT * w as usize).div_ceil(h as usize);
-    if active == 0 || active > MAX_WIDTH {
-        return None;
-    }
-    let width = active.max(320);
+fn input_tensor(line: Vec<u8>, w: u32, h: u32, active: usize, width: usize) -> Option<Vec<f32>> {
     let gray = image::GrayImage::from_raw(w, h, line)?;
     let gray = image::imageops::resize(
         &gray,
@@ -299,7 +440,7 @@ fn input_tensor(line: Vec<u8>, w: u32, h: u32) -> Option<(usize, Vec<f32>)> {
             }
         }
     }
-    Some((width, data))
+    Some(data)
 }
 
 fn decode(scores: &[f32], alphabet: &[String]) -> Result<String, Error> {
@@ -384,12 +525,146 @@ mod tests {
     }
 
     #[test]
+    fn dense_batch_boundaries_preserve_exact_count_order_and_bounds() {
+        for count in [179, 180, 181, 192, 360] {
+            let crops = (0..count)
+                .map(|x| LineCrop {
+                    pixels: [x, x, x + 20, x + 8],
+                })
+                .collect::<Vec<_>>();
+            let lines = recognize_batches(&crops, Instant::now(), |crop| {
+                let x = crop.pixels[0];
+                Ok(Some(Line {
+                    text: format!("L{x}"),
+                    pdf_bounds: None,
+                    bounds: crop.pixels.map(|v| v as f32 / 512.0),
+                }))
+            })
+            .unwrap();
+            assert_eq!(lines.len(), count as usize);
+            for (i, line) in lines.into_iter().enumerate() {
+                assert_eq!(line.text, format!("L{i}"));
+                assert_eq!(line.bounds, crops[i].pixels.map(|v| v as f32 / 512.0));
+            }
+        }
+    }
+
+    #[test]
+    fn aggregate_crop_and_tensor_budgets_are_checked_before_recognition() {
+        let short = LineCrop {
+            pixels: [0, 0, 20, 10],
+        };
+        // A 1,536 × 36 crop produces exactly 2,048 units of tensor width.
+        let wide = LineCrop {
+            pixels: [0, 0, 1536, 36],
+        };
+        let large = LineCrop {
+            pixels: [0, 0, 1024, 1024],
+        };
+        assert_eq!(validate_recognition_budget(&[wide; 180]), Ok(()));
+        assert_eq!(validate_recognition_budget(&[large; 34]), Ok(()));
+        for exceeds in [vec![short; 361], vec![wide; 181], vec![large; 35]] {
+            let result = recognize_batches(&exceeds, Instant::now(), |_| {
+                panic!("an inadmissible workload reached the recognizer")
+            });
+            assert!(matches!(result, Err(Error::RecognitionLimit)));
+        }
+    }
+
+    #[test]
+    fn no_prefix_survives_execution_issue_or_expired_deadline() {
+        let crop = LineCrop {
+            pixels: [0, 0, 20, 10],
+        };
+        let mut calls = 0;
+        let result = recognize_batches(&[crop; 360], Instant::now(), |_| {
+            calls += 1;
+            if calls == RECOGNITION_BATCH + 1 {
+                Err(Error::Engine)
+            } else {
+                Ok(Some(Line {
+                    text: "ligne".into(),
+                    pdf_bounds: None,
+                    bounds: [0.0, 0.0, 1.0, 1.0],
+                }))
+            }
+        });
+        assert!(matches!(result, Err(Error::Engine)));
+        assert_eq!(calls, RECOGNITION_BATCH + 1);
+        let expired = Instant::now() - PAGE_DEADLINE;
+        let result = recognize_batches(&[crop], expired, |_| {
+            panic!("an expired workload reached the recognizer")
+        });
+        assert!(matches!(result, Err(Error::RecognitionLimit)));
+    }
+
+    #[test]
+    fn dense_separated_tables_keep_source_geometry_and_reading_order_under_rotation() {
+        use super::super::{map_ocr_lines, orientation::QuarterTurn, structure};
+
+        for (w, h) in [(1500, 2400), (2400, 1500)] {
+            let mut crops = Vec::new();
+            for table in 0..2 {
+                for row in 0..32 {
+                    for col in 0..3 {
+                        let x = w * (1 + col * 3) / 10;
+                        let y = h * 5 / 100 + table * h / 2 + row * h / 90;
+                        crops.push(LineCrop {
+                            pixels: [x, y, x + w / 20, y + h / 250],
+                        });
+                    }
+                }
+            }
+            for turn in [
+                QuarterTurn::Deg0,
+                QuarterTurn::Deg90,
+                QuarterTurn::Deg180,
+                QuarterTurn::Deg270,
+            ] {
+                let mut i = 0;
+                let lines = recognize_batches(&crops, Instant::now(), |crop| {
+                    let [x0, y0, x1, y1] = crop.pixels;
+                    i += 1;
+                    Ok(Some(Line {
+                        text: format!("{i:04}"),
+                        pdf_bounds: None,
+                        bounds: [
+                            x0 as f32 / w as f32,
+                            y0 as f32 / h as f32,
+                            x1 as f32 / w as f32,
+                            y1 as f32 / h as f32,
+                        ],
+                    }))
+                })
+                .unwrap();
+                let expected = lines
+                    .iter()
+                    .map(|line| turn.inverse_bounds(line.bounds))
+                    .collect::<Vec<_>>();
+                let arranged = structure::analyze_with_order_bounds(
+                    map_ocr_lines(lines, turn, None).collect(),
+                    structure::PageKind::Unknown,
+                );
+                assert_eq!(arranged.lines.len(), 192);
+                // No fused synthetic table spanning both separated blocks.
+                assert!(arranged.table_candidate.is_none());
+                for (i, line) in arranged.lines.into_iter().enumerate() {
+                    assert_eq!(line.text, format!("{:04}", i + 1));
+                    assert_eq!(line.bounds, expected[i]);
+                    assert_eq!(&arranged.text[line.start..line.end], line.text);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn preprocessing_keeps_aspect_ratio_and_has_a_width_cap() {
-        let (width, data) = input_tensor(vec![255; 200 * 50], 200, 50).unwrap();
+        let (active, width) = tensor_width(200, 50).unwrap();
+        let data = input_tensor(vec![255; 200 * 50], 200, 50, active, width).unwrap();
         assert_eq!(width, 320);
         assert_eq!(data.len(), 3 * 48 * 320);
         assert_eq!(data[191], 1.0);
         assert_eq!(data[192], 0.0);
-        assert!(input_tensor(vec![0; 100], 100, 1).is_none());
+        assert_eq!(tensor_width(100, 1), None);
     }
 }

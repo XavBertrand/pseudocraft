@@ -531,6 +531,51 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["ocr_detection_budget", /pendant la détection des zones de texte/],
+    ["ocr_recognition_budget", /pendant la reconnaissance des lignes/],
+  ])("shows %s instead of treating an OCR failure as an empty page", async (notice, detail) => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 6, pageVersion: 1, page: 0, pageCount: 1, pageKind: "scanned",
+      image: "AA==", lines: [], coverage: "not_processed", notices: [notice],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByText(/La lecture automatique a atteint sa limite/)).toBeTruthy();
+    expect(review.queryByText(/Aucun texte exploitable/)).toBeNull();
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.click(review.getByRole("tab", { name: "Détails et options" }));
+    fireEvent.click(review.getByText("Diagnostic de lecture"));
+    expect(review.getByText(detail)).toBeTruthy();
+  });
+
+  it("requires an explicit transcription when only part of the page was read", async () => {
+    const service = backend();
+    service.approveOcrReview = vi.fn().mockResolvedValue(draft);
+    vi.mocked(service.pickDocument).mockResolvedValue(ocrResult({
+      sessionId: 6, pageVersion: 1, page: 0, pageCount: 1, pageKind: "mixed",
+      image: "AA==", lines: [{ text: "Texte natif", bounds: [0, 0, 1, 0.3] }],
+      coverage: "needs_review", notices: ["ocr_execution_failed", "ocr_partial_result"],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const review = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    expect(review.getByText(/La lecture automatique a échoué/)).toBeTruthy();
+    expect(review.getByText(/ne couvre qu’une partie de la page/)).toBeTruthy();
+    expect(button("Pseudonymiser le document").disabled).toBe(true);
+    fireEvent.change(review.getByRole("textbox", { name: "Texte reconnu" }), {
+      target: { value: "Texte natif\nTranscription vérifiée" },
+    });
+    fireEvent.click(button("Pseudonymiser le document"));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(service.approveOcrReview).toHaveBeenCalledWith(selection, 6, [
+      { page: 0, pageVersion: 1, text: "Texte natif\nTranscription vérifiée", resolution: "transcribed" },
+    ]);
+  });
+
   it("requires a deliberate omission when the original cannot be displayed", async () => {
     const service = backend();
     const page: OcrPreviewPage = {

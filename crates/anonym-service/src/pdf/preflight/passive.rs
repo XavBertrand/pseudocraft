@@ -3,11 +3,20 @@ use lopdf::{Dictionary, Document, Object};
 
 use super::{is_type, only_keys};
 
-pub(super) fn catalog_keys() -> [&'static [u8]; 3] {
-    [b"Metadata", b"PageLabels", b"PageLayout"]
+pub(super) fn catalog_keys() -> [&'static [u8]; 4] {
+    [b"Metadata", b"PageLabels", b"PageLayout", b"Version"]
 }
 
 pub(super) fn catalog_ok(catalog: &Dictionary, doc: &Document, pages: usize) -> bool {
+    // PDF 1.4 introduced a catalogue version that may raise the header
+    // version. Keep this profiled declaration direct and bounded: it may
+    // only select (or restate) 1.4, never downgrade a later header.
+    if catalog.has(b"Version")
+        && (!matches!(doc.version.as_bytes(), [b'1', b'.', b'0'..=b'4'])
+            || catalog.get(b"Version").and_then(Object::as_name).ok() != Some(b"1.4"))
+    {
+        return false;
+    }
     if catalog.has(b"Metadata") {
         let Ok(stream) = catalog
             .get_deref(b"Metadata", doc)

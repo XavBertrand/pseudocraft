@@ -131,26 +131,7 @@ const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 fn generated_text(page: &ocr_preview::Page) -> Result<String, Error> {
     use ocr_preview::structure::{Coverage, Notice};
     let blocked = Error::OcrPageBlocked { page: page.page };
-    if page.image.is_empty()
-        || matches!(page.coverage, ocr_preview::Coverage::NotProcessed)
-        || page.notices.iter().any(|notice| {
-            matches!(
-                *notice,
-                "recognition_unavailable"
-                    | "empty_raster_transcript"
-                    | "raster_budget"
-                    | "page_not_admitted"
-                    | "render_unavailable"
-                    | "empty_transcript"
-            )
-        })
-        || page.structure.notices.iter().any(|notice| {
-            matches!(
-                notice,
-                Notice::InvalidGeometry | Notice::AnalysisLimit | Notice::UncoveredRegion
-            )
-        })
-    {
+    if page.requires_transcription_override() {
         return Err(blocked);
     }
     if page.structure.coverage == Coverage::VerifiedNative {
@@ -565,12 +546,21 @@ mod tests {
             generated_text(&page).unwrap(),
             format!("Une ligne imprimée\n{UNREADABLE}\nLigne suivante"),
         );
-        let mut page = preview_fixture();
-        page.notices.push("recognition_unavailable");
-        assert!(matches!(
-            generated_text(&page),
-            Err(Error::OcrPageBlocked { page: 3 })
-        ));
+        for reason in [
+            "recognition_unavailable",
+            "ocr_detection_budget",
+            "ocr_recognition_budget",
+            "ocr_model_unavailable",
+            "ocr_execution_failed",
+            "ocr_partial_result",
+        ] {
+            let mut page = preview_fixture();
+            page.notices.push(reason);
+            assert!(matches!(
+                generated_text(&page),
+                Err(Error::OcrPageBlocked { page: 3 })
+            ));
+        }
         let mut page = preview_fixture();
         page.image.clear();
         assert!(matches!(

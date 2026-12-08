@@ -1,6 +1,9 @@
 //! Direct identifiers in typed fields. Without contextual evidence these
 //! shapes are also ordinary business references; do not scan unlabelled text.
-use super::{ByteSpan, Category, Confidence, Detection, DetectionSource, rules, surface::boundary};
+use super::{
+    ByteSpan, Category, Confidence, Detection, DetectionSource, rules,
+    surface::{boundary, name_hyphen, word},
+};
 use regex::Regex;
 use std::sync::LazyLock;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
@@ -185,6 +188,7 @@ pub(super) fn detect(text: &str) -> Vec<Detection> {
             }
         }
     }
+    result.extend(short_social_security_fields(text));
     result.extend(grouped_driving_fields(text));
     result.extend(accented_driving_fields(text));
     result
@@ -201,6 +205,238 @@ fn whole_field_value(text: &str, start: usize, end: usize) -> bool {
         || after_spaces.starts_with(['€', '$', '%', '£'])
         || decimal_continuation;
     boundary(text, start, end, true) && !forbidden_continuation
+}
+
+const NIR_CONTEXT_BYTES: usize = 1024;
+const SHORT_SS: &str = r"S\.?[\p{Zs}]{0,2}S\.?";
+
+fn nir_value_pattern() -> String {
+    format!(
+        r"[1-8]{GAP}[0-9]{{2}}{GAP}[0-9]{{2}}{GAP}(?:2[AB]|[0-9]{{2}}){GAP}[0-9]{{3}}{GAP}[0-9]{{3}}{GAP}[0-9]{{2}}"
+    )
+}
+
+fn payroll_context() -> &'static Regex {
+    static PAYROLL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:bulletin(?:[\p{Zs}]+de)?[\p{Zs}]+(?:paie|salaire)|fiche[\p{Zs}]+de[\p{Zs}]+paie|cotisations[\p{Zs}]+sociales|salaire[\p{Zs}]+brut|net[\p{Zs}]+[aà][\p{Zs}]+payer|urssaf)\b",
+        )
+        .expect("static payroll context")
+    });
+    &PAYROLL
+}
+
+fn business_prefix() -> &'static Regex {
+    static BUSINESS_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:r[eé]f(?:[eé]rence)?\.?|(?:n[°º]|num[eé]ro)[\p{Zs}]+(?:de[\p{Zs}]+)?(?:dossier|facture|lot)|matricule|montant|compte|dossier|facture|lot)[:\p{Zs}]{1,8}$")
+            .expect("static business field prefix")
+    });
+    &BUSINESS_PREFIX
+}
+
+/// "SS" is less specific than NIR or « sécurité sociale ». Require a complete
+/// number and a delimited label. A usual shape with a bad checksum is only
+/// sufficient near other evidence of a payroll document. Even a valid
+/// checksum is insufficient for the bare abbreviation without that context.
+fn short_social_security_fields(text: &str) -> impl Iterator<Item = Detection> + '_ {
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| {
+        let number = format!(r"{NUMBER}[\p{{Zs}}]{{0,4}}{SHORT_SS}");
+        let delim = r"[\p{Zs}]{0,8}[:=：][\p{Zs}]{0,8}(?:\r?\n[\p{Zs}]{0,24})?";
+        let value = nir_value_pattern();
+        Regex::new(&format!(
+            r"(?i)\b(?:(?:(?<numbered>{number})|{SHORT_SS}){delim}|(?<undelimited>{number})[\p{{Zs}}]{{1,8}})(?<v>{value})"
+        ))
+        .expect("static short social security field")
+    });
+    FIELD.captures_iter(text).filter_map(|capture| {
+        let v = capture.name("v")?;
+        let label_start = capture.get(0)?.start();
+        if !boundary(text, label_start, v.end(), true)
+            || !whole_field_value(text, v.start(), v.end())
+        {
+            return None;
+        }
+        let context_start = text.ceil_char_boundary(label_start.saturating_sub(NIR_CONTEXT_BYTES));
+        let context_end =
+            text.floor_char_boundary(v.end().saturating_add(NIR_CONTEXT_BYTES).min(text.len()));
+        let before = text[context_start..label_start]
+            .rsplit('\u{000c}')
+            .next()
+            .unwrap_or_default();
+        let after = text[v.end()..context_end]
+            .split('\u{000c}')
+            .next()
+            .unwrap_or_default();
+        if business_prefix().is_match(before) {
+            return None;
+        }
+        let compact = v
+            .as_str()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let payroll = payroll_context().is_match(before) || payroll_context().is_match(after);
+        let numbered = capture.name("numbered").is_some() || capture.name("undelimited").is_some();
+        let validated = rules::valid_nir(&compact);
+        let confirmed = if payroll {
+            validated || rules::usual_nir_shape(&compact)
+        } else {
+            numbered && validated
+        };
+        confirmed.then_some(Detection {
+            span: ByteSpan {
+                start: v.start(),
+                end: v.end(),
+            },
+            category: Category::Nir,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        })
+    })
+}
+
+/// A malformed banking field may not appear in the ordinary detector's
+/// candidates. Its explicit label still rules out a competing SS association.
+fn competing_financial_line(prefix: &str) -> bool {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:IBAN|RIB|BIC|carte[\p{Zs}]+bancaire|compte[\p{Zs}]+bancaire|montant(?:[\p{Zs}]+TTC)?)\b[\p{Zs}]{0,8}[:=：]")
+            .expect("static competing financial label")
+    });
+    let current_line = prefix.rsplit('\n').next().unwrap_or_default();
+    LABEL.is_match(current_line)
+}
+
+/// Measure the exact byte extent of a short social-security label in an OCR
+/// element starting with that label. Whitespace before or after it is not part
+/// of the returned span.
+pub fn ocr_nir_label_prefix(text: &str) -> Option<usize> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+            r"(?i)\A(?:{NUMBER}[\p{{Zs}}]{{0,4}})?{SHORT_SS}[\p{{Zs}}]{{0,8}}[:=：]"
+        ))
+        .expect("static OCR social security label")
+    });
+    LABEL.find(text).map(|m| m.end())
+}
+
+/// Measure a canonical-shaped NIR prefix. This does not certify the end of the
+/// field or its meaning; it is only a tokenizer for scoped document evidence.
+pub fn ocr_nir_value_prefix(text: &str) -> Option<usize> {
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"(?i)\A{}", nir_value_pattern())).expect("static OCR NIR shape")
+    });
+    VALUE.find(text).map(|m| m.end())
+}
+
+/// Separate evidence families for OCR whose label was not retained.
+fn corroborated_payroll_context(near: &str, page: &str) -> bool {
+    static MARKERS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+        [
+            r"(?i)\b(?:bulletin(?:[\p{Zs}]+de)?[\p{Zs}]+(?:paie|salaire)|fiche[\p{Zs}]+de[\p{Zs}]+paie)\b",
+            r"(?i)\b(?:cotisations?|urssaf|contributions?[\p{Zs}]+sociales?|sécurité[\p{Zs}]+sociale)\b",
+            r"(?i)\b(?:salaire[\p{Zs}]+brut|net[\p{Zs}]+(?:[aà][\p{Zs}]+payer|imposable|social))\b",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("static corroborated payroll marker"))
+    });
+    MARKERS[0].is_match(near) && MARKERS[1..].iter().all(|pattern| pattern.is_match(page))
+}
+
+/// OCR metadata never supplies replacement text. Recheck all lexical evidence
+/// against the input that will actually be rewritten.
+pub(super) fn ocr_nir_candidate(
+    text: &str,
+    field: super::OcrNirField,
+) -> Option<(Detection, bool)> {
+    let source_page = field.page.slice(text).ok()?;
+    if source_page.contains('\u{000c}') {
+        return None;
+    }
+    let value = field.value.slice(text).ok()?;
+    let (first, last) = match field.label {
+        Some(label) => {
+            let surface = label.slice(text).ok()?;
+            if (label.start < field.value.end && field.value.start < label.end)
+                || ocr_nir_label_prefix(surface) != Some(surface.len())
+                || text[..label.start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| word(c) || name_hyphen(c) || matches!(c, '\'' | '’'))
+            {
+                return None;
+            }
+            (
+                label.start.min(field.value.start),
+                label.end.max(field.value.end),
+            )
+        }
+        None if !field.end_proven => (field.value.start, field.value.end),
+        None => return None,
+    };
+    if first < field.page.start
+        || last > field.page.end
+        || last - first > NIR_CONTEXT_BYTES
+        || ocr_nir_value_prefix(value) != Some(value.len())
+        || !boundary(text, field.value.start, field.value.end, true)
+    {
+        return None;
+    }
+    let near_start = text.ceil_char_boundary(
+        first
+            .saturating_sub(NIR_CONTEXT_BYTES)
+            .max(field.page.start),
+    );
+    let near_end =
+        text.floor_char_boundary(last.saturating_add(NIR_CONTEXT_BYTES).min(field.page.end));
+    if field
+        .label
+        .is_some_and(|label| business_prefix().is_match(&text[near_start..label.start]))
+        || business_prefix().is_match(&text[near_start..field.value.start])
+        || competing_financial_line(&text[near_start..field.value.start])
+        || !payroll_context().is_match(&text[near_start..near_end])
+    {
+        return None;
+    }
+
+    let compact = value
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let verified_key = rules::valid_nir(&compact);
+    if !(verified_key || rules::usual_nir_shape(&compact)) {
+        return None;
+    }
+    let complete = whole_field_value(text, field.value.start, field.value.end);
+    if field.label.is_none()
+        && (!verified_key
+            || complete
+            || !corroborated_payroll_context(&text[near_start..near_end], source_page))
+    {
+        return None;
+    }
+    if !complete {
+        // Only a separated numerical neighbor warrants explicit review.
+        // Never reinterpret a currency, decimal, slash, or continued token.
+        let remainder = &text[field.value.end..field.page.end];
+        let tail = remainder
+            .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\t' | '\r' | '\n'));
+        if tail.len() == remainder.len() || !tail.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+    }
+
+    Some((
+        Detection {
+            span: field.value,
+            category: Category::Nir,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        },
+        field.label.is_some() && field.end_proven && complete && verified_key,
+    ))
 }
 
 /// An accented uppercase Latin name segment can belong to a documented

@@ -4,13 +4,17 @@ set -euo pipefail
 
 fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 usage() {
-    printf 'Usage : %s [--python-exe <chemin Windows>] [--wheel <chemin local WSL ou Windows>]\n' "${0##*/}"
+    printf 'Usage : %s [--m7-pdf-e2e] [--revision <commit>] [--python-exe <chemin Windows>] [--wheel <chemin local WSL ou Windows>]\n' "${0##*/}"
 }
 
-python_exe= wheel=
+python_exe= wheel= probe=pdfium_geometry_diagnostic revision=
 while (( $# )); do
     case $1 in
         -h|--help) usage; exit 0 ;;
+        --m7-pdf-e2e) probe=m7_pdf_end_to_end; shift ;;
+        --revision)
+            [[ $# -ge 2 && -z $revision && -n $2 && $2 != --* ]] || fail 'Option --revision invalide.'
+            revision=$2; shift 2 ;;
         --python-exe)
             [[ $# -ge 2 && -z $python_exe && -n $2 && $2 != --* ]] || fail 'Option --python-exe invalide.'
             python_exe=$2; shift 2 ;;
@@ -28,7 +32,9 @@ done
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 root=$(pwd -P)
-head=$(git rev-parse --verify HEAD) || fail 'Révision Git illisible.'
+tool_head=$(git rev-parse --verify HEAD)
+if [[ -n $revision && $probe != m7_pdf_end_to_end ]]; then fail '--revision exige --m7-pdf-e2e.'; fi
+head=$(git rev-parse --verify --end-of-options "${revision:-HEAD}^{commit}") || fail 'Révision Git illisible.'
 git cat-file -e "$head:crates/anonym-service/examples/pdfium_geometry_diagnostic.rs" ||
     fail 'La révision Git doit contenir le diagnostic M6C.4.'
 
@@ -74,9 +80,15 @@ cleanup() {
 trap cleanup EXIT
 
 # Snapshot the committed source only. Never copy untracked documents from WSL.
-printf 'Compilation du diagnostic Windows depuis %.12s (sans Tauri ni OCR)…\n' "$head"
+printf 'Compilation du diagnostic Windows depuis %.12s (sans Tauri)…\n' "$head"
 git -C "$root" archive "$head" | tar -xf - -C "$snapshot" ||
     fail 'Impossible de copier les sources commitées.'
+if [[ $probe == m7_pdf_end_to_end ]]; then
+    # Freeze identical measurement code for both production revisions. Do not
+    # overlay any library, model pin, runtime code or private input.
+    git show "$tool_head:crates/anonym-service/examples/m7_pdf_end_to_end.rs" > \
+        "$snapshot/crates/anonym-service/examples/m7_pdf_end_to_end.rs"
+fi
 out_base="${local_appdata%/}/PseudoCraft/geometry-diagnostic"
 mkdir -p -- "$out_base" || fail 'Impossible de créer le dossier privé Windows.'
 output=$(mktemp -d -- "$out_base/build.XXXXXXXX") ||
@@ -87,7 +99,8 @@ cat > "$helper" <<'POWERSHELL'
 param(
     [Parameter(Mandatory = $true)][string] $OutputDirectory,
     [string] $PythonExe,
-    [string] $WheelPath
+    [string] $WheelPath,
+    [ValidateSet('pdfium_geometry_diagnostic','m7_pdf_end_to_end')][string] $Probe
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -176,26 +189,28 @@ $worker = Join-Path $assets 'pseudocraft-pdfium-worker.exe'
 Copy-Item -LiteralPath (Join-Path $workerTarget "$target/release/pseudocraft-pdfium-worker.exe") -Destination $worker
 $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
 
+$features = if ($Probe -eq 'm7_pdf_end_to_end') { 'ocr-preview,native-test-support' } else { 'ocr-preview' }
 $appTarget = Join-Path $root 'target/geometry-diagnostic'
 Invoke-Checked "Compilation de l’exemple avec le worker épinglé" 'cargo.exe' @(
     'build', '--locked', '--release', '--target', $target, '--target-dir', $appTarget,
-    '-p', 'anonym-service', '--features', 'ocr-preview', '--example', 'pdfium_geometry_diagnostic'
+    '-p', 'anonym-service', '--features', $features, '--example', $Probe
 )
-Copy-Item -LiteralPath (Join-Path $appTarget "$target/release/examples/pdfium_geometry_diagnostic.exe") -Destination $OutputDirectory
+Copy-Item -LiteralPath (Join-Path $appTarget "$target/release/examples/$Probe.exe") -Destination $OutputDirectory
 POWERSHELL
 
 helper_win=$(winpath "$helper") || fail 'Chemin de compilation Windows invalide.'
 output_win=$(winpath "$output") || fail 'Chemin de sortie Windows invalide.'
-args=(-OutputDirectory "$output_win")
+args=(-OutputDirectory "$output_win" -Probe "$probe")
 if [[ -n $python_exe ]]; then args+=(-PythonExe "$python_exe"); fi
 if [[ -n $wheel ]]; then args+=(-WheelPath "$wheel"); fi
 pwsh.exe -NoProfile -NonInteractive -File "$helper_win" "${args[@]}" ||
     fail 'La compilation Windows a échoué.'
-binary_files=(pdfium_geometry_diagnostic.exe assets/pseudocraft-pdfium-worker.exe assets/pdfium.dll)
+binary_files=("$probe.exe" assets/pseudocraft-pdfium-worker.exe assets/pdfium.dll)
 for file in "${binary_files[@]}"; do
     [[ -s "$output/$file" && ! -L "$output/$file" ]] || fail 'Build incomplet.'
 done
 (cd -- "$output" && sha256sum -- "${binary_files[@]}" > SHA256SUMS) ||
     fail 'Impossible de calculer les empreintes des fichiers compilés.'
+printf '%s\n%s\n' "$head" "$tool_head" > "$output/REVISIONS"
 ready=1
 printf '\nDossier à transmettre à --build-dir : %s\n' "$output"

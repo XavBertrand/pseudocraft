@@ -1,6 +1,7 @@
 use super::protected::ProtectedRanges;
 use super::{
-    ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError, decode,
+    ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, OcrNirField,
+    TxtError, decode,
     identity::{
         AliasLists, PersonCues, following_legal_form, organization_name, organization_owners,
         organization_seed, organization_spelling, person_name, person_owners, person_spelling,
@@ -75,13 +76,14 @@ const LABELS: [(&str, Category); 13] = [
 ];
 
 pub fn detect(input: &[u8], model: &mut dyn InferenceEngine) -> Result<DetectionReport, TxtError> {
-    detect_with_history(input, model, None)
+    detect_with_history(input, model, None, &[])
 }
 
 pub(super) fn detect_with_history(
     input: &[u8],
     model: &mut dyn InferenceEngine,
     history: Option<&Dictionary>,
+    ocr_nir_fields: &[OcrNirField],
 ) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
@@ -90,6 +92,57 @@ pub(super) fn detect_with_history(
     let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
     verified_identifiers.retain(|item| !protected.overlaps(item.span));
     identifier_reviews.retain(|item| !protected.overlaps(item.span));
+    if !ocr_nir_fields.is_empty() && ocr_nir_fields.len() <= 1024 {
+        let overlaps =
+            |left: ByteSpan, right: ByteSpan| left.start < right.end && right.start < left.end;
+        let filtered: Vec<_> = ocr_nir_fields
+            .iter()
+            .copied()
+            .filter_map(|field| {
+                let (detection, automatic) =
+                    super::critical_fields::ocr_nir_candidate(text, field)?;
+                let span = detection.span;
+                if protected.overlaps(span)
+                    || field.label.is_some_and(|label| protected.overlaps(label))
+                    || verified_identifiers
+                        .iter()
+                        .chain(&identifier_reviews)
+                        .any(|existing| overlaps(existing.span, span))
+                    || candidates.iter().any(|other| {
+                        matches!(
+                            other.category,
+                            Category::Siren
+                                | Category::Siret
+                                | Category::CaseId
+                                | Category::EmployeeId
+                                | Category::StudentId
+                                | Category::Date
+                        ) && overlaps(other.span, span)
+                    })
+                {
+                    return None;
+                }
+                Some((field.label, detection, automatic))
+            })
+            .collect();
+        for (i, (label, detection, automatic)) in filtered.iter().enumerate() {
+            if filtered.iter().enumerate().any(|(j, (other, item, _))| {
+                i != j
+                    && (label.zip(*other).is_some_and(|(a, b)| overlaps(a, b))
+                        || overlaps(detection.span, item.span)
+                        || label.is_some_and(|a| overlaps(a, item.span))
+                        || other.is_some_and(|b| overlaps(detection.span, b)))
+            }) {
+                // Even an ambiguous pair must not manufacture an association.
+                continue;
+            }
+            if *automatic {
+                verified_identifiers.push(detection.clone());
+            } else {
+                identifier_reviews.push(detection.clone());
+            }
+        }
+    }
     // Full deterministic ranges take priority over partial model or phone
     // guesses, before the latter can seed aliases or create overlapping reviews.
     let mut reserved = verified_identifiers.clone();
