@@ -115,7 +115,7 @@ describe("persistent TXT desktop workspace", () => {
     } satisfies CaseReview);
     await openFirst(service);
     goTo("Documents");
-    expect(screen.getByText("Cet export peut être restauré, mais sa revue n’a pas été enregistrée.")).toBeTruthy();
+    expect(screen.getByText(/Mappings non modifiables : la revue de cet ancien export n’a pas été conservée/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Modifier les mappings" }));
     await screen.findByRole("main", { name: "Vérifier le document" });
     expect(service.reopenMappings).toHaveBeenCalledWith(selection, published.id);
@@ -1219,6 +1219,11 @@ describe("persistent TXT desktop workspace", () => {
     expect(screen.getByText("Export interrompu")).toBeTruthy();
     expect(screen.getByText("Export abandonné")).toBeTruthy();
     expect(screen.getByText("Intervention nécessaire")).toBeTruthy();
+    expect(service.verify).not.toHaveBeenCalled();
+    const details = screen.getByText(published.sourceName).closest("li")!.querySelector("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(within(details).getByText("Informations de traitement"));
+    expect(details.open).toBe(true);
     fireEvent.click(button("Vérifier le fichier"));
     await screen.findByText(/Le fichier exporté est manquant/);
     expect(screen.getByText(published.sourceName)).toBeTruthy();
@@ -1227,7 +1232,7 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText(/Le fichier exporté a été remplacé ou modifié/);
   });
 
-  it("uses the dossier automatically and keeps export-specific restoration behind the document action", async () => {
+  it("uses the dossier automatically and lets the restoration tab select a previous export", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
     vi.mocked(service.restore).mockImplementation(async (_, target) =>
@@ -1242,10 +1247,8 @@ describe("persistent TXT desktop workspace", () => {
     await within(workspace).findByText("Nom du dossier");
     expect(service.restore).toHaveBeenLastCalledWith(selection, { revisionId: first.activeRevision, operationId: null }, "Léo");
 
-    goTo("Documents");
-    const exportAction = button(/Restaurer une réponse pour synthétique.txt, export du/);
-    fireEvent.click(exportAction);
-    expect(document.activeElement).toBe(within(workspace).getByRole("heading", { name: "Restaurer une réponse IA" }));
+    const correspondence = within(workspace).getByRole("combobox", { name: "Correspondances à utiliser" });
+    fireEvent.change(correspondence, { target: { value: published.id } });
     expect(within(workspace).getByText(published.sourceName)).toBeTruthy();
     expect(within(workspace).queryByText("Nom du dossier")).toBeNull();
     await within(workspace).findByText("Nom de l’ancien export");
@@ -1254,7 +1257,7 @@ describe("persistent TXT desktop workspace", () => {
     await within(workspace).findByText("Résultat copié.");
     expect(service.copyText).toHaveBeenLastCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo");
 
-    fireEvent.click(within(workspace).getByRole("button", { name: "Revenir au dossier" }));
+    fireEvent.change(correspondence, { target: { value: "" } });
     expect(within(workspace).queryByText("Nom de l’ancien export")).toBeNull();
     expect(within(workspace).queryByText("Résultat copié.")).toBeNull();
     expect(reply).toHaveProperty("value", "Léo");
@@ -1268,8 +1271,8 @@ describe("persistent TXT desktop workspace", () => {
     let finish!: (value: DeanonymizeResult) => void;
     vi.mocked(service.restore).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await openFirst(service);
-    goTo("Documents");
-    fireEvent.click(button(/Restaurer une réponse pour synthétique.txt/));
+    goTo("Restaurer une réponse");
+    fireEvent.change(screen.getByRole("combobox", { name: "Correspondances à utiliser" }), { target: { value: published.id } });
     expect(within(screen.getByRole("region", { name: "Restaurer une réponse IA" })).getByText(published.sourceName)).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
     await waitFor(() => expect(service.restore).toHaveBeenCalledWith(selection, { revisionId: published.revisionId, operationId: published.id }, "Léo"));

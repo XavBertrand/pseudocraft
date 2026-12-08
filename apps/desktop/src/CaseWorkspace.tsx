@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
-import { CaseHistory, exportDate } from "./components/CaseHistory";
+import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -73,25 +73,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
-  const focusRestoration = useRef(false);
   const options = useRef<HTMLDetailsElement>(null);
-  const restorationHeading = useRef<HTMLHeadingElement>(null);
-
-  function chooseRestoration(documentId: string | null) {
-    setHistoricalId(documentId);
-    if (destination === "restore") restorationHeading.current?.focus();
-    else {
-      focusRestoration.current = true;
-      setDestination("restore");
-    }
-  }
-
-  useEffect(() => {
-    if (destination === "restore" && focusRestoration.current) {
-      focusRestoration.current = false;
-      restorationHeading.current?.focus();
-    }
-  }, [destination]);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const caseSelectionBlocked = !storageReady || blocked || Boolean(deleting || caseSwitch);
@@ -135,7 +117,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setCaseSwitch(null);
     setCaseSwitchError(null);
     setHistoricalId(null);
-    focusRestoration.current = false;
     setDestination("protect");
     setChecks({});
     if (view) updateSummary(view.case, true);
@@ -716,13 +697,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </div>
           <div id="section-history" hidden={destination !== "history"}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
-              onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration}
+              onAction={(action, id) => void fileAction(action, id)}
               onReopen={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined}
               onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={destination !== "restore"}>
             <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
-              headingRef={restorationHeading} onUseCase={() => chooseRestoration(null)} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+              onSelectExport={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
           </div>
         </>}
         {!active && <Feedback notice={notice} />}
@@ -735,12 +716,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   );
 }
 
-function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase, canCopy, disabled }: {
+function CaseRestoration({ active, backend, historicalId, onSelectExport, canCopy, disabled }: {
   active: CaseView;
   backend: CaseBackend;
   historicalId: string | null;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  onUseCase: () => void;
+  onSelectExport: (id: string | null) => void;
   canCopy: boolean;
   disabled: boolean;
 }) {
@@ -748,8 +728,8 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
   const [copy, setCopy] = useState<(Notice & { request: typeof restore }) | null>(null);
   const [copying, setCopying] = useState(false);
   const copyingRef = useRef(false);
-  const selectedExport = active.documents.find((record) => record.id === historicalId);
-  const historic = selectedExport?.error === null && selectedExport.state === "published" ? selectedExport : null;
+  const published = publishedDocuments(active.documents);
+  const historic = published.find((record) => record.id === historicalId);
   // An unavailable export must not silently switch a draft to a different
   // dictionary version. The user can explicitly return to the open dossier.
   const revision = historicalId === null ? active.case.activeRevision : historic?.revisionId;
@@ -778,14 +758,22 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
 
   return <section className="restore-panel" aria-labelledby="restore">
     <p className="eyebrow">03 / Rétablir les correspondances</p>
-    <h2 id="restore" ref={headingRef} tabIndex={-1}>Restaurer une réponse IA</h2>
+    <h2 id="restore">Restaurer une réponse IA</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
-    {historicalId !== null && <div className="restoration-context">
-      <p role="status">{historic
+    {(published.length > 0 || historicalId !== null) && <div className="restoration-context">
+      <label className="text-label" htmlFor="restoration-export">Correspondances à utiliser</label>
+      <select id="restoration-export" value={historicalId ?? ""} disabled={disabled || copying}
+        onChange={(event) => onSelectExport(event.target.value || null)}>
+        <option value="">Dictionnaire actuel du dossier</option>
+        {historicalId !== null && !historic && <option value={historicalId} disabled>Cet export n’est plus disponible</option>}
+        {published.map((record) => <option key={record.id} value={record.id}>
+          {record.sourceName} · {exportDate.format(record.processedAt)} · {exportName(record.destinationPath)}
+        </option>)}
+      </select>
+      {historicalId !== null && <p role="status">{historic
         ? <>Pour le document <strong>{historic.sourceName}</strong> · export du {exportDate.format(historic.processedAt)}</>
-        : "Cet export n’est plus disponible."}</p>
-      <button className="button" onClick={onUseCase} disabled={disabled || copying}>Revenir au dossier</button>
+        : "Cet export n’est plus disponible. Choisissez un autre export ou le dictionnaire actuel du dossier."}</p>}
     </div>}
     <div className="text-grid">
       <div className="text-column">
@@ -814,7 +802,7 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
             ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>
             : <span key={index}>{segment.text}</span>)
             : <p className={error ? "error" : "placeholder"} role={error ? "alert" : undefined}>
-              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Revenez au dossier ou choisissez un autre document dans l’historique.")}
+              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Choisissez le dictionnaire actuel du dossier ou un autre export.")}
             </p>}
         </div>
         <p className="occurrence-count" role="status">{result && `${result.restored_count} occurrence(s) restaurée(s)`}</p>
