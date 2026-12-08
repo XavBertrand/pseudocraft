@@ -545,9 +545,25 @@ async fn approve_txt_review(
     selection: Selection,
     token: String,
     edits: ReviewEdits,
+    prepare_only: Option<bool>,
+    expected_stamp: Option<String>,
 ) -> Result<Approval, Error> {
+    let prepare_only = prepare_only.unwrap_or(false);
+    if !prepare_only
+        && expected_stamp
+            .as_ref()
+            .is_none_or(|stamp| stamp.len() != 64)
+    {
+        return Err(Error::InvalidReview);
+    }
     exclusive(app, move |state| {
-        state.workspace()?.approve_review(&selection, &token, edits)
+        state.workspace()?.approve_review(
+            &selection,
+            &token,
+            edits,
+            prepare_only,
+            expected_stamp.as_deref(),
+        )
     })
     .await
 }

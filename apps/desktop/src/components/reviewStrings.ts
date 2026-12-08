@@ -167,6 +167,7 @@ export const englishReviewErrors: Partial<Record<ServiceError, string>> = {
   unmasked_critical: "A critical identifier would remain visible. Review its selection before exporting.",
   unmasked_sensitive: "A sensitive passage would remain visible. Review the selection before exporting.",
   identifier_review_required: "Choose an action for each flagged passage.",
+  review_values_changed: "Some replacements changed. Check the updated map before exporting again.",
   no_substitutions: "Add or keep at least one substitution to export a file.",
   integrity: "The result failed verification. Review your selections and try the preview again.",
   processing_failed: "Local processing failed. Check your decisions and try again.",

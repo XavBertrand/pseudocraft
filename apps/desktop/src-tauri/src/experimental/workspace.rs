@@ -12,6 +12,7 @@ use anonym_service::{
     files::MAX_INPUT,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
@@ -129,6 +130,8 @@ struct ReviewEntity {
     end: usize,
     category: Category,
     source: DetectionSource,
+    #[serde(rename = "mayExclude")]
+    may_exclude: bool,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     proposal: Option<ReviewProposal>,
 }
@@ -193,9 +196,26 @@ pub struct Approved {
 }
 
 #[derive(Serialize)]
+pub struct PreparedReplacement {
+    #[serde(flatten)]
+    span: ByteSpan,
+    category: Category,
+    replacement: String,
+}
+
+#[derive(Serialize)]
+pub struct PreparedReview {
+    stamp: String,
+    replacements: Vec<PreparedReplacement>,
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
 pub enum Approval {
     Approved(Approved),
+    Prepared {
+        prepared: PreparedReview,
+    },
     Conflict {
         conflict: ByteSpan,
         issue: ReviewIssue,
@@ -651,9 +671,10 @@ impl Workspace {
         token: &str,
         edits: ReviewEdits,
     ) -> Result<Approved, Error> {
-        match self.approve_review(selection, token, edits)? {
+        match self.approve_review(selection, token, edits, false, None)? {
             Approval::Approved(approved) => Ok(approved),
             Approval::Conflict { .. } => Err(Error::IdentityConflict),
+            Approval::Prepared { .. } => Err(Error::Integrity),
         }
     }
 
@@ -662,6 +683,8 @@ impl Workspace {
         selection: &Selection,
         token: &str,
         edits: ReviewEdits,
+        prepare_only: bool,
+        expected_stamp: Option<&str>,
     ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
         if operation.approved.is_some() {
@@ -674,10 +697,14 @@ impl Workspace {
             automatic: automatic_keys(&draft),
         };
         let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
-        draft.record_review(
-            operation.basis.clone(),
-            zeroize::Zeroizing::new(serde_json::to_string(&saved).map_err(|_| Error::Integrity)?),
-        )?;
+        if !prepare_only {
+            draft.record_review(
+                operation.basis.clone(),
+                zeroize::Zeroizing::new(
+                    serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
+                ),
+            )?;
+        }
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
@@ -728,6 +755,57 @@ impl Workspace {
                 return Ok(Approval::Conflict {
                     conflict: *anchor,
                     issue: ReviewIssue::Identity,
+                });
+            }
+        }
+        if prepare_only || expected_stamp.is_some() {
+            let undecided: Vec<_> = operation
+                .draft
+                .report()
+                .identifier_reviews()
+                .iter()
+                .zip(&saved.edits.decisions)
+                .filter(|(_, decision)| matches!(decision, ReviewDecision::Automatic))
+                .map(|(item, _)| item.span())
+                .collect();
+            let replacements = draft
+                .report()
+                .entities
+                .iter()
+                .map(|item| {
+                    let span = item.span();
+                    let replacement = preview.rendered_replacement(span).ok_or(Error::Integrity)?;
+                    Ok(PreparedReplacement {
+                        span,
+                        category: item.category(),
+                        replacement: replacement.to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            if replacements.len() != preview.substitutions {
+                return Err(Error::Integrity);
+            }
+            // Bind the checked projection, ranges and exact emitted spellings.
+            // A dry run neither grants consent nor installs an approved draft.
+            let mut digest = Sha256::new();
+            digest.update(preview.text.as_bytes());
+            digest.update(serde_json::to_vec(&replacements).map_err(|_| Error::Integrity)?);
+            let stamp = format!("{:x}", digest.finalize());
+            if prepare_only || expected_stamp != Some(stamp.as_str()) {
+                return Ok(Approval::Prepared {
+                    prepared: PreparedReview {
+                        stamp,
+                        replacements: replacements
+                            .into_iter()
+                            .filter(|item| {
+                                let i =
+                                    undecided.partition_point(|span| span.end <= item.span.start);
+                                undecided
+                                    .get(i)
+                                    .is_none_or(|span| item.span.end <= span.start)
+                            })
+                            .collect(),
+                    },
                 });
             }
         }
@@ -955,6 +1033,7 @@ fn review_view(
             end,
             category: entity.category(),
             source: entity.source(),
+            may_exclude: !entity.category().requires_masking(),
             proposal,
         }
     };

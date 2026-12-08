@@ -42,6 +42,7 @@ const messages: Record<ServiceError, string> = {
   unmasked_sensitive: "Un passage sensible resterait en clair. Vérifiez la sélection avant d’exporter.",
   identifier_review_required: "Choisissez une action pour chaque passage signalé.",
   invalid_review: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
+  review_values_changed: "Des remplacements ont changé. La carte a été actualisée ; vérifiez-la avant de relancer l’export.",
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",
   invalid_encoding: "Le fichier doit être un texte UTF-8 valide, avec ou sans BOM.",
   integrity: "La vérification du résultat a échoué. Aucun nouveau fichier n’a été validé.",
@@ -136,7 +137,9 @@ export async function connectBackend(): Promise<BackendConnection> {
           review: (selection, token) => invoke("get_txt_review", { selection, token }),
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
-          approve: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits }),
+          prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
+          approve: (selection, token, edits, expectedStamp) =>
+            invoke("approve_txt_review", { selection, token, edits, expectedStamp }),
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),
           cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
           onDrop: (handler) => listen<CaseDropEvent>("document-file-dropped", ({ payload }) => handler(payload)),

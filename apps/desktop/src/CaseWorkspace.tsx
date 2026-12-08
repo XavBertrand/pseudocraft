@@ -13,7 +13,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -423,23 +423,33 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  async function finishReview(edits?: ReviewEdits, direct = false) {
+  const prepareReview = useCallback((edits: ReviewEdits) =>
+    backend.prepareReview!(draft!.selection, draft!.token, edits), [backend, draft]);
+
+  async function finishReview(edits?: ReviewEdits, direct = false, stamp?: string) {
     if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
     const pending = draft.identifierReviews?.length ?? 0;
     if (direct && (!edits || reviewConflict || (pending > 0
       && (edits.decisions?.length !== pending || edits.decisions.some(({ action }) => action === "automatic"))))) return;
+    let refreshed: PreparedReview | undefined;
     await run("review", async () => {
       setReviewError(null);
       setReviewConflict(null);
       setExportCancelled(false);
       try {
         if (edits) {
-          const result = await backend.approve(draft.selection, draft.token, edits);
+          const result = stamp === undefined ? await backend.approve(draft.selection, draft.token, edits)
+            : await backend.approve(draft.selection, draft.token, edits, stamp);
           if ("conflict" in result) {
             setReviewConflict(result);
             return;
           }
           if (!sameSelection(selectionRef.current, draft.selection)) return;
+          if ("prepared" in result) {
+            refreshed = result.prepared;
+            setReviewError("review_values_changed");
+            return;
+          }
           const output = draft.ocrReviewed ? result.filename.replace(/\.(?:pdf|txt)$/i, ".md") : result.filename;
           setApproved(result);
           setFilename(output);
@@ -469,6 +479,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }
       }
     });
+    return refreshed;
   }
 
   async function resumeReview() {
@@ -615,7 +626,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
     exporting={work === "export" || directPublishing} previewRequested={previewRequested}
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
-    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits, direct) => void finishReview(edits, direct)}
+    context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
+    onPrepare={backend.prepareReview ? prepareReview : undefined}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}

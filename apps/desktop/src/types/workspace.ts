@@ -48,7 +48,7 @@ export type ServiceError =
   | "model_download" | "model_cache"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
-  | "pseudonym_collision"
+  | "pseudonym_collision" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
@@ -106,7 +106,7 @@ export interface ReviewDraft {
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
-  entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
+  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
   identifierReviews?: PendingOccurrence[];
   historicalEdits?: {
     excluded: number[];
@@ -210,7 +210,13 @@ export interface ReviewConflict {
   issue: "identity" | "reversal";
 }
 
-export type ReviewApproval = ApprovedReview | ReviewConflict;
+export interface PreparedReview {
+  stamp: string;
+  replacements: (ManualSpan & { replacement: string })[];
+}
+
+export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
+export type ReviewApproval = ApprovedReview | ReviewPreparation;
 
 export type ImportedDocument =
   | { kind: "review"; review: CaseReview }
@@ -311,7 +317,8 @@ export interface CaseBackend {
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
-  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
+  prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;
+  approve(selection: CaseSelection, token: string, edits: ReviewEdits, expectedStamp?: string): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;

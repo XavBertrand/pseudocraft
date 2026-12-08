@@ -1,11 +1,11 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
 import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow, type NameCategory } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import type {
-  ApprovedReview, ManualSpan, MappingEdit, MappingTarget, PendingOccurrence, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ServiceError, SuggestedReviewAlias,
+  ApprovedReview, ManualSpan, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -173,8 +173,8 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
   </section>;
 }
 
-export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
+export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -190,7 +190,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   language: ReviewLanguage;
   onLanguage(language: ReviewLanguage): void;
   onClose(): void;
-  onApprove(edits: ReviewEdits, direct: boolean): void;
+  onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
+  onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -246,6 +247,48 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const omitted = new Set(excluded);
   const automatic = draft.entities.filter(({ index }) => !omitted.has(index));
   const active = [...automatic, ...pending.filter((_, i) => decisions[i] && decisions[i].action !== "keep"), ...added];
+  const edits = useMemo<ReviewEdits>(() => {
+    const activeKeys = new Set([
+      ...draft.entities.filter(item => !excluded.includes(item.index)),
+      ...(draft.identifierReviews ?? []).filter((_, i) => decisions[i] && decisions[i].action !== "keep"),
+      ...added,
+    ].map(spanKey));
+    const retained = mapReanchor(mapping.filter(edit => activeKeys.has(spanKey(edit.span))));
+    return { excluded, added, ...(separated.length > 0 && { separated }),
+      ...(retained.length > 0 && { mapping: retained }),
+      ...((draft.identifierReviews?.length ?? 0) > 0 && {
+        decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
+      }) };
+  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping]);
+  const [preparation, setPreparation] = useState<{
+    edits: ReviewEdits; result?: ReviewPreparation; error?: unknown;
+  }>();
+  const [preparationRetry, setPreparationRetry] = useState(0);
+  useEffect(() => {
+    if (!onPrepare || approved || active.length + unresolved.length === 0) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    function fetchMap(attempt = 0) {
+      timer = setTimeout(() => {
+        void onPrepare!(edits).then(result => {
+          if (!cancelled) setPreparation({ edits, result });
+        }, error => {
+          if (cancelled) return;
+          if (error === "busy" && attempt < 4) fetchMap(attempt + 1);
+          else setPreparation({ edits, error });
+        });
+      }, attempt === 0 ? 100 : 150 * attempt);
+    }
+    fetchMap();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [onPrepare, edits, approved, active.length, unresolved.length, preparationRetry]);
+  const currentPreparation = preparation?.edits === edits ? preparation : undefined;
+  const result = currentPreparation?.result;
+  const prepared = result && "prepared" in result ? result.prepared : undefined;
+  const conflict = approvalConflict ?? (result && "conflict" in result ? result : null);
+  const preparationError = currentPreparation?.error;
+  const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
+  const tr = (fr: string, en: string) => language === "fr" ? fr : en;
   const mappingBySpan = useMemo(() => new Map(mapping.map(edit => [spanKey(edit.span), edit.target])), [mapping]);
   const mapRows: MapRow[] = [];
   const mapAliases = new Map<string, MapAlias>();
@@ -261,17 +304,30 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const target = status === "excluded" ? undefined : mappingBySpan.get(key) ?? originalTarget;
     if (target && target.kind !== "existing" && nameCategory(category)) mapAliases.set(targetKey(target), {
       target, category, colorIndex: originalColors.get(spanKey(target.anchor)),
-      label: target.kind === "replacement"
+      label: onPrepare
+        ? (emitted.get(spanKey(target.anchor))?.replacement ?? tr("Identité à finaliser", "Identity not final"))
+        : target.kind === "replacement"
         ? (aliasSpellings[aliasKey(target)] ?? target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
         : (language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`),
     });
+    const actual = emitted.get(key);
+    const needsDecision = status === "pending";
+    const exportState = status === "excluded" ? "excluded" : needsDecision ? "pending"
+      : actual || !onPrepare && (proposal || target || status === "automatic") ? "active" : "unavailable";
     mapRows.push({ key, span: { start, end }, category, target,
       status: target && mappingBySpan.has(key) ? "confirmed" : status,
-      canExclude: status === "automatic",
+      canExclude: status === "automatic" && draft.entities.some(entity => spanKey(entity) === key && entity.mayExclude !== false),
       canRestore: status === "excluded" && draft.entities.some(entity => spanKey(entity) === key),
       canRemove: added.some(entry => spanKey(entry) === key),
       decision: "reason" in item,
-      replacement: proposal ?? undefined,
+      ...(onPrepare ? {
+        exportState, replacement: actual?.replacement,
+        replacementReason: needsDecision
+          ? tr("Une décision est nécessaire pour finaliser ce remplacement.", "A decision is required to finalize this replacement.")
+          : !actual && status !== "excluded" ? (currentPreparation
+            ? tr("Non finalisé : le contrôle Rust n’a pas validé cette valeur.", "Not finalized: Rust could not verify this replacement.")
+            : tr("Vérification du remplacement…", "Checking the replacement…")) : undefined,
+      } : { replacement: proposal ?? undefined }),
       manual: "source" in item && item.source === "manual" || added.some(entry => spanKey(entry) === key),
       units: [offsets.units[start], offsets.units[end]], value: textAt(item),
       page: draft.pageStarts ? locateLine(draft.pageStarts, start) : undefined,
@@ -307,6 +363,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       !nameCategory(item.category) && !separated.includes(item.index) ? item.pseudonym : undefined);
     for (const item of added) addMapRow(item,
       !nameCategory(item.category) || mappingBySpan.has(spanKey(item)) ? "confirmed" : "pending");
+    const mentioned = new Set(mapRows.map(row => row.key));
+    for (const item of prepared?.replacements ?? []) {
+      if (!mentioned.has(spanKey(item))) addMapRow(item, "automatic");
+    }
     mapRows.sort((a, b) => a.span.start - b.span.start);
   }
   function snapshot(): MapSnapshot { return { excluded, added, separated, decisions, mapping }; }
@@ -447,7 +507,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const directButton = useRef<HTMLButtonElement>(null);
   const focusAfterUpdate = useRef<"decision" | "preview" | null>(null);
   const unmapped = added.filter(item => nameCategory(item.category) && !mappingBySpan.has(spanKey(item))).length;
-  const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || (active.length === 0 && unresolved.length === 0);
+  const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length === 0 && unresolved.length === 0);
   const directDisabled = previewDisabled || Boolean(conflict) || unresolved.length > 0;
   const position = current ? occurrences.indexOf(current) : -1;
   useLayoutEffect(() => {
@@ -565,14 +625,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     clearSelection();
   }
 
-  function submit(direct: boolean) {
-    if (direct && directDisabled) return;
+  async function submit(direct: boolean) {
+    if (direct ? directDisabled : previewDisabled) return;
     setLocalError(null);
-    const activeKeys = new Set(active.map(spanKey));
-    const retainedMapping = mapReanchor(mapping.filter(edit => activeKeys.has(spanKey(edit.span))));
-    onApprove({ excluded, added, ...(separated.length > 0 && { separated }),
-      ...(retainedMapping.length > 0 && { mapping: retainedMapping }),
-      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i] ?? { action: "automatic" }) }) }, direct);
+    const refreshed = await onApprove(edits, direct, prepared?.stamp);
+    if (refreshed) setPreparation({ edits, result: { prepared: refreshed } });
   }
 
   function editIssue() {
@@ -601,7 +658,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
 
   function renderSource() {
     let cursor = 0;
-    const spans = [...active, ...unresolved].sort((a, b) => a.start - b.start);
+    const spans = mapRows.filter(row => row.status !== "excluded").map(row => ({ ...row.span, category: row.category, exportState: row.exportState }));
     const targets = new Map(mapRows.map(row => [row.key, row.target]));
     const highlights = spans.map((item) => {
       const start = offsets.units[item.start];
@@ -611,7 +668,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       const key = spanKey(item);
       const target = targets.get(key);
       const alias = target && mapAliases.get(targetKey(target));
-      return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]} data-mention={key}
+      return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]} data-mention={key} data-export-state={item.exportState}
         className={focusedMention === key ? "source-mention-active" : undefined}
         style={{ "--mention-color": alias ? identityColor(alias) : undefined } as CSSProperties}
         tabIndex={0} role="button"
@@ -668,11 +725,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         </div>
         <div className="review-summary">
           <div className="review-counts" role="status">
-            <span>{approved ? copy.confirmed(approved.substitutions) : copy.proposed(active.length + unresolved.length)}</span>
+            <span>{approved ? copy.confirmed(approved.substitutions) : tr(
+              `${onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length} substitution(s) active(s)`,
+              `${onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length} active replacement(s)`)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && unresolved.length > 0 ? "review-count-pending" : "review-decided"}>
               {copy.remaining(approved ? 0 : unresolved.length + unmapped)}
             </span>
+            {!approved && <span>{tr(
+              `${mapRows.filter(row => row.status === "excluded").length} écartée(s)`,
+              `${mapRows.filter(row => row.status === "excluded").length} excluded`)}</span>}
             {approved && <span>{copy.allResolved}</span>}
           </div>
 
@@ -687,6 +749,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
           : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
             : copy.needSubstitution}</p>
+        {preparationError != null && !approved && <div role="alert">
+          <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
+            language === "fr" ? messageFor(preparationError, "", true)
+              : englishReviewErrors[preparationError as ServiceError] ?? ""
+          }</p>
+          <button type="button" className="button" disabled={busy}
+            onClick={() => { setPreparation(undefined); setPreparationRetry(attempt => attempt + 1); }}>
+            {tr("Réessayer", "Retry")}
+          </button>
+        </div>}
         {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
         <div className="review-controls">
           {occurrences.length > 0 && <button className="button" type="button" disabled={busy}
