@@ -176,6 +176,7 @@ export type DocumentRecord =
     outputFormat?: string;
     substitutions: number | null;
     canEditMappings?: boolean;
+    historyHidden?: boolean;
     reviewSnapshotTooLarge?: boolean;
   };
 
@@ -317,6 +318,7 @@ export interface CaseBackend {
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
+  setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
   restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
   copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;

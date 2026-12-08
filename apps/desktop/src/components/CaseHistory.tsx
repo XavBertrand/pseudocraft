@@ -23,30 +23,48 @@ export function exportName(path: string) {
   return path.split(/[\\/]/).at(-1) || path;
 }
 
-export function CaseHistory({ documents, disabled, checks, onAction, onReopen, onImport, importDisabled }: {
+export function CaseHistory({ documents, disabled, checks, onAction, onReopen, onVisibility, onImport, importDisabled }: {
   documents: DocumentRecord[];
   disabled: boolean;
   checks: Record<string, string>;
   onAction: (action: "verify" | "reveal" | "copyFile", id: string) => void;
   onReopen?: (id: string) => void;
+  onVisibility?: (id: string, hidden: boolean) => void;
   onImport: () => void;
   importDisabled: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const latest = publishedDocuments(documents)[0]?.id;
-  const records = documents.filter((entry) => entry.error !== null || entry.state !== "published"
+  const published = publishedDocuments(documents);
+  const latest = published[0]?.id;
+  const hidden = published.filter((entry) => entry.historyHidden);
+  const visible = documents.filter((entry) => entry.error !== null || entry.state !== "published" || !entry.historyHidden);
+  const records = visible.filter((entry) => entry.error !== null || entry.state !== "published"
     || entry.sourceName.toLocaleLowerCase("fr").includes(query.trim().toLocaleLowerCase("fr")));
   return <section className="document-panel history-panel" aria-labelledby="history">
     <p className="eyebrow">02 / Retrouver les exports</p>
     <div className="section-title"><h2 id="history">Historique des documents</h2>
-      {documents.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
+      {visible.length > 0 && <label className="desk-search"><Search size={17} aria-hidden="true" />
         <input type="search" aria-label="Rechercher un document" placeholder="Rechercher un fichier…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>}
     </div>
     <p className="panel-lead">Retrouvez vos copies pseudonymisées et leurs mappings. Pour rétablir les noms dans une réponse IA, utilisez l’onglet « Restaurer une réponse ».</p>
     <button type="button" className="button primary" disabled={disabled || importDisabled} onClick={onImport}>Nouveau document</button>
-    {!documents.length && <div className="history-empty"><FileText size={23} aria-hidden="true" /><p>Aucun document traité.</p></div>}
-    {documents.length > 0 && records.length === 0 && <p role="status">Aucun fichier ne correspond à la recherche.</p>}
+    {hidden.length > 0 && <details>
+      <summary>Afficher les exports retirés ({hidden.length})</summary>
+      <p>Les fichiers restent sur le disque et leurs correspondances sont disponibles dans l’onglet « Restaurer une réponse ».</p>
+      <ul className="case-history">
+        {hidden.map((entry) => <li key={entry.id} className="result-card">
+          <strong>{entry.sourceName}</strong>
+          <p className="result-note">{exportDate.format(entry.processedAt)} · {exportName(entry.destinationPath)}
+            {entry.id === latest && <> · Dernier export du dossier</>}</p>
+          {onVisibility && <button type="button" className="button" disabled={disabled}
+            onClick={() => onVisibility(entry.id, false)}>Réafficher dans l’historique</button>}
+        </li>)}
+      </ul>
+    </details>}
+    {!visible.length && <div className="history-empty"><FileText size={23} aria-hidden="true" />
+      <p>{hidden.length ? "Aucun document affiché dans l’historique." : "Aucun document traité."}</p></div>}
+    {visible.length > 0 && records.length === 0 && <p role="status">Aucun fichier ne correspond à la recherche.</p>}
     <ul className="case-history">
       {records.map((entry) => (
         <li key={entry.id} className="result-card">
@@ -78,6 +96,11 @@ export function CaseHistory({ documents, disabled, checks, onAction, onReopen, o
               {entry.substitutions !== null && <p>{entry.substitutions} substitutions</p>}
               {entry.state === "published" && <button type="button" className="button" disabled={disabled}
                 onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>}
+              {entry.state === "published" && onVisibility && <>
+                <p>Retirer cet export de l’historique ne supprime pas le fichier sur le disque.</p>
+                <button type="button" className="button" disabled={disabled}
+                  onClick={() => onVisibility(entry.id, true)}>Retirer de l’historique</button>
+              </>}
             </details>
             {checks[entry.id] && <p className="feedback" role="status">{checks[entry.id]}</p>}
           </>}

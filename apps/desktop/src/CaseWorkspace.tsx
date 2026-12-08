@@ -545,6 +545,24 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function changeHistoryVisibility(id: string, hidden: boolean) {
+    const setHidden = backend.setExportHistoryHidden;
+    if (!selection || !setHidden) return;
+    await run("file", async () => {
+      try {
+        const view = await setHidden(selection, id, hidden);
+        if (!sameSelection(selectionRef.current, view.selection)) return;
+        updateSummary(view.case);
+        setActive({ ...view, selection });
+        setNotice({ text: hidden
+          ? "Export retiré de l’historique. Le fichier reste sur le disque."
+          : "Export réaffiché dans l’historique." });
+      } catch (error) {
+        failure(error, "Impossible de modifier l’affichage de cet export.");
+      }
+    });
+  }
+
   async function fileAction(action: "reveal" | "verify" | "copyFile", id: string) {
     if (!selection) return;
     await run("file", async () => {
@@ -699,6 +717,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)}
               onReopen={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined}
+              onVisibility={backend.setExportHistoryHidden ? (id, hidden) => void changeHistoryVisibility(id, hidden) : undefined}
               onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={destination !== "restore"}>
@@ -768,7 +787,7 @@ function CaseRestoration({ active, backend, historicalId, onSelectExport, canCop
         <option value="">Dictionnaire actuel du dossier</option>
         {historicalId !== null && !historic && <option value={historicalId} disabled>Cet export n’est plus disponible</option>}
         {published.map((record) => <option key={record.id} value={record.id}>
-          {record.sourceName} · {exportDate.format(record.processedAt)} · {exportName(record.destinationPath)}
+          {record.sourceName} · {exportDate.format(record.processedAt)}{record.historyHidden && " · retiré de l’historique"} · {exportName(record.destinationPath)}
         </option>)}
       </select>
       {historicalId !== null && <p role="status">{historic

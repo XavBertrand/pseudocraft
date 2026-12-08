@@ -1271,6 +1271,40 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByText(/Le fichier exporté a été remplacé ou modifié/);
   });
 
+  it("hides, restores from, and re-shows an export without asking to remove the file", async () => {
+    const service = backend();
+    vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });
+    service.setExportHistoryHidden = vi.fn(async (_scope, _id, hidden) => ({
+      ...firstView, documents: [{ ...published, historyHidden: hidden }],
+    }));
+    await openFirst(service);
+    goTo("Documents");
+    const entry = screen.getByText(published.sourceName).closest("li")!;
+    expect(within(entry.querySelector("details")!).getByText("Informations de traitement")).toBeTruthy();
+    fireEvent.click(within(entry).getByText("Informations de traitement"));
+    fireEvent.click(within(entry).getByRole("button", { name: "Retirer de l’historique" }));
+    await screen.findByText("Export retiré de l’historique. Le fichier reste sur le disque.");
+    expect(screen.queryByRole("button", { name: "Ouvrir le dossier" })).toBeNull();
+    expect(service.setExportHistoryHidden).toHaveBeenLastCalledWith(selection, published.id, true);
+    expect(service.delete).not.toHaveBeenCalled();
+
+    goTo("Restaurer une réponse");
+    const correspondence = screen.getByRole("combobox", { name: "Correspondances à utiliser" });
+    expect(within(correspondence).getByRole("option", { name: /retiré de l’historique/ })).toHaveProperty("value", published.id);
+    fireEvent.change(correspondence, { target: { value: published.id } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Réponse IA" }), { target: { value: "Léo" } });
+    await waitFor(() => expect(service.restore).toHaveBeenLastCalledWith(
+      selection, { revisionId: published.revisionId, operationId: published.id }, "Léo",
+    ));
+
+    goTo("Documents");
+    fireEvent.click(screen.getByText("Afficher les exports retirés (1)"));
+    fireEvent.click(button("Réafficher dans l’historique"));
+    await screen.findByText("Export réaffiché dans l’historique.");
+    expect(service.setExportHistoryHidden).toHaveBeenLastCalledWith(selection, published.id, false);
+    expect(button("Ouvrir le dossier")).toBeTruthy();
+  });
+
   it("uses the dossier automatically and lets the restoration tab select a previous export", async () => {
     const service = backend();
     vi.mocked(service.open).mockResolvedValueOnce({ ...firstView, documents: [published] });

@@ -119,6 +119,8 @@ export async function connectBackend(): Promise<BackendConnection> {
           rename: (selection, name) => invoke("rename_case", { selection, name }),
           delete: (caseId) => invoke("delete_case", { caseId }),
           history: (selection) => invoke("case_history", { selection }),
+          setExportHistoryHidden: (selection, operationId, hidden) =>
+            invoke("set_experimental_export_history_hidden", { selection, operationId, hidden }),
           reopenMappings: (selection, operationId) => invoke("reopen_case_mappings", { selection, operationId }),
           modelStatus: () => invoke("get_model_status"),
           downloadModels: (kind) => invoke("download_models", { kind }),
