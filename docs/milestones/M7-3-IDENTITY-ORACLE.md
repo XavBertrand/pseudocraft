@@ -181,3 +181,6 @@ sensible en clair ni de fusionner deux homonymes. Valider sur des cas
 indépendants les fusions, fragmentations et cas non comparables, en plus
 du volume de revue et des contrôles de confidentialité et de restauration
 existants. Ne fixer aucun seuil à partir de ces huit exemples.
+
+La décision d’architecture et le protocole du lot indépendant figé sont
+documentés dans [Résolveur à preuves par occurrence](M7-3-RESOLVER-DESIGN.md).

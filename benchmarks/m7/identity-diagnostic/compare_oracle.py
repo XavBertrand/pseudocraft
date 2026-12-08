@@ -172,6 +172,24 @@ def call_binary(args):
         raise Invalid("Le diagnostic a échoué ; vérifier le binaire et les actifs épinglés.")
 
 
+def replay_case(binary, models, ort, work, marked):
+    work.mkdir(mode=0o700)
+    auto, ora = work / "automatic", work / "oracle"
+    auto.mkdir(mode=0o700)
+    ora.mkdir(mode=0o700)
+    body, gold, exact = materialize(marked)
+    source = work / "source.txt"
+    source.write_bytes(body)
+    write_report(work, "gold.json", gold)
+    write_report(work, "oracle-input.json", exact)
+    command = [str(binary), "--txt", str(source), "--private-report",
+               "--gold", str(work / "gold.json")]
+    call_binary(command + ["--out", str(auto), "--models", str(models), "--ort", str(ort)])
+    call_binary(command + ["--out", str(ora), "--oracle", str(work / "oracle-input.json")])
+    return read_json(auto / "identity-private.json", MAX_REPORT), read_json(
+        ora / "identity-private.json", MAX_REPORT), gold
+
+
 def run_corpus(args, out):
     fixtures = read_json(FIXTURES, 64 * 1024)
     binary, models, ort = map(local_path, (args.binary, args.models, args.ort))
@@ -179,21 +197,7 @@ def run_corpus(args, out):
     for name, marked in fixtures.items():
         if not re.fullmatch(r"[a-z0-9-]+", name):
             raise Invalid("Identifiant invalide dans le corpus synthétique.")
-        work = out / name
-        work.mkdir(mode=0o700)
-        auto, ora = work / "automatic", work / "oracle"
-        auto.mkdir(mode=0o700)
-        ora.mkdir(mode=0o700)
-        body, gold, exact = materialize(marked)
-        (work / "source.txt").write_bytes(body)
-        write_report(work, "gold.json", gold)
-        write_report(work, "oracle-input.json", exact)
-        command = [str(binary), "--txt", str(work / "source.txt"),
-                   "--private-report", "--gold", str(work / "gold.json")]
-        call_binary(command + ["--out", str(auto), "--models", str(models), "--ort", str(ort)])
-        call_binary(command + ["--out", str(ora), "--oracle", str(work / "oracle-input.json")])
-        cases[name] = compare(read_json(auto / "identity-private.json", MAX_REPORT),
-                              read_json(ora / "identity-private.json", MAX_REPORT), gold)
+        cases[name] = compare(*replay_case(binary, models, ort, out / name, marked))
     groups = {"same_owner": Counter(), "different_owners": Counter()}
     mentions = Counter()
     for case in cases.values():

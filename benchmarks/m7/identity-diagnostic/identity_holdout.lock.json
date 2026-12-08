@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "sha256": {
+    "independent-cases.json": "8c0f74db5f8aef30ecd939051463c6449c025defd17e5fd837d08031bf582782",
+    "per-case-metadata.json": "201fbb3deaa349c5aca4810788f6d652d9883f4fab6bc121ce870570d5562332"
+  },
+  "families": [
+    "ambiguite_voulue",
+    "apostrophes_espaces",
+    "candidat_unique_faible",
+    "distance",
+    "fonctions_partagees",
+    "homonyme_exact",
+    "initiales_collision",
+    "ordre_inverse",
+    "patronyme_compose",
+    "pont_transitif_connu",
+    "pont_transitif_incertain",
+    "prenom_partage",
+    "sections_homonymes",
+    "titres_distincts",
+    "typographie"
+  ],
+  "counts": {
+    "cases": 16,
+    "mentions": 63,
+    "indeterminable": 8,
+    "critical_negative_pairs": 35
+  }
+}
