@@ -20,8 +20,12 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+#[cfg(feature = "identity-diagnostics")]
+mod identity_oracle;
 mod review_assignments;
 mod snapshot;
+#[cfg(feature = "identity-diagnostics")]
+pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
 pub use snapshot::DictionarySnapshot;
 

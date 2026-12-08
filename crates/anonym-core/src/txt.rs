@@ -4,6 +4,8 @@ mod date;
 mod detection;
 mod export_guard;
 mod identity;
+#[cfg(feature = "identity-diagnostics")]
+pub mod identity_diagnostics;
 mod name_recovery;
 mod protected;
 mod pseudonyms;
@@ -13,6 +15,8 @@ mod surface;
 
 pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
+#[cfg(feature = "identity-diagnostics")]
+pub use pseudonyms::ExactIdentityMention;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
 pub use review::{
     IdentityCandidate, PendingReview, ReviewDecision, ReviewPlan, ReviewProposal, ReviewReason,

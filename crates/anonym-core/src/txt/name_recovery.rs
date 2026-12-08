@@ -1,3 +1,5 @@
+#[cfg(feature = "identity-diagnostics")]
+use super::identity_diagnostics::{self as diagnostics, Event, Reason, Stage};
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionSource, TxtError,
     detection::{Form, Identity},
@@ -5,6 +7,18 @@ use super::{
     protected::ProtectedRanges,
     surface::{canonical, restoration_boundary},
 };
+
+macro_rules! trace_recovery {
+    ($span:expr, $reason:ident) => {
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::emit(|| Event {
+            category: Some(Category::Person),
+            source: Some(DetectionSource::Propagation),
+            ..Event::span(Stage::Recovery, Reason::$reason, $span)
+        });
+    };
+}
+
 use crate::inference::{InferenceEngine, InferenceError};
 use regex::Regex;
 use std::{
@@ -365,21 +379,25 @@ pub(super) fn recover(
     let mut reads = BTreeMap::new();
     let mut enabled = true;
     for (span, hint) in ranked {
+        trace_recovery!(span, Proposed);
         if selected
             .range(..span.end)
             .next_back()
             .is_some_and(|(_, item)| item.detection.span.end > span.start)
         {
+            trace_recovery!(span, OverlappingWinner);
             continue;
         }
         let plain = &text[span.start..span.end];
         // Two exactly matching name components already suffice to request
         // neutral masking; save the model budget for uncertain cases.
         if hint.formatting && person_name(plain).is_some() {
+            trace_recovery!(span, RecoveryFormatting);
             push_recovery(&mut selected, span, hint.owners);
             continue;
         }
         if span.end - span.start > MAX_WINDOW_BYTES {
+            trace_recovery!(span, RecoveryWindowTooLarge);
             continue;
         }
         let context = window(text, span);
@@ -387,7 +405,14 @@ pub(super) fn recover(
         if enabled && (reads.len() < MAX_WINDOWS || reads.contains_key(&context)) {
             if let std::collections::btree_map::Entry::Vacant(slot) = reads.entry(context) {
                 let excerpt = &text[context.start..context.end];
-                let Some(predictions) = engine.reread_people(excerpt, FLOOR)? else {
+                #[cfg(feature = "identity-diagnostics")]
+                let output = diagnostics::model_reread(context.start, || {
+                    engine.reread_people(excerpt, FLOOR)
+                });
+                #[cfg(not(feature = "identity-diagnostics"))]
+                let output = engine.reread_people(excerpt, FLOOR);
+                let Some(predictions) = output? else {
+                    trace_recovery!(span, RecoveryModelUnavailable);
                     // Inference engines that implement only the first pass
                     // cannot confirm this or any later window.
                     enabled = false;
@@ -420,7 +445,10 @@ pub(super) fn recover(
         // Glyph confusions or isolated tokens need additional contextual
         // evidence from the separate model pass. No automatic identity link.
         if confirmation {
+            trace_recovery!(span, RecoveryModelConfirmed);
             push_recovery(&mut selected, span, hint.owners);
+        } else {
+            trace_recovery!(span, RecoveryModelUnconfirmed);
         }
     }
     Ok(selected.into_values().collect())
