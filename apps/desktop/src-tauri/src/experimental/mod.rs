@@ -77,6 +77,7 @@ enum Error {
     ReviewPending,
     ReviewExpired,
     HistoricalReviewConflict,
+    HistoricalReviewUnavailable,
     InvalidReview,
     IdentifierReviewRequired,
     UnmaskedSensitive,

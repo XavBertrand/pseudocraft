@@ -1039,3 +1039,263 @@ fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
         original
     );
 }
+
+#[test]
+fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restart() {
+    use anonym_core::txt::MappingTarget;
+    use anonym_service::{OcrReviewedPage, document::OcrReviewSource};
+
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Éloïse Brumelle", "Lise Brumelle", "Porte Horizon"]
+                .into_iter()
+                .flat_map(|name| {
+                    input
+                        .text
+                        .match_indices(name)
+                        .map(move |(start, _)| EntitySpan {
+                            start,
+                            end: start + name.len(),
+                            label: "person".into(),
+                            score: 0.99,
+                        })
+                })
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.pdf");
+    fs::write(
+        &source,
+        include_bytes!(
+            "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf"
+        ),
+    )
+    .unwrap();
+    let text = concat!(
+        "Mme Éloïse Brumelle et Mme Lise Brumelle. ",
+        "Mme Brumelle écrit. Mme Brumelle répond. Porte Horizon est une référence. GABARIT."
+    );
+    let manual_start = text.find("GABARIT").unwrap();
+    let manual = ByteSpan {
+        start: manual_start,
+        end: manual_start + "GABARIT".len(),
+    };
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let scope = &case.selection;
+    let inspection = workspace.import_revision(scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection
+        .inspect_ocr(
+            OcrReviewSource::from_test_fixture(&source).unwrap(),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Names,
+        )
+        .unwrap();
+    let review = workspace.begin(scope, revision, draft).unwrap();
+    assert_eq!(review.text, text);
+    assert_eq!(review.identifier_reviews.len(), 2);
+
+    let excluded = vec![
+        review
+            .entities
+            .iter()
+            .find(|item| &review.text[item.start..item.end] == "Porte Horizon")
+            .unwrap()
+            .index,
+    ];
+    let mut mappings = Vec::new();
+    let mut decisions = Vec::new();
+    for (row, desired) in review
+        .identifier_reviews
+        .iter()
+        .zip(["Éloïse Brumelle", "Lise Brumelle"])
+    {
+        let candidate = row
+            .pending
+            .candidates
+            .iter()
+            .position(|candidate| candidate.original == desired)
+            .unwrap();
+        decisions.push(ReviewDecision::Link { candidate });
+        mappings.push(MappingEdit {
+            span: ByteSpan {
+                start: row.entity.start,
+                end: row.entity.end,
+            },
+            target: MappingTarget::Existing {
+                group: row.pending.candidates[candidate].id,
+            },
+        });
+    }
+    mappings.push(MappingEdit {
+        span: manual,
+        target: MappingTarget::Replacement {
+            anchor: manual,
+            generation: 1,
+            alias: Some("Nathalie Corran".into()),
+        },
+    });
+    let before = workspace
+        .approve(
+            scope,
+            &review.token,
+            ReviewEdits {
+                excluded,
+                added: vec![ManualSpan {
+                    start: manual.start,
+                    end: manual.end,
+                    category: Category::Person,
+                    separate: false,
+                }],
+                decisions,
+                mapping: mappings,
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert!(before.text.contains("Porte Horizon"));
+    assert!(before.text.contains("NATHALIE-CORRAN"));
+    assert!(!before.text.contains("Brumelle"));
+    let first = workspace
+        .export(scope, &review.token, root.path(), "ancien.md")
+        .unwrap();
+    let first_revision = first.details.unwrap().revision_id;
+    let first_bytes = fs::read_to_string(root.path().join("ancien.md")).unwrap();
+
+    // Advance the dossier independently before reopening the historical item.
+    let later = root.path().join("suite.txt");
+    fs::write(&later, "Contact : versant@fixture.invalid.").unwrap();
+    let later = analyze(&mut workspace, scope, &later);
+    workspace
+        .approve(scope, &later.token, ReviewEdits::default())
+        .unwrap();
+    let advanced = workspace
+        .export(scope, &later.token, root.path(), "suite.anon.txt")
+        .unwrap()
+        .details
+        .unwrap()
+        .revision_id;
+    assert_ne!(advanced, first_revision);
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    let reopened = workspace
+        .reopen_mappings(&reopened_case.selection, &first.id)
+        .unwrap();
+    assert_eq!(reopened.revision_id, advanced);
+    assert_eq!(reopened.text, text);
+    assert_ne!(reopened.token, first.id);
+    let edits = reopened.historical_edits.unwrap();
+    assert_eq!(edits.excluded.len(), 1);
+    assert_eq!(edits.added.len(), 1);
+    assert_eq!(edits.mapping.len(), 3);
+    assert!(edits.decisions.iter().all(Option::is_some));
+    let mut edits = ReviewEdits {
+        excluded: edits.excluded,
+        added: edits.added,
+        separated: edits.separated,
+        mapping: edits.mapping,
+        decisions: edits.decisions.into_iter().collect::<Option<_>>().unwrap(),
+    };
+    let unchanged = workspace
+        .approve(&reopened_case.selection, &reopened.token, edits.clone())
+        .unwrap();
+    assert_eq!(unchanged.text, before.text);
+    workspace
+        .resume_review(&reopened_case.selection, &reopened.token)
+        .unwrap();
+    edits.mapping.last_mut().unwrap().target = MappingTarget::Replacement {
+        anchor: manual,
+        generation: 2,
+        alias: Some("Estelle Somerin".into()),
+    };
+    let changed = workspace
+        .approve(&reopened_case.selection, &reopened.token, edits)
+        .unwrap();
+    assert!(changed.text.contains("ESTELLE-SOMERIN"));
+    assert!(!changed.text.contains("NATHALIE-CORRAN"));
+    let second = workspace
+        .export(
+            &reopened_case.selection,
+            &reopened.token,
+            root.path(),
+            "nouveau.md",
+        )
+        .unwrap();
+    let second_revision = second.details.unwrap().revision_id;
+    let second_bytes = fs::read_to_string(root.path().join("nouveau.md")).unwrap();
+    assert_ne!(first_revision, second_revision);
+    assert_ne!(first_bytes, second_bytes);
+    assert_eq!(
+        fs::read_to_string(root.path().join("ancien.md")).unwrap(),
+        first_bytes
+    );
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        include_bytes!(
+            "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf"
+        )
+    );
+    for (id, revision_id, output) in [
+        (first.id, first_revision, first_bytes),
+        (second.id, second_revision, second_bytes),
+    ] {
+        let restored = workspace
+            .restore(
+                &reopened_case.selection,
+                &RestoreTarget {
+                    revision_id,
+                    operation_id: Some(id),
+                },
+                &output,
+            )
+            .unwrap();
+        assert_eq!(restored.plain_text, text);
+    }
+}
+
+#[test]
+fn legacy_export_has_no_review_but_its_exact_restoration_is_preserved() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("historique.txt");
+    let target = root.path().join("historique.anon.txt");
+    fs::write(&source, FIRST).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let scope = &case.selection;
+    let inspection = workspace.import_revision(scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&source, &mut Fixture).unwrap();
+    // Legacy/native headless exports never generated a review snapshot.
+    let record = workspace
+        .write_store()
+        .unwrap()
+        .export_txt(&case.case.id, &revision, draft, &target)
+        .unwrap();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    assert!(matches!(
+        workspace.reopen_mappings(&reopened.selection, &record.id),
+        Err(Error::HistoricalReviewUnavailable)
+    ));
+    assert!(workspace.verify(&reopened.selection, &record.id).is_ok());
+    let restored = workspace
+        .restore(
+            &reopened.selection,
+            &RestoreTarget {
+                revision_id: record.revision_id,
+                operation_id: Some(record.id),
+            },
+            &fs::read_to_string(&target).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text, FIRST);
+}

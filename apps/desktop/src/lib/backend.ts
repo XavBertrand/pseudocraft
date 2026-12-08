@@ -34,6 +34,7 @@ const messages: Record<ServiceError, string> = {
   input_limit: "Un fragment du texte dépasse la capacité du moteur. Essayez avec un extrait plus court.",
   busy: "Une opération est déjà en cours. Attendez qu’elle se termine.",
   review_pending: "Terminez ou annulez la revue du fichier en cours.",
+  historical_review_unavailable: "Cet export ne contient pas de revue enregistrée. Il reste restaurable s’il est disponible ; réimportez l’original pour modifier les correspondances.",
   historical_review_conflict: "Les associations historiques ne concordent plus avec le dossier actuel. Réimportez le document pour créer une nouvelle analyse ; l’ancien export est intact.",
   review_expired: "Cette revue n’est plus disponible. Ouvrez de nouveau le fichier.",
   identity_conflict: "Une substitution contredit une identité du dossier. Annulez puis rouvrez le fichier pour reprendre la revue.",

@@ -471,7 +471,12 @@ impl Workspace {
         let store = self.store()?;
         let revision_id = store.case(&selection.case_id)?.active_revision;
         let (mut draft, _, serialized) =
-            store.reopen_review(&selection.case_id, &revision_id, id)?;
+            match store.reopen_review(&selection.case_id, &revision_id, id) {
+                Err(ExportError::OperationNotFound) => {
+                    return Err(Error::HistoricalReviewUnavailable);
+                }
+                outcome => outcome?,
+            };
         let basis = ReviewBasis::capture(draft.report())?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
         let stored: StoredReview =
@@ -497,9 +502,27 @@ impl Workspace {
         reconcile |= excluded.len() != stored.edits.excluded.len()
             || separated.len() != stored.edits.separated.len();
         let decisions = plan.restore_decisions(&stored.keys, &stored.edits.decisions);
+        // A mapping can apply to a pending mention after an explicit valid
+        // link or separation. Only restore it if that decision still resolves
+        // against the same source span and the current plan; an old Keep
+        // decision (or a link no longer compatible) must never be reused.
+        let resolved_pending: BTreeSet<_> = draft
+            .report()
+            .identifier_reviews()
+            .iter()
+            .zip(&decisions)
+            .filter(|(_, decision)| {
+                matches!(
+                    decision,
+                    Some(ReviewDecision::Link { .. } | ReviewDecision::Separate)
+                )
+            })
+            .map(|(item, _)| item.span())
+            .collect();
         let mut mapping = stored.edits.mapping;
         mapping.retain_mut(|edit| {
             let known = automatic.iter().any(|(span, _)| span == &edit.span)
+                || resolved_pending.contains(&edit.span)
                 || stored
                     .edits
                     .added

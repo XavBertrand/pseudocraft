@@ -35,7 +35,9 @@ d’entrée dans l’historique.
   de l’export, ainsi que les intervalles réutilisés. Il délivre un nouveau jeton
   et prépare les validations de revue avec la révision active, sans remettre
   l’ancien dictionnaire en tête. Les groupes sont rapprochés sur leur identité,
-  non sur un index d’affichage. Une association qui ne peut pas être transposée
+  non sur un index d’affichage. Lorsqu’une mention exigeait une décision,
+  un rattachement ou une séparation peut être repris uniquement si la
+  décision redevient valide pour le même intervalle dans la nouvelle revue. Une association qui ne peut pas être transposée
   sûrement demande de réimporter le document. Une autorisation de laisser une
   donnée en clair doit être redonnée avant un nouvel export.
 - La revue peut s’ouvrir sans le fichier original, mais le mécanisme de preuve de
