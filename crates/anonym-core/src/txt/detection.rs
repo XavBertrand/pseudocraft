@@ -1543,6 +1543,14 @@ pub(super) fn propagate(
                 diagnostics::emit(|| {
                     Event::span(Stage::Propagation, Reason::ScopedGivenName, span)
                 });
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::evidence(
+                    span,
+                    Category::Person,
+                    owner,
+                    Form::Given,
+                    diagnostics::EvidenceState::LegacyProposed,
+                );
                 alias_owners
                     .entry((Category::Person, given.clone()))
                     .or_default()
@@ -1576,7 +1584,7 @@ pub(super) fn propagate(
             })
         });
         let list_entry = lists.entry(text, span).is_some();
-        let applicable = entries.iter().filter(|((category, identity), evidence)| {
+        let locally_applicable = |category: &Category, identity: &Identity, evidence: &Evidence| {
             if !rules::contextual_repeat_allowed(*category, &text[..start], &text[end..]) {
                 return false;
             }
@@ -1605,6 +1613,9 @@ pub(super) fn propagate(
                     || (overlaps().all(|seed| seed.category == *category)
                         && (matches!(category, Category::Person | Category::Organization)
                             || canonical(&text[start..end]) == identity.canonical)))
+        };
+        let applicable = entries.iter().filter(|((category, identity), evidence)| {
+            locally_applicable(category, identity, evidence)
         });
         let exact_model =
             |category| overlaps().any(|seed| seed.span == span && seed.category == category);
@@ -1665,6 +1676,41 @@ pub(super) fn propagate(
         let matching_title = applicable
             .clone()
             .any(|((category, identity), _)| civil_title(*category, identity) == Some(true));
+        #[cfg(feature = "identity-diagnostics")]
+        for ((category, identity), witness) in entries {
+            use diagnostics::{EvidenceState, LocalFilter};
+            if !diagnostics::evidence_room() {
+                break;
+            }
+            if !matches!(category, Category::Person | Category::Organization) {
+                continue;
+            }
+            let title = civil_title(*category, identity);
+            let filter =
+                if !rules::contextual_repeat_allowed(*category, &text[..start], &text[end..]) {
+                    LocalFilter::RepeatContextRejected
+                } else if !locally_applicable(category, identity, witness) {
+                    LocalFilter::ApplicabilityRejected
+                } else if matching_title && title == Some(false) {
+                    LocalFilter::CivilTitleRejected
+                } else {
+                    LocalFilter::Passed
+                };
+            diagnostics::evidence(
+                span,
+                *category,
+                &identity.canonical,
+                identity.form,
+                EvidenceState::Local {
+                    filter,
+                    current: witness.current,
+                    historical: witness.historical,
+                    reviewed: witness.reviewed,
+                    strong_anchor: strong_owners.contains(&(*category, identity.canonical.clone())),
+                    civil_title_matches: title,
+                },
+            );
+        }
         let mut applicable = applicable.filter(|((category, identity), _)| {
             !matching_title || civil_title(*category, identity) != Some(false)
         });
@@ -1722,6 +1768,14 @@ pub(super) fn propagate(
                 identity: exact.then(|| identity.clone()),
             };
             if exact {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::evidence(
+                    span,
+                    *category,
+                    &identity.canonical,
+                    identity.form,
+                    diagnostics::EvidenceState::LegacyProposed,
+                );
                 trace_detection!(&detection, Propagation, RepeatedExact);
                 additions.push(detection);
             } else {
@@ -1806,6 +1860,14 @@ pub(super) fn propagate(
                 .or_default()
                 .insert(identity.canonical.clone());
         }
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::evidence(
+            span,
+            *category,
+            &identity.canonical,
+            identity.form,
+            diagnostics::EvidenceState::LegacyProposed,
+        );
         additions.push(Detection {
             span,
             category: *category,
@@ -1820,6 +1882,16 @@ pub(super) fn propagate(
             .get(&(candidate.category, canonical(surface)))
             .is_some_and(|owners| owners.len() > 1)
         {
+            #[cfg(feature = "identity-diagnostics")]
+            if let Some(identity) = &candidate.identity {
+                diagnostics::evidence(
+                    candidate.span,
+                    candidate.category,
+                    &identity.canonical,
+                    identity.form,
+                    diagnostics::EvidenceState::LegacyRevoked,
+                );
+            }
             trace_detection!(candidate, Propagation, MultipleOwners);
             let mut review = candidate.clone();
             review.identity = None;
@@ -1934,6 +2006,16 @@ pub(super) fn propagate(
         candidates.extend(item.identity.clone());
         if let Some(matches) = patterns.get(&match_key(item.span.slice(text)?)) {
             candidates.extend(matches.keys().filter_map(|(category, identity)| {
+                #[cfg(feature = "identity-diagnostics")]
+                if *category == item.category {
+                    diagnostics::evidence(
+                        item.span,
+                        *category,
+                        &identity.canonical,
+                        identity.form,
+                        diagnostics::EvidenceState::SpellingClaim,
+                    );
+                }
                 (*category == item.category).then_some(identity.clone())
             }));
         }

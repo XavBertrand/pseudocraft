@@ -44,6 +44,12 @@ def main():
         detailed = command[:-1] + [str(detailed_dir), "--private-report"]
         assert subprocess.run(detailed, capture_output=True, timeout=30, check=False).returncode == 0
         private = json.loads((detailed_dir / "identity-private.json").read_bytes())
+        evidence = summary["identity_evidence"]
+        assert evidence["schema_version"] == 1 and not evidence["truncated"]
+        assert evidence["locally_rejected_then_offered"] == 0
+        assert "events" not in evidence and "private_reproposals" not in evidence
+        assert "identity_evidence" in private["trace"]
+        assert private["locally_rejected_review_candidates"] == []
         assert private["source"] == text
         assert private["replacements"][0]["source"] == {"start": start, "end": end}
         assert private["replacements"][0]["pseudonym"] != marked

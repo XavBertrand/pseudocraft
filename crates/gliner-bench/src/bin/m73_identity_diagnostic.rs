@@ -448,6 +448,7 @@ fn run() -> Outcome<()> {
     let (cpu, peak) = process_usage();
     // Public report: schema allowlist. No source strings, aliases, offsets, group IDs,
     // file names, dataset IDs, fingerprints, paths, or human-entered free text.
+    let identity_evidence = trace.identity_evidence.summary();
     let summary = json!({
         "schema_version": 1,
         "mode": if oracle.is_some() { "oracle" } else { "automatic" },
@@ -462,6 +463,7 @@ fn run() -> Outcome<()> {
             "verified_substitutions": mapping.as_ref().map(|m|m.substitution_count),
         },
         "stage_counts": trace.counts,
+        "identity_evidence": identity_evidence,
         "reference_scores": gold.as_ref().map(|g|score(g,&observed)),
         "strict_rewrite": result,
         "model_load_wall_ms": if oracle.is_some() { None } else { Some(load_ms) },
@@ -475,6 +477,7 @@ fn run() -> Outcome<()> {
             "schema_version": 1,
             "source": body,
             "trace": trace,
+            "locally_rejected_review_candidates": identity_evidence.private_reproposals(),
             "retained": report.entities.iter().zip(&plan.proposed).map(|(d,p)|json!({
                 "detection":d, "identity_group":p.group, "proposed_pseudonym":p.pseudonym,
             })).collect::<Vec<_>>(),
