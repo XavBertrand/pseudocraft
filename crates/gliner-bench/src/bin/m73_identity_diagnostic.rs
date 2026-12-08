@@ -377,6 +377,8 @@ fn summarize_shadow(plan: &ShadowPlan, gold: Option<&Gold>, observed: &[Observed
         "insufficient_evidence":plan.insufficient_evidence,
         "technical_blockers":plan.technical_blockers,
         "owners_with_multiple_anchors":plan.owners_with_multiple_anchors,
+        "scoped_anchor_links":plan.scoped_anchor_links,
+        "restored_local_proposals":plan.restored_local_proposals,
         "reproposed_explicitly_incompatible":plan.reproposed_explicitly_incompatible,
         "reproposed_soft_counterindications":plan.reproposed_soft_counterindications,
         "reproposed_insufficient_evidence":plan.reproposed_insufficient_evidence,
@@ -596,7 +598,9 @@ fn run() -> Outcome<()> {
         }
         let shadow_start = Instant::now();
         let shadow_cpu = process_usage().0;
-        let shadow = trace.identity_evidence.shadow_plan(&retained, &pending);
+        let shadow = trace
+            .identity_evidence
+            .shadow_plan(body, &retained, &pending);
         let (after_cpu, after_peak) = process_usage();
         let shadow_summary = json!({
             "status": if shadow.is_some() { "observed" } else { "incomplete_evidence" },

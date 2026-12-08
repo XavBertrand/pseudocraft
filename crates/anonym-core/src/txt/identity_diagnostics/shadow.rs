@@ -1,9 +1,14 @@
-//! Diagnostic-only, occurrence-to-anchor proposals. Anchors are never unioned.
+//! Diagnostic-only, occurrence-to-anchor proposals. No generic anchor union.
 //! Each proposed edge must terminate at one independently observed anchor,
 //! so neither an ambiguous occurrence nor a spelling match can be a bridge.
 use super::{ByteSpan, Category, EvidenceState, EvidenceTrace, LocalFilter, TechnicalFit};
+use crate::txt::surface::canonical;
+use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 type Mention = (ByteSpan, Category);
 
@@ -34,6 +39,8 @@ pub struct ShadowPlan {
     pub insufficient_evidence: usize,
     pub technical_blockers: usize,
     pub owners_with_multiple_anchors: usize,
+    pub scoped_anchor_links: usize,
+    pub restored_local_proposals: usize,
     pub reproposed_explicitly_incompatible: usize,
     pub reproposed_soft_counterindications: usize,
     pub reproposed_insufficient_evidence: usize,
@@ -54,6 +61,9 @@ struct Facts {
     compatible: bool,
     spelling: bool,
     legacy: bool,
+    revoked: bool,
+    independent_witness: bool,
+    lexical_short_placeholder: bool,
 }
 
 impl Facts {
@@ -65,11 +75,58 @@ impl Facts {
     }
 }
 
+/// A named role and an explicit, immediately adjacent case identifier provide
+/// independently scoped support. A free-text name or mere proximity never does.
+fn legal_referent(text: &str, span: ByteSpan) -> Option<(String, String)> {
+    static EXPRESSIONS: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        // Keep the scope clause-local and limit both fields. The same role may
+        // occur in multiple cases; an explicit case key is mandatory.
+        let role = r"(?P<role>[\p{L}][\p{L}'’ -]{1,39}?)";
+        let case = r"(?P<case>[\p{L}\p{N}]+(?:[-/][\p{L}\p{N}]+){0,3})";
+        [
+            format!(r"(?i)(?:^|[.!?;] *)dans le dossier {case}, (?:une autre personne, )?(?:la|le|l['’]) *{role} +$"),
+            format!(r"(?i)(?:^|[.!?;] *)(?:la|le|l['’]) *{role} du dossier {case}, *$"),
+        ]
+        .map(|pattern| Regex::new(&pattern).expect("fixed role patterns"))
+    });
+    let head = text.get(..span.start)?;
+    let limit = head.len().saturating_sub(168);
+    let start = (limit..=head.len()).find(|&at| head.is_char_boundary(at))?;
+    let window = &head[start..];
+    if window.contains('\n') || window.contains('\r') {
+        return legal_referent_line(window.rsplit(['\n', '\r']).next()?, &EXPRESSIONS);
+    }
+    // A clipped window is not a trusted clause start.
+    let window = if start == 0 {
+        window
+    } else {
+        window.split_once(['.', '!', '?', ';'])?.1.trim_start()
+    };
+    legal_referent_line(window, &EXPRESSIONS)
+}
+
+fn legal_referent_line(window: &str, expressions: &[Regex; 2]) -> Option<(String, String)> {
+    let caps = expressions.iter().find_map(|r| r.captures(window))?;
+    let case = caps.name("case")?.as_str();
+    let role = caps.name("role")?.as_str().trim();
+    // Reject conjunctions that could point to several referents in a clause.
+    if case.len() > 32
+        || role.split_whitespace().count() > 4
+        || role
+            .split_whitespace()
+            .any(|t| matches!(t.to_ascii_lowercase().as_str(), "et" | "ou"))
+    {
+        return None;
+    }
+    Some((canonical(case), canonical(role)))
+}
+
 impl EvidenceTrace {
     /// Build a separate analysis on the same captured production pass.
     /// No plan is returned for partial evidence or an incomplete occurrence set.
     pub fn shadow_plan(
         &self,
+        text: &str,
         retained: &[(ByteSpan, Category, usize)],
         pending: &[(ByteSpan, Category)],
     ) -> Option<ShadowPlan> {
@@ -78,6 +135,7 @@ impl EvidenceTrace {
         }
         let mut recorded = BTreeMap::new();
         let mut anchors = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut person_owners = BTreeSet::new();
         let mut edges = BTreeMap::<Mention, BTreeMap<usize, Facts>>::new();
         for row in &self.events {
             let key = (row.span, row.category);
@@ -86,6 +144,9 @@ impl EvidenceTrace {
                     return None;
                 }
                 if anchor {
+                    if row.category == Category::Person {
+                        person_owners.insert(row.owner);
+                    }
                     anchors.entry(row.owner).or_default().insert(row.span);
                 }
                 continue;
@@ -98,9 +159,21 @@ impl EvidenceTrace {
                     strong_anchor,
                     civil_title_matches,
                     occurrence_context,
+                    historical,
+                    reviewed,
                     ..
                 } => {
                     fact.local = true;
+                    fact.independent_witness |= current || historical || reviewed || strong_anchor;
+                    fact.lexical_short_placeholder |= row.form == "full"
+                        && filter == LocalFilter::ApplicabilityRejected
+                        && !current
+                        && !historical
+                        && !reviewed
+                        && !strong_anchor
+                        && text
+                            .get(row.span.start..row.span.end)
+                            .is_some_and(|s| s.split_whitespace().count() == 1);
                     fact.passed |= filter == LocalFilter::Passed;
                     fact.positive_title |= civil_title_matches == Some(true);
                     fact.disputed_title |= civil_title_matches == Some(false);
@@ -130,7 +203,7 @@ impl EvidenceTrace {
                     fact.compatible |= technical_fit == TechnicalFit::Compatible;
                 }
                 EvidenceState::LegacyProposed => fact.legacy = true,
-                EvidenceState::LegacyRevoked => {}
+                EvidenceState::LegacyRevoked => fact.revoked = true,
                 EvidenceState::SpellingClaim => fact.spelling = true,
                 EvidenceState::PlanRetained { .. } => unreachable!(),
             }
@@ -160,6 +233,8 @@ impl EvidenceTrace {
             insufficient_evidence: 0,
             technical_blockers: 0,
             owners_with_multiple_anchors: anchors.values().filter(|v| v.len() > 1).count(),
+            scoped_anchor_links: 0,
+            restored_local_proposals: 0,
             reproposed_explicitly_incompatible: 0,
             reproposed_soft_counterindications: 0,
             reproposed_insufficient_evidence: 0,
@@ -169,6 +244,36 @@ impl EvidenceTrace {
             let members = anchors.get(&owner)?;
             (members.len() == 1).then(|| *members.first().expect("unique anchor"))
         };
+        // A narrowly scoped exception to the one-anchor restriction. All
+        // mentions in an owner must have explicit scopes before the owner can
+        // be partitioned. Within a scope key, conflicting roles prevent links.
+        // Never bridge two case keys, and never write these hypothetical
+        // subgroups into the production dictionary.
+        let mut scoped = BTreeMap::new();
+        for (&owner, spans) in &anchors {
+            if spans.len() < 2 || !person_owners.contains(&owner) {
+                continue;
+            }
+            let Some(referents) = spans
+                .iter()
+                .map(|&s| legal_referent(text, s).map(|key| (key, s)))
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let mut first = BTreeMap::new();
+            let mut roles = BTreeMap::<_, BTreeSet<_>>::new();
+            for ((case, role), span) in &referents {
+                first.entry((case, role)).or_insert(*span);
+                roles.entry(case).or_default().insert(role);
+            }
+            if roles.values().any(|r| r.len() != 1) {
+                continue;
+            }
+            for ((case, role), span) in &referents {
+                scoped.insert((owner, *span), first[&(case, role)]);
+            }
+        }
         for ((span, category), old) in all {
             let candidates = edges.get(&(span, category));
             let it = || candidates.into_iter().flatten();
@@ -210,13 +315,42 @@ impl EvidenceTrace {
                     && it().all(|(other, rival)| {
                         other == owner
                             || rival.hard
+                            || (rival.lexical_short_placeholder
+                                && !rival.independent_witness
+                                && !rival.offered
+                                && !anchors.contains_key(other))
                             || (rival.soft()
-                                && candidates
-                                    .and_then(|c| c.get(owner))
-                                    .is_some_and(|f| f.direct_context))
+                                && candidates.and_then(|c| c.get(owner)).is_some_and(|f| {
+                                    f.direct_context
+                                        || (f.positive_title
+                                            && f.legacy
+                                            && f.revoked
+                                            && rival.independent_witness
+                                            && single_anchor(*other).is_some())
+                                }))
                     })
             });
+            let scoped_anchor = old
+                .and_then(|(_, owner)| scoped.get(&(owner, span)).copied())
+                .filter(|_| {
+                    old.is_some_and(|(_, owner)| {
+                        it().all(|(other, f)| {
+                            if *other == owner {
+                                !f.hard && !f.blocked && !f.disputed_title
+                            } else {
+                                f.hard
+                            }
+                        })
+                    })
+                });
             let (disposition, anchor) = match old {
+                Some(_) if scoped_anchor == Some(span) => {
+                    (ShadowDisposition::Singleton, scoped_anchor)
+                }
+                Some(_) if scoped_anchor.is_some() => {
+                    plan.scoped_anchor_links += 1;
+                    (ShadowDisposition::Preserved, scoped_anchor)
+                }
                 Some((_, owner)) if single_anchor(owner) == Some(span) => {
                     (ShadowDisposition::Singleton, Some(span))
                 }
@@ -228,10 +362,18 @@ impl EvidenceTrace {
                     (ShadowDisposition::Singleton, Some(span))
                 }
                 Some(_) => (ShadowDisposition::AdditionalAbstention, None),
-                None if winner.is_some() => (
-                    ShadowDisposition::Proposed,
-                    winner.map(|(_, anchor)| anchor),
-                ),
+                None if winner.is_some() => {
+                    plan.restored_local_proposals +=
+                        usize::from(winner.is_some_and(|(owner, _)| {
+                            candidates
+                                .and_then(|c| c.get(&owner))
+                                .is_some_and(|f| f.revoked)
+                        }));
+                    (
+                        ShadowDisposition::Proposed,
+                        winner.map(|(_, anchor)| anchor),
+                    )
+                }
                 None if it()
                     .filter(|(_, fact)| !fact.hard && !fact.soft())
                     .take(2)
@@ -312,14 +454,14 @@ mod tests {
         };
         let report = || [(span(1), CAT, 1), (span(2), CAT, 2)];
         let pending = [(span(3), CAT)];
-        let result = trace.shadow_plan(&report(), &pending).unwrap();
+        let result = trace.shadow_plan("", &report(), &pending).unwrap();
         assert_eq!(
             result.decisions[2].disposition,
             ShadowDisposition::Ambiguous
         );
         assert_eq!(result.reproposed_insufficient_evidence, 1);
         trace.events[5] = review(3, 2, TechnicalFit::ExplicitSeparation);
-        let result = trace.shadow_plan(&report(), &pending).unwrap();
+        let result = trace.shadow_plan("", &report(), &pending).unwrap();
         assert_eq!(result.decisions[2].disposition, ShadowDisposition::Proposed);
         assert_eq!(result.decisions[2].anchor, Some(span(1)));
         assert_eq!(result.reproposed_explicitly_incompatible, 1);
@@ -347,7 +489,7 @@ mod tests {
             (span(3), CAT, 2),
             (span(4), CAT, 1),
         ];
-        let plan = trace.shadow_plan(&legacy, &[(span(5), CAT)]).unwrap();
+        let plan = trace.shadow_plan("", &legacy, &[(span(5), CAT)]).unwrap();
         assert_eq!(
             plan.decisions[1].disposition,
             ShadowDisposition::AdditionalAbstention
@@ -362,13 +504,65 @@ mod tests {
     }
 
     #[test]
+    fn actual_case_and_role_are_required_and_do_not_create_cross_case_paths() {
+        let text = concat!(
+            "Dans le dossier RG-17, la représentante Zoé Valmere intervient. ",
+            "Dans le dossier RG-31, la cliente Zoé Valmere confirme. ",
+            "La représentante du dossier RG-17, Zoé Valmere, précise. ",
+            "La cliente du dossier RG-31, Zoé Valmere, répond."
+        );
+        let spans: Vec<_> = text
+            .match_indices("Zoé Valmere")
+            .map(|(start, name)| ByteSpan {
+                start,
+                end: start + name.len(),
+            })
+            .collect();
+        let legacy: Vec<_> = spans.iter().map(|&s| (s, CAT, 1)).collect();
+        let trace = EvidenceTrace {
+            truncated: false,
+            events: spans
+                .iter()
+                .map(|&span| EvidenceEvent {
+                    span,
+                    category: CAT,
+                    owner: 1,
+                    form: "full",
+                    state: EvidenceState::PlanRetained {
+                        group: 1,
+                        anchor: true,
+                    },
+                })
+                .collect(),
+        };
+        let report = trace.shadow_plan(text, &legacy, &[]).unwrap();
+        assert_eq!(report.scoped_anchor_links, 2);
+        let anchors: Vec<_> = report.decisions.iter().map(|d| d.anchor).collect();
+        assert_eq!(
+            anchors,
+            vec![
+                Some(spans[0]),
+                Some(spans[1]),
+                Some(spans[0]),
+                Some(spans[1])
+            ]
+        );
+        // A missing scope blocks all attempted grouping for this owner.
+        let bare = text.replace("du dossier RG-31", &" ".repeat("du dossier RG-31".len()));
+        assert_eq!(bare.len(), text.len());
+        let report = trace.shadow_plan(&bare, &legacy, &[]).unwrap();
+        assert_eq!(report.scoped_anchor_links, 0);
+        assert!(report.decisions.iter().all(|d| d.anchor.is_none()));
+    }
+
+    #[test]
     fn incomplete_or_wrong_plan_is_not_qualified() {
         let mut trace = EvidenceTrace {
             events: vec![retained(1, 1, 7, true)],
             truncated: true,
         };
-        assert!(trace.shadow_plan(&[(span(1), CAT, 7)], &[]).is_none());
+        assert!(trace.shadow_plan("", &[(span(1), CAT, 7)], &[]).is_none());
         trace.truncated = false;
-        assert!(trace.shadow_plan(&[(span(1), CAT, 8)], &[]).is_none());
+        assert!(trace.shadow_plan("", &[(span(1), CAT, 8)], &[]).is_none());
     }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure the shadow resolver using only the eight public developmental cases."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -17,6 +18,10 @@ def main():
     if (args.models is None) != (args.ort is None):
         parser.error("--models and --ort must be supplied together")
     binary = args.binary.resolve(strict=True)
+    def fingerprint():
+        with binary.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+    binary_hash = fingerprint()
     cases = {}
     with tempfile.TemporaryDirectory(prefix="m73-public-shadow-") as work:
         for i, (name, marked) in enumerate(json.loads(FIXTURES.read_bytes()).items()):
@@ -35,15 +40,24 @@ def main():
             for mode, flags in modes.items():
                 target = root / mode
                 target.mkdir(mode=0o700)
+                if fingerprint() != binary_hash:
+                    raise RuntimeError("diagnostic executable changed during the campaign")
                 call_binary([str(binary), "--txt", str(source), "--gold", str(gold),
                              "--out", str(target), "--shadow", *flags])
+                if fingerprint() != binary_hash:
+                    raise RuntimeError("diagnostic executable changed during the campaign")
                 result = json.loads((target / "identity-aggregate.json").read_bytes())
                 shadow = result["shadow"]
                 if shadow["status"] != "observed":
                     raise RuntimeError("public comparison has incomplete evidence")
                 results[mode] = {"counts": result["counts"], **shadow}
             cases[name] = results
-    print(json.dumps({"schema_version": 1, "public_cases": cases}, indent=2, sort_keys=True))
+    comparisons = [c["oracle"]["metrics"]["reference_comparison"] for c in cases.values()]
+    if sum(c["shadow"]["false_merges"] for c in comparisons) != 0:
+        raise RuntimeError("shadow reintroduced a known false merge in the eight public oracle cases")
+    if sum(c["correct_links_preserved"] for c in comparisons) < 2:
+        raise RuntimeError("previously corroborated public shadow links were lost")
+    print(json.dumps({"schema_version": 1, "diagnostic_sha256": binary_hash, "public_cases": cases}, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

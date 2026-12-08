@@ -17,12 +17,21 @@ ne changent pas. Cette expérimentation n'ajoute ni dépendance ni stockage.
   déjà observé par le moteur, ou civilité locale compatible avec une ancre
   forte indépendante). L'historique, une graphie unique ou le simple passage
   d'un filtre n'autorisent pas un lien. Une civilité discordante n'est pas un
-  veto dur ; seule une corroboration locale indépendante de cette civilité
-  permet de l'écarter. Une possibilité insuffisamment évaluée reste ouverte.
-- Les ancres ne sont jamais fusionnées. Une occurrence ne sert jamais de
-  pont entre deux ancres, même si les graphies sont identiques. Une clé
-  canonique avec plusieurs ancres homonymes possibles ne peut pas représenter
-  leur attribution sans collision : abstention et comptage, sans migration.
+  veto dur. Un choix contextuel n'est proposé qu'avec un indice local
+  indépendant, ou si le moteur avait déjà proposé le lien localement et
+  si les civilités explicites de deux ancres distinctes le départagent.
+  Une possibilité insuffisamment évaluée reste ouverte. Une forme courte
+  générée sans ancre, sans preuve et absente du plan de revue n'est pas
+  assimilée à un propriétaire indépendant.
+- Pas de rapprochement général des ancres ni de transitivité par graphie.
+  Seules les mentions complètes portant chacune le même rôle et une référence
+  explicite au même dossier, dans la même proposition grammaticale, peuvent
+  être reliées dans un sous-groupe ombre. Si une ancre n'a pas cette preuve ou
+  si les rôles se contredisent dans un même dossier, aucune partition n'est
+  proposée pour cette clé. Deux dossiers distincts ne constituent pas une
+  preuve absolue de personnes distinctes ; le mode ombre évite de relier leurs
+  groupes. La clé canonique de production ne représente pas encore ces
+  sous-groupes en toute sûreté : rien n'est écrit dans le dictionnaire.
   Une occurrence dont l'ancienne association n'est pas corroborée peut produire
   une abstention supplémentaire. Le comportement effectif reste inchangé.
 - Portée : personnes et organisations. Les autres catégories gardent les
@@ -85,3 +94,45 @@ confondre moins de fausses fusions avec une meilleure couverture. Les mesures
 CPU du mode ombre excluent le chargement du modèle ; le pic mémoire est celui
 du processus entier, pas celui de l'algorithme isolé. Un passage n'établit pas
 un gain de performance.
+
+## Pourquoi le premier essai perdait 20 liens
+
+Sur les huit cas publics avec oracle de mentions exactes (27 paires de même
+identité, 12 d'identités différentes), les **20 bons liens** de la référence
+se retrouvent sous une clé ayant plusieurs ancres. Dans la première version,
+cette seule condition interdisait tout rattachement. Elle confondait deux
+mentions complètes répétées avec deux personnes distinctes.
+
+- **11 liens entre mentions complètes.** Le filtre local et la proposition
+  historique étaient déjà tracés. L'exclusion des formes complètes ignorait
+  ces éléments. Attention : pour les homonymes exacts, ces mêmes événements
+  existaient sur les 2 bons liens et les 4 mauvaises fusions. Ils ne
+  contenaient pas le rôle et la référence de dossier à chaque occurrence :
+  le contexte original apporte ici une preuve qui n'était pas transmise au
+  mode ombre. Sans celle-ci, la graphie seule reste insuffisante.
+- **9 liens entre mention courte et complète.** Cinq disposaient déjà d'une
+  civilité concordante, mais ne pouvaient pas pointer vers une ancre unique.
+  Pour les quatre autres, le filtre historique passait et le rattachement
+  avait été proposé, sans preuve de civilité ni de contexte indépendant que
+  la trace permette d'attribuer à une ancre précise. Cela ne démontre ni
+  incompatibilité ni fausseté du lien.
+- **Incompatibilité et représentation.** Aucun de ces 20 bons liens n'est
+  expliqué par un veto explicite observé sur le bon propriétaire. Certains
+  rivaux étaient de simples entrées lexicales sans ancre. Les deux personnes
+  homonymes partageaient la même clé canonique dans le dictionnaire effectif ;
+  les sous-groupes proposés ne sont utilisables que dans le rapport ombre.
+
+| Huit cas publics, oracle | Moteur actuel | Ombre initiale | Ombre v2 |
+| --- | ---: | ---: | ---: |
+| Liens corrects au total (27 paires positives) | 20 | 0 | 4 |
+| Liens historiques corrects confirmés | 20 | 0 | 2 |
+| Liens corrects gagnés | 0 | 0 | 2 |
+| Fausses fusions (12 paires négatives) | 4 | 0 | 0 |
+| Paires positives non résolues | 2 | 27 | 23 |
+| Décisions existantes avec proposition | 0 | 0 | 2 |
+| Abstentions supplémentaires | 0 | 23 | 19 |
+
+La v2 préserve deux liens par rôle et dossier, et retrouve deux propositions
+locales précédemment révoquées. Ces propositions sont correctes sur les
+annotations publiques, pas encore sur un lot indépendant. **18 des 20 liens
+historiques corrects restent non confirmés : ne pas activer ce résolveur.**
