@@ -123,6 +123,10 @@ impl TxtSession {
                 Ok(ReviewProposal {
                     group: id((item.category, owner.to_owned())),
                     pseudonym,
+                    canonical_pseudonym: staged
+                        .names
+                        .get(&(item.category, owner.to_owned()))
+                        .cloned(),
                 })
             })
             .collect::<Result<_, TxtError>>()?;
@@ -206,10 +210,24 @@ impl TxtSession {
                 } else {
                     ReviewReason::AmbiguousIdentity
                 };
+                let can_mask_ambiguous_person = item.category == Category::Person
+                    && (candidates.len() > 1
+                        || report
+                            .identity_claims
+                            .get(&item.span)
+                            .is_some_and(|claims| {
+                                claims.first().is_some_and(|first| {
+                                    claims
+                                        .iter()
+                                        .any(|claim| claim.canonical != first.canonical)
+                                })
+                            }))
+                    && complete_person_surface(text, item.span, surface);
                 Ok(PendingReview {
                     reason,
                     candidates,
                     span: item.span,
+                    can_mask_ambiguous_person,
                 })
             })
             .collect::<Result<_, TxtError>>()?;
@@ -220,6 +238,55 @@ impl TxtSession {
             source_digest: report.source_digest,
             dictionary_digest: report.dictionary_digest,
         })
+    }
+}
+
+/// Bulk masking is for attribution ambiguity, never for a suspected partial
+/// identifier or a span with unknown boundaries. Preserve neighboring fields
+/// and reject multi-line, numeric, or otherwise non-name-shaped ranges.
+fn complete_person_surface(text: &str, span: crate::txt::ByteSpan, surface: &str) -> bool {
+    surface.len() <= 256
+        && surface == surface.trim()
+        && surface.chars().any(char::is_alphabetic)
+        && surface.chars().all(|c| {
+            c.is_alphabetic()
+                || unicode_normalization_alignments::char::is_combining_mark(c)
+                || matches!(
+                    c,
+                    ' ' | '\u{a0}' | '\u{202f}' | '-' | '‐' | '‑' | '\'' | '’' | '.'
+                )
+        })
+        && restoration_boundary(text, span.start, span.end)
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_neutral_mask_requires_a_complete_person_shaped_surface() {
+    use crate::txt::ByteSpan;
+
+    for (text, value, expected) in [
+        (
+            "Mention : Éloïse d’Ormière. Total : 42 €.",
+            "Éloïse d’Ormière",
+            true,
+        ),
+        ("M. Rosseau.", "Rosseau", true),
+        ("M. Rosseau.", "Rosse", false),
+        ("M. Marc-Rosseau.", "Rosseau", false),
+        ("Nom : Pierre 71000", "Pierre 71000", false),
+        ("Nom : Pierre\nRochedor", "Pierre\nRochedor", false),
+        ("Référence : FR99 1234", "FR99 1234", false),
+    ] {
+        let start = text.find(value).unwrap();
+        let span = ByteSpan {
+            start,
+            end: start + value.len(),
+        };
+        assert_eq!(
+            complete_person_surface(text, span, value),
+            expected,
+            "{value:?}"
+        );
     }
 }
 

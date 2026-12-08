@@ -13,8 +13,12 @@ pub enum ReviewDecision {
     Keep,
     Automatic,
     Mask,
+    /// Explicit neutral masking of a complete person-attribution ambiguity.
+    MaskAmbiguousPerson,
     Separate,
-    Link { candidate: usize },
+    Link {
+        candidate: usize,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -41,6 +45,8 @@ pub struct IdentityCandidate {
 pub struct PendingReview {
     pub reason: ReviewReason,
     pub candidates: Vec<IdentityCandidate>,
+    #[serde(rename = "canMaskAmbiguousPerson")]
+    pub(super) can_mask_ambiguous_person: bool,
     #[serde(skip)]
     pub(super) span: ByteSpan,
 }
@@ -49,6 +55,8 @@ pub struct PendingReview {
 pub struct ReviewProposal {
     pub group: usize,
     pub pseudonym: Option<String>,
+    #[serde(rename = "canonicalPseudonym", skip_serializing_if = "Option::is_none")]
+    pub canonical_pseudonym: Option<String>,
 }
 
 #[derive(Clone)]
@@ -160,6 +168,14 @@ impl DetectionReport {
                 )),
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
+                ReviewDecision::MaskAmbiguousPerson
+                    if item.category == Category::Person
+                        && pending.can_mask_ambiguous_person
+                        && plan.source_digest == self.source_digest
+                        && plan.dictionary_digest == self.dictionary_digest =>
+                {
+                    Some(self.mask_choice(item.span)?)
+                }
                 _ => return Err(TxtError::InvalidSpan),
             };
             selected.push(Detection::manual(item.span, item.category));
@@ -451,6 +467,7 @@ impl ReviewPlan {
                     .position(|(span, _)| *span == item.span)?;
                 match *old.get(previous)? {
                     ReviewDecision::Keep | ReviewDecision::Automatic => None,
+                    ReviewDecision::MaskAmbiguousPerson if !item.can_mask_ambiguous_person => None,
                     ReviewDecision::Link { candidate } => {
                         let identity = keys.pending[previous].1.get(candidate)?;
                         let candidate = item.candidates.iter().position(|current| {

@@ -92,10 +92,11 @@ export interface IdentityCandidate {
 export interface PendingOccurrence extends ManualSpan {
   reason: "identifier" | "ambiguous_identity" | "identity_conflict";
   candidates: IdentityCandidate[];
+  canMaskAmbiguousPerson?: boolean;
 }
 
 export type ReviewDecision =
-  | { action: "substitute" | "keep" | "separate" }
+  | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" }
   | { action: "link"; candidate: number };
 
 export interface ReviewDraft {
@@ -106,7 +107,7 @@ export interface ReviewDraft {
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
-  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
+  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
   historicalEdits?: {
     excluded: number[];
@@ -149,6 +150,7 @@ export interface ReviewEdits {
   reclassified?: ManualSpan[];
   merged?: MergedReviewMention[];
   canonical_labels?: CanonicalLabel[];
+  unassigned?: Pick<ManualSpan, "start" | "end">[];
   decisions?: (ReviewDecision | { action: "automatic" })[];
 }
 

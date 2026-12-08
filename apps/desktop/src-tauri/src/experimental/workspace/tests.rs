@@ -1,3 +1,5 @@
+mod unassignment;
+
 use super::*;
 use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
 use std::fs;
@@ -1229,6 +1231,7 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
         reclassified: edits.reclassified,
         merged: edits.merged,
         canonical_labels: edits.canonical_labels,
+        unassigned: vec![],
     };
     let unchanged = workspace
         .approve(&reopened_case.selection, &reopened.token, edits.clone())

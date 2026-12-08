@@ -40,8 +40,9 @@ function setup() {
 it("groups all explicitly selected rows by searching real names first and excluding incompatible identities", () => {
   const { operations, map, mention } = setup();
   const firstGroup = mention("Lina").closest(".identity-map-group")!;
-  expect(within(firstGroup as HTMLElement).getByText("Lina Morgan", {selector: "strong"})).toBeTruthy();
-  expect(within(firstGroup as HTMLElement).getByText("Élise", {selector: ".identity-alias-secondary"})).toBeTruthy();
+  expect(within(firstGroup as HTMLElement).queryByText("Lina Morgan", {selector: "strong"})).toBeNull();
+  expect(within(firstGroup as HTMLElement).getByText("Élise Mirot", {selector: "strong"})).toBeTruthy();
+  expect(mention("Lina").title).toBe("Lina → Élise");
   fireEvent.click(mention("Lina"));
   fireEvent.click(mention("Morgan"), { ctrlKey: true });
   fireEvent.click(map.getByRole("button", { name: "Regrouper" }));
@@ -51,6 +52,25 @@ it("groups all explicitly selected rows by searching real names first and exclud
   fireEvent.change(search, { target: { value: "Prisme" } });
   expect(picker.queryByText("Lina Morgan")).toBeNull();
   fireEvent.click(picker.getByRole("button", { name: /Maya Prisme.*Martin Borel/ }));
+  expect(operations.onLink).toHaveBeenCalledExactlyOnceWith([rows[0], rows[2]], second);
+});
+it("drops a single occurrence on another original without moving its former group", () => {
+  const { operations, mention } = setup();
+  const data = new Map<string, string>();
+  const dataTransfer = { setData: (key: string, value: string) => data.set(key, value), getData: (key: string) => data.get(key) };
+  fireEvent.dragStart(mention("Lina"), { dataTransfer });
+  fireEvent.dragOver(mention("Maya"), { dataTransfer });
+  fireEvent.drop(mention("Maya"), { dataTransfer });
+  expect(operations.onLink).toHaveBeenCalledExactlyOnceWith([rows[0]], second);
+});
+it("drops the full selection only when the dragged occurrence is selected", () => {
+  const { operations, mention } = setup();
+  fireEvent.click(mention("Lina"));
+  fireEvent.click(mention("Morgan"), { ctrlKey: true });
+  const data = new Map<string, string>();
+  const dataTransfer = { setData: (key: string, value: string) => data.set(key, value), getData: (key: string) => data.get(key) };
+  fireEvent.dragStart(mention("Lina"), { dataTransfer });
+  fireEvent.drop(mention("Maya"), { dataTransfer });
   expect(operations.onLink).toHaveBeenCalledExactlyOnceWith([rows[0], rows[2]], second);
 });
 it("groups existing selections explicitly, gates unrelated operations, and renames the real label", () => {
@@ -74,4 +94,22 @@ it("groups existing selections explicitly, gates unrelated operations, and renam
   expect(operations.onCanonical).toHaveBeenCalledExactlyOnceWith(aliases[1], "Maya Témoin");
   expect(mention("Lyon").getAttribute("draggable")).toBe("true");
   expect(mention("Octobre").getAttribute("draggable")).toBe("false");
+});
+
+it("folds a large batch of repeats but keeps the same spelling under distinct owners separate", () => {
+  const values = Array.from({ length: 350 }, () => "MARTEL");
+  const source = values.join("\n");
+  const synthetic = values.map((value, i): MapRow => ({
+    ...rows[0], key: String(i), span: { start: i * 7, end: i * 7 + 6 },
+    units: [i * 7, i * 7 + 6], value, target: i < 300 ? first : second,
+    replacement: i < 300 ? "Mirot" : "Borel",
+  }));
+  render(<IdentityMap aliases={aliases} rows={synthetic} text={source} disabled={false} english={false}
+    undo={false} redo={false} onUndo={noop} onRedo={noop} onLink={noop} onExclude={noop} onRestore={noop} onAdd={noop}
+    onAddBatch={noop} onOriginal={noop} onAlias={noop} onFocusMention={noop} categoryLabels={categories} />);
+  const map = within(screen.getByRole("region", { name: "Carte des identités" }));
+  expect(map.getAllByRole("button", { name: /^MARTEL\s*Auto/ })).toHaveLength(2);
+  expect(map.getByRole("button", { name: "MARTEL : 300 occurrences" })).toBeTruthy();
+  expect(map.getByRole("button", { name: "MARTEL : 50 occurrences" })).toBeTruthy();
+  expect(map.getByText(/350 substitutions actives/)).toBeTruthy();
 });

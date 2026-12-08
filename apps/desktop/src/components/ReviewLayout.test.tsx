@@ -86,7 +86,7 @@ it("updates the fixed excerpt by hover, resets its own scroll only, and keeps a 
   container.scrollTop = 58;
   region.scrollTop = 50;
   fireEvent.mouseEnter(beta);
-  expect(focusMention).toHaveBeenLastCalledWith("1", false);
+  expect(focusMention).not.toHaveBeenCalled();
   expect(getMark()).toBe("Bêta");
   expect(region.scrollTop).toBe(0);
   expect(container.scrollTop).toBe(58);

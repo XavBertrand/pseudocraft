@@ -114,6 +114,101 @@ fn leaves_a_common_lowercase_word_and_never_joins_uncertain_names() {
 }
 
 #[test]
+fn explicitly_masks_each_ambiguous_person_without_attributing_an_identity() {
+    let source = "Rose Rochedor répond. Pierre Rochedor confirme. Copie : Mme Rochedor. Annexe : Mme Rochedor. Total : 36,40 €.";
+    let mut session = TxtSession::with_seed([75; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[
+                ("Rose Rochedor", "person", 0.97),
+                ("Pierre Rochedor", "person", 0.97),
+            ]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 2);
+    for pending in &plan.pending {
+        assert_eq!(
+            serde_json::to_value(pending).unwrap()["canMaskAmbiguousPerson"],
+            true
+        );
+    }
+    let action = ReviewDecision::MaskAmbiguousPerson;
+    assert_eq!(
+        serde_json::to_value(action).unwrap()["action"],
+        "mask_ambiguous_person"
+    );
+    let decisions = [action, action];
+    let historical = plan.restore_decisions(&plan.historical_keys(), &decisions);
+    assert!(
+        historical
+            .iter()
+            .all(|choice| matches!(choice, Some(ReviewDecision::MaskAmbiguousPerson)))
+    );
+    let known = report.clone();
+    assert_eq!(
+        report.resolve_export_review(source.as_bytes(), &plan, &[action], &known),
+        Err(TxtError::ReviewRequired)
+    );
+    report
+        .resolve_export_review(source.as_bytes(), &plan, &decisions, &known)
+        .unwrap();
+    let result = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&result.bytes).unwrap();
+    assert!(!output.contains("Rochedor"));
+    assert!(output.contains("Total : 36,40 €."));
+    let markers: Vec<_> = output
+        .split_whitespace()
+        .filter(|value| value.starts_with("[IDENTITE_A_VERIFIER_"))
+        .collect();
+    assert_eq!(markers.len(), 2);
+    assert_ne!(markers[0], markers[1]);
+    assert_eq!(result.restore(output).plain_text, source);
+    assert_eq!(
+        TxtSession::from_snapshot(session.snapshot())
+            .unwrap()
+            .restore(output)
+            .plain_text,
+        source
+    );
+}
+
+#[test]
+fn neutral_person_action_does_not_clear_an_identifier_review() {
+    let source = "IBAN : FR14-2004. Total : 36,40 €.";
+    let session = TxtSession::with_seed([76; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut Model(&[("FR14-2004", "iban", 0.98)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 1);
+    assert_eq!(report.identifier_reviews()[0].category(), Category::Iban);
+    assert_eq!(
+        serde_json::to_value(&plan.pending[0]).unwrap()["canMaskAmbiguousPerson"],
+        false
+    );
+    let known = report.clone();
+    assert_eq!(
+        report.resolve_export_review(
+            source.as_bytes(),
+            &plan,
+            &[ReviewDecision::MaskAmbiguousPerson],
+            &known
+        ),
+        Err(TxtError::InvalidSpan)
+    );
+    assert_eq!(report.identifier_reviews().len(), 1);
+}
+
+#[test]
 fn critical_value_cannot_be_excluded_and_the_guard_is_replayed_after_edits() {
     let source = "IBAN : FR76 3000 6000 0112 3456 7890 189";
     let mut session = TxtSession::with_seed([76; 32]);

@@ -1436,11 +1436,11 @@ it("edits real review payloads from the identity map, with per-occurrence undo a
   fireEvent.click(by("Épingler"));
   fireEvent.click(by(/^Hugo Valin/));
   fireEvent.click(by(/^Lucie Colin/));
-  expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
+  expect(by("Lucie Colin").closest(".identity-map-group")?.querySelectorAll(".identity-map-mention")).toHaveLength(2);
   fireEvent.click(by("Annuler l’action"));
-  expect(by(/Jules Morel.*1 mention/)).toBeTruthy();
+  expect(by("Jules Morel").closest(".identity-map-group")?.querySelectorAll(".identity-map-mention")).toHaveLength(1);
   fireEvent.click(by("Rétablir l’action"));
-  expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
+  expect(by("Lucie Colin").closest(".identity-map-group")?.querySelectorAll(".identity-map-mention")).toHaveLength(2);
   const falsePositive = by(/^Les parties/).closest("li")!;
   fireEvent.click(within(falsePositive).getByRole("button", { name: "Écarter le faux positif : Les parties" }));
   expect(map.queryByRole("button", { name: /^Les parties/ })).toBeNull();
@@ -1480,7 +1480,7 @@ it("opens the graph first, supports inline aliases, and cannot dismiss a require
   expect(screen.getByText("1 décision restante")).toBeTruthy();
   expect(button("Exporter le TXT").disabled).toBe(true);
   expect(map.getByRole("button", { name: /^5555 5555 5555 4445/ })).toBeTruthy();
-  expect(map.getByText("À décider")).toBeTruthy();
+  expect(map.getByText("À décider", { selector: "strong" })).toBeTruthy();
   fireEvent.click(map.getByRole("button", { name: "Modifier le pseudonyme : Lucie Colin" }));
   fireEvent.change(map.getByRole("textbox", { name: "Nouveau pseudonyme" }), { target: { value: "Thaïs Rivecourt" } });
   fireEvent.click(map.getByRole("button", { name: "Valider" }));
@@ -1529,9 +1529,9 @@ it("draws one SVG connection per occurrence and marks compatible drop zones", as
   fireEvent.dragOver(person, { dataTransfer });
   expect(person.classList.contains("identity-drop-active")).toBe(true);
   fireEvent.drop(person, { dataTransfer });
-  const group = map.getByRole("button", { name: /^Léa Colin.*2 mention/ }).closest(".identity-map-group")!;
+  const group = map.getByRole("button", { name: "Léa Colin" }).closest(".identity-map-group")!;
   expect(group.querySelectorAll(".identity-map-connector svg path")).toHaveLength(3); // two occurrence curves and one arrowhead
-  expect(map.getByText("3 mentions · 2 identités")).toBeTruthy();
+  expect(map.getByText(/3 substitutions actives/)).toBeTruthy();
   fireEvent.mouseEnter(map.getByRole("button", { name: /^Marc Valin/ }));
   expect(group.classList.contains("identity-map-muted")).toBe(false);
   expect(organization.closest(".identity-map-group")!.classList.contains("identity-map-muted")).toBe(true);
@@ -1576,7 +1576,7 @@ it("folds identical mentions only inside their own identity and can target one o
   await openFirst(service);
   fireEvent.click(button(/Glisser un fichier TXT/));
   const graph = within(await screen.findByRole("region", { name: "Carte des identités" }));
-  expect(graph.getByText("3 mentions · 2 identités")).toBeTruthy();
+  expect(graph.getByText(/3 substitutions actives/)).toBeTruthy();
   expect(graph.getAllByRole("button", { name: /^MARTEL.*Auto/ })).toHaveLength(2);
   fireEvent.click(graph.getByRole("button", { name: "MARTEL : 2 occurrences" }));
   expect(graph.getAllByRole("button", { name: /^MARTEL.*Auto/ })).toHaveLength(3);
@@ -1616,7 +1616,7 @@ it("shows a real generated alias immediately after selecting GABARIT and pins it
   await screen.findByText("NINA-DELMAS", {selector: "strong"});
   const bytes = { start: 6, end: 13 };
   expect(service.suggestMappingAlias).toHaveBeenCalledExactlyOnceWith(selection, review.token, bytes, "person", []);
-  expect(screen.getByText("1 mentions · 1 identités")).toBeTruthy();
+  expect(within(screen.getByRole("region", { name: "Carte des identités" })).getByText(/1 substitutions actives/)).toBeTruthy();
   fireEvent.click(button("Exporter en Markdown"));
   await screen.findByText("Fichier Markdown exporté.");
   expect(service.approve).toHaveBeenCalledWith(selection, review.token, {
@@ -1693,4 +1693,102 @@ it("resolves several ambiguities from the map without requiring a recommended id
   expect(map.queryByRole("button", { name: "Suggestions facultatives" })).toBeNull();
   expect(button("Exporter le TXT").disabled).toBe(true);
   expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("shares selection across text and a filtered map, and blocks export after alias removal until undo", async () => {
+  const service = backend();
+  const text = "MARTEL valide. MARTEL signe. MARTEL attend.";
+  const spans = [...text.matchAll(/MARTEL/g)].map((hit, index) => ({
+    index, start: hit.index, end: hit.index + 6, category: "person" as const, source: "model" as const,
+    group: index < 2 ? 0 : 1, pseudonym: index < 2 ? "Sarah Lenoir" : "Jade Vanel",
+  }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "visible", replacements: spans
+      .filter(span => !edits.unassigned?.some(item => item.start === span.start && item.end === span.end))
+      .map(({ start, end, category, pseudonym }) => ({ start, end, category, replacement: pseudonym })) },
+  }));
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({ ...draft, text, entities: spans }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const graph = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  await graph.findByText("Sarah Lenoir");
+  const source = screen.getByLabelText("Texte original du document");
+  fireEvent.change(graph.getByLabelText("Rechercher une mention"), { target: { value: "absente" } });
+  fireEvent.click(source.querySelectorAll("mark")[1]);
+  const second = screen.getByRole("region", { name: "Carte des identités" })
+    .querySelector<HTMLButtonElement>('[data-mention-key="' + spans[1].start + ':' + spans[1].end + '"]')!;
+  expect(second.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.change(graph.getByLabelText("Rechercher une mention"), { target: { value: "" } });
+  fireEvent.click(graph.getByRole("button", { name: "Supprimer l’alias : Sarah Lenoir" }));
+  await waitFor(() => {
+    expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].unassigned)
+      .toEqual(spans.slice(0, 2).map(({ start, end }) => ({ start, end })));
+  });
+  expect(graph.queryByRole("button", { name: "Sarah Lenoir" })).toBeNull();
+  expect(graph.getByText(/2 non associées/)).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+  fireEvent.click(graph.getByRole("button", { name: "Annuler l’action" }));
+  await graph.findByText("Sarah Lenoir");
+  expect(button("Exporter le TXT").disabled).toBe(false);
+});
+
+it("masks only the attribution ambiguities marked eligible by Rust", async () => {
+  const service = backend();
+  const text = "MARTEL\nROCHE\n5555 5555 5555 4445";
+  const reviews = [
+    { start: 0, end: 6, category: "person", reason: "identity_conflict", canMaskAmbiguousPerson: true },
+    { start: 7, end: 12, category: "person", reason: "ambiguous_identity", canMaskAmbiguousPerson: false },
+    { start: 13, end: 32, category: "credit_card", reason: "identifier" },
+  ] as const;
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text, entities: [], identifierReviews: reviews.map(item => ({ ...item, candidates: [] })),
+  }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "neutral", replacements: edits.decisions?.[0].action === "mask_ambiguous_person"
+      ? [{ start: 0, end: 6, category: "person" as const, replacement: "[IDENTITE_A_VERIFIER_TEST]" }] : [] },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  fireEvent.click(map.getByRole("button", { name: "Masquer les identités ambiguës (1)" }));
+  await map.findByText("[IDENTITE_A_VERIFIER_TEST]");
+  expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions).toEqual([
+    { action: "mask_ambiguous_person" }, { action: "automatic" }, { action: "automatic" },
+  ]);
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("treats a full selected name as one guarded UTF-8 substitution instead of adding it over its fragments", async () => {
+  const service = backend();
+  const text = "Élise Hélène Marot";
+  const spans = text.split(" ").map((word, index) => {
+    const start = new TextEncoder().encode(text.slice(0, text.indexOf(word))).length;
+    return { index, start, end: start + new TextEncoder().encode(word).length, source: "model" as const,
+      category: "person" as const, group: index, pseudonym: ["Sarah", "Jeanne", "Lenoir"][index] };
+  });
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({ ...draft, text, entities: spans }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "merge", replacements: edits.merged?.map(({ start, end, category }) => ({
+      start, end, category, replacement: "Sarah Lenoir",
+    })) ?? [] },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const source = await screen.findByLabelText("Texte original du document");
+  const range = document.createRange();
+  range.selectNodeContents(source);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.mouseUp(source);
+  const popup = await screen.findByRole("form", { name: "Ajouter cette mention" });
+  fireEvent.click(within(popup).getByRole("button", { name: "Ajouter cette mention" }));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  await map.findByText("Sarah Lenoir");
+  const edits = vi.mocked(service.prepareReview!).mock.lastCall?.[2];
+  expect(edits?.added).toEqual([]);
+  expect(edits?.merged).toEqual([{ start: 0, end: new TextEncoder().encode(text).length,
+    category: "person", fragments: spans.map(({ start, end }) => ({ start, end })) }]);
+  expect(source.querySelectorAll("mark")).toHaveLength(1);
 });

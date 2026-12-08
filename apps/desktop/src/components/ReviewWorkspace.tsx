@@ -15,6 +15,7 @@ type MapSnapshot = {
   excluded: number[]; added: ReviewEdits["added"]; separated: number[];
   decisions: Record<number, ReviewDecision>; mapping: MappingEdit[];
   reclassified: ManualSpan[]; merged: MergedReviewMention[]; canonicalLabels: CanonicalLabel[];
+  unassigned: Range[];
 };
 function spanKey(span: Range) { return `${span.start}:${span.end}`; }
 function groupable(category: ManualSpan["category"]) {
@@ -224,6 +225,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [sourceAlias, setSourceAlias] = useState("");
   const [sourceSearch, setSourceSearch] = useState("");
   const [focusedMention, setFocusedMention] = useState<string>();
+  const [sourceReveal, setSourceReveal] = useState<{ key: string }>();
+  const [pickedMentions, setPickedMentions] = useState<Set<string>>(new Set());
   const documentScroll = useRef<HTMLDivElement>(null);
   const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
   const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
@@ -235,6 +238,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [reclassified, setReclassified] = useState<ManualSpan[]>(() => draft.historicalEdits?.reclassified ?? []);
   const [merged, setMerged] = useState<MergedReviewMention[]>(() => draft.historicalEdits?.merged ?? []);
   const [canonicalLabels, setCanonicalLabels] = useState<CanonicalLabel[]>(() => draft.historicalEdits?.canonical_labels ?? []);
+  const [unassigned, setUnassigned] = useState<Range[]>([]);
+  const unassignedKeys = useMemo(() => new Set(unassigned.map(spanKey)), [unassigned]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [past, setPast] = useState<MapSnapshot[]>([]);
   const [future, setFuture] = useState<MapSnapshot[]>([]);
@@ -251,6 +256,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   })).sort((a, b) => priority[a.reason] - priority[b.reason] || a.start - b.start),
   [draft.identifierReviews, draft.pageStarts, draft.text, lines, offsets]);
   const unresolved = occurrences.filter((item) => !decisions[item.index]);
+  const neutralEligible = unresolved.filter(item => item.canMaskAmbiguousPerson === true);
   const current = occurrences.find((item) => item.index === index);
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
   const group = current ? identifierGroup(current) : null;
@@ -272,7 +278,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     ].map(spanKey));
     const retained = mapReanchor(mapping.filter(edit => activeKeys.has(spanKey(edit.span))));
     const originalTargets = new Set(draft.entities.filter(item => activeKeys.has(spanKey(item))
-      && !structural.types.has(spanKey(item)) && item.group !== undefined)
+      && !structural.types.has(spanKey(item)) && !unassignedKeys.has(spanKey(item)) && item.group !== undefined)
       .map(item => item.group));
     for (const edit of retained) if (edit.target.kind === "existing") originalTargets.add(edit.target.group);
     const labels = canonicalLabels.flatMap(entry => {
@@ -286,10 +292,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       ...(merged.length > 0 && { merged }),
       ...(labels.length > 0 && { canonical_labels: labels }),
       ...(retained.length > 0 && { mapping: retained }),
+      ...(unassigned.length > 0 && { unassigned }),
       ...((draft.identifierReviews?.length ?? 0) > 0 && {
         decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
       }) };
-  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, structural]);
+  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural]);
   const [preparation, setPreparation] = useState<{
     edits: ReviewEdits; result?: ReviewPreparation; error?: unknown;
   }>();
@@ -335,11 +342,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const editable = editableCategory(item.category) && !("reason" in item) && !("fragments" in item)
       && !("mayExclude" in item && item.mayExclude === false)
       && (draft.entities.some(entity => spanKey(entity) === key) || added.some(entry => spanKey(entry) === key));
-    const target = status === "excluded" ? undefined : mappingBySpan.get(key) ?? originalTarget;
+    const detached = status !== "excluded" && unassignedKeys.has(key);
+    const target = status === "excluded" || detached ? undefined : mappingBySpan.get(key) ?? originalTarget;
     if (target && target.kind !== "existing" && groupable(category)) mapAliases.set(targetKey(target), {
       target, category, ...(onPrepare ? { original: textAt(target.anchor) } : {}), colorIndex: originalColors.get(spanKey(target.anchor)),
       label: onPrepare
-        ? (emitted.get(spanKey(target.anchor))?.replacement ?? tr("Identité à finaliser", "Identity not final"))
+        ? (target.kind === "replacement" && target.alias || emitted.get(spanKey(target.anchor))?.replacement || tr("Identité à finaliser", "Identity not final"))
         : target.kind === "replacement"
         ? (aliasSpellings[aliasKey(target)] ?? target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
         : (language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`),
@@ -347,9 +355,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const actual = emitted.get(key);
     const needsDecision = status === "pending";
     const awaitingGuard = Boolean(onPrepare && "reason" in item && status === "confirmed" && !prepared);
-    const exportState = status === "excluded" ? "excluded" : needsDecision || awaitingGuard ? "pending"
+    const exportState = status === "excluded" ? "excluded" : detached ? "unavailable" : needsDecision || awaitingGuard ? "pending"
       : actual || !onPrepare && (proposal || target || status === "automatic") ? "active" : "unavailable";
-    mapRows.push({ key, span: { start, end }, category, target,
+    mapRows.push({ key, span: { start, end }, category, target, unassigned: detached,
       status: target && mappingBySpan.has(key) ? "confirmed" : status,
       canLink: groupable(category) && status !== "excluded"
         && !(status === "pending" && "reason" in item && item.reason === "identifier"),
@@ -361,8 +369,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       canRemove: added.some(entry => spanKey(entry) === key) || "fragments" in item,
       decision: "reason" in item,
       ...(onPrepare ? {
-        exportState, replacement: actual?.replacement,
-        replacementReason: needsDecision
+        exportState, replacement: detached ? undefined : actual?.replacement,
+        replacementReason: detached ? undefined : needsDecision
           ? tr("Une décision est nécessaire pour finaliser ce remplacement.", "A decision is required to finalize this replacement.")
           : awaitingGuard
             ? tr("Association à vérifier par Rust.", "Rust still needs to verify this assignment.")
@@ -386,7 +394,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       const original = textAt(item);
       const current = mapAliases.get(targetKey(target));
       if (!current || (onPrepare && original.length > (current.original?.length ?? 0))) {
-        mapAliases.set(targetKey(target), { target, label: item.pseudonym, category: item.category,
+        mapAliases.set(targetKey(target), { target, label: item.canonicalPseudonym ?? item.pseudonym, category: item.category,
           ...(onPrepare ? { original } : {}) });
       }
     }
@@ -422,7 +430,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     mapRows.sort((a, b) => a.span.start - b.span.start);
   }
   function snapshot(): MapSnapshot {
-    return { excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels };
+    return { excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned };
   }
   function saveMapEdit() { setPast([...past.slice(-39), snapshot()]); setFuture([]); }
   function openDecisions() {
@@ -434,11 +442,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setExcluded(state.excluded); setAdded(state.added); setSeparated(state.separated);
     setDecisions(state.decisions); setMapping(state.mapping);
     setReclassified(state.reclassified); setMerged(state.merged); setCanonicalLabels(state.canonicalLabels);
+    setUnassigned(state.unassigned);
   }
   function updateLinks(rows: MapRow[], target: MappingTarget, preserveChoices = false) {
     if (busy) return;
     saveMapEdit();
     const keys = new Set(rows.map(row => row.key));
+    setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
     const next = { ...decisions };
     for (const item of occurrences) {
       if (!keys.has(spanKey(item)) || (preserveChoices && next[item.index]?.action === "link")) continue;
@@ -453,6 +463,31 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       ...mapping.filter(edit => !keys.has(spanKey(edit.span))),
       ...rows.map(row => ({ span: row.span, target })),
     ]));
+  }
+  function removeMapAlias(alias: MapAlias) {
+    if (busy) return;
+    const key = targetKey(alias.target);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    if (rows.length === 0) return;
+    const keys = new Set(rows.map(row => row.key));
+    saveMapEdit();
+    setUnassigned([...unassigned.filter(span => !keys.has(spanKey(span))), ...rows.map(row => row.span)]);
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
+    setCanonicalLabels(canonicalLabels.filter(entry => targetKey(entry.target) !== key));
+    const next = { ...decisions };
+    for (const item of occurrences) if (keys.has(spanKey(item))) delete next[item.index];
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  function maskAmbiguousPeople() {
+    if (busy || neutralEligible.length === 0) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    const resolved = new Set(neutralEligible.map(spanKey));
+    for (const item of neutralEligible) next[item.index] = { action: "mask_ambiguous_person" };
+    setUnassigned(unassigned.filter(span => !resolved.has(spanKey(span))));
+    setDecisions(next);
+    if (current && resolved.has(spanKey(current))) setIndex(undefined);
   }
   async function generatedTarget(span: Range, category: ManualSpan["category"], generation = 1): Promise<MappingTarget> {
     if (!onSuggestAlias || structural.types.has(spanKey(span)) || merged.some(item => spanKey(item) === spanKey(span))) {
@@ -535,7 +570,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function mergeFragments(rows: MapRow[]) {
-    if (busy || rows.length < 2 || rows.some(row => !row.canMergeFragments)) return;
+    if (busy || rows.length < 2 || rows.some(row => !row.canMergeFragments)) return false;
     const sorted = [...rows].sort((a, b) => a.span.start - b.span.start);
     const keys = new Set(rows.map(row => row.key));
     const span = { start: sorted[0].span.start, end: sorted.at(-1)!.span.end };
@@ -545,11 +580,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         || !/^[\p{Zs}’'\-‐‑–]*$/u.test(textAt({ start: sorted[i - 1].span.end, end: row.span.start }))
       ))) {
       setLocalError("invalidSelection");
-      return;
+      return false;
     }
     saveMapEdit();
     setSeparated(separated.filter(id => !draft.entities.some(item => item.index === id && keys.has(spanKey(item)))));
     setReclassified(reclassified.filter(item => !keys.has(spanKey(item))));
+    setUnassigned(unassigned.filter(item => !keys.has(spanKey(item))));
     setMerged([...merged, { ...span, category: "person", fragments: sorted.map(row => row.span) }]);
     setMapping(mapReanchor([
       ...mapping.filter(edit => !keys.has(spanKey(edit.span))),
@@ -557,12 +593,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     ]));
     setLocalError(null);
     setAliasError(null);
+    setPickedMentions(new Set([spanKey(span)]));
+    return true;
   }
 
   function excludeFromMap(row: MapRow) {
     const item = draft.entities.find(item => spanKey(item) === row.key);
     if (busy || !item || !row.canExclude) return;
     saveMapEdit();
+    setUnassigned(unassigned.filter(span => spanKey(span) !== row.key));
     // Keep the draft link for reintegration. submit() excludes this span
     // and reanchors only the links that are actually sent for export.
     toggleAutomatic(item.index, false);
@@ -620,7 +659,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const directButton = useRef<HTMLButtonElement>(null);
   const focusAfterUpdate = useRef<"decision" | "preview" | null>(null);
   const unmapped = [...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged]
-    .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category) && !mappingBySpan.has(spanKey(item))).length;
+    .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category)
+      && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item))).length + unassigned.length;
   const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length === 0 && unresolved.length === 0);
   const waitingForChecks = onPrepare && !prepared
     ? occurrences.filter(item => decisions[item.index]).length : 0;
@@ -699,6 +739,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const first = range[0] + selected.length - selected.trimStart().length;
     const last = range[0] + selected.trimEnd().length;
     const span = { start: offsets.bytes[first] - 1, end: offsets.bytes[last] - 1 };
+    const covered = mapRows.filter(row => row.span.start < span.end && span.start < row.span.end);
+    if (category === "person" && covered.length > 1 && covered.every(row => row.canMergeFragments)
+      && covered[0].span.start === span.start && covered.at(-1)?.span.end === span.end) {
+      if (mergeFragments(covered)) clearSelection();
+      return;
+    }
     if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end <= span.start
       || [...draft.entities, ...added, ...merged, ...pending].some(item => item.start < span.end && span.start < item.end)) {
       setLocalError("invalidSelection");
@@ -792,13 +838,29 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       const key = spanKey(item);
       const target = targets.get(key);
       const alias = target && mapAliases.get(targetKey(target));
+      function selectMention(multi: boolean) {
+        setFocusedMention(key);
+        setExpandedPane(null);
+        setSourceReveal({ key });
+        const row = mapRows.find(item => item.key === key);
+        if (!row?.canLink) return;
+        setPickedMentions(previous => {
+          if (!multi) return new Set([key]);
+          const next = new Set(previous);
+          if (next.has(key)) next.delete(key); else next.add(key);
+          return next;
+        });
+      }
       return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]} data-mention={key} data-export-state={item.exportState}
-        className={focusedMention === key ? "source-mention-active" : undefined}
+        className={focusedMention === key || pickedMentions.has(key) ? "source-mention-active" : undefined}
         style={{ "--mention-color": alias ? identityColor(alias) : undefined } as CSSProperties}
-        tabIndex={0} role="button"
-        onClick={() => setFocusedMention(key)}
+        tabIndex={0} role="button" aria-pressed={pickedMentions.has(key)}
+        onClick={event => {
+          if (window.getSelection()?.isCollapsed === false) return;
+          selectMention(event.ctrlKey || event.metaKey);
+        }}
         onKeyDown={event => {
-          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setFocusedMention(key); }
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectMention(event.ctrlKey || event.metaKey); }
         }}>{draft.text.slice(start, end)}</mark></Fragment>;
     });
     return <pre ref={source} className="review-preview" aria-label={copy.source} tabIndex={0}
@@ -1009,7 +1071,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               onAddBatch={(hits, kind) => void addMapHits(hits, kind)} onAlias={(alias, value) => void editMapAlias(alias, value)}
               onDetach={rows => { if (rows.length) void linkMapRows(rows, { kind: "new", anchor: rows[0].span }); }}
               onReclassify={reclassifyRows} onMergeFragments={mergeFragments} onCanonical={canonicalName}
-              focused={focusedMention} onFocusMention={refocusSource} onDecisions={openDecisions}
+              focused={focusedMention} reveal={sourceReveal} picked={pickedMentions} setPicked={setPickedMentions}
+              onFocusMention={key => { setSourceReveal(undefined); refocusSource(key); }} onDecisions={openDecisions}
+              onRemoveAlias={onPrepare ? removeMapAlias : undefined}
+              neutralCount={onPrepare ? neutralEligible.length : 0} onMaskNeutral={maskAmbiguousPeople}
               categoryLabels={copy.categories} onOriginal={() => { setExpandedPane(null); source.current?.focus(); }}
               onRemove={(row) => {
                 saveMapEdit();
@@ -1017,6 +1082,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 setMerged(merged.filter(item => spanKey(item) !== row.key));
                 setReclassified(reclassified.filter(item => spanKey(item) !== row.key));
                 setMapping(mapReanchor(mapping.filter(edit => spanKey(edit.span) !== row.key)));
+                setUnassigned(unassigned.filter(span => spanKey(span) !== row.key));
                 setLocalError(null);
               }}
               onDecision={(row) => {

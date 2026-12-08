@@ -1,6 +1,6 @@
 use anonym_core::{
     inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
-    txt::{Category, ReviewDecision, TxtSession},
+    txt::{Category, ReviewDecision, TxtError, TxtSession},
 };
 
 struct Model<'a> {
@@ -128,6 +128,36 @@ fn a_reread_can_confirm_an_isolated_name_but_not_ordinary_prose() {
     assert!(
         pending.is_empty(),
         "a broader prediction cannot justify a different range"
+    );
+}
+
+#[test]
+fn bulk_attribution_mask_does_not_decide_whether_an_isolated_word_is_sensitive() {
+    let input = "Rose Rochedor témoigne. Puis rose confirme. Une rose décore le bureau.";
+    let mut model = Model {
+        first: &["Rose Rochedor"],
+        second: &[("rose", 0.89)],
+        calls: 0,
+    };
+    let session = TxtSession::with_seed([60; 32]);
+    let mut report = session.detect(input.as_bytes(), &mut model).unwrap();
+    let plan = session
+        .prepare_review(input.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&plan.pending[0]).unwrap()["canMaskAmbiguousPerson"],
+        false
+    );
+    let known = report.clone();
+    assert_eq!(
+        report.resolve_export_review(
+            input.as_bytes(),
+            &plan,
+            &[ReviewDecision::MaskAmbiguousPerson],
+            &known,
+        ),
+        Err(TxtError::InvalidSpan)
     );
 }
 

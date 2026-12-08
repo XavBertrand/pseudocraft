@@ -39,12 +39,12 @@ it("connects each exact replacement and differentiates pending, excluded and una
   const map = within(screen.getByRole("region", { name: "Carte des identités" }));
   const group = (name: RegExp) => map.getByRole("button", { name }).closest<HTMLElement>(".identity-map-group")!;
   expect(group(/^Jean\s*Auto/).dataset.exportState).toBe("active");
-  expect(within(group(/^Jean\s*Auto/)).getByText("Célian")).toBeTruthy();
-  expect(within(group(/^Monsieur Jean/)).getByText("Monsieur Célian")).toBeTruthy();
-  expect(group(/^Monsieur Jean/).querySelectorAll(".identity-map-connector path")).toHaveLength(2);
-  expect(group(/^Jean\s*Auto/).querySelectorAll(".identity-map-connector path")).toHaveLength(2);
+  expect(within(group(/^Jean\s*Auto/)).getByText("Alias canonique")).toBeTruthy();
+  expect(map.getByRole("button", { name: /^Monsieur Jean/ }).title).toBe("Monsieur Jean → Monsieur Célian");
+  expect(group(/^Monsieur Jean/)).toBe(group(/^Jean\s*Auto/));
+  expect(group(/^Jean\s*Auto/).querySelectorAll(".identity-map-connector path")).toHaveLength(3);
   fireEvent.click(map.getByRole("button", { name: "Jean : 2 occurrences" }));
-  expect(group(/^Monsieur Jean/).querySelectorAll(".identity-map-connector path")).toHaveLength(2);
+  expect(group(/^Monsieur Jean/).querySelectorAll(".identity-map-connector path")).toHaveLength(4);
   expect(map.getAllByRole("button", { name: /^Jean\s*Auto/ })).toHaveLength(2);
   expect(within(group(/^test@example/)).getByText("contact@example.invalid")).toBeTruthy();
   expect(group(/^test@example/).querySelector(".identity-map-connector path")).toBeTruthy();
@@ -58,7 +58,7 @@ it("connects each exact replacement and differentiates pending, excluded and una
   expect(group(/^Typologie/).querySelector(".identity-map-connector path")).toBeNull();
   expect(within(group(/^Typologie/)).getByText("Le moteur ne renvoie pas cette valeur")).toBeTruthy();
   expect(map.queryByText("Chemin interdit")).toBeNull();
-  expect(map.queryByText("Alias canonique")).toBeNull();
+  expect(map.getAllByText("Alias canonique")).toHaveLength(1);
   fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "excluded" } });
   expect(group(/^Abstrait/).dataset.exportState).toBe("excluded");
   expect(group(/^Abstrait/).querySelector(".identity-map-connector path")).toBeNull();

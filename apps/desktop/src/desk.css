@@ -314,6 +314,13 @@ dialog::backdrop { background: #132d25a6; }
 .identity-map-muted .identity-map-connector { opacity: .48; }
 .identity-map-target.identity-drop-ready { border-style: dashed; outline: 1px solid var(--identity-color); }
 .identity-map-target.identity-drop-active { outline: 2px solid var(--identity-color); background: color-mix(in srgb, var(--identity-color) 20%, white); }
+.identity-map-row.identity-drop-ready .identity-map-mention { border-style: dashed; }
+.identity-map-row.identity-drop-active .identity-map-mention {
+  outline: 2px solid var(--identity-color, #42735e);
+  background: color-mix(in srgb, var(--identity-color, #42735e) 22%, white);
+}
+.identity-map-graph { display: grid; gap: .12rem; max-height: 48dvh; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.identity-neutral-batch { justify-self: start; }
 .identity-row-menu { position: absolute; right: .15rem; }
 .identity-menu-popover { position: absolute; right: 0; top: 100%; z-index: 3; background: white; border: 1px solid var(--rule); padding: .4rem; min-width: 13rem; }
 .identity-alias-editor { display: flex; flex-wrap: wrap; gap: .25rem; padding: .25rem; }

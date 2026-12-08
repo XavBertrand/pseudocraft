@@ -163,6 +163,10 @@ pub struct ReviewEdits {
     merged: Vec<MergedMention>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     canonical_labels: Vec<CanonicalLabel>,
+    // Draft-only detached occurrences. A revision cannot be published with
+    // any of these flags, so no successful historical export needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unassigned: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -530,6 +534,9 @@ impl Workspace {
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
         let stored: StoredReview =
             serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;
+        if !stored.edits.unassigned.is_empty() {
+            return Err(Error::HistoricalReviewConflict);
+        }
         let automatic = automatic_keys(&draft);
         let mut reconcile = false;
         let reindex = |old: usize| {
@@ -750,7 +757,11 @@ impl Workspace {
             automatic: automatic_keys(&draft),
         };
         let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
+        let unassigned: BTreeSet<_> = saved.edits.unassigned.iter().copied().collect();
         if !prepare_only {
+            if !unassigned.is_empty() {
+                return Err(Error::ReviewPending);
+            }
             draft.record_review(
                 operation.basis.clone(),
                 zeroize::Zeroizing::new(
@@ -843,6 +854,7 @@ impl Workspace {
             let mut digest = Sha256::new();
             digest.update(preview.text.as_bytes());
             digest.update(serde_json::to_vec(&replacements).map_err(|_| Error::Integrity)?);
+            digest.update(serde_json::to_vec(&unassigned).map_err(|_| Error::Integrity)?);
             let stamp = format!("{:x}", digest.finalize());
             if prepare_only || expected_stamp != Some(stamp.as_str()) {
                 return Ok(Approval::Prepared {
@@ -853,9 +865,10 @@ impl Workspace {
                             .filter(|item| {
                                 let i =
                                     undecided.partition_point(|span| span.end <= item.span.start);
-                                undecided
-                                    .get(i)
-                                    .is_none_or(|span| item.span.end <= span.start)
+                                !unassigned.contains(&item.span)
+                                    && undecided
+                                        .get(i)
+                                        .is_none_or(|span| item.span.end <= span.start)
                             })
                             .collect(),
                     },
@@ -1363,9 +1376,52 @@ fn apply_edits(
     if report.entities.is_empty() {
         return Err(Error::NoSubstitutions);
     }
+    validate_unassigned(&report, &edits)?;
     canonical_labels::validate_canonical_labels(plan, &report, &edits)?;
     report.apply_mapping(plan, &edits.mapping)?;
     Ok((report, automatic_masks))
+}
+
+// Deleting an alias is not consent to leave its source visible. The
+// underlying detections stay intact (including their implicit safe preview);
+// only exact eligible span references can be marked as not ready to export.
+fn validate_unassigned(report: &DetectionReport, edits: &ReviewEdits) -> Result<(), Error> {
+    if edits.unassigned.is_empty() {
+        return Ok(());
+    }
+    let count = edits.unassigned.len();
+    if count > 4096 {
+        return Err(Error::InvalidReview);
+    }
+    let spans: BTreeSet<_> = edits.unassigned.iter().copied().collect();
+    if count != spans.len()
+        || edits.mapping.iter().any(|edit| {
+            spans.contains(&edit.span)
+                || match edit.target {
+                    MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => {
+                        spans.contains(&anchor)
+                    }
+                    MappingTarget::Existing { .. } => false,
+                }
+        })
+    {
+        return Err(Error::InvalidReview);
+    }
+    for span in spans {
+        let entity = report
+            .entities
+            .binary_search_by_key(&span, Detection::span)
+            .ok()
+            .and_then(|index| report.entities.get(index))
+            .ok_or(Error::InvalidReview)?;
+        if !matches!(
+            entity.category(),
+            Category::Person | Category::Organization | Category::Location
+        ) {
+            return Err(Error::InvalidReview);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(test, windows))]
