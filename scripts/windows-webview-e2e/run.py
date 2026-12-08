@@ -632,18 +632,23 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     driver.click(second + "//button[starts-with(@aria-label,'Supprimer l’ajout')]")
     check("manual noise still in map", not driver.optional(second + "//button[contains(@class,'identity-map-mention')]"))
 
-    driver.step("adding and fusing adjacent synthetic name fragments")
-    for fragment in ("motif", "central"):
-        source_mention(driver, fragment)
-        click_add(driver)
-        driver.locate(mention_group(fragment))
-    fragment_row = "//button[contains(@class,'identity-map-mention')][.//span[normalize-space(.)="
-    driver.click(fragment_row + literal("motif") + "]]")
-    driver.control_click(fragment_row + literal("central") + "]]")
+    driver.step("adding adjacent synthetic fragments through the map search")
+    # Manual selection in the source is already covered above. Seed this
+    # separate merge scenario through the real map search controls, so it
+    # does not depend on a JS Range surviving scroll and source rerenders.
+    add_person_mentions_from_map(driver, ("motif", "central"))
+    driver.step("selecting both prepared adjacent mentions for the merge")
+    clear_map_selection(driver)
+    driver.click(mention_row("motif"))
+    assert_selection_count(driver, 1)
+    driver.control_click(mention_row("central"))
+    assert_selection_count(driver, 2)
+    driver.step("merging the selected fragments and checking the prepared replacement")
     driver.button("Fusionner les fragments")
     fused = mention_group("motif central")
     fused_alias = alias_value(driver, fused)
-    check("merged span has no exact replacement", fused_alias and fused_alias != "motif central")
+    fused_replacement = emitted_alias(driver, mention_row("motif central"))
+    check("merged span has no exact replacement", fused_replacement != "motif central")
 
     choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
     driver.step("opening a pending identity decision directly from its status on the map")
@@ -671,8 +676,7 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     driver.step("preparing a separate synthetic destination for the producing drag")
     choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='manual']")
     clear_map_selection(driver)
-    source_mention(driver, "suivi")
-    click_add(driver)
+    add_person_mentions_from_map(driver, ("suivi",))
     producing_row = mention_row("suivi")
     producing_group = mention_group("suivi")
     producing_alias = alias_value(driver, producing_group)
@@ -705,7 +709,8 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     output, projection = save(driver, exe, export)
     output_text = output.decode("utf-8-sig")
     check("merged replacement is inconsistent between the map and export",
-          fused_alias in projection and fused_alias in output_text and "motif central" not in projection)
+          fused_replacement in projection and fused_replacement in output_text
+          and "motif central" not in projection and "motif central" not in output_text)
     check("reference wording has been altered", "son père" in projection and "DEMO-2031" in output_text
           and "repère" in projection and "repère" in output_text)
     for result in (projection, output_text):
@@ -738,6 +743,8 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         """return document.querySelector('pre[aria-label="Texte original du document"]').textContent;"""
     ) == accepted)
     wait_alias(driver, fused, fused_alias)
+    check("historical review changed the merged span replacement",
+          emitted_alias(driver, mention_row("motif central")) == fused_replacement)
     wait_folded_alias(driver, group, producing_alias)
     check("historical review did not retain the producing drag and destination spelling",
           emitted_alias(driver, first_exact) == producing_moved
@@ -830,6 +837,36 @@ def in_source_view(driver, mention):
 
 def click_add(driver):
     driver.click(FORM + "//button[normalize-space(.)='Ajouter cette mention']")
+
+
+def add_person_mentions_from_map(driver, mentions):
+    toggle = "//section[contains(@class,'identity-map')]//button[normalize-space(.)='Ajouter une mention']"
+    panel = "//div[contains(@class,'identity-map-add')]"
+    search = panel + "//input[@type='text' or not(@type)]"
+    driver.click(toggle)
+    choose_option(driver, panel + "//select/option[@value='person']")
+    for mention in mentions:
+        driver.step(f"finding and adding the synthetic {mention} span through the map")
+        driver.click(search)
+        driver.type(search, "\ue009a\ue000" + mention)
+        check("map search did not receive the exact synthetic term", driver.script(
+            "return document.querySelector('.identity-map-add label input')?.value === arguments[0];",
+            mention,
+        ))
+        hit = (panel + "//ul[contains(@class,'identity-map-hits')]//button[.//mark[normalize-space(.)="
+               + literal(mention) + "]]")
+        driver.locate(hit)
+        check("expected one free occurrence of the synthetic fragment", driver.script("""
+            const hits = document.evaluate(arguments[0], document, null,
+                XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+            return hits.snapshotLength === 1;
+        """, hit))
+        driver.click(hit)
+        alias_value(driver, mention_group(mention))
+        driver.locate("//pre[@aria-label='Texte original du document']//mark[@title='Personne'"
+                      + " and normalize-space(.)=" + literal(mention) + "]")
+    driver.click(toggle)
+    check("the map add panel did not close", not driver.optional(panel))
 
 
 def mention_row(mention):

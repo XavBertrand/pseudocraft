@@ -37,3 +37,23 @@ Le scénario multiple utilise le bouton d’expansion permanent du groupe avant 
 Sur un compte de test dédié sans dossier réel, ajouter `--local-screenshots` au mode `direct` pour enregistrer deux PNG du seul scénario synthétique (avant et après le glisser-déposer). Les PNG restent dans `--work` et le workflow ne les publie pas.
 
 Le rejeu suivant confirme que le `clear` WebDriver historique ne vidait pas le champ, tandis que Ctrl+A puis la saisie donnent la valeur exacte préparée par Rust. Les deux gestes de dépôt ont atteint leur destinataire et conservé son pseudonyme. Le workflow demeure bloquant tant que l’export puis la réouverture ne sont pas prouvés : la boîte de sauvegarde était ouverte mais le pilote ne trouvait pas ou ne pilotait pas l’un de ses contrôles. Le pilote de test distingue ces cas et tente, pour la sauvegarde uniquement, un accès UI Automation limité au dialogue du processus attendu. Il vérifie la valeur exacte avant de confirmer ; seul le fichier réellement écrit valide l’export. Le contrôle complémentaire de l’édition distingue désormais l’alias actif, l’identité commune des deux occurrences, la dissociation, puis la recatégorisation.
+
+Sur le rejeu de `f56f660`, l’édition de l’alias, la dissociation, la
+recatégorisation et le retrait de l’occurrence synthétique ont réussi dans
+WebView2. Le test suivant n’a pas pu préparer les deux fragments à
+fusionner. Leur ajout est maintenant fait par la recherche de la carte,
+avec une occurrence libre exacte, une substitution active et une mention
+surlignée vérifiées pour chaque fragment. La sélection depuis le texte
+reste testée plus haut dans les mêmes scénarios. Après Ctrl+clic, le banc
+exige deux sélections, puis compare la valeur de remplacement de la
+mention fusionnée, et non le seul nom de l’alias, à l’aperçu, au fichier et
+à la revue rouverte après redémarrage.
+
+Pour la boîte native de sauvegarde, le pilote attend le champ visible
+et accepte le contrôle de nom uniquement s’il est identifié par le
+fournisseur, son libellé ou le nom prérempli de la fixture.
+Le nom est relu à l’identique avant validation ; une destination déjà
+existante ou étrangère à la fixture est refusée. Si les contrôles ne sont
+pas accessibles, seuls des compteurs de contrôles sont journalisés et
+le test reste en échec. La présence du fichier réellement exporté et
+sa restauration restent requises.

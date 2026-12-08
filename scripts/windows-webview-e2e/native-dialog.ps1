@@ -5,6 +5,19 @@ param(
     [switch]$Save
 )
 $ErrorActionPreference = 'Stop'
+if ($Save) {
+    # Never submit an existing file or another document with this synthetic harness.
+    $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
+    if (![IO.Path]::IsPathRooted($Path) -or [IO.Path]::GetFullPath($Path) -cne $Path -or
+        [IO.Path]::GetFileName($Path) -cnotin @('synthetic-new.anon.md', 'synthetic-v2.anon.md') -or
+        (Test-Path -LiteralPath $Path) -or
+        !(Test-Path -LiteralPath $fixture -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine
+            'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33') {
+        Write-Output 'Native picker: rejected non-synthetic or existing Save destination'
+        exit 4
+    }
+}
 # Win32 common dialog controls driven under the same Windows account. Avoid
 # synchronous UIAutomation Invoke on a hosted desktop: it can block even after
 # displaying the native modal, defeating the original script's polling bound.
@@ -27,6 +40,8 @@ public static class PcSyntheticFileDialog {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int len);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg,
         IntPtr wp, string text, uint flags, uint ms, out IntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg,
+        IntPtr wp, StringBuilder text, uint flags, uint ms, out IntPtr result);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
 
     public static IntPtr Find(int processId, string caption) {
@@ -67,6 +82,39 @@ public static class PcSyntheticFileDialog {
             ? legacy : IntPtr.Zero;
     }
 
+    private static string ReadEdit(IntPtr edit, int capacity) {
+        IntPtr result;
+        StringBuilder text = new StringBuilder(capacity);
+        if (SendMessageTimeout(edit, 0x000D, (IntPtr)capacity, text, 0x0002, 2000, out result) == IntPtr.Zero)
+            return null;
+        return text.ToString();
+    }
+
+    public static IntPtr SaveEditBySyntheticDefault(IntPtr dialog, out int visibleEdits) {
+        // Some themed shell Save dialogs do not put their actual Edit
+        // inside the usual 1148 HWND. Never choose an arbitrary first Edit:
+        // fingerprint the known pre-filled fixture basename as well.
+        List<IntPtr> choices = new List<IntPtr>();
+        int owner, count = 0;
+        GetWindowThreadProcessId(dialog, out owner);
+        EnumChildWindows(dialog, (child, data) => {
+            int pid; GetWindowThreadProcessId(child, out pid);
+            string type = Class(child);
+            if (pid != owner || !IsWindowVisible(child) || !IsWindowEnabled(child) ||
+                !(type == "Edit" || type.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))) return true;
+            count++;
+            if (IsSyntheticDefault(ReadEdit(child, 260))) choices.Add(child);
+            return true;
+        }, IntPtr.Zero);
+        visibleEdits = count;
+        return choices.Count == 1 ? choices[0] : IntPtr.Zero;
+    }
+
+    public static bool IsSyntheticDefault(string value) {
+        return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string Submit(IntPtr dialog, IntPtr edit, string path) {
         IntPtr ok = GetDlgItem(dialog, 1);
         if (ok == IntPtr.Zero || Class(ok) != "Button" || !IsWindowEnabled(ok)) return "ok_unavailable";
@@ -75,6 +123,8 @@ public static class PcSyntheticFileDialog {
         // peers; BM_CLICK posted to the exact native OK button (no key injection).
         if (SendMessageTimeout(edit, 0x000C, IntPtr.Zero, path, 0x0002, 2000, out result) == IntPtr.Zero
             || result == IntPtr.Zero) return "filename_write_failed";
+        if (!String.Equals(ReadEdit(edit, path.Length + 2), path, StringComparison.Ordinal))
+            return "filename_readback_failed";
         return PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero) ? "submitted" : "post_failed";
     }
 }
@@ -87,42 +137,41 @@ function Submit-SaveViaAccessibility([IntPtr]$Dialog, [int]$OwnerPid, [string]$F
     $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $edit = [System.Windows.Automation.ControlType]::Edit
-    # Depending on the common dialog provider, the filename ID can be
-    # exposed on the edit itself or on its container.
-    $hosts = @('FileNameControlHost', '1148') | ForEach-Object {
-        $root.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($id, $_)) |
-            ForEach-Object { $_ }
+    $combo = [System.Windows.Automation.ControlType]::ComboBox
+    $label = '^(File name|Nom du fichier)\s*:?$'
+    $visibleWithValue = 0
+    $fields = @(foreach ($field in $root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition)) {
+        $current = $field.Current
+        if ($current.ProcessId -ne $OwnerPid -or !$current.IsEnabled -or $current.IsOffscreen -or
+            ($current.ControlType -ne $edit -and $current.ControlType -ne $combo)) { continue }
+        $candidate = $null
+        if (!$field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$candidate) -or
+            $candidate.Current.IsReadOnly) { continue }
+        $visibleWithValue++
+        $parent = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($field)
+        $hostId = if ($null -ne $parent) { $parent.Current.AutomationId } else { '' }
+        if ($current.AutomationId -in 'FileNameControlHost', '1148' -or
+            $hostId -in 'FileNameControlHost', '1148' -or $current.Name -match $label -or
+            ($null -ne $current.LabeledBy -and $current.LabeledBy.Current.Name -match $label) -or
+            [PcSyntheticFileDialog]::IsSyntheticDefault($candidate.Current.Value)) {
+            [PSCustomObject]@{ Type = $current.ControlType; Value = $candidate }
+        }
+    })
+    $edits = @($fields | Where-Object Type -eq $edit)
+    # Providers sometimes expose both the combo container and its own Edit.
+    # Prefer the unique actual Edit; reject ambiguity rather than guessing.
+    if ($edits.Count -gt 1 -or ($edits.Count -eq 0 -and $fields.Count -ne 1)) {
+        return "accessibility_filename_unavailable (visible_writable=${visibleWithValue}; verified=$($fields.Count))"
     }
-    $fields = @($hosts | ForEach-Object {
-        if ($_.Current.ControlType -eq $edit) { $_ }
-        $_.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit)) |
-            ForEach-Object { $_ }
-    } | Where-Object { $_.Current.ProcessId -eq $OwnerPid -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen } |
-        Group-Object -Property { $_.GetRuntimeId() -join ':' } | ForEach-Object { $_.Group[0] })
-    if ($fields.Count -eq 0) {
-        # Some save dialogs expose the filename edit directly with the
-        # shell's edit ID. Require its filename label as well as that ID.
-        $fields = @($root.FindAll($scope, [System.Windows.Automation.PropertyCondition]::new($type, $edit)) |
-            ForEach-Object { $_ } | Where-Object {
-                $current = $_.Current
-                $current.ProcessId -eq $OwnerPid -and $current.IsEnabled -and !$current.IsOffscreen -and
-                    $current.AutomationId -eq '1001' -and (
-                        $current.Name -match '^(File name|Nom du fichier)\s*:?$' -or
-                        ($null -ne $current.LabeledBy -and
-                            $current.LabeledBy.Current.Name -match '^(File name|Nom du fichier)\s*:?$'))
-            })
-    }
-    if ($fields.Count -ne 1) { return 'accessibility_filename_unavailable' }
+    $value = if ($edits.Count -eq 1) { $edits[0].Value } else { $fields[0].Value }
     $okType = [System.Windows.Automation.ControlType]::Button
-    $okCondition = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@(
-        [System.Windows.Automation.PropertyCondition]::new($id, '1')
-        [System.Windows.Automation.PropertyCondition]::new($type, $okType)
-    ))
-    $buttons = $root.FindAll($scope, $okCondition)
-    if ($buttons.Count -ne 1 -or $buttons[0].Current.ProcessId -ne $OwnerPid -or
-        !$buttons[0].Current.IsEnabled -or $buttons[0].Current.IsOffscreen) { return 'accessibility_ok_unavailable' }
-    $value = $fields[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    if ($value.Current.IsReadOnly) { return 'accessibility_filename_readonly' }
+    $okCondition = [System.Windows.Automation.PropertyCondition]::new($type, $okType)
+    $buttons = @($root.FindAll($scope, $okCondition) | ForEach-Object { $_ } | Where-Object {
+        $it = $_.Current
+        $it.ProcessId -eq $OwnerPid -and $it.IsEnabled -and !$it.IsOffscreen -and
+            ($it.AutomationId -eq '1' -or $it.Name -match '^(Save|Enregistrer)$')
+    })
+    if ($buttons.Count -ne 1) { return 'accessibility_ok_unavailable' }
     $value.SetValue($Filename)
     if (![string]::Equals($value.Current.Value, $Filename, [StringComparison]::Ordinal)) {
         return 'accessibility_filename_readback_failed'
@@ -136,16 +185,29 @@ $end = [DateTime]::UtcNow.AddSeconds(24)
 $image = [IO.Path]::GetFileNameWithoutExtension($Application)
 $sawDialog = $false
 $lastStage = 'no_filename_control'
-$fallbackAttempted = $false
+$fallbackAfter = [DateTime]::MinValue
+$lastFallback = ''
 $loggedStage = $false
+$nativeCount = -1
 while ([DateTime]::UtcNow -lt $end) {
     $owners = @(Get-Process -Name $image -ErrorAction SilentlyContinue | Where-Object Path -eq $Application)
     if ($owners.Count -eq 1) {
         $dialog = [PcSyntheticFileDialog]::Find($owners[0].Id, $Title)
         if ($dialog -ne [IntPtr]::Zero) {
-            if (!$sawDialog) { Write-Output 'Native picker: expected owned dialog visible' }
+            if (!$sawDialog) {
+                Write-Output 'Native picker: expected owned dialog visible'
+                $fallbackAfter = [DateTime]::UtcNow.AddMilliseconds(700)
+            }
             $sawDialog = $true
             $file = [PcSyntheticFileDialog]::FilenameEdit($dialog)
+            if ($Save -and $file -eq [IntPtr]::Zero) {
+                $visibleEdits = 0
+                $file = [PcSyntheticFileDialog]::SaveEditBySyntheticDefault($dialog, [ref]$visibleEdits)
+                if ($file -eq [IntPtr]::Zero -and $visibleEdits -ne $nativeCount) {
+                    Write-Output "Native picker: visible editable Save HWNDs $visibleEdits"
+                    $nativeCount = $visibleEdits
+                }
+            }
             $stage = if ($file -eq [IntPtr]::Zero) { 'no_filename_control' } else {
                 [PcSyntheticFileDialog]::Submit($dialog, $file, $Path)
             }
@@ -158,13 +220,17 @@ while ([DateTime]::UtcNow -lt $end) {
                 $lastStage = $stage
                 $loggedStage = $true
             }
-            if ($Save -and !$fallbackAttempted) {
-                # Driver.dialog has an outer timeout and kills this helper
-                # even if a cross-process accessibility provider stalls.
-                $fallbackAttempted = $true
+            if ($Save -and [DateTime]::UtcNow -ge $fallbackAfter) {
+                # Wait for the shell provider to materialize its Save controls
+                # and retry within the existing deadline. Driver.dialog also
+                # kills this helper if a cross-process provider stalls.
+                $fallbackAfter = [DateTime]::UtcNow.AddMilliseconds(800)
                 $probe = try { Submit-SaveViaAccessibility $dialog $owners[0].Id $Path }
                          catch { 'accessibility_provider_failed' }
-                Write-Output "Native picker: save fallback $probe"
+                if ($probe -ne $lastFallback) {
+                    Write-Output "Native picker: save fallback $probe"
+                    $lastFallback = $probe
+                }
                 if ($probe -eq 'submitted') { exit 0 }
             }
         }
