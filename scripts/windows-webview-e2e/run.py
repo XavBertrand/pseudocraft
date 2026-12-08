@@ -15,8 +15,10 @@ import time
 import urllib.request
 from urllib.error import HTTPError
 
-KEY = "element-6066-11e4-a52e-4f735466cecf"
-PIN = "c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33"
+# Public W3C WebDriver serialized element property: https://www.w3.org/TR/webdriver/#elements
+W3C_ELEMENT_FIELD = "element-6066-11e4-a52e-4f735466cecf"
+# Public SHA-256 of crates/anonym-service/tests/fixtures/ocr-review/printed.pdf.
+SYNTHETIC_PDF_SHA256 = "c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33"
 
 
 class Failure(Exception):
@@ -95,7 +97,7 @@ class Driver:
         for _ in range(210):
             node = self.script(code, xpath)
             if node:
-                return node[KEY]
+                return node[W3C_ELEMENT_FIELD]
             time.sleep(.2)
         # Report only closed, content-free UI state. Do not print selector
         # literals, candidate aliases, source text, screenshots or host paths.
@@ -126,7 +128,7 @@ class Driver:
     def control_click(self, xpath):
         element_id = self.locate(xpath)
         self.scroll_to(element_id)
-        element = {KEY: element_id}
+        element = {W3C_ELEMENT_FIELD: element_id}
         self.cmd(self.session + "/actions", {"actions": [
             {"type": "key", "id": "keyboard", "actions": [
                 {"type": "keyDown", "value": "\ue009"},
@@ -146,7 +148,7 @@ class Driver:
         # can then cover it inside the split pane; center it before genuine input.
         self.script("""
             arguments[0].scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
-        """, {KEY: element})
+        """, {W3C_ELEMENT_FIELD: element})
 
     def click(self, xpath):
         element = self.locate(xpath)
@@ -164,7 +166,7 @@ class Driver:
     def hover(self, xpath):
         element = self.locate(xpath)
         self.scroll_to(element)
-        self.pointer([{"type": "pointerMove", "duration": 120, "x": 0, "y": 0, "origin": {KEY: element}}])
+        self.pointer([{"type": "pointerMove", "duration": 120, "x": 0, "y": 0, "origin": {W3C_ELEMENT_FIELD: element}}])
 
     def pointer(self, actions):
         self.cmd(self.session + "/actions", {"actions": [{
@@ -175,11 +177,11 @@ class Driver:
         start, end = self.locate(source), self.locate(destination)
         self.scroll_to(start)
         self.pointer([
-            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {KEY: start}},
+            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {W3C_ELEMENT_FIELD: start}},
             {"type": "pointerDown", "button": 0},
             {"type": "pointerMove", "duration": 130, "x": 12, "y": 0, "origin": "pointer"},
-            {"type": "pointerMove", "duration": 300, "x": -5, "y": 0, "origin": {KEY: end}},
-            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {KEY: end}},
+            {"type": "pointerMove", "duration": 300, "x": -5, "y": 0, "origin": {W3C_ELEMENT_FIELD: end}},
+            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {W3C_ELEMENT_FIELD: end}},
             {"type": "pause", "duration": 200},
             {"type": "pointerUp", "button": 0},
         ])
@@ -217,7 +219,7 @@ def check(stage, statement):
 
 def run(args, driver):
     exe, work, fixture = args.application.resolve(), args.work.resolve(), args.fixture.resolve()
-    check("fixture SHA-256 mismatch", hashlib.sha256(fixture.read_bytes()).hexdigest() == PIN)
+    check("fixture SHA-256 mismatch", hashlib.sha256(fixture.read_bytes()).hexdigest() == SYNTHETIC_PDF_SHA256)
     doc = work / "synthetic-webview.pdf"
     doc.write_bytes(fixture.read_bytes())
     export = work / "synthetic-new.anon.md"
@@ -331,7 +333,7 @@ def run(args, driver):
     check("confirmed map value differs from preview or Markdown",
           field in old_projection and field in old_bytes.decode("utf-8-sig")
           and email_mention not in old_projection)
-    check("source changed", hashlib.sha256(doc.read_bytes()).hexdigest() == PIN)
+    check("source changed", hashlib.sha256(doc.read_bytes()).hexdigest() == SYNTHETIC_PDF_SHA256)
     original_pids = process_ids(exe)
     check("staged executable process was not observed", original_pids)
     driver.step("stopping the first application process")
@@ -440,7 +442,9 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
         driver.screenshot(screenshots / "synthetic-map-before.png")
     driver.step("dragging just one visible original mention onto another")
     first_exact = f"{first_row}[@data-mention-key={literal(keys[0])}]"
+    start_gesture = driver.actions
     driver.drag(first_exact, second_row)
+    single_drag_actions = driver.actions - start_gesture
     moved_group = first_exact + "/ancestor::*[contains(@class,'identity-map-group')][1]"
     driver.locate(moved_group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(target_alias)}]")
     check("drag did not retain the destination alias", alias_value(driver, moved_group) == target_alias)
@@ -473,20 +477,60 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     check("card hover unexpectedly scrolled original source", start_scroll == driver.script(
         "return document.querySelector('.review-document-scroll').scrollTop"
     ))
-    driver.step("grouping by the real identity name with the click alternative")
+    driver.step("selecting two source occurrences and dragging both to one destination")
+    clear_map_selection(driver)
+    reveal_pair(driver, first_row, keys)
+    clear_map_selection(driver)
+    first_exact, other_exact = [f"{first_row}[@data-mention-key={literal(key)}]" for key in keys]
+    driver.click(first_exact)
+    driver.control_click(other_exact)
+    assert_selection_count(driver, 2)
+    start_gesture = driver.actions
+    driver.drag(first_exact, second_row)
+    multi_drag_actions = driver.actions - start_gesture
+    wait_folded_alias(driver, group, target_alias)
+    check("multi-drag altered the destination pseudonym", alias_value(driver, second) == target_alias)
+    driver.button("Annuler l’action")
+    wait_folded_alias(driver, group, first)
+    driver.button("Rétablir l’action")
+    wait_folded_alias(driver, group, target_alias)
+    driver.button("Annuler l’action")
+    wait_folded_alias(driver, group, first)
+
+    driver.step("grouping Ctrl-selected mentions directly with the final selected target")
+    reveal_pair(driver, first_row, keys)
+    clear_map_selection(driver)
+    start_gesture = driver.actions
+    driver.click(first_exact)
+    driver.control_click(other_exact)
+    driver.control_click(second_row)
+    assert_selection_count(driver, 3)
     driver.button("Regrouper")
+    direct_group_actions = driver.actions - start_gesture
+    wait_folded_alias(driver, group, target_alias)
+    check("direct grouping changed the chosen target pseudonym", alias_value(driver, second) == target_alias)
+    check("direct grouping opened an unnecessary identity picker", not driver.optional(
+        "//div[contains(@class,'identity-target-picker')]//input[@type='search']"
+    ))
+    driver.button("Annuler l’action")
+    wait_folded_alias(driver, group, first)
+    driver.button("Rétablir l’action")
+    wait_folded_alias(driver, group, target_alias)
+    driver.button("Annuler l’action")
+    wait_folded_alias(driver, group, first)
+
+    driver.step("using the separate search to associate with another identity")
+    clear_map_selection(driver)
+    driver.click(second_row)
+    driver.button("Associer à une autre identité")
     driver.type("//div[contains(@class,'identity-target-picker')]//input[@type='search']", "gabarit")
     driver.click("//div[contains(@class,'identity-target-picker')]//button[.//strong[normalize-space(.)='gabarit']]")
-    check("direct grouping emitted a different underlying alias", alias_value(driver, second) == first)
+    wait_alias(driver, second, first)
 
-    driver.step("renaming and then detaching an identity without modifying the remaining alias")
-    driver.click(group + "//button[starts-with(@aria-label,'Renommer l’identité réelle')]")
-    rename = "//input[@aria-label='Nom réel de l’identité']"
-    driver.clear(rename)
-    driver.type(rename, "Référent Alpha")
-    driver.button("Valider")
-    driver.locate(group + "//button[contains(@class,'identity-map-alias') and contains(@title,'Référent Alpha')]")
-    check("renaming the real identity changed its pseudonym", alias_value(driver, group) == first)
+    driver.step("editing the pseudonym directly before detaching an occurrence")
+    set_alias(driver, group, "Référent Alpha")
+    wait_alias(driver, second, "Référent Alpha")
+    first = "Référent Alpha"
 
     driver.click(second_row)
     driver.button("Dissocier")
@@ -512,6 +556,13 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     check("merged span has no exact replacement", fused_alias and fused_alias != "motif central")
 
     choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
+    driver.step("opening a pending identity decision directly from its status on the map")
+    pending = "//button[@data-decision-key and normalize-space(.)='À décider']"
+    pending_camille = mention_group("Camille") + pending
+    driver.click(pending_camille if driver.optional(pending_camille) else pending)
+    inline = "//*[@id='review-inline-decision']"
+    driver.locate(inline + "//button[starts-with(normalize-space(.),'Associer à une identité existante')]")
+    driver.locate(inline + "//button[starts-with(normalize-space(.),'Créer une nouvelle identité')]")
     driver.step("masking only the eligible unresolved person mentions")
     batch = "//button[contains(@class,'identity-neutral-batch')]"
     neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
@@ -528,7 +579,10 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     observed = driver.script(MEASURE, study["lines"][0]["text"])
     check("direct actions corrupted the original", observed and observed["text"] == fixture_text)
     print("Native identity study, after direct actions: " + json.dumps(
-        {**totals(study, observed), "webdriver_actions": driver.actions - before, "neutral_replacements": neutral_count}, sort_keys=True))
+        {**totals(study, observed), "webdriver_actions": driver.actions - before,
+         "single_drag_actions": single_drag_actions, "selected_multi_drag_actions": multi_drag_actions,
+         "direct_group_actions_including_selection": direct_group_actions,
+         "neutral_replacements": neutral_count}, sort_keys=True))
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
@@ -539,6 +593,7 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     check("reference wording has been altered", "son père" in projection and "DEMO-2031" in output_text)
     check("active neutral markers differ between the map and export",
           all(marker in projection and marker in output_text for marker in replacements))
+    driver.step("restoring the edited Markdown exactly through the application")
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     driver.type(text_field, projection)
@@ -567,7 +622,10 @@ def literal(value):
 
 
 def choose_option(driver, xpath):
-    option = driver.cmd(driver.session + "/element", {"using": "xpath", "value": xpath})[KEY]
+    # Scroll the actual select, not its popup option (which has no DOM box).
+    select = driver.locate(f"({xpath})/parent::select")
+    driver.scroll_to(select)
+    option = driver.cmd(driver.session + "/element", {"using": "xpath", "value": xpath})[W3C_ELEMENT_FIELD]
     driver.cmd(f"{driver.session}/element/{option}/click", {})
     driver.actions += 1
 
@@ -634,6 +692,31 @@ def alias_value(driver, group, not_alias=None):
     if not_alias:
         alias += "[normalize-space(.)!=" + literal(not_alias) + "]"
     return driver.text(alias)
+
+
+def clear_map_selection(driver):
+    clear = "//button[normalize-space(.)='Désélectionner']"
+    if driver.optional(clear):
+        driver.click(clear)
+
+
+def assert_selection_count(driver, count):
+    driver.locate(f"//*[@aria-label='Actions sur les mentions sélectionnées']/strong[starts-with(normalize-space(.),'{count} ')]")
+
+
+def reveal_pair(driver, row, keys):
+    driver.click(f"//pre//mark[@data-mention={literal(keys[1])}]")
+    for key in keys:
+        driver.locate(f"{row}[@data-mention-key={literal(key)}]")
+
+
+def wait_alias(driver, group, expected):
+    driver.locate(group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(expected)}]")
+
+
+def wait_folded_alias(driver, group, expected):
+    driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
+    wait_alias(driver, group, expected)
 
 
 def set_alias(driver, group, alias):
