@@ -1,5 +1,5 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import { Ellipsis, Pencil, RotateCw, Pin } from "lucide-react";
+import { Pencil, RotateCw, Pin, X, Plus } from "lucide-react";
 import type { ManualSpan, MappingTarget } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -8,6 +8,8 @@ export type MapRow = {
   key: string; span: Range; category: NameCategory; value: string;
   units: readonly [number, number]; page?: number;
   canExclude?: boolean;
+  canRestore?: boolean;
+  manual?: boolean;
   target?: MappingTarget; status: "automatic" | "confirmed" | "pending" | "excluded";
 };
 export type MapAlias = { target: MappingTarget; label: string; category: NameCategory; colorIndex?: number };
@@ -20,18 +22,25 @@ const colors = [
   "#654a9e", "#326e3b", "#9d3c31", "#166d83", "#87521d", "#476130",
   "#a23773", "#425f80", "#5142a0", "#13745d", "#8d4770", "#7d5a28", "#3b7783",
 ];
-function identityColor({ target, colorIndex }: MapAlias) {
+export function identityColor({ target, colorIndex }: MapAlias) {
   const index = colorIndex ?? (target.kind === "existing" ? target.group : target.anchor.start);
   return colors[index % colors.length];
 }
 const rowHeight = 34;
 
 export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo, onUndo, onRedo,
-  onLink, onExclude, onAdd, onOriginal, onAlias }: {
+  onLink, onExclude, onRestore, onAdd, onAddBatch, onOriginal, onAlias,
+  focused, onFocusMention, onDecisions, onOther }: {
   rows: MapRow[]; aliases: MapAlias[]; text: string; disabled: boolean; english: boolean;
   undo: boolean; redo: boolean; onUndo(): void; onRedo(): void;
   onLink(rows: MapRow[], target: MappingTarget): void;
   onExclude(row: MapRow): void;
+  onRestore(row: MapRow): void;
+  onAddBatch(hits: Range[], category: NameCategory): void;
+  focused?: string;
+  onFocusMention(key: string): void;
+  onDecisions(): void;
+  onOther(): void;
   onAdd(value: string, category: NameCategory, start: number, end: number): void;
   onOriginal(): void;
   onAlias(alias: MapAlias, value?: string): void;
@@ -50,11 +59,14 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   const [dragging, setDragging] = useState<string>();
   const [dropTarget, setDropTarget] = useState<string>();
   const [editing, setEditing] = useState<{ key: string; value: string }>();
-  const [menu, setMenu] = useState<string>();
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [markedHits, setMarkedHits] = useState<Set<number>>(new Set());
+  const [needsSelection, setNeedsSelection] = useState(false);
+  const [excludedNotice, setExcludedNotice] = useState<string>();
 
   const lookup = useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
   const selected = rows.filter(row => picked.has(row.key) && row.status !== "excluded");
-  const active = lookup.get(pinned ?? over ?? "") ?? selected[0];
+  const active = lookup.get(pinned ?? focused ?? over ?? "") ?? selected[0];
   const [from, to] = active?.units ?? [0, 0];
   const precedingLine = from > 0 ? text.lastIndexOf("\n", from - 1) : -1;
   const previousLine = precedingLine > 0 ? text.lastIndexOf("\n", precedingLine - 1) : -1;
@@ -69,13 +81,30 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const visible = rows.filter(row =>
-    (filter === "all" || row.category === filter || row.status === filter)
+    (filter === "excluded" ? row.status === "excluded" : row.status !== "excluded")
+    && (filter === "all" || filter === "excluded" || row.category === filter || row.status === filter
+      || (filter === "manual" && row.manual) || (filter === "unassigned" && !row.target))
     && row.value.toLowerCase().includes(search.trim().toLowerCase()));
-  const grouped = new Map<string, MapRow[]>();
-  for (const row of visible.slice(0, limit)) {
-    const key = row.target ? targetKey(row.target) : row.status;
-    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  const duplicates = new Map<string, MapRow[]>();
+  for (const row of visible) {
+    const key = row.target && row.status !== "excluded" ? JSON.stringify([targetKey(row.target), row.value]) : row.key;
+    const items = duplicates.get(key) ?? [];
+    items.push(row);
+    duplicates.set(key, items);
   }
+  const compact = [...duplicates].flatMap(([key, group]) => {
+    const opened = expanded.has(key) || group.some(row => row.key === focused && row !== group[0]);
+    return (opened ? group : group.slice(0, 1)).map((row, i) => ({ row, key, count: i === 0 ? group.length : 1, opened }));
+  });
+  const grouped = new Map<string, typeof compact>();
+  for (const entry of compact.slice(0, limit)) {
+    const key = entry.row.target ? targetKey(entry.row.target) : entry.row.status;
+    const group = grouped.get(key) ?? [];
+    group.push(entry);
+    grouped.set(key, group);
+  }
+  const synchronizedTarget = (focused && lookup.get(focused)?.target) || active?.target;
+  const synchronizedHighlight = synchronizedTarget && targetKey(synchronizedTarget);
   const exactMatches = useMemo(() => {
     const matches: Range[] = [];
     const needle = query.trim();
@@ -166,30 +195,55 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     <header className="identity-map-tools">
       <label>{tr("Rechercher une mention", "Find a mention")}<input type="search" value={search}
         onChange={event => { setSearch(event.target.value); setLimit(60); }} /></label>
-      <label>{tr("Filtrer", "Filter")}<select value={filter} onChange={event => { setFilter(event.target.value); setLimit(60); }}>
+      <label>{tr("Filtrer", "Filter")}<select value={filter} onChange={event => {
+        if (event.target.value === "decisions") { onDecisions(); return; }
+        if (event.target.value === "other") { onOther(); return; }
+        setFilter(event.target.value); setLimit(60);
+      }}>
         <option value="all">{tr("Toutes les mentions", "All mentions")}</option>
-        <option value="pending">{tr("À associer", "Unassigned")}</option>
+        <option value="unassigned">{tr("Non associées", "Unassigned")}</option>
+        <option value="manual">{tr("Ajoutées manuellement", "Manually added")}</option>
+        <option value="decisions">{tr("Décisions à prendre", "Decisions to make")}</option>
+        <option value="other">{tr("Autres données sensibles", "Other sensitive data")}</option>
         <option value="person">{tr("Personnes", "People")}</option>
         <option value="organization">{tr("Organisations", "Organizations")}</option>
         <option value="excluded">{tr("Écartées", "Excluded")}</option>
       </select></label>
       <div className="review-controls">
-        <button type="button" className="button" disabled={disabled || !undo} onClick={onUndo}>{tr("Annuler l’action", "Undo action")}</button>
+        <button type="button" className="button" disabled={disabled || !undo} onClick={() => { setExcludedNotice(undefined); onUndo(); }}>{tr("Annuler l’action", "Undo action")}</button>
         <button type="button" className="button" disabled={disabled || !redo} onClick={onRedo}>{tr("Rétablir l’action", "Redo action")}</button>
         <button type="button" className="button" disabled={disabled} onClick={() => setAdding(!adding)}>{tr("Ajouter une mention", "Add a mention")}</button>
       </div>
     </header>
+    {excludedNotice && lookup.get(excludedNotice)?.status === "excluded" && <p className="review-meta" role="status">
+      {tr("Faux positif écarté : la mention restera en clair. Vous pouvez la réintégrer.", "False positive excluded: the mention will remain visible. You can restore it.")}
+      {" "}<button type="button" className="text-button" disabled={disabled} onClick={() => {
+        const row = lookup.get(excludedNotice);
+        if (row?.canRestore) onRestore(row);
+        setExcludedNotice(undefined);
+      }}>{tr("Réintégrer", "Restore")}</button>
+    </p>}
     {adding && <div className="identity-map-add">
-      <label>{tr("Texte à retrouver", "Text to find")}<input value={query} maxLength={200} onChange={event => setQuery(event.target.value)} /></label>
+      <label>{tr("Texte à retrouver", "Text to find")}<input value={query} maxLength={200} onChange={event => { setQuery(event.target.value); setMarkedHits(new Set()); }} /></label>
       <label>{tr("Type de mention", "Mention type")}<select value={newCategory} onChange={event => setNewCategory(event.target.value as NameCategory)}>
         <option value="person">{tr("Personne", "Person")}</option><option value="organization">{tr("Organisation", "Organization")}</option>
       </select></label>
       <button type="button" className="button" onClick={onOriginal}>{tr("Sélectionner dans le texte original", "Select in the original text")}</button>
       {query.trim() && exactMatches.length === 0 && <p>{tr("Aucune occurrence libre trouvée.", "No available occurrence found.")}</p>}
       <ul className="identity-map-hits">{exactMatches.map(({start, end}) =>
-        <li key={start}><button type="button" className="button" disabled={disabled} onClick={() => onAdd(text.slice(start, end), newCategory, start, end)}>
+        <li key={start}><input type="checkbox" checked={markedHits.has(start)} disabled={disabled}
+          aria-label={`${tr("Sélectionner l’occurrence", "Select occurrence")} ${text.slice(Math.max(0, start - 24), end + 24)}`}
+          onChange={event => {
+            const next = new Set(markedHits);
+            if (event.target.checked) next.add(start); else next.delete(start);
+            setMarkedHits(next);
+          }} /><button type="button" className="button" disabled={disabled} onClick={() => onAdd(text.slice(start, end), newCategory, start, end)}>
           {tr("Ajouter", "Add")} · {text.slice(Math.max(0, start - 24), start)}<mark>{text.slice(start, end)}</mark>{text.slice(end, end + 24)}
         </button></li>)}</ul>
+      {markedHits.size > 0 && <button className="button" type="button" disabled={disabled} onClick={() => {
+        onAddBatch(exactMatches.filter(hit => markedHits.has(hit.start)), newCategory);
+        setMarkedHits(new Set());
+      }}>{tr("Associer les occurrences sélectionnées à une nouvelle identité", "Link selected occurrences to a new identity")}</button>}
     </div>}
     <div className="identity-map-context" style={{ "--identity-color": contextAlias ? identityColor(contextAlias) : undefined } as CSSProperties}>
       <div className="identity-context-heading">
@@ -203,13 +257,35 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     </div>
     <p className="identity-map-totals" role="status">{rows.length} {tr("mentions", "mentions")} · {counts.size} {tr("identités", "identities")}</p>
     <div className="identity-map-labels"><strong>{tr("Mentions originales", "Original mentions")}</strong><span aria-hidden="true">→</span>
-      <strong>{tr("Identités pseudonymisées", "Pseudonymized identities")}</strong></div>
+      <div className="identity-map-column-title">
+        <strong>{tr("Identités pseudonymisées", "Pseudonymized identities")}</strong>
+        <button type="button" className={`button identity-new ${dragging ? "identity-drop-ready" : ""} ${dropTarget === "new-identity" ? "identity-drop-active" : ""}`}
+          disabled={disabled}
+          onClick={() => {
+            if (!selected.length || !selected.every(item => item.category === selected[0].category)) { setNeedsSelection(true); return; }
+            setNeedsSelection(false); link(selected, { kind: "new", anchor: selected[0].span });
+          }}
+          onDragOver={event => {
+            if (!disabled && dragging) { event.preventDefault(); setDropTarget("new-identity"); }
+          }} onDragLeave={() => setDropTarget(undefined)}
+          onDrop={event => {
+            event.preventDefault();
+            const row = lookup.get(event.dataTransfer.getData("text/x-pc-mention"));
+            const items = row && (picked.has(row.key) ? selected : [row]);
+            if (items?.length && items.every(item => item.category === items[0].category && item.status !== "excluded")) {
+              link(items, { kind: "new", anchor: items[0].span }); setNeedsSelection(false);
+            }
+            setDragging(undefined); setDropTarget(undefined);
+          }}><Plus size={14} aria-hidden="true" />{tr("Nouvelle identité", "New identity")}</button>
+      </div>
+    </div>
+    {needsSelection && <p role="status">{tr("Sélectionnez une ou plusieurs mentions du même type, ou glissez-les ici.", "Select mentions of the same type, or drag them here.")}</p>}
     {[...grouped].map(([key, group]) => {
       const alias = labels.get(key);
       const lineEnd = (group.length * rowHeight) / 2;
-      return <div key={key} className={`identity-map-group ${highlight && highlight !== key ? "identity-map-muted" : ""} ${alias ? "identity-linked" : ""}`}
+      return <div key={key} className={`identity-map-group ${(highlight ?? synchronizedHighlight) && (highlight ?? synchronizedHighlight) !== key ? "identity-map-muted" : ""} ${alias ? "identity-linked" : ""}`}
         style={{ "--identity-color": alias ? identityColor(alias) : undefined } as CSSProperties}>
-        <ul>{group.map(row => <li key={row.key} className="identity-map-row">
+        <ul>{group.map(({ row, key: occurrenceGroup, count, opened }) => <li key={row.key} className={`identity-map-row ${count > 1 ? "identity-row-folded" : ""} ${focused === row.key ? "identity-row-focused" : ""}`}>
           <button type="button" className="identity-map-mention" aria-pressed={picked.has(row.key)} draggable={!disabled && row.status !== "excluded"}
             title={row.value} aria-describedby={alias ? `identity-alias-${key}` : undefined}
             onDragStart={event => {
@@ -218,12 +294,12 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
               setDragging(row.key);
             }}
             onDragEnd={() => { setDragging(undefined); setDropTarget(undefined); }}
-            onMouseEnter={() => { setOver(row.key); setHighlight(key); }}
+            onMouseEnter={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key); }}
             onMouseLeave={() => setHighlight(undefined)}
-            onFocus={() => { setOver(row.key); setHighlight(key); }}
+            onFocus={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key); }}
             onBlur={event => { if (!event.currentTarget.closest("li")?.contains(event.relatedTarget)) setHighlight(undefined); }}
             onClick={() => {
-              setOver(row.key);
+              setOver(row.key); onFocusMention(row.key);
               const next = new Set(picked);
               if (next.has(row.key)) next.delete(row.key); else next.add(row.key);
               setPicked(next);
@@ -233,24 +309,30 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
               : row.status === "excluded" ? tr("Écartée", "Excluded")
               : row.status === "automatic" ? tr("Auto", "Auto") : tr("Confirmée", "Confirmed")}</small>
           </button>
-          {row.canExclude && <div className="identity-row-menu">
-            <button type="button" className="identity-icon" disabled={disabled}
-              aria-label={tr(`Actions pour ${row.value}`, `Actions for ${row.value}`)} aria-expanded={menu === row.key}
-              onClick={() => setMenu(menu === row.key ? undefined : row.key)}><Ellipsis size={15} aria-hidden="true" /></button>
-            {menu === row.key && <div className="identity-menu-popover">
-              <small>{tr("Ce passage restera visible dans l’export.", "This passage will remain visible in the export.")}</small>
-              <button type="button" className="text-button" disabled={disabled}
-                onClick={() => { onExclude(row); setMenu(undefined); }}>{tr("Faux positif", "False positive")}</button>
-            </div>}
-          </div>}
+          <div className="identity-row-menu">
+            {count > 1 && <button type="button" className="identity-icon" aria-expanded={opened}
+              aria-label={`${row.value} : ${count} ${tr("occurrences", "occurrences")}`}
+              onClick={() => {
+                const next = new Set(expanded);
+                if (opened) next.delete(occurrenceGroup); else next.add(occurrenceGroup);
+                setExpanded(next);
+              }}>×{count}</button>}
+            {row.canExclude && <button type="button" className="identity-icon identity-exclude" disabled={disabled}
+              aria-label={`${tr("Écarter le faux positif", "Exclude false positive")} : ${row.value}`}
+              title={tr("Faux positif : cette mention restera en clair.", "False positive: keep this mention visible.")}
+              onClick={() => { onExclude(row); setExcludedNotice(row.key); }}><X size={15} aria-hidden="true" /></button>}
+            {row.canRestore && <button type="button" className="identity-icon" disabled={disabled}
+              aria-label={`${tr("Réintégrer", "Restore")} : ${row.value}`}
+              onClick={() => onRestore(row)}><RotateCw size={15} aria-hidden="true" /></button>}
+          </div>
         </li>)}</ul>
         <div className="identity-map-connector" aria-hidden="true">
           {alias && <svg style={{ height: group.length * rowHeight }} viewBox={`0 0 100 ${group.length * rowHeight}`} preserveAspectRatio="none">
-            {group.map((row, i) => <path key={row.key} d={`M 0 ${(i + .5) * rowHeight} C 44 ${(i + .5) * rowHeight}, 56 ${lineEnd}, 99 ${lineEnd}`} />)}
+            {group.map(({row}, i) => <path key={row.key} d={`M 0 ${(i + .5) * rowHeight} C 44 ${(i + .5) * rowHeight}, 56 ${lineEnd}, 99 ${lineEnd}`} />)}
             <path d={`M 92 ${lineEnd - 3} L 99 ${lineEnd} L 92 ${lineEnd + 3}`} />
           </svg>}
         </div>
-        {alias ? aliasButton(alias, group)
+        {alias ? aliasButton(alias, group.map(entry => entry.row))
           : <p>{key === "excluded" ? tr("Non pseudonymisées", "Not pseudonymized") : tr("Non associées", "Unassigned")}</p>}
       </div>;
     })}
@@ -258,7 +340,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       <span>{tr("Autres alias disponibles", "Other available aliases")}</span><span aria-hidden="true">→</span>
       <div className="review-controls">{targets.filter(alias => !grouped.has(targetKey(alias.target))).slice(0, 60).map(alias => aliasButton(alias, []))}</div>
     </div>}
-    {visible.length > limit && <button type="button" className="button" onClick={() => setLimit(limit + 60)}>{tr("Voir davantage", "Show more")} ({visible.length - limit})</button>}
+    {compact.length > limit && <button type="button" className="button" onClick={() => setLimit(limit + 60)}>{tr("Voir davantage", "Show more")} ({compact.length - limit})</button>}
     {selected.length > 0 && <div className="review-controls">
       <strong>{selected.length} {tr("sélectionnée(s)", "selected")}</strong>
       <label>{tr("Rattacher à", "Link to")} <select value="" disabled={disabled} onChange={event => {
@@ -267,8 +349,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
         <option value="">{tr("Choisir un alias", "Choose an alias")}</option>
         {targets.map(alias => <option key={targetKey(alias.target)} value={targetKey(alias.target)}>{alias.label}</option>)}
       </select></label>
-      <button type="button" className="button" disabled={disabled || !selected.every(row => row.category === selected[0].category)}
-        onClick={() => link(selected, { kind: "new", anchor: selected[0].span })}>{tr("Créer une identité distincte", "Create separate identity")}</button>
+
       <button type="button" className="button" onClick={() => setPicked(new Set())}>{tr("Désélectionner", "Clear selection")}</button>
     </div>}
   </section>;

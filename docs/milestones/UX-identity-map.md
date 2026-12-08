@@ -75,3 +75,72 @@ Deux scénarios d’interface protègent le raccourci direct : le déplacement
 dessine une courbe par occurrence et recalcule les groupes ; une valeur en
 revue obligatoire ne peut pas être écartée depuis la carte et continue à
 bloquer l’export direct après modification de l’alias d’une personne.
+
+## Revue unifiée sur un seul écran
+
+Le document sélectionnable et la carte sont deux panneaux du même brouillon.
+La taille s’ajuste au clavier ou à la souris ; chaque panneau peut être
+agrandi. Le focus d’une occurrence relie le marquage du texte et son groupe.
+Une sélection ouvre un formulaire près de la plage, et peut être rattachée
+à un alias existant, généré ou personnalisé. L’ajout reprouve l’intervalle
+UTF-8 et l’absence de chevauchement côté Rust. Dans la carte, l’ajout
+textuel peut associer plusieurs occurrences explicitement cochées. Une
+identité peut aussi être créée par clic ou dépôt dans la colonne des alias.
+
+Les occurrences strictement identiques ne sont repliées que si elles ont
+déjà la même identité ; développer le groupe laisse toutes les occurrences
+éditables séparément. La croix n’est disponible que pour les propositions
+automatiques non soumises à une décision obligatoire. Elle indique que le
+passage restera visible, avec réintégration ou annulation. Le contrôle
+natif des plages critiques reste prioritaire, y compris si l’interface
+est contournée. Les décisions et l’inspection des autres substitutions se
+déplient sans quitter la revue.
+
+Après OCR, la revue peut afficher la dernière page rendue et déjà disponible
+en mémoire. Elle ne recharge pas le PDF depuis le WebView, ne rend pas les
+autres pages à la demande et ne change ni l’OCR ni le worker LPAC. Les PDF
+natifs sans image déjà produite restent vérifiables en texte.
+
+## Audit : reprendre une ancienne revue ou remplacer un fichier
+
+Les révisions SQLite scellées par DPAPI conservent les dictionnaires, pas
+les occurrences, offsets, décisions, contextes OCR ni la projection
+originale nécessaire pour recréer une revue. Le journal conserve les
+empreintes, l’identité du fichier et, pour Markdown, une projection
+**pseudonymisée** servant à la restauration ; cela ne suffit pas pour
+réouvrir la carte historique. Une reprise sans analyser de nouveau
+demande un instantané de revue versionné, borné et chiffré, lié à l’export
+et à ses révisions. Une future édition doit vérifier les empreintes,
+réconcilier explicitement les décisions avec la révision active puis créer
+un nouveau brouillon. Pour un export antérieur sans instantané, seule
+une nouvelle analyse de l’original est possible ; elle n’est pas une
+restauration des décisions. Aucun bouton de reprise factice n’est ajouté.
+
+Le refus d’écrasement est contrôlé jusqu’au renommage natif atomique
+(`FILE_RENAME_INFO.ReplaceIfExists = 0` sous NTFS). Le journal actuel ne
+sait récupérer que le cas « destination absente ou déjà égale au nouvel
+artefact vérifié ». Un remplacement exige l’accord explicite lié à
+l’ancien artefact vérifié, une protection contre les courses et le
+remplacement d’un fichier différent, un journal de reprise de l’échange
+et un statut historique compatible avec l’ancien dictionnaire. Le choix
+**autre nom ou annuler** reste inchangé dans cette PR, qui ne simule pas
+un écrasement par suppression préalable.
+
+## Audit : variantes d’alias
+
+La casse est reproduite selon la mention. Un alias complet inséré dans
+une occurrence d’un seul mot peut recevoir un trait d’union ; un suffixe
+distingue des sorties qui ne peuvent pas partager la même clé de
+restauration exacte. Le bouton de changement d’alias préserve désormais
+le choix de rattachement existant : quand celui-ci avait fourni la forme
+« patronyme », cette preuve n’est plus remplacée par une forme « nom
+complet ». La validation d’un alias de personne est alignée sur le
+lecteur historique du dictionnaire : deux composants, les traits d’union
+restent possibles à l’intérieur d’un composant.
+
+Ne pas supprimer les suffixes ou normaliser silencieusement les clés
+de restauration. Deux originaux distincts qui produisent la même
+chaîne ne sont pas inversibles sans information supplémentaire. Le
+traitement d’une réponse LLM qui modifie la ponctuation, la casse ou
+le nombre de mots demande une stratégie explicite d’ambiguïté,
+distincte de la restauration exacte de l’export.

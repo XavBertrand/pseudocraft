@@ -431,6 +431,10 @@ fn explicit_alias_replacement_validates_collisions_and_keeps_each_export_restora
     ));
     assert!(matches!(use_alias(None, 0), Err(TxtError::InvalidSpan)));
     assert!(matches!(
+        use_alias(Some("Thaïs de Rivecourt"), 1),
+        Err(TxtError::InvalidSpan)
+    ));
+    assert!(matches!(
         session.rewrite(
             source.as_bytes(),
             use_alias(Some("Marc Bruneval"), 1).unwrap()

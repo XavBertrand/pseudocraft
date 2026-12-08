@@ -319,3 +319,42 @@ dialog::backdrop { background: #132d25a6; }
   background: color-mix(in srgb, var(--identity-color, #42735e) 19%, white);
   text-decoration: underline solid var(--identity-color, #42735e) 2px;
 }
+
+/* Split review: the left panel is the selectable source, not a workflow step. */
+.review-split { display: grid; grid-template-columns: minmax(0, var(--review-source-width, 39%)) minmax(0, 1fr); gap: .55rem; }
+.review-split-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.review-split-controls label { display: flex; align-items: center; gap: .35rem; font-size: .79rem; }
+.review-split-source, .review-split-map { grid-template-columns: minmax(0, 1fr); }
+.review-mapping-panel { min-width: 0; display: grid; align-content: start; gap: .45rem; }
+.review-mapping-panel[hidden], .review-document-panel[hidden] { display: none; }
+.review-document-panel { min-width: 0; display: grid; gap: .35rem; align-content: start; position: sticky; top: 0; align-self: start; }
+.review-document-panel h2 { font-size: .95rem; margin: 0; }
+.review-document-scroll { position: relative; overflow: auto; max-height: min(57dvh, 60rem); border: 1px solid var(--rule); border-radius: .45rem; background: white; }
+.review-document-scroll .review-preview { min-height: 12rem; margin: 0; padding: .65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-document-scroll mark { background: color-mix(in srgb, var(--mention-color, #42735e) 19%, white); cursor: pointer; }
+.review-document-scroll mark.source-mention-active { outline: 2px solid var(--mention-color, #42735e); }
+.review-selection-action { position: absolute; background: white; border: 1px solid var(--rule); border-radius: .4rem; width: min(280px, 94%); display: grid; gap: .4rem; padding: .5rem; box-shadow: 0 3px 14px #0002; z-index: 3; }
+.review-selection-action label { display: grid; min-width: 0; }
+.review-selection-action select, .review-selection-action input { min-width: 0; border: 1px solid var(--rule); padding: .2rem; }
+.review-source-fallback { font-size: .78rem; }
+.review-path { overflow-wrap: anywhere; }
+.case-shell .review-title-row h1 { font-size: clamp(1.05rem, 2.4vw, 1.65rem); overflow-wrap: anywhere; }
+.review-split .identity-map-card { min-width: 0; }
+.identity-map-column-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem; }
+.identity-new { padding: .26rem .40rem; min-height: 1.6rem; font-size: .73rem; text-transform: none; }
+.identity-new.identity-drop-ready { border: 1px dashed var(--forest); }
+.identity-new.identity-drop-active { outline: 2px solid var(--forest); }
+.identity-map-row .identity-row-menu { display: flex; }
+.identity-map-mention { padding-inline-end: 2.65rem; }
+.identity-map-row.identity-row-focused button.identity-map-mention { outline: 2px solid var(--identity-color, #42735e); outline-offset: -2px; }
+@media (max-width: 860px) {
+  .review-split { grid-template-columns: minmax(0, 1fr); }
+  .review-document-panel { position: static; }
+  .review-document-scroll { max-height: 37dvh; }
+}
+.review-document-title { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem; }
+.review-source-raster { display: block; width: 100%; height: auto; }
+.review-split-controls input[type="range"] { accent-color: var(--forest); }
+.review-document-note summary { font-size: .75rem; cursor: pointer; }
+.identity-row-folded .identity-map-mention { padding-inline-end: 3.35rem; }
+.review-selected-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -370,11 +370,11 @@ fn valid_custom_alias(alias: &str, category: Category) -> bool {
                 || (category == Category::Organization && c.is_ascii_digit())
         })
         && if category == Category::Person {
-            alias
-                .split_ascii_whitespace()
-                .filter(|part| part.chars().filter(|c| c.is_alphabetic()).count() >= 2)
-                .count()
-                >= 2
+            let mut parts = alias.split_ascii_whitespace();
+            let valid_part = |part: &str| part.chars().filter(|c| c.is_alphabetic()).count() >= 2;
+            parts.next().is_some_and(valid_part)
+                && parts.next().is_some_and(valid_part)
+                && parts.next().is_none()
         } else {
             alias.chars().filter(|c| c.is_alphabetic()).count() >= 2
         }

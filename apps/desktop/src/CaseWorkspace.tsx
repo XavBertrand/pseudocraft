@@ -55,6 +55,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
+  const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
   const [destination, setDestination] = useState<Destination>("protect");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<NameForm | null>(null);
@@ -189,11 +190,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
   }
 
-  function showReview(review: CaseReview) {
+  useEffect(() => {
+    if (!draft) setReviewRaster(null);
+  }, [draft]);
+
+  function showReview(review: CaseReview, raster?: OcrPreviewPage) {
     if (!sameSelection(selectionRef.current, review.selection)) return;
     setReviewError(null);
     setDraft(review);
     setReviewConflict(null);
+    setReviewRaster(raster?.image ? { token: review.token, image: raster.image, page: raster.page } : null);
   }
 
   const receiveDrop = useEffectEvent(async (event: CaseDropEvent) => {
@@ -387,7 +393,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const review = await approve(selection, ocr.sessionId, pages);
         if (!sameSelection(selectionRef.current, selection) || !sameSelection(selection, review.selection)) return;
         setOcr(null);
-        showReview(review);
+        showReview(review, ocr);
       } catch (error) {
         const page = error && typeof error === "object" && "ocr_page_blocked" in error
           && error.ocr_page_blocked && typeof error.ocr_page_blocked === "object"
@@ -592,6 +598,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }} canCreate={storageReady} onCreate={() => setNameForm({ mode: "create", value: "" })} />
       {draft ?
         <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
+    sourceRaster={reviewRaster?.token === draft.token ? reviewRaster : null}
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
     exporting={work === "export" || directPublishing} previewRequested={previewRequested}
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
