@@ -34,9 +34,20 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 root=$(pwd -P)
 tool_head=$(git rev-parse --verify HEAD)
 if [[ -n $revision && $probe != m7_pdf_end_to_end ]]; then fail '--revision exige --m7-pdf-e2e.'; fi
+if [[ $probe == m7_pdf_end_to_end && -z $revision ]]; then
+    fail 'Le banc de qualification isolé exige --revision avec le SHA de production.'
+fi
 head=$(git rev-parse --verify --end-of-options "${revision:-HEAD}^{commit}") || fail 'Révision Git illisible.'
 git cat-file -e "$head:crates/anonym-service/examples/pdfium_geometry_diagnostic.rs" ||
     fail 'La révision Git doit contenir le diagnostic M6C.4.'
+source_tree=$(git rev-parse "$head^{tree}")
+if [[ $probe == m7_pdf_end_to_end ]]; then
+    case "$head:$source_tree" in
+        28e0d09f5611104b5783a67bf12701eefac2dcb9:20c118d82437e6dc94d560d91396b5f1fc74c12c|\
+        0cab16cfbcd3b96280a62de74658efaf439ac521:13d94f0aa43df4106bdf959cd71c21662c8540da) ;;
+        *) fail 'Ce banc est qualifié uniquement pour les deux instantanés M7.2/M7.2.1 épinglés.' ;;
+    esac
+fi
 
 winpath() {
     local value=$1 result
@@ -88,6 +99,8 @@ if [[ $probe == m7_pdf_end_to_end ]]; then
     # overlay any library, model pin, runtime code or private input.
     git show "$tool_head:crates/anonym-service/examples/m7_pdf_end_to_end.rs" > \
         "$snapshot/crates/anonym-service/examples/m7_pdf_end_to_end.rs"
+    harness_digest=$(sha256sum -- "$snapshot/crates/anonym-service/examples/m7_pdf_end_to_end.rs")
+    harness_digest=${harness_digest%% *}
 fi
 out_base="${local_appdata%/}/PseudoCraft/geometry-diagnostic"
 mkdir -p -- "$out_base" || fail 'Impossible de créer le dossier privé Windows.'
@@ -212,5 +225,8 @@ done
 (cd -- "$output" && sha256sum -- "${binary_files[@]}" > SHA256SUMS) ||
     fail 'Impossible de calculer les empreintes des fichiers compilés.'
 printf '%s\n%s\n' "$head" "$tool_head" > "$output/REVISIONS"
+if [[ $probe == m7_pdf_end_to_end ]]; then
+    printf '%s\n%s\n' "$source_tree" "$harness_digest" >> "$output/REVISIONS"
+fi
 ready=1
 printf '\nDossier à transmettre à --build-dir : %s\n' "$output"

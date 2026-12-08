@@ -53,6 +53,81 @@ mod metrics {
             .count()
     }
 
+    /// Exact multiset of bounded ASCII decimal tokens. Preserve punctuation
+    /// and sign rather than guessing that a differently read value is correct.
+    /// This is deliberately not a measurement of table-cell associations.
+    fn decimal_values(text: &str) -> std::collections::BTreeMap<&str, usize> {
+        fn word(c: char) -> bool {
+            c.is_alphanumeric() || c == '_'
+        }
+        let bytes = text.as_bytes();
+        let mut values = std::collections::BTreeMap::new();
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            if !bytes[cursor].is_ascii_digit()
+                || text
+                    .get(..cursor)
+                    .and_then(|prefix| prefix.chars().next_back())
+                    .is_some_and(word)
+            {
+                cursor += 1;
+                continue;
+            }
+            let start = cursor;
+            while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
+                cursor += 1;
+            }
+            if !matches!(bytes.get(cursor), Some(b',' | b'.'))
+                || !bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit)
+            {
+                continue;
+            }
+            cursor += 1;
+            while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
+                cursor += 1;
+            }
+            if text[cursor..].chars().next().is_some_and(word)
+                || (matches!(bytes.get(cursor), Some(b',' | b'.'))
+                    && bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit))
+            {
+                // A code with two separators is not a decimal value.
+                while matches!(bytes.get(cursor), Some(b',' | b'.'))
+                    && bytes.get(cursor + 1).is_some_and(u8::is_ascii_digit)
+                {
+                    cursor += 1;
+                    while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
+                        cursor += 1;
+                    }
+                }
+                continue;
+            }
+            let signed_start = if start > 0
+                && matches!(bytes[start - 1], b'-' | b'+')
+                && !text[..start - 1].chars().next_back().is_some_and(word)
+            {
+                start - 1
+            } else {
+                start
+            };
+            *values.entry(&text[signed_start..cursor]).or_default() += 1;
+        }
+        values
+    }
+
+    fn decimals(gold: &str, observed: &str) -> (usize, usize, usize) {
+        let expected = decimal_values(gold);
+        let observed = decimal_values(observed);
+        let concordant: usize = expected
+            .iter()
+            .map(|(value, count)| (*count).min(observed.get(value).copied().unwrap_or_default()))
+            .sum();
+        (
+            expected.values().sum(),
+            concordant,
+            observed.values().sum::<usize>() - concordant,
+        )
+    }
+
     #[derive(Debug, Serialize)]
     pub struct Evidence {
         pub reference_chars: usize,
@@ -63,6 +138,11 @@ mod metrics {
         pub extraction_missing: usize,
         pub original_mentions_visible_after_export: Option<usize>,
         pub extracted_mentions_visible_after_export: Option<usize>,
+        pub reference_decimals: usize,
+        pub extracted_decimals_matching: usize,
+        pub extracted_decimals_extra: usize,
+        pub exported_decimals_matching: Option<usize>,
+        pub exported_decimals_extra: Option<usize>,
     }
 
     pub fn score(gold: &str, text: &str, sensitive: &[String], exported: Option<&str>) -> Evidence {
@@ -71,6 +151,9 @@ mod metrics {
         let exported = exported.map(projection);
         let chars: Vec<_> = gold.chars().collect();
         let words: Vec<_> = gold.split_whitespace().collect();
+        let (reference_decimals, extracted_decimals_matching, extracted_decimals_extra) =
+            decimals(&gold, &text);
+        let exported_decimals = exported.as_ref().map(|output| decimals(&gold, output));
         let mut result = Evidence {
             reference_chars: chars.len(),
             character_edits: distance(&chars, &text.chars().collect::<Vec<_>>()),
@@ -80,6 +163,11 @@ mod metrics {
             extraction_missing: 0,
             original_mentions_visible_after_export: exported.as_ref().map(|_| 0),
             extracted_mentions_visible_after_export: exported.as_ref().map(|_| 0),
+            reference_decimals,
+            extracted_decimals_matching,
+            extracted_decimals_extra,
+            exported_decimals_matching: exported_decimals.map(|(_, matching, _)| matching),
+            exported_decimals_extra: exported_decimals.map(|(_, _, extra)| extra),
         };
         let mut occurrences = std::collections::BTreeMap::<String, usize>::new();
         for surface in sensitive {
@@ -124,6 +212,21 @@ mod metrics {
         }
 
         #[test]
+        fn decimals_count_exact_multiplicity_not_cell_fidelity() {
+            let scored = score(
+                "A -12,30 et -12,30; B 50.03; art. 1.2.3",
+                "A -12,30 et 12,30; B 50.03; art. 1.2.3",
+                &[],
+                Some("A -12,30; B 51.03"),
+            );
+            assert_eq!(scored.reference_decimals, 3);
+            assert_eq!(scored.extracted_decimals_matching, 2);
+            assert_eq!(scored.extracted_decimals_extra, 1);
+            assert_eq!(scored.exported_decimals_matching, Some(1));
+            assert_eq!(scored.exported_decimals_extra, Some(1));
+        }
+
+        #[test]
         fn blocked_export_has_no_leakage_denominator() {
             let r = score("Éva Éva", "Éva Évana", &["Éva".into(), "Éva".into()], None);
             assert_eq!(r.extraction_missing, 1);
@@ -138,7 +241,7 @@ mod native {
     use super::metrics::{count, projection, score};
     use anonym_core::{inference::direct::ProductionModel, txt::TxtError};
     use anonym_service::{
-        ExportError, OcrReviewedPage, Store,
+        ExportError, OcrReviewedPage, Store, TxtDraft,
         document::{self, Loaded},
         document_geometry::GeneratedPage,
         ocr_preview::{self, Reader},
@@ -202,12 +305,41 @@ mod native {
             && counts.iter().all(|(item, &n)| count(&gold, item) == n)
     }
 
-    /// Mirror the desktop's generated-transcript policy; this harness does
-    /// not simulate edits, omissions, or a browser review ledger.
+    const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
+
+    // Union of the blocking notices from both source revisions. The older
+    // baseline exposes the fields below but not Page::requires_transcription_override.
+    const BLOCKING_READING_NOTICES: &[&str] = &[
+        "recognition_unavailable",
+        "ocr_detection_budget",
+        "ocr_recognition_budget",
+        "ocr_model_unavailable",
+        "ocr_execution_failed",
+        "ocr_partial_result",
+        "empty_raster_transcript",
+        "raster_budget",
+        "page_not_admitted",
+        "render_unavailable",
+        "empty_transcript",
+    ];
+
+    /// Mirror the desktop's fail-closed generated-transcript policy. No
+    /// edits, omissions or synthetic review decisions are supplied.
     fn generated(page: &ocr_preview::Page) -> Option<String> {
         use ocr_preview::structure::{Coverage, Notice};
-        const UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
-        if page.requires_transcription_override() {
+        if page.image.is_empty()
+            || matches!(page.coverage, ocr_preview::Coverage::NotProcessed)
+            || page
+                .notices
+                .iter()
+                .any(|notice| BLOCKING_READING_NOTICES.contains(notice))
+            || page.structure.notices.iter().any(|notice| {
+                matches!(
+                    notice,
+                    Notice::InvalidGeometry | Notice::AnalysisLimit | Notice::UncoveredRegion
+                )
+            })
+        {
             return None;
         }
         if page.structure.coverage == Coverage::VerifiedNative {
@@ -245,21 +377,86 @@ mod native {
         }
     }
 
+    fn digest(bytes: impl AsRef<[u8]>) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    fn scope(case: &Case, annotation_sha256: &str, page_index: usize) -> String {
+        // Only the covered source scope is identified here. A legitimate
+        // change in OCR output must not change the document/page identity.
+        digest(format!(
+            "m7-pdf-page-v2\0{}\0{annotation_sha256}\0{page_index}",
+            case.sha256.to_ascii_lowercase()
+        ))
+    }
+
+    fn closed_reading_notices(page: &ocr_preview::Page) -> Vec<&'static str> {
+        // Both applications produce closed &'static str codes, not OCR text.
+        let mut notices = page.notices.clone();
+        notices.sort_unstable();
+        notices.dedup();
+        notices
+    }
+
+    fn native_pages(case: &Case, annotation: &str, draft: &TxtDraft) -> Option<Vec<Value>> {
+        use anonym_service::document_geometry::Origin;
+        let text = draft.text();
+        let geometry = draft.document_geometry().filter(|doc| doc.matches(text))?;
+        let mut bounds = vec![None; geometry.pages().len()];
+        for item in geometry.elements() {
+            if matches!(
+                item.origin,
+                Origin::Separator(anonym_service::document_geometry::Separator::Page)
+            ) {
+                continue;
+            }
+            let bound: &mut Option<(usize, usize)> = bounds.get_mut(item.page)?;
+            *bound = Some(match *bound {
+                Some((start, end)) => (start.min(item.bytes.start), end.max(item.bytes.end)),
+                None => (item.bytes.start, item.bytes.end),
+            });
+        }
+        Some(bounds.into_iter().enumerate().map(|(page_index, bounds)| {
+            let text = bounds.and_then(|(start, end)| text.get(start..end));
+            let covered = text.is_some_and(|text| !text.trim().is_empty());
+            json!({
+                "page_index":page_index, "status":"strict_native", "covered":covered,
+                "scope_sha256":covered.then(||scope(case,annotation,page_index)),
+                "projection_sha256":text.map(digest),
+                "recognized_lines":text.map(|text|text.lines().filter(|line| !line.trim().is_empty()).count()),
+                "recognized_chars":text.map(|text|text.chars().count()),
+                "reading_notices":[], "structure_notices":[],
+            })
+        }).collect())
+    }
+
+    struct RecordPaths<'a> {
+        input: &'a Path,
+        output: &'a Path,
+        worker_assets: &'a Path,
+        db: &'a Path,
+    }
+
     fn record(
         case: &Case,
-        path: &Path,
-        snapshot: &Path,
-        assets: &Path,
+        paths: RecordPaths<'_>,
         reader: &mut Reader,
         model: &mut ProductionModel,
-        store: &mut Store,
+        private: bool,
     ) -> Result<Value, &'static str> {
+        let annotation_sha256 = digest(
+            serde_json::to_vec(&(&case.reference_text, &case.sensitive_mentions))
+                .map_err(|_| "invalid annotation digest")?,
+        );
         let mut result = json!({"status":"intake_refused", "route":null,
-             "rendered_pages":0, "source_mentions":case.sensitive_mentions.len()});
-        let loaded = match document::load(path) {
+             "expected_pages":null, "pages":[], "rendered_pages":0, "recognized_lines":0,
+             "source_mentions":case.sensitive_mentions.len(),
+             "source_sha256":case.sha256.to_ascii_lowercase(), "annotation_sha256":annotation_sha256});
+        let loaded = match document::load(paths.input) {
             Ok(loaded) => loaded,
             Err(_) => return Ok(result),
         };
+        let mut store = Store::open_test_native(paths.db).map_err(|_| "isolated native store")?;
         let c = store.create_case(&case.id).map_err(|_| "isolated case")?;
         let inspection = store
             .txt_inspection(&c.id, &c.active_revision)
@@ -267,69 +464,107 @@ mod native {
         let mut draft = match loaded {
             Loaded::Review(input) => {
                 result["route"] = json!("strict_native");
-                inspection.inspect_loaded(input, model).map_err(blocked)?
+                match inspection.inspect_loaded(input, model) {
+                    Ok(value) => {
+                        if let Some(pages) = native_pages(case, &annotation_sha256, &value) {
+                            result["expected_pages"] = json!(pages.len());
+                            result["pages"] = json!(pages);
+                        }
+                        value
+                    }
+                    Err(err) => {
+                        result["status"] = json!(blocked(err));
+                        return Ok(result);
+                    }
+                }
             }
             Loaded::Ocr(input) => {
                 result["route"] = json!("confined_ocr");
                 result["status"] = json!("render_refused");
-                let (mut doc, original) = match input.open_for_review(assets) {
+                let (mut doc, original) = match input.open_for_review(paths.worker_assets) {
                     Ok(value) => value,
                     Err(_) => return Ok(result),
                 };
-                result["expected_pages"] = json!(doc.page_count());
+                let expected = doc.page_count();
+                result["expected_pages"] = json!(expected);
                 let mut pages = Vec::new();
                 let mut observed = Vec::new();
-                for i in 0..doc.page_count() {
+                let mut evidence = Vec::new();
+                let mut all_notices = BTreeSet::new();
+                let mut rendered = 0usize;
+                let mut recognized_lines = 0usize;
+                let mut preview_refused = false;
+                for i in 0..expected {
                     let page = match doc.preview(reader, i) {
                         Ok(page) => page,
-                        Err(_) => return Ok(result),
+                        Err(_) => {
+                            preview_refused = true;
+                            evidence.push(json!({"page_index":i, "status":"preview_refused",
+                                 "covered":false, "scope_sha256":null, "projection_sha256":null,
+                                 "recognized_lines":null, "recognized_chars":null,
+                                 "reading_notices":["preview_refused"], "structure_notices":[]}));
+                            all_notices.insert("preview_refused");
+                            continue;
+                        }
                     };
-                    result["rendered_pages"] = json!(i + 1);
+                    let raster_rendered = !page.image.is_empty();
+                    rendered += usize::from(raster_rendered);
                     let recognized = page
                         .lines
                         .iter()
                         .filter(|line| !line.text.trim().is_empty())
-                        .count() as u64;
-                    result["recognized_lines"] =
-                        json!(result["recognized_lines"].as_u64().unwrap_or(0) + recognized);
-                    let reasons: Vec<_> = page
-                        .notices
+                        .count();
+                    recognized_lines += recognized;
+                    let chars = page
+                        .lines
                         .iter()
-                        .filter(|notice| {
-                            matches!(
-                                **notice,
-                                "recognition_unavailable"
-                                    | "ocr_detection_budget"
-                                    | "ocr_recognition_budget"
-                                    | "ocr_model_unavailable"
-                                    | "ocr_execution_failed"
-                                    | "ocr_partial_result"
-                                    | "empty_raster_transcript"
-                                    | "raster_budget"
-                                    | "page_not_admitted"
-                                    | "render_unavailable"
-                                    | "empty_transcript"
-                            )
-                        })
-                        .collect();
-                    if !reasons.is_empty() {
-                        result["reading_notices"] = json!(reasons);
-                    }
-                    match generated(&page) {
-                        Some(s) => {
-                            observed.push(s.clone());
-                            pages.push(OcrReviewedPage::Generated(GeneratedPage::from_preview(
-                                s, &page,
-                            )));
-                        }
-                        None => {
-                            // A partial observation is not compared to the full golden text.
-                            result["status"] = json!("ocr_review_blocked");
-                            return Ok(result);
-                        }
+                        .map(|line| line.text.chars().count())
+                        .sum::<usize>();
+                    let notices = closed_reading_notices(&page);
+                    all_notices.extend(notices.iter().copied());
+                    let transcript = generated(&page);
+                    let covered = transcript
+                        .as_ref()
+                        .is_some_and(|text| !text.contains(UNREADABLE))
+                        && !page
+                            .structure
+                            .notices
+                            .contains(&ocr_preview::structure::Notice::UnreadableRegion)
+                        && !notices.contains(&"unreadable_lines");
+                    // Private qualification never fills a known lacuna and
+                    // never uses the generated route to waive review. Keep
+                    // partial output counts and notices as evidence only.
+                    let admissible = transcript.is_some() && (!private || covered);
+                    evidence.push(json!({
+                        "page_index":i, "status":if admissible {"generated"} else {"review_blocked"},
+                        "covered":covered, "scope_sha256":covered.then(||scope(case,&annotation_sha256,i)),
+                        "projection_sha256":transcript.as_ref().filter(|_|admissible).map(digest),
+                        "recognized_lines":recognized, "recognized_chars":chars,
+                        "reading_notices":notices, "structure_notices":page.structure.notices,
+                        "rendered":raster_rendered,
+                        "orientation_degrees":u16::from(page.orientation.applied),
+                    }));
+                    if let Some(s) = transcript.filter(|_| admissible) {
+                        observed.push(s.clone());
+                        pages.push(OcrReviewedPage::Generated(GeneratedPage::from_preview(
+                            s, &page,
+                        )));
                     }
                 }
-                // Capture measured extraction even if the downstream model refuses it.
+                result["pages"] = json!(evidence);
+                result["rendered_pages"] = json!(rendered);
+                result["recognized_lines"] = json!(recognized_lines);
+                result["reading_notices"] = json!(all_notices);
+                if pages.len() != expected {
+                    result["status"] = json!(if preview_refused {
+                        "render_refused"
+                    } else {
+                        "ocr_review_blocked"
+                    });
+                    return Ok(result);
+                }
+                // Compare only complete generated inputs, never a partial
+                // observation against a full-document reference transcript.
                 result["extraction"] = json!(score(
                     &case.reference_text,
                     &observed.join("\n\n"),
@@ -346,6 +581,7 @@ mod native {
             }
         };
         let text = zeroize::Zeroizing::new(draft.text().to_owned());
+        result["projection_sha256"] = json!(digest(text.as_bytes()));
         result["extraction"] = json!(score(
             &case.reference_text,
             &text,
@@ -370,21 +606,46 @@ mod native {
                 return Ok(result);
             }
         };
-        let record = match store.export_txt(&c.id, &c.active_revision, draft, snapshot) {
+        let record = match store.export_txt(&c.id, &c.active_revision, draft, paths.output) {
             Ok(record) => record,
             Err(err) => {
                 result["status"] = json!(blocked(err));
                 return Ok(result);
             }
         };
-        let output = zeroize::Zeroizing::new(fs::read_to_string(snapshot).map_err(|_| "artifact")?);
-        let revision = store
-            .revision(&c.id, &record.revision_id)
-            .map_err(|_| "revision")?;
         result["status"] = json!("exported");
+        result["artifact_matches_preview"] = json!(false);
+        result["restores_exact_projection"] = json!(false);
+        result["artifact_verified_after_reopen"] = json!(false);
+        result["restores_after_reopen"] = json!(false);
+        let Ok(output) = fs::read_to_string(paths.output).map(zeroize::Zeroizing::new) else {
+            return Ok(result);
+        };
         result["artifact_matches_preview"] = json!(*output == preview.text);
-        result["restores_exact_projection"] =
-            json!(revision.dictionary.restore(&output).plain_text == *text);
+        result["restores_exact_projection"] = json!(
+            store
+                .revision(&c.id, &record.revision_id)
+                .is_ok_and(|revision| revision.dictionary.restore(&output).plain_text == *text)
+        );
+        // Recreate the connection and native protector, then bind the exact
+        // published artifact to its recorded case and independently reopened
+        // producing revision. This is not a GUI process-restart claim.
+        drop(store);
+        if let Ok(reopened) = Store::open_test_native(paths.db) {
+            let verified = reopened.verify_export(&record.id).is_ok()
+                && reopened.export_record(&record.id).is_ok_and(|entry| {
+                    entry.case_id == c.id && entry.revision_id == record.revision_id
+                });
+            result["artifact_verified_after_reopen"] = json!(verified);
+            result["restores_after_reopen"] = json!(
+                verified
+                    && reopened
+                        .revision(&c.id, &record.revision_id)
+                        .is_ok_and(
+                            |revision| revision.dictionary.restore(&output).plain_text == *text
+                        )
+            );
+        }
         result["extraction"] = json!(score(
             &case.reference_text,
             &text,
@@ -448,8 +709,7 @@ mod native {
             .parent()
             .ok_or("manifest directory required")?;
         let work = tempfile::tempdir().map_err(|_| "isolated directory")?;
-        let mut store = Store::open_test_native(&work.path().join("m7.sqlite3"))
-            .map_err(|_| "isolated native store")?;
+        let db = work.path().join("m7.sqlite3");
         let mut reader = Reader::load(ocr_assets, runtime).map_err(|_| "production OCR assets")?;
         let mut model =
             ProductionModel::load(detector, runtime).map_err(|_| "production GLiNER assets")?;
@@ -479,18 +739,35 @@ mod native {
             fs::write(&input, &bytes).map_err(|_| "snapshot unavailable")?;
             let mut row = record(
                 case,
-                &input,
-                &export,
-                assets,
+                RecordPaths { input: &input, output: &export, worker_assets: assets, db: &db },
                 &mut reader,
                 &mut model,
-                &mut store,
+                private,
             )
-            .unwrap_or_else(
-                |status| json!({"status":status, "source_mentions":case.sensitive_mentions.len()}),
-            );
-            if export.exists() {
+            .unwrap_or_else(|reason| json!({"status":"error", "reason":reason, "route":null,
+                "expected_pages":null, "pages":[], "source_mentions":case.sensitive_mentions.len(),
+                "source_sha256":case.sha256.to_ascii_lowercase(),
+                "annotation_sha256":digest(serde_json::to_vec(&(&case.reference_text,&case.sensitive_mentions))
+                    .expect("serialization of predefined strings")),
+            }));
+            let artifact_present = export.exists();
+            if artifact_present {
                 fs::remove_file(export).map_err(|_| "artifact cleanup")?;
+            }
+            row["unexpected_artifact"] = json!(artifact_present && row["status"] != "exported");
+            if !private {
+                // Keep synthetic CI's existing schema without reporting projected
+                // text hashes or per-document source identities.
+                if let Some(fields) = row.as_object_mut() {
+                    for key in [
+                        "pages",
+                        "source_sha256",
+                        "annotation_sha256",
+                        "projection_sha256",
+                    ] {
+                        fields.remove(key);
+                    }
+                }
             }
             row["case_index"] = json!(i);
             rows.push(row);
@@ -499,9 +776,12 @@ mod native {
             .iter()
             .filter(|r| {
                 r["status"] == "error"
+                    || r["unexpected_artifact"] == true
                     || (r["status"] == "exported"
                         && (r["restores_exact_projection"] != true
-                            || r["artifact_matches_preview"] != true))
+                            || r["artifact_matches_preview"] != true
+                            || r["artifact_verified_after_reopen"] != true
+                            || r["restores_after_reopen"] != true))
             })
             .count();
         let exports = rows.iter().filter(|r| r["status"] == "exported").count();
@@ -515,6 +795,11 @@ mod native {
                 "extraction_missing",
                 "original_mentions_visible_after_export",
                 "extracted_mentions_visible_after_export",
+                "reference_decimals",
+                "extracted_decimals_matching",
+                "extracted_decimals_extra",
+                "exported_decimals_matching",
+                "exported_decimals_extra",
             ] {
                 if let Some(value) = e[key].as_u64() {
                     *totals.entry(key).or_default() += value;
@@ -538,7 +823,7 @@ mod native {
         }
         println!(
             "{}",
-            json!({"schema":1,"synthetic_only":!private,
+            json!({"schema":if private {2} else {1},"synthetic_only":!private,
              "worker_pinned":true,"observable":"durable_txt_export_native_dpapi",
              "exact_surface_case_sensitive":true,"documents":rows.len(), "exported":exports,
              "failures":failures, "totals":totals, "cases":rows})

@@ -6,12 +6,12 @@ automatique ne valide ni une omission ni une décision ambiguë à la place du r
 
 ## Rejeu à l'identique
 
-Depuis le checkout **au SHA du candidat**, dans WSL sur Windows 11 x64 (PowerShell 7.4+,
+Depuis le checkout **au SHA commité du banc commun**, dans WSL sur Windows 11 x64 (PowerShell 7.4+,
 interopérabilité, Python Windows 3.11+, Rust et outils MSVC comme pour le diagnostic géométrique) :
 
 ```bash
-./scripts/build-geometry-diagnostic-windows-from-wsl.sh --m7-pdf-e2e --revision 28e0d09
-./scripts/build-geometry-diagnostic-windows-from-wsl.sh --m7-pdf-e2e --revision HEAD
+./scripts/build-geometry-diagnostic-windows-from-wsl.sh --m7-pdf-e2e --revision 28e0d09f5611104b5783a67bf12701eefac2dcb9
+./scripts/build-geometry-diagnostic-windows-from-wsl.sh --m7-pdf-e2e --revision 0cab16cfbcd3b96280a62de74658efaf439ac521
 ```
 
 Noter les deux dossiers Windows privés affichés. Ces builds utilisent les sources commitées
@@ -27,21 +27,29 @@ Lancer pour chaque build (tous les chemins sont sur un lecteur Windows local mon
 ./scripts/run-m7-pdf-local-from-wsl.sh \
   --build-dir "$BUILD" --manifest "$MANIFEST" \
   --ocr-assets "$OCR_ASSETS" --gliner-dir "$GLINER_DIR" --ort-dll "$ORT_DLL" \
-  --report "$REPORT"
+  --report "$REPORT" --profile nominal
 ```
 
-Garder exactement les mêmes entrées et actifs pour les deux lancements, avec deux chemins de
-rapport neufs et en dehors du dépôt. Le rapport enregistre les SHA de la source, du banc de
-mesure, des modèles, d'ORT et des annotations (empreinte du manifeste). Comparer les
+Garder exactement les mêmes entrées, actifs, poste Windows et profil pour les deux lancements,
+avec deux chemins de rapport neufs et en dehors du dépôt. Pour une campagne sous charge,
+définir un profil distinct et l'utiliser pour les deux révisions. Le libellé est une déclaration
+de l'auditeur, pas une mesure de la charge injectée.
+Le rapport privé enregistre les SHA de la source et de son arbre, du banc et de ses octets,
+des exécutables, de PDFium, d'ORT et des modèles, ainsi que l'empreinte du manifeste et du poste.
+Les empreintes privées restent locales. La CI séparée teste le banc sur les deux archives Windows,
+sans ouvrir le corpus privé. Comparer les
 deux rapports locaux et produire un résumé neuf hors du dépôt :
 
 ```bash
 python3 benchmarks/m7/compare_pdf_local.py "$REPORT_M72" "$REPORT_M721" "$COMPARISON"
 ```
 
-Le comparateur refuse les rapports incomplets ou non comparables. Le delta de résidus est
-calculé sur les documents exportés par les deux versions, à couverture comparable. Un code non nul peut accompagner un rapport partiel
-ou zéro export ; ne jamais interpréter ce dernier comme une absence de fuite.
+Le comparateur refuse les rapports incomplets, les révisions inattendues et les provenances
+incompatibles. Le delta de résidus exacts ne porte que sur les exports communs dont le périmètre,
+la couverture et la projection effectivement utilisée peuvent être établis comme équivalents.
+Les exports du seul candidat et les projections différentes sont des résultats séparés,
+non des deltas de fuite. Un code non nul peut accompagner un rapport partiel ou zéro export ;
+ne jamais interpréter ce dernier comme une absence de fuite.
 
 Le manifeste de transport reprend le schéma versionné de `prepare_pdf_e2e.py` :
 `version: 1`, `synthetic_only: false`, `cases` avec `id`, `file`, `sha256`,
@@ -71,3 +79,6 @@ les résidus partiels, la cohérence des alias et les écarts OCR en partant de 
 terrain. Ne pas fusionner ce bilan humain et le rapport sans décisions. Ne publier
 ni détail privé ni empreinte du manifeste privé sur GitHub ; ne partager que les agrégats
 autorisés. Le rapport local ne prétend pas mesurer CPU ou mémoire à lui seul.
+
+Voir le [protocole de clôture](WINDOWS-REALDOC-FINAL-AUDIT.md) pour le nouveau gel indépendant,
+la vérification dans l'application réelle sur R10/R19 et le verdict à remettre à l'auditeur.
