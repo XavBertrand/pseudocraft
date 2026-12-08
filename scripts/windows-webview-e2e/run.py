@@ -151,7 +151,15 @@ def run(args, driver):
     form = "//form[contains(@class,'review-selection-action')]"
     selected_text = form + "//strong[normalize-space(.)='FIC-0427']"
     driver.locate(selected_text)
-    driver.click(form + "//select[1]/option[@value='organization']")
+    # Options in a closed native select have no DOM client rectangle.
+    # Let WebDriver perform its standard OPTION selection algorithm.
+    option = driver.cmd(driver.session + "/element", {
+        "using": "xpath", "value": form + "//select[1]/option[@value='organization']",
+    })[KEY]
+    driver.cmd(f"{driver.session}/element/{option}/click", {})
+    check("manual category did not change", driver.script(
+        "return document.querySelector('.review-selection-action select').value;"
+    ) == "organization")
     driver.locate(selected_text)
     driver.click(form + "//button[normalize-space(.)='Ajouter cette mention']")
     mention = "//button[contains(@class,'identity-map-mention')][.//span[normalize-space(.)='FIC-0427']]"
@@ -160,6 +168,7 @@ def run(args, driver):
     group = mention + "/ancestor::*[contains(@class,'identity-map-group')][1]"
     alias = group + "//button[contains(@class,'identity-map-alias')]/strong"
     old = driver.cmd(f"{driver.session}/element/{driver.locate(alias)}/text")
+    check("Rust alias was not immediately displayed", old and not old.startswith("Nouvelle identité"))
     driver.click(group + "//button[starts-with(@aria-label,'Générer un autre pseudonyme')]")
     changed = alias + f"[normalize-space(.) != {json.dumps(old, ensure_ascii=False)}]"
     new = driver.cmd(f"{driver.session}/element/{driver.locate(changed)}/text")
