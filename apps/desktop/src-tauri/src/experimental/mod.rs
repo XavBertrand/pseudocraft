@@ -436,6 +436,27 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
 }
 
 #[tauri::command]
+async fn suggest_mapping_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    span: anonym_core::txt::ByteSpan,
+    category: anonym_core::txt::Category,
+    current_aliases: Vec<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_mapping_alias(
+            &selection,
+            &token,
+            span,
+            category,
+            &current_aliases,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 async fn reopen_case_mappings(
     app: AppHandle,
     selection: Selection,
@@ -800,6 +821,7 @@ pub fn run() {
             delete_case,
             case_history,
             reopen_case_mappings,
+            suggest_mapping_alias,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,

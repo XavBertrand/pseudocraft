@@ -947,3 +947,95 @@ fn historical_mapping_edit_starts_a_new_native_operation_and_keeps_both_revision
         );
     }
 }
+
+#[test]
+fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
+    use anonym_core::txt::MappingTarget;
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "📎 GABARIT";
+    fs::write(&source, original).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let start = original.find("GABARIT").unwrap();
+    let end = original.len();
+    let span = ByteSpan { start, end };
+    assert!(matches!(
+        workspace.suggest_mapping_alias(
+            &case.selection,
+            &review.token,
+            ByteSpan { start: 1, end },
+            Category::Person,
+            &[]
+        ),
+        Err(Error::InvalidReview)
+    ));
+    let first = workspace
+        .suggest_mapping_alias(&case.selection, &review.token, span, Category::Person, &[])
+        .unwrap();
+    let next = workspace
+        .suggest_mapping_alias(
+            &case.selection,
+            &review.token,
+            span,
+            Category::Person,
+            &[first.alias.clone(), first.rendered.clone()],
+        )
+        .unwrap();
+    assert_ne!(first.rendered, next.rendered);
+    assert_eq!(
+        workspace
+            .snapshot(&case.selection)
+            .unwrap()
+            .case
+            .active_revision,
+        case.case.active_revision
+    );
+    let approved = workspace
+        .approve(
+            &case.selection,
+            &review.token,
+            ReviewEdits {
+                added: vec![ManualSpan {
+                    start,
+                    end,
+                    category: Category::Person,
+                    separate: false,
+                }],
+                mapping: vec![MappingEdit {
+                    span,
+                    target: MappingTarget::Replacement {
+                        anchor: span,
+                        generation: 1,
+                        alias: Some(next.alias),
+                    },
+                }],
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(approved.text, format!("📎 {}", next.rendered));
+    let export = workspace
+        .export(&case.selection, &review.token, root.path(), "nouveau.txt")
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join("nouveau.txt")).unwrap(),
+        approved.text
+    );
+    assert_eq!(
+        workspace
+            .restore(
+                &case.selection,
+                &RestoreTarget {
+                    revision_id: export.details.unwrap().revision_id,
+                    operation_id: Some(export.id),
+                },
+                &approved.text
+            )
+            .unwrap()
+            .plain_text,
+        original
+    );
+}

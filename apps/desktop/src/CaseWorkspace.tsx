@@ -618,6 +618,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits, direct) => void finishReview(edits, direct)}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
+    onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
+      backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>

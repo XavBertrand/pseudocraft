@@ -205,6 +205,13 @@ impl DetectionReport {
     }
 }
 
+/// Canonical new identity alias plus its spelling in this occurrence.
+#[derive(Serialize)]
+pub struct SuggestedReviewAlias {
+    pub alias: String,
+    pub rendered: String,
+}
+
 pub struct PseudonymMapping {
     pub category: Category,
     pub original: String,

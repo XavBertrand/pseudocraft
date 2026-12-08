@@ -3,7 +3,8 @@ use anonym_core::{
     DeanonymizeResult,
     txt::{
         ByteSpan, Category, Detection, DetectionReport, DetectionSource, MappingEdit,
-        PendingReview, ReviewBasis, ReviewDecision, ReviewKeys, ReviewPlan, ReviewProposal,
+        MappingTarget, PendingReview, ReviewBasis, ReviewDecision, ReviewKeys, ReviewPlan,
+        ReviewProposal,
     },
 };
 use anonym_service::{
@@ -12,7 +13,7 @@ use anonym_service::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -213,6 +214,7 @@ struct ReviewOperation {
     approved: Option<TxtDraft>,
     basis: ReviewBasis,
     historical_edits: Option<HistoricalEdits>,
+    suggested_spellings: BTreeMap<(ByteSpan, String), String>,
 }
 
 #[derive(Default)]
@@ -453,6 +455,7 @@ impl Workspace {
             approved: None,
             basis,
             historical_edits: None,
+            suggested_spellings: BTreeMap::new(),
         });
         Ok(review)
     }
@@ -524,6 +527,7 @@ impl Workspace {
             basis,
             approved: None,
             historical_edits: Some(historical_edits),
+            suggested_spellings: BTreeMap::new(),
         });
         Ok(view)
     }
@@ -562,6 +566,49 @@ impl Workspace {
         self.operation(selection, token)?;
         self.operation = None;
         Ok(())
+    }
+
+    pub fn suggest_mapping_alias(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        span: ByteSpan,
+        category: Category,
+        current_aliases: &[String],
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() || operation.suggested_spellings.len() >= 4096 {
+            return Err(Error::ReviewExpired);
+        }
+        let source = operation.draft.report();
+        if source
+            .entities
+            .iter()
+            .chain(source.identifier_reviews())
+            .any(|item| {
+                let other = item.span();
+                other.start < span.end
+                    && span.start < other.end
+                    && !(other == span && item.category() == category)
+            })
+        {
+            return Err(Error::InvalidReview);
+        }
+        let suggestion = self.store()?.suggest_review_alias(
+            &operation.draft,
+            span,
+            category,
+            current_aliases,
+        )?;
+        self.operation
+            .as_mut()
+            .expect("checked operation")
+            .suggested_spellings
+            .insert(
+                (span, suggestion.alias.clone()),
+                suggestion.rendered.clone(),
+            );
+        Ok(suggestion)
     }
 
     pub fn resume_review(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
@@ -642,6 +689,22 @@ impl Workspace {
         }
         let preview = preview?;
         let operation = self.operation.as_mut().expect("preview succeeded");
+        for edit in &saved.edits.mapping {
+            if let MappingTarget::Replacement {
+                anchor,
+                alias: Some(alias),
+                ..
+            } = &edit.target
+                && *anchor == edit.span
+                && let Some(spelling) = operation.suggested_spellings.get(&(*anchor, alias.clone()))
+                && preview.rendered_replacement(*anchor) != Some(spelling.as_str())
+            {
+                return Ok(Approval::Conflict {
+                    conflict: *anchor,
+                    issue: ReviewIssue::Identity,
+                });
+            }
+        }
         operation.approved = Some(draft);
         Ok(Approval::Approved(Approved {
             token: token.to_owned(),

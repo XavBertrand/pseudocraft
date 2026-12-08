@@ -20,6 +20,7 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+mod review_alias;
 mod review_assignments;
 mod snapshot;
 use review_assignments::assign_reviewed;

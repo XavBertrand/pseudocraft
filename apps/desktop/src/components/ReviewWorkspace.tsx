@@ -5,7 +5,7 @@ import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import type {
-  ApprovedReview, ManualSpan, MappingEdit, MappingTarget, PendingOccurrence, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ServiceError,
+  ApprovedReview, ManualSpan, MappingEdit, MappingTarget, PendingOccurrence, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ServiceError, SuggestedReviewAlias,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -220,8 +220,8 @@ function AutomaticList({ groups, draft, excluded, separated, offsets, lines, cop
   </details>;
 }
 
-export function ReviewWorkspace({ draft, approved, filename, busy, exporting, previewRequested, error, conflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue,
+export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict, context, sourceRaster,
+  exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -238,6 +238,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   onLanguage(language: ReviewLanguage): void;
   onClose(): void;
   onApprove(edits: ReviewEdits, direct: boolean): void;
+  onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -248,6 +249,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const markdownOutput = draft.ocrReviewed && /\.md$/i.test(filename.trim());
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const suggestActive = useRef(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const busy = workBusy || suggesting;
+  const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
+  const [aliasError, setAliasError] = useState<string | null>(null);
   const source = useRef<HTMLPreElement>(null);
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [showDecisions, setShowDecisions] = useState(false);
@@ -308,6 +314,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const originalColors = new Map(draft.entities.filter(item => item.group !== undefined)
     .map(item => [spanKey(item), item.group!]));
 
+  function aliasKey(target: Extract<MappingTarget, {kind: "replacement"}>) {
+    return [spanKey(target.anchor), target.generation, target.alias ?? ""].join(":");
+  }
   function addMapRow(item: ManualSpan, status: MapRow["status"], originalTarget?: MappingTarget) {
     if (!nameCategory(item.category)) return;
     const { start, end, category } = item;
@@ -316,7 +325,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
     if (target && target.kind !== "existing") mapAliases.set(targetKey(target), {
       target, category, colorIndex: originalColors.get(spanKey(target.anchor)),
       label: target.kind === "replacement"
-        ? (target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
+        ? (aliasSpellings[aliasKey(target)] ?? target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
         : (language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`),
     });
     mapRows.push({ key, span: { start, end }, category, target,
@@ -382,12 +391,57 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
       ...rows.map(row => ({ span: row.span, target })),
     ]));
   }
-  function editMapAlias(alias: MapAlias, value?: string) {
+  async function generatedTarget(span: Range, category: ManualSpan["category"], generation = 1): Promise<MappingTarget> {
+    if (!onSuggestAlias) return { kind: "new", anchor: span };
+    if (suggestActive.current) throw "busy";
+    suggestActive.current = true;
+    setSuggesting(true);
+    setAliasError(null);
+    try {
+      const currentAliases = [...new Set([...mapAliases.values()].flatMap(item =>
+        item.target.kind === "replacement" && item.target.alias ? [item.label, item.target.alias] : [item.label]))];
+      const { alias, rendered } = await onSuggestAlias(span, category, currentAliases);
+      if (!alias.trim() || !rendered.trim()) throw "integrity";
+      const target = { kind: "replacement" as const, anchor: span, generation, alias };
+      setAliasSpellings(current => ({ ...current, [aliasKey(target)]: rendered }));
+      return target;
+    } finally {
+      suggestActive.current = false;
+      setSuggesting(false);
+    }
+  }
+
+  function showAliasError(error: unknown) {
+    const fallback = language === "fr" ? "Le pseudonyme n’a pas pu être préparé. Réessayez ou choisissez un pseudonyme personnalisé."
+      : "The alias could not be prepared. Try again or choose a custom pseudonym.";
+    setAliasError(language === "fr" ? messageFor(error, fallback, true)
+      : englishReviewErrors[error as ServiceError] ?? fallback);
+  }
+
+  async function linkMapRows(rows: MapRow[], target: MappingTarget) {
+    if (busy) return;
+    try {
+      updateLinks(rows, target.kind === "new" && onSuggestAlias
+        ? await generatedTarget(target.anchor, rows[0].category) : target);
+    } catch (error) {
+      showAliasError(error);
+    }
+  }
+
+  async function editMapAlias(alias: MapAlias, value?: string) {
     const key = targetKey(alias.target);
     const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
     if (!rows.length) return;
     const generation = alias.target.kind === "replacement" ? alias.target.generation + 1 : 1;
-    updateLinks(rows, { kind: "replacement", anchor: rows[0].span, generation, alias: value }, true);
+    try {
+      const target = value || !onSuggestAlias
+        ? { kind: "replacement" as const, anchor: rows[0].span, generation, alias: value }
+        : await generatedTarget(rows[0].span, alias.category, generation);
+      updateLinks(rows, target, true);
+    } catch (error) {
+      showAliasError(error);
+    }
+
   }
   function excludeFromMap(row: MapRow) {
     const item = draft.entities.find(item => spanKey(item) === row.key);
@@ -403,7 +457,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
     saveMapEdit();
     toggleAutomatic(item.index, true);
   }
-  function addMapHits(hits: Range[], category: MapRow["category"]) {
+  async function addMapHits(hits: Range[], category: MapRow["category"]) {
     if (busy) return;
     const spans: Range[] = [];
     for (const hit of hits) {
@@ -418,10 +472,17 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
       spans.push({ start, end });
     }
     if (!spans.length) return;
-    saveMapEdit();
-    setAdded([...added, ...spans.map(span => ({ ...span, category }))]);
-    const target = { kind: "new" as const, anchor: spans[0] };
-    setMapping([...mapping, ...spans.map(span => ({ span, target }))]);
+    try {
+      const target = onSuggestAlias ? await generatedTarget(spans[0], category)
+        : { kind: "new" as const, anchor: spans[0] };
+      saveMapEdit();
+      setLocalError(null);
+      setAliasError(null);
+      setAdded([...added, ...spans.map(span => ({ ...span, category }))]);
+      setMapping([...mapping, ...spans.map(span => ({ span, target }))]);
+    } catch (error) {
+      showAliasError(error);
+    }
   }
   const range = conflict?.conflict;
   const affected = (item: Range) => item.start === range?.start && item.end === range.end;
@@ -494,14 +555,18 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   function clearSelection() {
     savedSelection.current = null;
     setSourceChoice(null);
+    setAliasError(null);
     window.getSelection()?.removeAllRanges();
     setLocalError(null);
   }
 
   function captureSelection() {
     const selection = source.current && selectedUnits(source.current);
-    savedSelection.current = selection || null;
-    if (!selection || !documentScroll.current) { setSourceChoice(null); return; }
+    if (!selection || !documentScroll.current) return;
+    if (savedSelection.current?.[0] === selection[0] && savedSelection.current[1] === selection[1]) return;
+    savedSelection.current = selection;
+    setLocalError(null);
+    setAliasError(null);
     const range = window.getSelection()?.getRangeAt(0);
     const anchor = range?.getBoundingClientRect?.();
     const box = documentScroll.current.getBoundingClientRect();
@@ -515,28 +580,38 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
     setSourceChoice({ left, top, above });
   }
 
-  function addSelection(useTarget: boolean) {
+  async function addSelection(useTarget: boolean) {
+    if (busy) return;
     const range = savedSelection.current ?? (source.current && selectedUnits(source.current));
     if (!range) { setLocalError("noSelection"); return; }
-    const [first, last] = range;
-    const value = draft.text.slice(first, last);
+    const selected = draft.text.slice(range[0], range[1]);
+    const first = range[0] + selected.length - selected.trimStart().length;
+    const last = range[0] + selected.trimEnd().length;
     const span = { start: offsets.bytes[first] - 1, end: offsets.bytes[last] - 1 };
-    if (span.start < 0 || span.end <= span.start || value.trim() !== value
+    if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end <= span.start
       || [...draft.entities, ...added, ...pending].some(item => item.start < span.end && span.start < item.end)) {
       setLocalError("invalidSelection");
       return;
     }
-    const target = useTarget && nameCategory(category) ? (
-      sourceTarget === "new" ? { kind: "new" as const, anchor: span }
-        : sourceTarget === "custom" && sourceAlias.trim()
-          ? { kind: "replacement" as const, anchor: span, generation: 1, alias: sourceAlias.trim() }
-          : mapAliases.get(sourceTarget)?.target
-    ) : undefined;
-    if (useTarget && nameCategory(category) && !target) return;
-    saveMapEdit();
-    setAdded([...added, { ...span, category }]);
-    if (target) setMapping([...mapping, { span, target }]);
-    clearSelection();
+    try {
+      const target = useTarget && nameCategory(category) ? (
+        sourceTarget === "new" ? onSuggestAlias ? await generatedTarget(span, category) : { kind: "new" as const, anchor: span }
+          : sourceTarget === "custom" && sourceAlias.trim()
+            ? { kind: "replacement" as const, anchor: span, generation: 1, alias: sourceAlias.trim() }
+            : mapAliases.get(sourceTarget)?.target
+      ) : undefined;
+      if (useTarget && nameCategory(category) && !target) {
+        setAliasError(language === "fr" ? "Choisissez une identité disponible ou créez-en une."
+          : "Choose an available identity or create a new one.");
+        return;
+      }
+      saveMapEdit();
+      setAdded([...added, { ...span, category }]);
+      if (target) setMapping([...mapping, { span, target }]);
+      clearSelection();
+    } catch (error) {
+      showAliasError(error);
+    }
   }
 
   function refocusSource(key?: string, reveal = true) {
@@ -743,7 +818,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
                   alt={language === "fr" ? `Vue d’origine de la page ${sourceRaster.page + 1}` : `Original view of page ${sourceRaster.page + 1}`} />
                 : renderSource()}
               {sourceChoice && <form className="review-selection-action" aria-label={language === "fr" ? "Ajouter cette mention" : "Add this mention"}
-                style={{ left: sourceChoice.left, top: sourceChoice.top, transform: sourceChoice.above ? "translateY(-100%)" : undefined }} onSubmit={event => { event.preventDefault(); addSelection(true); }}>
+                style={{ left: sourceChoice.left, top: sourceChoice.top, transform: sourceChoice.above ? "translateY(-100%)" : undefined }} onSubmit={event => { event.preventDefault(); void addSelection(true); }}>
                 {savedSelection.current && <strong className="review-selected-text">
                   {draft.text.slice(savedSelection.current[0], savedSelection.current[1])}</strong>}
                 <label>{copy.selectCategory}<select value={category} disabled={busy}
@@ -759,10 +834,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
                 </select></label>}
                 {sourceTarget === "custom" && <input aria-label={language === "fr" ? "Pseudonyme personnalisé" : "Custom pseudonym"}
                   value={sourceAlias} maxLength={100} onChange={event => setSourceAlias(event.target.value)} />}
+                {(localError || aliasError) && <ReviewError text={localError ? copy[localError] : aliasError} />}
                 <div className="review-controls">
                   <button type="submit" className="button primary" disabled={busy || (sourceTarget === "custom" && !sourceAlias.trim())}>
-                    {language === "fr" ? "Ajouter cette mention" : "Add this mention"}</button>
-                  <button type="button" className="text-button" onClick={clearSelection}>{language === "fr" ? "Annuler" : "Cancel"}</button>
+                    {suggesting ? (language === "fr" ? "Préparation…" : "Preparing…") : language === "fr" ? "Ajouter cette mention" : "Add this mention"}</button>
+                  <button type="button" className="text-button" disabled={busy} onClick={clearSelection}>{language === "fr" ? "Annuler" : "Cancel"}</button>
                 </div>
               </form>}
             </div>
@@ -773,7 +849,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
                 {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select></label>
               <button type="button" className="button" disabled={busy}
-                onMouseDown={event => event.preventDefault()} onClick={() => addSelection(true)}>{copy.add}</button>
+                onMouseDown={event => event.preventDefault()} onClick={() => void addSelection(true)}>{copy.add}</button>
             </details>}
           </section>
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
@@ -789,8 +865,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
                 if (!state) return;
                 setPast([...past, snapshot()]); setFuture(future.slice(1)); restoreMap(state);
               }}
-              onLink={updateLinks} onExclude={excludeFromMap} onRestore={restoreExcluded} onAdd={(_value, category, start, end) => addMapHits([{ start, end }], category)}
-              onAddBatch={addMapHits} onAlias={editMapAlias}
+              onLink={(rows, target) => void linkMapRows(rows, target)} onExclude={excludeFromMap} onRestore={restoreExcluded} onAdd={(_value, category, start, end) => addMapHits([{ start, end }], category)}
+              onAddBatch={(hits, kind) => void addMapHits(hits, kind)} onAlias={(alias, value) => void editMapAlias(alias, value)}
               focused={focusedMention} onFocusMention={refocusSource} onDecisions={openDecisions} onOther={() => { setOnlyOther(true); showAutomatic(); }}
               onOriginal={() => { setExpandedPane(null); source.current?.focus(); }} />
             {occurrences.length > 0 && <button type="button" className="button" aria-expanded={showDecisions}
@@ -853,7 +929,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
 
     <footer className="review-footer">
       <div className="review-frame">
-        <ReviewError text={localError ? copy[localError] : errorText} />
+        <ReviewError text={sourceChoice ? errorText : localError ? copy[localError] : aliasError ?? errorText} />
         {busy && <p className="review-meta" role="status">{exporting ? copy.exporting : copy.checking}</p>}
         {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
         {showIssue && <div className="feedback error" role="alert">

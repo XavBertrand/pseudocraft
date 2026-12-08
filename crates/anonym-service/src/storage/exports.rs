@@ -591,9 +591,21 @@ pub struct TxtPreview {
     pub substitutions: usize,
     pub text: String,
     geometry_placements: Option<Vec<geometry::Placement>>,
+    replacement_spans: Vec<anonym_core::txt::ReplacementSpan>,
 }
 
 impl TxtPreview {
+    pub fn rendered_replacement(&self, source: ByteSpan) -> Option<&str> {
+        let spans = &self.replacement_spans;
+        let found = spans.get(
+            spans
+                .binary_search_by_key(&source, |item| item.source)
+                .ok()?,
+        )?;
+        let body = self.text.strip_prefix('\u{feff}').unwrap_or(&self.text);
+        body.get(found.output.start..found.output.end)
+    }
+
     pub fn geometry_placements(&self) -> Option<&[geometry::Placement]> {
         self.geometry_placements.as_deref()
     }
@@ -675,6 +687,25 @@ impl Store {
         self.preview_txt_with_conflict(case_id, expected, draft, &mut None)
     }
 
+    /// Suggest a candidate alias for a live review without allocating a mapping.
+    pub fn suggest_review_alias(
+        &self,
+        draft: &TxtDraft,
+        span: ByteSpan,
+        category: anonym_core::txt::Category,
+        current_aliases: &[String],
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, ExportError> {
+        let dictionary =
+            self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        Ok(dictionary.suggest_review_alias(
+            &draft.input,
+            &draft.report,
+            span,
+            category,
+            current_aliases,
+        )?)
+    }
+
     /// Stage suggestions and expose the ranges requiring a decision in this case.
     pub fn prepare_txt_review(
         &self,
@@ -711,12 +742,14 @@ impl Store {
             )
             .ok()
         });
+        let replacement_spans = output.replacement_spans().to_vec();
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
             substitutions: output.substitution_count,
             text,
             geometry_placements,
+            replacement_spans,
         })
     }
 

@@ -363,7 +363,7 @@ impl IdentityChoice {
     }
 }
 
-fn valid_custom_alias(alias: &str, category: Category) -> bool {
+pub(super) fn valid_custom_alias(alias: &str, category: Category) -> bool {
     !alias.is_empty()
         && alias.len() <= 160
         && alias == alias.trim()

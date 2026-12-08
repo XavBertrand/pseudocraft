@@ -1491,3 +1491,58 @@ it("folds identical mentions only inside their own identity and can target one o
     excluded: [], added: [], mapping: [{ span: { start: at, end: at + 6 }, target: { kind: "existing", group: 1 } }],
   });
 });
+
+it("shows a real generated alias immediately after selecting GABARIT and pins it through Markdown approval", async () => {
+  const service = backend();
+  const review = { ...draft, text: "📎  GABARIT \r\n", format: "pdf" as const, ocrReviewed: true, entities: [] };
+  service.suggestMappingAlias = vi.fn().mockResolvedValue({ alias: "Nina Delmas", rendered: "NINA-DELMAS" });
+  vi.mocked(service.pickDocument).mockResolvedValue(reviewResult(review));
+  vi.mocked(service.approve).mockResolvedValue({
+    token: review.token, filename: "fixture.anon.txt", substitutions: 1, text: "📎  NINA-DELMAS \r\n",
+  });
+  vi.mocked(service.exportFile).mockResolvedValue({ ...published, format: "pdf", outputFormat: "md" });
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const source = await screen.findByLabelText("Texte original du document");
+  const range = document.createRange();
+  range.setStart(source.firstChild!, 2);
+  range.setEnd(source.firstChild!, 12);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.mouseUp(source);
+  const popup = await screen.findByRole("form", { name: "Ajouter cette mention" });
+  // Default generated identity must retain the saved range even when the OS
+  // clears its selection while interacting with the popup.
+  window.getSelection()!.removeAllRanges();
+  fireEvent.click(within(popup).getByRole("button", { name: "Ajouter cette mention" }));
+  await screen.findByText("NINA-DELMAS", {selector: "strong"});
+  const bytes = { start: 6, end: 13 };
+  expect(service.suggestMappingAlias).toHaveBeenCalledExactlyOnceWith(selection, review.token, bytes, "person", []);
+  expect(screen.getByText("1 mentions · 1 identités")).toBeTruthy();
+  fireEvent.click(button("Exporter en Markdown"));
+  await screen.findByText("Fichier Markdown exporté.");
+  expect(service.approve).toHaveBeenCalledWith(selection, review.token, {
+    added: [{ ...bytes, category: "person" }], excluded: [],
+    mapping: [{ span: bytes, target: { kind: "replacement", anchor: bytes, generation: 1, alias: "Nina Delmas" } }],
+  });
+  expect(service.exportFile).toHaveBeenCalledWith(selection, review.token, "fixture.anon.md");
+});
+
+it("keeps the selection open and reports a native alias error where the Add action takes place", async () => {
+  const service = backend();
+  service.suggestMappingAlias = vi.fn().mockRejectedValue("stale_revision");
+  vi.mocked(service.pickDocument).mockResolvedValue(reviewResult({ ...draft, text: "GABARIT", entities: [] }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const source = await screen.findByLabelText("Texte original du document");
+  const range = document.createRange();
+  range.selectNodeContents(source);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.mouseUp(source);
+  const form = await screen.findByRole("form", { name: "Ajouter cette mention" });
+  fireEvent.click(within(form).getByRole("button", { name: "Ajouter cette mention" }));
+  expect(await within(form).findByRole("alert")).toBeTruthy();
+  expect(within(form).getByText("GABARIT")).toBeTruthy();
+  expect(service.approve).not.toHaveBeenCalled();
+});

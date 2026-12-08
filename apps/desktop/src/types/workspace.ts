@@ -122,6 +122,8 @@ export type MappingTarget =
   | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> }
   | { kind: "replacement"; anchor: Pick<ManualSpan, "start" | "end">; generation: number; alias?: string };
 
+export interface SuggestedReviewAlias { alias: string; rendered: string }
+
 export interface MappingEdit {
   span: Pick<ManualSpan, "start" | "end">;
   target: MappingTarget;
@@ -306,6 +308,8 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
+  suggestMappingAlias?(selection: CaseSelection, token: string,
+    span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
