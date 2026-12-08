@@ -34,6 +34,8 @@ jobs:
         run: cargo test --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic
       - name: Test offline report analysis and sharing boundary
         run: python benchmarks/m7/identity-diagnostic/test_analyze.py
+      - name: Test matched oracle comparison
+        run: python benchmarks/m7/identity-diagnostic/test_compare_oracle.py
       - name: Build the diagnostic executable
         run: cargo build --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic
       - name: Verify the local synthetic execution

@@ -238,3 +238,7 @@ annotations. Le résolveur ne reçoit que les intervalles et catégories ;
 les groupes de référence restent dans `GOLD.json`. Un petit lot ciblé
 sert à juger la cohérence des mentions annotées, **pas** à mesurer un
 rappel global ni à qualifier la confidentialité d’un document complet.
+
+Pour comparer les deux rapports privés et isoler les conflits qui
+persistent avec des mentions exactes, voir
+[l’expérience appariée du résolveur](M7-3-IDENTITY-ORACLE.md).
