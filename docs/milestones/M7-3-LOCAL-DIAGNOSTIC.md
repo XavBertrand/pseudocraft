@@ -242,3 +242,7 @@ rappel global ni à qualifier la confidentialité d’un document complet.
 Pour comparer les deux rapports privés et isoler les conflits qui
 persistent avec des mentions exactes, voir
 [l’expérience appariée du résolveur](M7-3-IDENTITY-ORACLE.md).
+
+Pour interpréter les preuves observées jusqu’au plan de revue et les
+candidats écartés puis reproposés, voir
+[M7.3.1 · Observer les preuves](M7-3-1-IDENTITY-EVIDENCE.md).
