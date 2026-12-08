@@ -2560,7 +2560,7 @@ fn manually_suggested_organization_aliases_use_the_pool_and_avoid_used_roots() {
             &report,
             span,
             Category::Organization,
-            &[first.rendered.clone()],
+            std::slice::from_ref(&first.rendered),
         )
         .unwrap();
     let (first_root, _) = first
