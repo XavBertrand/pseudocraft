@@ -45,7 +45,7 @@ it("groups all explicitly selected rows by searching real names first and exclud
   expect(mention("Lina").title).toBe("Lina → Élise");
   fireEvent.click(mention("Lina"));
   fireEvent.click(mention("Morgan"), { ctrlKey: true });
-  fireEvent.click(map.getByRole("button", { name: "Regrouper" }));
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
   const search = map.getByRole("searchbox", { name: "Rechercher une identité" });
   const picker = within(search.closest(".identity-target-picker") as HTMLElement);
   expect(picker.queryByText("Lyon")).toBeNull();
@@ -76,6 +76,7 @@ it("drops the full selection only when the dragged occurrence is selected", () =
 it("groups existing selections explicitly, gates unrelated operations, and renames the real label", () => {
   const { operations, map, mention } = setup();
   const tools = () => within(map.getByRole("group", { name: "Actions sur les mentions sélectionnées" }));
+  fireEvent.click(within(mention("Lina").closest("li")!).getByRole("button", { name: "Détails de l’identité" }));
   fireEvent.click(map.getAllByRole("button", { name: "Sélectionner le groupe : Lina Morgan" })[0]);
   expect(tools().getByRole("button", { name: "Fusionner les fragments" }).hasAttribute("disabled")).toBe(true);
   fireEvent.click(tools().getByRole("button", { name: "Dissocier" }));
@@ -88,12 +89,44 @@ it("groups existing selections explicitly, gates unrelated operations, and renam
   fireEvent.change(tools().getByLabelText("Changer la catégorie"), { target: { value: "organization" } });
   fireEvent.click(tools().getByRole("button", { name: "Appliquer la catégorie" }));
   expect(operations.onReclassify).toHaveBeenCalledExactlyOnceWith([rows[0], rows[1]], "organization");
+  fireEvent.click(within(mention("Maya").closest("li")!).getByRole("button", { name: "Détails de l’identité" }));
   fireEvent.click(map.getByRole("button", { name: "Renommer l’identité réelle : Maya Prisme" }));
   fireEvent.change(map.getByRole("textbox", { name: "Nom réel de l’identité" }), { target: { value: "Maya Témoin" } });
   fireEvent.click(map.getByRole("button", { name: "Valider" }));
   expect(operations.onCanonical).toHaveBeenCalledExactlyOnceWith(aliases[1], "Maya Témoin");
   expect(mention("Lyon").getAttribute("draggable")).toBe("true");
   expect(mention("Octobre").getAttribute("draggable")).toBe("false");
+});
+it("uses the last Ctrl-selected mention as the destination without opening search", () => {
+  const { operations, map, mention } = setup();
+  fireEvent.click(mention("Morgan"));
+  fireEvent.click(mention("Lina"), { ctrlKey: true });
+  fireEvent.click(mention("Maya"), { ctrlKey: true });
+  expect(mention("Maya").closest("li")?.classList.contains("identity-row-destination")).toBe(true);
+  expect(map.getByText("Destination : Maya")).toBeTruthy();
+  fireEvent.click(map.getByRole("button", { name: "Regrouper" }));
+  expect(map.queryByRole("searchbox", { name: "Rechercher une identité" })).toBeNull();
+  expect(operations.onLink).toHaveBeenCalledExactlyOnceWith([rows[0], rows[2]], second);
+});
+it("routes a real pointer sequence without DataTransfer, with the selected batch", () => {
+  const { operations, mention } = setup();
+  fireEvent.click(mention("Lina"));
+  fireEvent.click(mention("Morgan"), { ctrlKey: true });
+  const hit = document.elementFromPoint;
+  document.elementFromPoint = vi.fn(() => mention("Maya"));
+  const signal = (target: Element | Window, name: string, clientX: number, buttons: number) => fireEvent(target,
+    Object.assign(new Event(name, { bubbles: true, cancelable: true }), {
+      isPrimary: true, pointerId: 7, pointerType: "mouse", clientX, clientY: 2, button: 0, buttons, ctrlKey: true,
+    }));
+  try {
+    signal(mention("Lina"), "pointerdown", 10, 1);
+    signal(window, "pointermove", 13, 1);
+    expect(operations.onLink).not.toHaveBeenCalled();
+    signal(window, "pointermove", 50, 1);
+    expect(mention("Maya").closest("li")?.classList.contains("identity-drop-active")).toBe(true);
+    signal(window, "pointerup", 50, 0);
+    expect(operations.onLink).toHaveBeenCalledExactlyOnceWith([rows[0], rows[2]], second);
+  } finally { document.elementFromPoint = hit; }
 });
 
 it("folds a large batch of repeats but keeps the same spelling under distinct owners separate", () => {

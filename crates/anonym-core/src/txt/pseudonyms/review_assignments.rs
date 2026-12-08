@@ -6,6 +6,7 @@ use super::{
 };
 use crate::txt::{
     IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
+    identity::{following_legal_form, preceding_legal_form},
     protected::ProtectedRanges,
     review::{IdentityChoice, identity_category},
     rules,
@@ -223,11 +224,24 @@ impl TxtSession {
                                 })
                             }))
                     && complete_person_surface(text, item.span, surface);
+                let can_exclude_as_false_positive = identity_category(item.category)
+                    && !item.category.requires_masking()
+                    && !conflict
+                    && candidates.is_empty()
+                    && item.identity.is_none()
+                    && !report.identity_claims.contains_key(&item.span)
+                    && complete_person_surface(text, item.span, surface)
+                    && generic_professional_role(surface, &text[..item.span.start])
+                    && preceding_legal_form(&text[..item.span.start]).is_none()
+                    && following_legal_form(&text[item.span.end..]).is_none();
                 Ok(PendingReview {
                     reason,
                     candidates,
                     span: item.span,
                     can_mask_ambiguous_person,
+                    can_exclude_as_false_positive,
+                    can_reclassify_identity: identity_category(item.category)
+                        && complete_person_surface(text, item.span, surface),
                 })
             })
             .collect::<Result<_, TxtError>>()?;
@@ -257,6 +271,142 @@ fn complete_person_surface(text: &str, span: crate::txt::ByteSpan, surface: &str
                 )
         })
         && restoration_boundary(text, span.start, span.end)
+}
+
+// Exact role phrases only. A title followed by a proper name, an expanded
+// organization name or location, or part of such a span must not qualify.
+fn generic_professional_role(surface: &str, before: &str) -> bool {
+    let folded = canonical(surface);
+    let normalized = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (title, qualifier) = normalized.split_once(' ').unwrap_or((&normalized, ""));
+    match (title, qualifier) {
+        ("juge", jurisdiction) if !jurisdiction.is_empty() => matches!(
+            jurisdiction,
+            "aux affaires familiales"
+                | "des enfants"
+                | "de l'application des peines"
+                | "des libertés et de la détention"
+        ),
+        ("conseiller" | "conseillère", specialty) => {
+            specialty == "prud'homal" || specialty == "prud'homale"
+        }
+        (
+            "maire" | "préfet" | "préfète" | "greffier" | "greffière" | "salarié" | "salariée"
+            | "gérant" | "gérante" | "juge",
+            "",
+        ) => {
+            let line = before
+                .rsplit(['\n', '\r', '\t'])
+                .next()
+                .unwrap_or("")
+                .trim_end();
+            line.strip_suffix(':').is_some_and(|label| {
+                matches!(
+                    canonical(label.trim()).as_str(),
+                    "fonction" | "rôle" | "profession" | "poste"
+                )
+            })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
+    use crate::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+        txt::{ByteSpan, ReviewDecision},
+    };
+
+    struct NoModel;
+    impl InferenceEngine for NoModel {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(Vec::new())
+        }
+    }
+
+    assert!(generic_professional_role("Maire", "Fonction : "));
+    assert!(!generic_professional_role("Maire", "Monsieur "));
+    assert!(!generic_professional_role("Juge aux affaires", ""));
+
+    for (role, category, permitted) in [
+        ("Juge aux affaires familiales", Category::Person, true),
+        ("Conseillère prud’homale", Category::Organization, true),
+        ("Maire", Category::Person, false),
+        (
+            "Juge aux affaires familiales É. Bruneval",
+            Category::Person,
+            false,
+        ),
+        (
+            "Juge aux affaires familiales 40822",
+            Category::Person,
+            false,
+        ),
+        ("Juge aux affaires familiales", Category::Iban, false),
+    ] {
+        let input = format!("{role} : contact@example.invalid");
+        let mut session = TxtSession::with_seed([29; 32]);
+        let mut report = session.detect(input.as_bytes(), &mut NoModel).unwrap();
+        report.identifier_reviews.push(Detection::manual(
+            ByteSpan {
+                start: 0,
+                end: role.len(),
+            },
+            category,
+        ));
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(plan.pending.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&plan.pending[0]).unwrap()["canExcludeAsFalsePositive"],
+            permitted
+        );
+        let decision = ReviewDecision::ExcludeFalsePositive;
+        let known = report.clone();
+        let recorded = plan.restore_decisions(&plan.historical_keys(), &[decision]);
+        assert_eq!(recorded[0].is_some(), permitted);
+        let location = ReviewDecision::ReclassifyIdentity {
+            category: Category::Location,
+        };
+        let can_reclassify = identity_category(category) && !role.contains("40822");
+        let mut reclassified = known.clone();
+        let changed =
+            reclassified.resolve_export_review(input.as_bytes(), &plan, &[location], &known);
+        if can_reclassify {
+            changed.unwrap();
+            assert!(reclassified.entities.iter().any(|entry| {
+                entry.span().start == 0
+                    && entry.span().end == role.len()
+                    && entry.category() == Category::Location
+            }));
+        } else {
+            assert_eq!(changed, Err(TxtError::InvalidSpan));
+        }
+        let protected = ReviewDecision::ReclassifyIdentity {
+            category: Category::Iban,
+        };
+        assert_eq!(
+            known
+                .clone()
+                .resolve_export_review(input.as_bytes(), &plan, &[protected], &known),
+            Err(TxtError::InvalidSpan)
+        );
+        let resolution = report.resolve_export_review(input.as_bytes(), &plan, &[decision], &known);
+        if permitted {
+            resolution.unwrap();
+            let result = session.rewrite(input.as_bytes(), report).unwrap();
+            let output = std::str::from_utf8(&result.bytes).unwrap();
+            assert!(output.starts_with(role));
+            assert!(!output.contains("contact@example.invalid"));
+            assert_eq!(result.restore(output).plain_text, input);
+        } else {
+            assert_eq!(resolution, Err(TxtError::InvalidSpan));
+            assert_eq!(report.identifier_reviews().len(), 1);
+        }
+    }
 }
 
 #[cfg(test)]

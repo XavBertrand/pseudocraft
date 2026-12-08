@@ -15,6 +15,11 @@ pub enum ReviewDecision {
     Mask,
     /// Explicit neutral masking of a complete person-attribution ambiguity.
     MaskAmbiguousPerson,
+    /// Keep a demonstrably generic role, not an actual identity, in the source.
+    ExcludeFalsePositive,
+    ReclassifyIdentity {
+        category: Category,
+    },
     Separate,
     Link {
         candidate: usize,
@@ -47,6 +52,10 @@ pub struct PendingReview {
     pub candidates: Vec<IdentityCandidate>,
     #[serde(rename = "canMaskAmbiguousPerson")]
     pub(super) can_mask_ambiguous_person: bool,
+    #[serde(rename = "canExcludeAsFalsePositive")]
+    pub(super) can_exclude_as_false_positive: bool,
+    #[serde(rename = "canReclassifyIdentity")]
+    pub(super) can_reclassify_identity: bool,
     #[serde(skip)]
     pub(super) span: ByteSpan,
 }
@@ -155,8 +164,33 @@ impl DetectionReport {
                 return Err(TxtError::InvalidSpan);
             }
             let name = identity_category(item.category);
+            if let ReviewDecision::ReclassifyIdentity { category } = *decision {
+                if !name
+                    || !pending.can_reclassify_identity
+                    || !mapping_category(category)
+                    || category == item.category
+                    || plan.source_digest != self.source_digest
+                    || plan.dictionary_digest != self.dictionary_digest
+                {
+                    return Err(TxtError::InvalidSpan);
+                }
+                // Only change the type of this exact retained replacement.
+                // It cannot become a disclosure permission or widen the span.
+                selected.push(Detection::manual(item.span, category));
+                choices.remove(&item.span);
+                continue;
+            }
             let choice = match *decision {
                 ReviewDecision::Keep => continue,
+                ReviewDecision::ExcludeFalsePositive
+                    if name
+                        && !item.category.requires_masking()
+                        && pending.can_exclude_as_false_positive
+                        && plan.source_digest == self.source_digest
+                        && plan.dictionary_digest == self.dictionary_digest =>
+                {
+                    continue;
+                }
                 ReviewDecision::Substitute if !name => None,
                 ReviewDecision::Link { candidate } if name => Some(IdentityChoice::Link(
                     pending
@@ -468,6 +502,12 @@ impl ReviewPlan {
                 match *old.get(previous)? {
                     ReviewDecision::Keep | ReviewDecision::Automatic => None,
                     ReviewDecision::MaskAmbiguousPerson if !item.can_mask_ambiguous_person => None,
+                    ReviewDecision::ExcludeFalsePositive if !item.can_exclude_as_false_positive => {
+                        None
+                    }
+                    ReviewDecision::ReclassifyIdentity { .. } if !item.can_reclassify_identity => {
+                        None
+                    }
                     ReviewDecision::Link { candidate } => {
                         let identity = keys.pending[previous].1.get(candidate)?;
                         let candidate = item.candidates.iter().position(|current| {

@@ -11,6 +11,7 @@ import type {
 type Range = Pick<ManualSpan, "start" | "end">;
 type Copy = typeof reviewStrings[ReviewLanguage];
 type Occurrence = PendingOccurrence & { index: number; line: number; page?: number; value: string };
+const preservesSource = (decision?: ReviewDecision) => decision?.action === "keep" || decision?.action === "exclude_false_positive";
 type MapSnapshot = {
   excluded: number[]; added: ReviewEdits["added"]; separated: number[];
   decisions: Record<number, ReviewDecision>; mapping: MappingEdit[];
@@ -268,12 +269,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     types: new Map(reclassified.map(item => [spanKey(item), item.category])),
   }), [reclassified, merged]);
   const automatic = draft.entities.filter(item => !omitted.has(item.index) && !structural.replaced.has(spanKey(item)));
-  const active = [...automatic, ...pending.filter((_, i) => decisions[i] && decisions[i].action !== "keep"),
+  const active = [...automatic, ...pending.filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
     ...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged];
   const edits = useMemo<ReviewEdits>(() => {
     const activeKeys = new Set([
       ...draft.entities.filter(item => !excluded.includes(item.index) && !structural.replaced.has(spanKey(item))),
-      ...(draft.identifierReviews ?? []).filter((_, i) => decisions[i] && decisions[i].action !== "keep"),
+      ...(draft.identifierReviews ?? []).filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
       ...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged,
     ].map(spanKey));
     const retained = mapReanchor(mapping.filter(edit => activeKeys.has(spanKey(edit.span))));
@@ -365,9 +366,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       canMergeFragments: editable && status !== "excluded" && category === "person",
       canReclassify: editable && status !== "excluded",
       canExclude: status === "automatic" && draft.entities.some(entity => spanKey(entity) === key && entity.mayExclude !== false),
-      canRestore: status === "excluded" && draft.entities.some(entity => spanKey(entity) === key),
+      canRestore: status === "excluded" && (draft.entities.some(entity => spanKey(entity) === key)
+        || occurrences.some(review => spanKey(review) === key && decisions[review.index]?.action === "exclude_false_positive")),
       canRemove: added.some(entry => spanKey(entry) === key) || "fragments" in item,
       decision: "reason" in item,
+      canMaskPending: "reason" in item && (item as PendingOccurrence).canMaskAmbiguousPerson === true,
+      canExcludePending: "reason" in item && (item as PendingOccurrence).canExcludeAsFalsePositive === true,
+      canReclassifyPending: "reason" in item && (item as PendingOccurrence).canReclassifyIdentity === true,
       ...(onPrepare ? {
         exportState, replacement: detached ? undefined : actual?.replacement,
         replacementReason: detached ? undefined : needsDecision
@@ -409,7 +414,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       }
       const decision = decisions[item.index];
       const candidate = decision?.action === "link" ? item.candidates[decision.candidate] : undefined;
-      addMapRow(item, decision?.action === "keep" ? "excluded" : decision ? "confirmed" : "pending",
+      const displayed = decision?.action === "reclassify_identity" ? { ...item, category: decision.category } : item;
+      addMapRow(displayed, preservesSource(decision) ? "excluded" : decision ? "confirmed" : "pending",
         candidate ? { kind: "existing", group: candidate.id } : undefined);
     }
     for (const item of draft.entities.filter(item => !structural.replaced.has(spanKey(item)))) addMapRow(item,
@@ -451,7 +457,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
     const next = { ...decisions };
     for (const item of occurrences) {
-      if (!keys.has(spanKey(item)) || (preserveChoices && next[item.index]?.action === "link")) continue;
+      if (!keys.has(spanKey(item)) || next[item.index]?.action === "reclassify_identity"
+        || (preserveChoices && next[item.index]?.action === "link")) continue;
       const candidate = target.kind === "existing" ? item.candidates.findIndex(candidate => candidate.id === target.group) : -1;
       next[item.index] = item.reason === "identifier" ? { action: "substitute" }
         : candidate >= 0 ? { action: "link", candidate } : { action: "separate" };
@@ -489,9 +496,41 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setDecisions(next);
     if (current && resolved.has(spanKey(current))) setIndex(undefined);
   }
+  function resolvePendingRows(rows: MapRow[], action: "mask" | "exclude") {
+    if (busy || !rows.length) return;
+    const requested = new Set(rows.map(row => row.key));
+    const resolved = unresolved.filter(item => requested.has(spanKey(item)) && (action === "mask"
+      ? item.canMaskAmbiguousPerson === true : item.canExcludeAsFalsePositive === true));
+    if (!resolved.length || resolved.length !== requested.size) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    for (const item of resolved) next[item.index] = {
+      action: action === "mask" ? "mask_ambiguous_person" : "exclude_false_positive",
+    };
+    setMapping(mapReanchor(mapping.filter(edit => !requested.has(spanKey(edit.span)))));
+    setUnassigned(unassigned.filter(span => !requested.has(spanKey(span))));
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  function reclassifyPendingRows(rows: MapRow[], category: "person" | "organization" | "location") {
+    if (busy || !rows.length) return;
+    const keys = new Set(rows.map(row => row.key));
+    const resolved = unresolved.filter(item => keys.has(spanKey(item))
+      && item.canReclassifyIdentity === true && item.category !== category);
+    if (resolved.length !== keys.size) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    for (const item of resolved) next[item.index] = { action: "reclassify_identity", category };
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
+    setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
+    setDecisions(next);
+    setIndex(undefined);
+  }
   async function generatedTarget(span: Range, category: ManualSpan["category"], generation = 1): Promise<MappingTarget> {
-    if (!onSuggestAlias || structural.types.has(spanKey(span)) || merged.some(item => spanKey(item) === spanKey(span))) {
-      return { kind: "new", anchor: span };
+    const changedCategory = occurrences.some(item => spanKey(item) === spanKey(span)
+      && decisions[item.index]?.action === "reclassify_identity");
+    if (!onSuggestAlias || structural.types.has(spanKey(span)) || changedCategory || merged.some(item => spanKey(item) === spanKey(span))) {
+      return generation === 1 ? { kind: "new", anchor: span } : { kind: "replacement", anchor: span, generation };
     }
     if (suggestActive.current) throw "busy";
     suggestActive.current = true;
@@ -608,6 +647,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
   function restoreExcluded(row: MapRow) {
     const item = draft.entities.find(item => spanKey(item) === row.key);
+    const pending = occurrences.find(item => spanKey(item) === row.key
+      && decisions[item.index]?.action === "exclude_false_positive");
+    if (!busy && pending) {
+      saveMapEdit();
+      const next = { ...decisions };
+      delete next[pending.index];
+      setDecisions(next);
+      return;
+    }
     if (busy || !item || !omitted.has(item.index)) return;
     saveMapEdit();
     toggleAutomatic(item.index, true);
@@ -1075,6 +1123,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               onFocusMention={key => { setSourceReveal(undefined); refocusSource(key); }} onDecisions={openDecisions}
               onRemoveAlias={onPrepare ? removeMapAlias : undefined}
               neutralCount={onPrepare ? neutralEligible.length : 0} onMaskNeutral={maskAmbiguousPeople}
+              onResolvePending={onPrepare ? resolvePendingRows : undefined}
+              onReclassifyPending={onPrepare ? reclassifyPendingRows : undefined}
               categoryLabels={copy.categories} onOriginal={() => { setExpandedPane(null); source.current?.focus(); }}
               onRemove={(row) => {
                 saveMapEdit();
@@ -1087,7 +1137,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               }}
               onDecision={(row) => {
                 const item = occurrences.find(item => spanKey(item) === row.key);
-                if (item) jumpTo(item.index);
+                if (item) {
+                  if (index === item.index) setIndex(undefined);
+                  else jumpTo(item.index);
+                }
               }}
               decisionKey={current && spanKey(current)}
               decisionCard={current && <>

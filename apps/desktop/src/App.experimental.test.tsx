@@ -998,7 +998,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "bank_account" } });
     const row = map.getByRole("button", { name: /^44556677/ });
     expect(row.closest(".identity-map-group")?.getAttribute("data-export-state")).toBe("pending");
-    fireEvent.click(row);
+    fireEvent.click(map.getByRole("button", { name: "À décider" }));
     const inline = map.getByRole("region", { name: "Faut-il masquer ce passage ?" });
     fireEvent.click(within(inline).getByRole("button", { name: "Remplacer cette valeur" }));
     await map.findByText("compte vérifié");
@@ -1680,7 +1680,7 @@ it("resolves several ambiguities from the map without requiring a recommended id
   fireEvent.click(picks[0]);
   fireEvent.click(picks[1], { ctrlKey: true });
   expect(map.queryByRole("region", { name: "À qui appartient ce passage ?" })).toBeNull();
-  fireEvent.click(map.getByRole("button", { name: "Regrouper" }));
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
   fireEvent.change(map.getByLabelText("Rechercher une identité"), { target: { value: "Noe" } });
   fireEvent.click(map.getByRole("button", { name: /Noé Brumel.*Adrien Hivernal/ }));
   await waitFor(() => {
@@ -1791,4 +1791,42 @@ it("treats a full selected name as one guarded UTF-8 substitution instead of add
   expect(edits?.merged).toEqual([{ start: 0, end: new TextEncoder().encode(text).length,
     category: "person", fragments: spans.map(({ start, end }) => ({ start, end })) }]);
   expect(source.querySelectorAll("mark")).toHaveLength(1);
+});
+
+it("opens a decision from its status and excludes only a Rust-qualified false positive", async () => {
+  const service = backend();
+  const role = "Juge aux affaires familiales";
+  const text = role + "\nDURAND\nLEROY";
+  const roleSpan = { start: 0, end: role.length, category: "person" as const };
+  const last = text.lastIndexOf("LEROY");
+  service.prepareReview = vi.fn(async () => ({
+    prepared: { stamp: "review", replacements: [{ start: last, end: last + 5, category: "person" as const, replacement: "BOREL" }] },
+  }));
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text,
+    entities: [{ index: 0, start: last, end: last + 5, category: "person", source: "model", group: 0, pseudonym: "BOREL" }],
+    identifierReviews: [
+      { ...roleSpan, reason: "ambiguous_identity", candidates: [], canExcludeAsFalsePositive: true, canReclassifyIdentity: true },
+      { start: role.length + 1, end: last - 1, category: "person", reason: "identity_conflict", candidates: [], canMaskAmbiguousPerson: true },
+    ],
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  const triggers = map.getAllByRole("button", { name: "À décider" });
+  fireEvent.click(triggers[0]);
+  const menu = within(map.getByRole("group", { name: "Décision pour cette mention" }));
+  expect(menu.getByRole("combobox", { name: "Modifier la catégorie" })).toBeTruthy();
+  expect(menu.queryByRole("button", { name: "Masquer sans attribuer d’identité" })).toBeNull();
+  fireEvent.click(menu.getByRole("button", { name: "Écarter le faux positif" }));
+  await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions).toEqual([
+    { action: "exclude_false_positive" }, { action: "automatic" },
+  ]));
+  const unresolved = map.getByRole("button", { name: "À décider" });
+  fireEvent.click(unresolved);
+  const next = within(map.getByRole("group", { name: "Décision pour cette mention" }));
+  expect(next.queryByRole("button", { name: "Écarter le faux positif" })).toBeNull();
+  expect(next.getByRole("button", { name: "Masquer sans attribuer d’identité" })).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
 });

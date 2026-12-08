@@ -319,6 +319,15 @@ dialog::backdrop { background: #132d25a6; }
   outline: 2px solid var(--identity-color, #42735e);
   background: color-mix(in srgb, var(--identity-color, #42735e) 22%, white);
 }
+.identity-map-mention[draggable="true"] { cursor: grab; touch-action: none; }
+.identity-map-row.identity-row-destination .identity-map-mention { box-shadow: inset 0 0 0 2px var(--identity-color, #42735e); }
+.identity-group-destination { font-size: .79rem; font-weight: 650; color: var(--forest-dark); }
+.identity-pending-trigger { text-align: left; text-decoration: underline; font-weight: 650; color: var(--forest-dark); }
+.identity-advanced, .identity-pending-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
+  padding: .3rem .5rem; border-inline-start: 2px solid var(--rule);
+}
+.identity-map-row:has([aria-label="Détails de l’identité"], [aria-label="Identity details"]) .identity-map-mention { padding-inline-end: 4.2rem; }
 .identity-map-graph { display: grid; gap: .12rem; max-height: 48dvh; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .identity-neutral-batch { justify-self: start; }
 .identity-row-menu { position: absolute; right: .15rem; }

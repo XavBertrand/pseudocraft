@@ -93,11 +93,14 @@ export interface PendingOccurrence extends ManualSpan {
   reason: "identifier" | "ambiguous_identity" | "identity_conflict";
   candidates: IdentityCandidate[];
   canMaskAmbiguousPerson?: boolean;
+  canExcludeAsFalsePositive?: boolean;
+  canReclassifyIdentity?: boolean;
 }
 
 export type ReviewDecision =
-  | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" }
-  | { action: "link"; candidate: number };
+  | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" | "exclude_false_positive" }
+  | { action: "link"; candidate: number }
+  | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
 export interface ReviewDraft {
   token: string;

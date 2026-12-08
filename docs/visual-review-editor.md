@@ -49,3 +49,27 @@ Les tests de composants incluent des homonymes et 350 mentions repliables.
 Ils ne mesurent pas la latence native. Le scénario réel WebView2 et ses mesures
 d’actions utilisent des données exclusivement synthétiques ; voir
 [les instructions Windows](../scripts/windows-webview-e2e/README.md).
+
+## Derniers gestes et qualification Windows
+
+Le glissement interne utilisait les événements HTML5, alors que la fenêtre
+active `dragDropEnabled` pour l’import de fichiers. Sur Windows, Tauri remplace
+le gestionnaire WebView2 qui reçoit ces glissements
+([configuration officielle](https://v2.tauri.app/reference/config/#dragdropenabled)).
+Les événements de pointeur et la détection de la cible dans la carte évitent
+ce canal pour les associations, sans désactiver l’import natif depuis l’Explorateur.
+
+Après une sélection multiple, « Regrouper » prend la dernière sélection comme
+destination. Le pseudonyme n’est pas régénéré. « Associer à une autre identité »
+conserve la recherche libre. Le crayon vise le pseudonyme d’export ; le nom
+canonique de travail se modifie dans les détails de l’identité. Le lien
+« À décider » ouvre les actions autorisées pour cette occurrence ; l’exclusion
+d’un faux positif en attente exige une éligibilité indépendante côté Rust et
+n’équivaut pas à consentir à laisser une donnée sensible en clair.
+
+Pour un prochain jalon moteur : mesurer indépendamment la fragmentation
+civilité/patronyme et prénoms multiples, puis évaluer la consolidation des
+plages contiguës et la résolution de mentions partielles avec homonymes. Mesurer
+coréférence, faux regroupements, fidélité des civilités, fuite résiduelle et
+restauration ; geler un corpus indépendant avant d’ajuster les règles. Cette PR
+conserve la fusion manuelle explicite, sans changer l’admission OCR ni GLiNER.

@@ -166,7 +166,10 @@ impl DetectionReport {
             .iter()
             .zip(decisions)
             .map(|(item, choice)| {
-                if matches!(choice, ReviewDecision::Keep) {
+                if matches!(
+                    choice,
+                    ReviewDecision::Keep | ReviewDecision::ExcludeFalsePositive
+                ) {
                     kept.insert(item.span());
                 }
                 if matches!(choice, ReviewDecision::Automatic) {
