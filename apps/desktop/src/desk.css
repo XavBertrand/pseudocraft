@@ -272,11 +272,16 @@ dialog::backdrop { background: #132d25a6; }
 }
 .identity-map-context {
   position: sticky; top: 0; z-index: 2; background: var(--mint); border-radius: .45rem;
-  padding: .3rem .55rem; min-height: 3.8rem;
+  box-sizing: border-box; height: 7rem; min-width: 0; padding: .3rem .55rem;
+  display: grid; grid-template-rows: 1.65rem minmax(0, 1fr);
+  overflow-anchor: none;
 }
-.identity-context-heading { display: flex; align-items: center; gap: .45rem; }
+.identity-context-heading { min-width: 0; display: flex; align-items: center; gap: .45rem; white-space: nowrap; }
+.identity-context-heading small { overflow: hidden; text-overflow: ellipsis; }
+.identity-context-heading .identity-icon { margin-inline-start: auto; }
+.identity-context-scroll { min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .identity-map-context h3, .identity-map-context p, .identity-map-totals { margin: 0; font-size: .85rem; }
-.identity-map-context p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7rem; overflow: auto; }
+.identity-map-context p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .identity-map-totals { justify-self: end; }
 .identity-map-labels, .identity-map-group {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(2.2rem, 12%, 8rem) minmax(0, .85fr); align-items: center;
@@ -321,13 +326,23 @@ dialog::backdrop { background: #132d25a6; }
 }
 
 /* Split review: the left panel is the selectable source, not a workflow step. */
-.review-split { display: grid; grid-template-columns: minmax(0, var(--review-source-width, 39%)) minmax(0, 1fr); gap: .55rem; }
+.review-split-shell { min-width: 0; container: review-split / inline-size; }
+.review-split { display: grid; grid-template-columns: var(--review-source-width, 39%) var(--review-divider-width, 18px) minmax(0, 1fr); row-gap: .55rem; }
 .review-split-controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
-.review-split-controls label { display: flex; align-items: center; gap: .35rem; font-size: .79rem; }
+.review-split-source-slot { min-width: 0; position: sticky; top: 0; align-self: start; }
+.review-split-divider {
+  grid-column: 2; grid-row: 2; display: grid; place-items: stretch center;
+  cursor: col-resize; touch-action: none;
+}
+.review-split-divider::before { content: ""; width: 2px; border-radius: 2px; background: var(--rule); }
+.review-split-divider:focus-visible::before, .review-split-divider:hover::before,
+.review-split[data-resizing="true"] .review-split-divider::before { width: 4px; background: var(--forest); }
+.review-split[data-resizing="true"] { cursor: col-resize; user-select: none; }
 .review-split-source, .review-split-map { grid-template-columns: minmax(0, 1fr); }
-.review-mapping-panel { min-width: 0; display: grid; align-content: start; gap: .45rem; }
+.review-mapping-panel { grid-column: 3; min-width: 0; display: grid; align-content: start; gap: .45rem; }
+.review-split-map .review-mapping-panel { grid-column: 1; }
 .review-mapping-panel[hidden], .review-document-panel[hidden] { display: none; }
-.review-document-panel { min-width: 0; display: grid; gap: .35rem; align-content: start; position: sticky; top: 0; align-self: start; }
+.review-document-panel { min-width: 0; display: grid; gap: .35rem; align-content: start; }
 .review-document-panel h2 { font-size: .95rem; margin: 0; }
 .review-document-scroll { position: relative; overflow: auto; max-height: min(57dvh, 60rem); border: 1px solid var(--rule); border-radius: .45rem; background: white; }
 .review-document-scroll .review-preview { min-height: 12rem; margin: 0; padding: .65rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -347,14 +362,16 @@ dialog::backdrop { background: #132d25a6; }
 .identity-map-row .identity-row-menu { display: flex; }
 .identity-map-mention { padding-inline-end: 2.65rem; }
 .identity-map-row.identity-row-focused button.identity-map-mention { outline: 2px solid var(--identity-color, #42735e); outline-offset: -2px; }
-@media (max-width: 860px) {
+/* Must match the minimum widths and divider in ReviewSplit. */
+@container review-split (width < 618px) {
   .review-split { grid-template-columns: minmax(0, 1fr); }
-  .review-document-panel { position: static; }
+  .review-split-source-slot { position: static; }
+  .review-split-divider { display: none; }
+  .review-mapping-panel { grid-column: 1; }
   .review-document-scroll { max-height: 37dvh; }
 }
 .review-document-title { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem; }
 .review-source-raster { display: block; width: 100%; height: auto; }
-.review-split-controls input[type="range"] { accent-color: var(--forest); }
 .review-document-note summary { font-size: .75rem; cursor: pointer; }
 .identity-row-folded .identity-map-mention { padding-inline-end: 3.35rem; }
 .review-selected-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

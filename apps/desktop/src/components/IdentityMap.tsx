@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Pencil, RotateCw, Pin, X, Plus } from "lucide-react";
 import type { ManualSpan, MappingTarget } from "../types/workspace";
 
@@ -38,7 +38,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   onRestore(row: MapRow): void;
   onAddBatch(hits: Range[], category: NameCategory): void;
   focused?: string;
-  onFocusMention(key: string): void;
+  onFocusMention(key: string, reveal?: boolean): void;
   onDecisions(): void;
   onOther(): void;
   onAdd(value: string, category: NameCategory, start: number, end: number): void;
@@ -66,7 +66,12 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
 
   const lookup = useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
   const selected = rows.filter(row => picked.has(row.key) && row.status !== "excluded");
-  const active = lookup.get(pinned ?? focused ?? over ?? "") ?? selected[0];
+  const active = (pinned && lookup.get(pinned)) || (focused && lookup.get(focused))
+    || (over && lookup.get(over)) || selected[0];
+  const contextScroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (contextScroll.current) contextScroll.current.scrollTop = 0;
+  }, [active?.key]);
   const [from, to] = active?.units ?? [0, 0];
   const precedingLine = from > 0 ? text.lastIndexOf("\n", from - 1) : -1;
   const previousLine = precedingLine > 0 ? text.lastIndexOf("\n", precedingLine - 1) : -1;
@@ -253,7 +258,11 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
             aria-label={pinned === active.key ? tr("Désépingler", "Unpin") : tr("Épingler", "Pin")}
             onClick={() => setPinned(pinned === active.key ? undefined : active.key)}><Pin size={14} aria-hidden="true" /></button></>}
       </div>
-      {active ? <p>{before}<mark>{active.value}</mark>{after}</p> : <p>{tr("Survolez ou sélectionnez une mention.", "Hover over or select a mention.")}</p>}
+      <div className="identity-context-scroll" ref={contextScroll} tabIndex={0}
+        role="region" aria-label={tr("Extrait du document original", "Original document excerpt")}>
+        {active ? <p>{before}<mark>{active.value}</mark>{after}</p>
+          : <p>{tr("Survolez ou sélectionnez une mention.", "Hover over or select a mention.")}</p>}
+      </div>
     </div>
     <p className="identity-map-totals" role="status">{rows.length} {tr("mentions", "mentions")} · {counts.size} {tr("identités", "identities")}</p>
     <div className="identity-map-labels"><strong>{tr("Mentions originales", "Original mentions")}</strong><span aria-hidden="true">→</span>
@@ -294,7 +303,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
               setDragging(row.key);
             }}
             onDragEnd={() => { setDragging(undefined); setDropTarget(undefined); }}
-            onMouseEnter={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key); }}
+            onMouseEnter={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key, false); }}
             onMouseLeave={() => setHighlight(undefined)}
             onFocus={() => { setOver(row.key); setHighlight(key); onFocusMention(row.key); }}
             onBlur={event => { if (!event.currentTarget.closest("li")?.contains(event.relatedTarget)) setHighlight(undefined); }}

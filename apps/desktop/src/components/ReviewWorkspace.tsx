@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
+import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import type {
@@ -251,7 +252,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [showDecisions, setShowDecisions] = useState(false);
   const [onlyOther, setOnlyOther] = useState(false);
-  const [width, setWidth] = useState(39);
   const [expandedPane, setExpandedPane] = useState<"source" | "map" | null>(null);
   const [showRaster, setShowRaster] = useState(false);
   const [sourceChoice, setSourceChoice] = useState<{ left: number; top: number; above: boolean } | null>(null);
@@ -539,9 +539,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
     clearSelection();
   }
 
-  function refocusSource(key?: string) {
+  function refocusSource(key?: string, reveal = true) {
     setFocusedMention(key);
-    if (!key || !source.current) return;
+    if (!reveal || !key || !source.current) return;
     const marker = source.current.querySelector<HTMLElement>(`[data-mention="${key}"]`);
     const pane = documentScroll.current;
     if (!marker || !pane) return;
@@ -722,12 +722,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
             <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
             <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
           </details>
-        </> : <div className={`review-split ${expandedPane ? `review-split-${expandedPane}` : ""}`}
-          style={{ "--review-source-width": `${width}%` } as CSSProperties}>
+        </> : <ReviewSplit expanded={expandedPane} english={language === "en"}>
           <div className="review-split-controls">
-            <label>{language === "fr" ? "Largeur du document" : "Document width"}
-              <input type="range" min={28} max={61} value={width} disabled={Boolean(expandedPane)}
-                onChange={event => setWidth(Number(event.target.value))} /></label>
             <button type="button" className="text-button" onClick={() => setExpandedPane(expandedPane === "source" ? null : "source")}>
               {expandedPane === "source" ? (language === "fr" ? "Deux panneaux" : "Both panes") : copy.original}</button>
             <button type="button" className="text-button" onClick={() => setExpandedPane(expandedPane === "map" ? null : "map")}>
@@ -851,7 +847,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
             </ul>
           </section>}
           </div>
-        </div>}
+        </ReviewSplit>}
       </div>
     </div>
 
