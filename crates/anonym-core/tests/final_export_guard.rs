@@ -292,3 +292,93 @@ fn identity_card_uses_the_same_closed_export_and_restoration_guards() {
             .any(|m| m.category == Category::IdentityCard && m.original == "ZZZ98761X")
     );
 }
+
+#[test]
+fn explicit_mapping_edits_preserve_historical_restoration() {
+    use anonym_core::txt::{ByteSpan, MappingEdit, MappingTarget};
+    let names = [
+        ("Alice Monval", "person", 0.97),
+        ("Marc Bruneval", "person", 0.97),
+    ];
+    let source = "Alice Monval écrit. Marc Bruneval répond.";
+    let span = |value: &str| {
+        let start = source.find(value).unwrap();
+        ByteSpan {
+            start,
+            end: start + value.len(),
+        }
+    };
+    let mut session = TxtSession::with_seed([42; 32]);
+    let first = process(source.as_bytes(), &mut Model(&names), &mut session).unwrap();
+    let revision_one = session.snapshot();
+    let mut report = session
+        .detect(source.as_bytes(), &mut Model(&names))
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    let known = report.clone();
+    report
+        .resolve_export_review(
+            source.as_bytes(),
+            &plan,
+            &vec![ReviewDecision::Automatic; plan.pending.len()],
+            &known,
+        )
+        .unwrap();
+    let anchor = span(names[0].0);
+    let other = span(names[1].0);
+    let edit = MappingEdit {
+        span: other,
+        target: MappingTarget::New { anchor },
+    };
+    assert!(matches!(
+        report.apply_mapping(&plan, &[edit]),
+        Err(TxtError::InvalidSpan)
+    ));
+    assert!(matches!(
+        report.apply_mapping(
+            &plan,
+            &[MappingEdit {
+                span: anchor,
+                target: MappingTarget::Existing { group: usize::MAX },
+            }]
+        ),
+        Err(TxtError::InvalidSpan)
+    ));
+    assert!(matches!(
+        report.apply_mapping(
+            &plan,
+            &[MappingEdit {
+                span: ByteSpan { start: 1, end: 4 },
+                target: MappingTarget::New { anchor },
+            }]
+        ),
+        Err(TxtError::InvalidSpan)
+    ));
+    report
+        .apply_mapping(
+            &plan,
+            &[
+                MappingEdit {
+                    span: anchor,
+                    target: MappingTarget::New { anchor },
+                },
+                edit,
+            ],
+        )
+        .unwrap();
+    let second = session.rewrite(source.as_bytes(), report).unwrap();
+    assert_ne!(first.bytes, second.bytes);
+    let before = String::from_utf8(first.bytes).unwrap();
+    let after = String::from_utf8(second.bytes).unwrap();
+    assert!(!after.contains(names[0].0) && !after.contains(names[1].0));
+    assert_eq!(session.restore(&after).plain_text, source);
+    assert_eq!(
+        TxtSession::from_snapshot(revision_one)
+            .unwrap()
+            .restore(&before)
+            .plain_text,
+        source
+    );
+}

@@ -2,8 +2,8 @@ use super::Error;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
-        ByteSpan, Category, Detection, DetectionReport, DetectionSource, PendingReview,
-        ReviewDecision, ReviewPlan, ReviewProposal,
+        ByteSpan, Category, Detection, DetectionReport, DetectionSource, MappingEdit,
+        PendingReview, ReviewDecision, ReviewPlan, ReviewProposal,
     },
 };
 use anonym_service::{
@@ -141,6 +141,8 @@ pub struct ReviewEdits {
     added: Vec<ManualSpan>,
     #[serde(default)]
     decisions: Vec<ReviewDecision>,
+    #[serde(default)]
+    mapping: Vec<MappingEdit>,
 }
 
 #[derive(Deserialize)]
@@ -845,6 +847,7 @@ fn apply_edits(
     if report.entities.is_empty() {
         return Err(Error::NoSubstitutions);
     }
+    report.apply_mapping(plan, &edits.mapping)?;
     Ok((report, automatic_masks))
 }
 

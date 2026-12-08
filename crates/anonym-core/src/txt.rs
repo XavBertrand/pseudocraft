@@ -15,7 +15,8 @@ pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
 pub use review::{
-    IdentityCandidate, PendingReview, ReviewDecision, ReviewPlan, ReviewProposal, ReviewReason,
+    IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewPlan,
+    ReviewProposal, ReviewReason,
 };
 
 use crate::inference::{InferenceEngine, InferenceError};

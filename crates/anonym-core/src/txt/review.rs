@@ -4,6 +4,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -54,6 +55,24 @@ pub struct ReviewProposal {
 pub struct ReviewPlan {
     pub proposed: Vec<ReviewProposal>,
     pub pending: Vec<PendingReview>,
+    pub(super) identities: BTreeMap<usize, (Category, String)>,
+    pub(super) source_digest: [u8; 32],
+    pub(super) dictionary_digest: Option<[u8; 32]>,
+}
+
+/// Links are scoped to one prepared review. A new group is anchored to a
+/// retained occurrence; the application generates its pseudonym.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MappingTarget {
+    Existing { group: usize },
+    New { anchor: ByteSpan },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub struct MappingEdit {
+    pub span: ByteSpan,
+    pub target: MappingTarget,
 }
 
 #[derive(Clone)]
@@ -170,6 +189,93 @@ impl DetectionReport {
         }
         self.review_choices
             .insert(span, self.separate_choice(span)?);
+        Ok(())
+    }
+
+    /// Reassign only ranges that are part of the resolved, retained report.
+    /// The caller still uses the normal guarded rewrite and export pipeline.
+    pub fn apply_mapping(
+        &mut self,
+        plan: &ReviewPlan,
+        edits: &[MappingEdit],
+    ) -> Result<(), TxtError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        if plan.source_digest != self.source_digest
+            || plan.dictionary_digest != self.dictionary_digest
+        {
+            return Err(TxtError::StaleReport);
+        }
+        if !self.review_prepared
+            || !self.identifier_reviews.is_empty()
+            || edits.len() > self.entities.len()
+        {
+            return Err(TxtError::InvalidSpan);
+        }
+        let entity = |span| {
+            self.entities
+                .binary_search_by_key(&span, Detection::span)
+                .ok()
+                .map(|index| &self.entities[index])
+                .filter(|item| identity_category(item.category))
+                .filter(|item| {
+                    !matches!(
+                        self.review_choices.get(&item.span),
+                        Some(IdentityChoice::Mask(_))
+                    )
+                })
+                .ok_or(TxtError::InvalidSpan)
+        };
+        let anchors: BTreeSet<_> = edits
+            .iter()
+            .filter_map(|edit| match edit.target {
+                MappingTarget::New { anchor } if edit.span == anchor => Some(anchor),
+                _ => None,
+            })
+            .collect();
+        let mut touched = BTreeSet::new();
+        let mut choices = BTreeMap::new();
+        for edit in edits {
+            if !touched.insert(edit.span) {
+                return Err(TxtError::InvalidSpan);
+            }
+            let item = entity(edit.span)?;
+            let (category, owner) = match edit.target {
+                MappingTarget::Existing { group } => {
+                    let (category, owner) =
+                        plan.identities.get(&group).ok_or(TxtError::InvalidSpan)?;
+                    (*category, owner.clone())
+                }
+                MappingTarget::New { anchor } => {
+                    let target = entity(anchor)?;
+                    if !anchors.contains(&anchor) {
+                        return Err(TxtError::InvalidSpan);
+                    }
+                    let choice = self.separate_choice(anchor)?;
+                    (target.category, choice.owner_and_form().0.to_owned())
+                }
+            };
+            if category != item.category || masked_owner_id(&owner).is_some() {
+                return Err(TxtError::InvalidSpan);
+            }
+            // Retain a known surface form (surname, initial, etc.). A manual
+            // span without such evidence is treated as a full value.
+            let form = self
+                .review_choices
+                .get(&edit.span)
+                .map(|choice| choice.owner_and_form().1)
+                .or_else(|| item.identity.as_ref().map(|identity| identity.form))
+                .unwrap_or(Form::Full);
+            choices.insert(
+                edit.span,
+                IdentityChoice::Link(Identity {
+                    canonical: owner,
+                    form,
+                }),
+            );
+        }
+        self.review_choices.extend(choices);
         Ok(())
     }
 

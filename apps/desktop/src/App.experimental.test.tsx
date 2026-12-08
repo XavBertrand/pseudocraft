@@ -1277,3 +1277,51 @@ describe("persistent TXT desktop workspace", () => {
     expect(button(second.name)).toBeTruthy();
   });
 });
+
+it("edits real review payloads from the identity map, with per-occurrence undo and UTF-8 search", async () => {
+  const service = backend();
+  const source = "Élise Marot signe. Hugo Valin relit. Les parties valident. Nina Ravel transmet.";
+  const span = (value: string) => {
+    const start = new TextEncoder().encode(source.slice(0, source.indexOf(value))).length;
+    return { start, end: start + new TextEncoder().encode(value).length };
+  };
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: source,
+    entities: [
+      { ...span("Élise Marot"), index: 0, group: 0, pseudonym: "Lucie Colin", category: "person", source: "model" },
+      { ...span("Hugo Valin"), index: 1, group: 1, pseudonym: "Jules Morel", category: "person", source: "model" },
+      { ...span("Les parties"), index: 2, group: 2, pseudonym: "Atelier Boréal", category: "organization", source: "model" },
+    ],
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(await screen.findByRole("button", { name: "Carte des identités" }));
+  const map = within(screen.getByRole("region", { name: "Carte des identités" }));
+  const by = (name: string | RegExp) => map.getByRole("button", {name});
+  fireEvent.mouseEnter(by(/Hugo Valin/));
+  expect(map.getByText("Hugo Valin", { selector: "mark" })).toBeTruthy();
+  fireEvent.click(by("Épingler"));
+  fireEvent.click(by(/Hugo Valin/));
+  fireEvent.click(by(/Lucie Colin/));
+  expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
+  fireEvent.click(by("Annuler l’action"));
+  expect(by(/Jules Morel.*1 mention/)).toBeTruthy();
+  fireEvent.click(by("Rétablir l’action"));
+  expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
+  const falsePositive = by(/Les parties/).closest("li")!;
+  fireEvent.click(within(falsePositive).getByRole("button", { name: "Faux positif" }));
+  fireEvent.click(by("Ajouter une mention"));
+  fireEvent.change(map.getByLabelText("Texte à retrouver"), { target: { value: "Nina Ravel" } });
+  fireEvent.click(by(/Ajouter ·.*Nina Ravel/));
+  const manual = span("Nina Ravel");
+  fireEvent.click(button("Exporter le TXT"));
+  await screen.findByText("Fichier TXT exporté.");
+  expect(service.approve).toHaveBeenCalledExactlyOnceWith(selection, draft.token, {
+    excluded: [2],
+    added: [{ ...manual, category: "person" }],
+    mapping: [
+      { span: span("Hugo Valin"), target: { kind: "existing", group: 0 } },
+      { span: manual, target: { kind: "new", anchor: manual } },
+    ],
+  });
+});

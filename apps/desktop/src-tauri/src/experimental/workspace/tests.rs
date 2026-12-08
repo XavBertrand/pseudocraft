@@ -744,3 +744,85 @@ fn desktop_pdf_review_identifies_the_wrapped_table_page() {
             .contains("Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €")
     );
 }
+
+#[test]
+fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
+    struct People;
+    impl InferenceEngine for People {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Alice Monval", "Marc Bruneval"]
+                .into_iter()
+                .filter_map(|name| {
+                    input.text.find(name).map(|start| EntitySpan {
+                        start,
+                        end: start + name.len(),
+                        label: "person".into(),
+                        score: 0.99,
+                    })
+                })
+                .collect())
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source_file = root.path().join("Convention.txt");
+    let source = "Alice Monval signe. Marc Bruneval répond.";
+    fs::write(&source_file, source).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Convention fictive").unwrap();
+    let scope = &case.selection;
+    let inspect = |workspace: &mut Workspace| {
+        let inspection = workspace.import_revision(scope).unwrap();
+        let revision = inspection.revision_id().to_owned();
+        let draft = inspection.inspect_txt(&source_file, &mut People).unwrap();
+        workspace.begin(scope, revision, draft).unwrap()
+    };
+    let before = inspect(&mut workspace);
+    workspace
+        .approve(scope, &before.token, ReviewEdits::default())
+        .unwrap();
+    let first = workspace
+        .export(scope, &before.token, root.path(), "avant.txt")
+        .unwrap();
+    let after = inspect(&mut workspace);
+    let edit = |item: &ReviewEntity| ByteSpan {
+        start: item.start,
+        end: item.end,
+    };
+    let anchor = edit(&after.entities[0]);
+    let target = anonym_core::txt::MappingTarget::New { anchor };
+    let edits = ReviewEdits {
+        mapping: after
+            .entities
+            .iter()
+            .map(|item| MappingEdit {
+                span: edit(item),
+                target,
+            })
+            .collect(),
+        ..ReviewEdits::default()
+    };
+    workspace.approve(scope, &after.token, edits).unwrap();
+    let second = workspace
+        .export(scope, &after.token, root.path(), "apres.txt")
+        .unwrap();
+    let original_output = fs::read_to_string(root.path().join("avant.txt")).unwrap();
+    let revised_output = fs::read_to_string(root.path().join("apres.txt")).unwrap();
+    assert_ne!(original_output, revised_output);
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap();
+    for (record, output) in [(first, original_output), (second, revised_output)] {
+        let target = RestoreTarget {
+            revision_id: record.details.unwrap().revision_id,
+            operation_id: Some(record.id),
+        };
+        let restored = workspace
+            .restore(&reopened.selection, &target, &output)
+            .unwrap();
+        assert_eq!(restored.plain_text, source);
+    }
+}

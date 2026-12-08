@@ -212,7 +212,13 @@ impl TxtSession {
                 })
             })
             .collect::<Result<_, TxtError>>()?;
-        Ok(ReviewPlan { proposed, pending })
+        Ok(ReviewPlan {
+            proposed,
+            pending,
+            identities: ids.into_iter().map(|(key, group)| (group, key)).collect(),
+            source_digest: report.source_digest,
+            dictionary_digest: report.dictionary_digest,
+        })
     }
 }
 

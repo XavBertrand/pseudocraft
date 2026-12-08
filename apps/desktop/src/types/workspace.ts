@@ -110,10 +110,20 @@ export interface ReviewDraft {
   identifierReviews?: PendingOccurrence[];
 }
 
+export type MappingTarget =
+  | { kind: "existing"; group: number }
+  | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> };
+
+export interface MappingEdit {
+  span: Pick<ManualSpan, "start" | "end">;
+  target: MappingTarget;
+}
+
 export interface ReviewEdits {
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
+  mapping?: MappingEdit[];
   decisions?: (ReviewDecision | { action: "automatic" })[];
 }
 
