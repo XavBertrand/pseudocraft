@@ -81,6 +81,11 @@ async function openFirst(cases: CaseBackend) {
   await screen.findByRole("heading", { name: first.name });
 }
 
+async function openDecisions() {
+  const tab = await screen.findByRole("button", { name: /^Décisions$/ });
+  fireEvent.click(tab);
+}
+
 async function approveByPicker() {
   fireEvent.click(button(/Glisser un fichier TXT/));
   await screen.findByRole("main", { name: "Vérifier le document" });
@@ -764,6 +769,7 @@ describe("persistent TXT desktop workspace", () => {
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
+    await openDecisions();
     await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
     const approve = button("Aperçu avant export");
     expect(approve.disabled).toBe(false);
@@ -831,6 +837,7 @@ describe("persistent TXT desktop workspace", () => {
     vi.mocked(service.approve).mockResolvedValueOnce({ conflict: { start: 8, end: 14 }, issue: "identity" });
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
+    await openDecisions();
     const choose = await screen.findByRole("button", { name: /Associer à Anne Petit/ });
     expect(screen.getByText("2 décisions restantes")).toBeTruthy();
     expect(button("Exporter le TXT").disabled).toBe(true);
@@ -939,6 +946,7 @@ describe("persistent TXT desktop workspace", () => {
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
+    await openDecisions();
     const review = within(await screen.findByRole("region", { name: "À qui appartient ce passage ?" }));
     expect(review.getByText("Petit", { selector: "mark" })).toBeTruthy();
     expect(review.getByRole("button", { name: /Anne Petit.*Léna Valin.*dossier/ })).toBeTruthy();
@@ -984,6 +992,7 @@ describe("persistent TXT desktop workspace", () => {
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
+    await openDecisions();
     await screen.findByRole("heading", { name: "À qui appartient ce passage ?" });
     expect(screen.getByText("4 décisions restantes")).toBeTruthy();
     fireEvent.change(screen.getByRole("combobox", { name: "Langue de la revue" }), { target: { value: "en" } });
@@ -1084,6 +1093,7 @@ describe("persistent TXT desktop workspace", () => {
     act(() => drop({ status: "started", selection }));
     act(() => drop({ status: "finished", selection, result: { Ok: reviewResult(pdf) } }));
     const review = await screen.findByRole("main", { name: "Vérifier le document" });
+    await openDecisions();
     expect(within(review).getByText(/Plusieurs identités possibles.*Page 2/)).toBeTruthy();
     expect(within(review).getByText("La mise en page du PDF est perdue lors de l’export en TXT.")).toBeTruthy();
     expect(within(review).getByText("Vérifiez les mots regroupés dans les cellules de tableau multilignes. Pages : 2.")).toBeTruthy();
@@ -1298,17 +1308,19 @@ it("edits real review payloads from the identity map, with per-occurrence undo a
   fireEvent.click(await screen.findByRole("button", { name: "Carte des identités" }));
   const map = within(screen.getByRole("region", { name: "Carte des identités" }));
   const by = (name: string | RegExp) => map.getByRole("button", {name});
-  fireEvent.mouseEnter(by(/Hugo Valin/));
+  fireEvent.mouseEnter(by(/^Hugo Valin/));
   expect(map.getByText("Hugo Valin", { selector: "mark" })).toBeTruthy();
   fireEvent.click(by("Épingler"));
-  fireEvent.click(by(/Hugo Valin/));
-  fireEvent.click(by(/Lucie Colin/));
+  fireEvent.click(by(/^Hugo Valin/));
+  fireEvent.click(by(/^Lucie Colin/));
   expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
   fireEvent.click(by("Annuler l’action"));
   expect(by(/Jules Morel.*1 mention/)).toBeTruthy();
   fireEvent.click(by("Rétablir l’action"));
   expect(by(/Lucie Colin.*2 mention/)).toBeTruthy();
-  const falsePositive = by(/Les parties/).closest("li")!;
+  const falsePositive = by(/^Les parties/).closest("li")!;
+  expect(within(falsePositive).queryByRole("button", { name: "Faux positif" })).toBeNull();
+  fireEvent.click(within(falsePositive).getByRole("button", { name: "Actions pour Les parties" }));
   fireEvent.click(within(falsePositive).getByRole("button", { name: "Faux positif" }));
   fireEvent.click(by("Ajouter une mention"));
   fireEvent.change(map.getByLabelText("Texte à retrouver"), { target: { value: "Nina Ravel" } });
@@ -1324,4 +1336,76 @@ it("edits real review payloads from the identity map, with per-occurrence undo a
       { span: manual, target: { kind: "new", anchor: manual } },
     ],
   });
+});
+
+it("opens the graph first, supports inline aliases, and cannot dismiss a required privacy decision there", async () => {
+  const service = backend();
+  const person = "Alice Monval";
+  const source = `${person} signe. Référence à vérifier : 5555 5555 5555 4445.`;
+  const start = source.indexOf("5555");
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: source,
+    entities: [{ index: 0, start: 0, end: person.length, group: 0, pseudonym: "Lucie Colin", category: "person", source: "model" }],
+    identifierReviews: [{ start, end: start + 19, reason: "identifier", category: "credit_card", candidates: [] }],
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  expect(screen.getByText("1 décision restante")).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(map.queryByText("5555 5555 5555 4445")).toBeNull();
+  fireEvent.click(map.getByRole("button", { name: "Modifier le pseudonyme : Lucie Colin" }));
+  fireEvent.change(map.getByRole("textbox", { name: "Nouveau pseudonyme" }), { target: { value: "Thaïs Rivecourt" } });
+  fireEvent.click(map.getByRole("button", { name: "Valider" }));
+  expect(map.getByText("Thaïs Rivecourt", { selector: "strong" })).toBeTruthy();
+  expect(screen.getByText("1 décision restante")).toBeTruthy();
+  fireEvent.click(map.getByRole("button", { name: "Générer un autre pseudonyme : Thaïs Rivecourt" }));
+  expect(map.getByText("Nouveau pseudonyme à l’export", { selector: "strong" })).toBeTruthy();
+  fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+  fireEvent.click(button("Décisions (1)"));
+  fireEvent.click(button("Remplacer cette valeur"));
+  fireEvent.click(button("Exporter le TXT"));
+  await screen.findByText("Fichier TXT exporté.");
+  const anchor = { start: 0, end: person.length };
+  expect(service.approve).toHaveBeenCalledExactlyOnceWith(selection, draft.token, {
+    excluded: [], added: [], decisions: [{ action: "substitute" }],
+    mapping: [{ span: anchor, target: { kind: "replacement", anchor, generation: 1, alias: "Thaïs Rivecourt" } }],
+  });
+});
+
+it("draws one SVG connection per occurrence and marks compatible drop zones", async () => {
+  const service = backend();
+  const names = ["Alice Monval", "Marc Valin", "Atelier Boréal"] as const;
+  const source = names.join("\n");
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: source,
+    entities: names.map((value, index) => {
+      const start = new TextEncoder().encode(source.slice(0, source.indexOf(value))).length;
+      return { index, start, end: start + new TextEncoder().encode(value).length, group: index,
+        pseudonym: ["Léa Colin", "Jules Morel", "Groupe des Lisières"][index],
+        category: index === 2 ? "organization" : "person", source: "model" };
+    }),
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const graph = await screen.findByRole("region", { name: "Carte des identités" });
+  const map = within(graph);
+  const mark = map.getByRole("button", { name: /^Marc Valin/ });
+  const person = map.getByRole("button", { name: /^Léa Colin/ }).closest(".identity-map-target")!;
+  const organization = map.getByRole("button", { name: /^Groupe des Lisières/ }).closest(".identity-map-target")!;
+  const data = new Map<string, string>();
+  const dataTransfer = { setData: (key: string, value: string) => data.set(key, value),
+    getData: (key: string) => data.get(key), get types() { return [...data.keys()]; } };
+  fireEvent.dragStart(mark, { dataTransfer });
+  expect(person.classList.contains("identity-drop-ready")).toBe(true);
+  expect(organization.classList.contains("identity-drop-ready")).toBe(false);
+  fireEvent.dragOver(person, { dataTransfer });
+  expect(person.classList.contains("identity-drop-active")).toBe(true);
+  fireEvent.drop(person, { dataTransfer });
+  const group = map.getByRole("button", { name: /^Léa Colin.*2 mention/ }).closest(".identity-map-group")!;
+  expect(group.querySelectorAll(".identity-map-connector svg path")).toHaveLength(3); // two occurrence curves and one arrowhead
+  expect(map.getByText("3 mentions · 2 identités")).toBeTruthy();
+  fireEvent.mouseEnter(map.getByRole("button", { name: /^Marc Valin/ }));
+  expect(group.classList.contains("identity-map-muted")).toBe(false);
+  expect(organization.closest(".identity-map-group")!.classList.contains("identity-map-muted")).toBe(true);
 });

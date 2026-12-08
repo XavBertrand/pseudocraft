@@ -62,14 +62,23 @@ pub struct ReviewPlan {
 
 /// Links are scoped to one prepared review. A new group is anchored to a
 /// retained occurrence; the application generates its pseudonym.
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MappingTarget {
-    Existing { group: usize },
-    New { anchor: ByteSpan },
+    Existing {
+        group: usize,
+    },
+    New {
+        anchor: ByteSpan,
+    },
+    Replacement {
+        anchor: ByteSpan,
+        generation: u32,
+        alias: Option<String>,
+    },
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct MappingEdit {
     pub span: ByteSpan,
     pub target: MappingTarget,
@@ -80,6 +89,7 @@ pub(super) enum IdentityChoice {
     Separate(String),
     Mask(String),
     Link(Identity),
+    Custom { identity: Identity, base: String },
 }
 
 const SEPARATE_PREFIX: &str = "\0review-";
@@ -227,10 +237,14 @@ impl DetectionReport {
                 })
                 .ok_or(TxtError::InvalidSpan)
         };
-        let anchors: BTreeSet<_> = edits
+        let anchors: BTreeMap<_, _> = edits
             .iter()
-            .filter_map(|edit| match edit.target {
-                MappingTarget::New { anchor } if edit.span == anchor => Some(anchor),
+            .filter_map(|edit| match &edit.target {
+                MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. }
+                    if edit.span == *anchor =>
+                {
+                    Some((*anchor, &edit.target))
+                }
                 _ => None,
             })
             .collect();
@@ -241,19 +255,46 @@ impl DetectionReport {
                 return Err(TxtError::InvalidSpan);
             }
             let item = entity(edit.span)?;
-            let (category, owner) = match edit.target {
+            let (category, owner, custom) = match &edit.target {
                 MappingTarget::Existing { group } => {
                     let (category, owner) =
-                        plan.identities.get(&group).ok_or(TxtError::InvalidSpan)?;
-                    (*category, owner.clone())
+                        plan.identities.get(group).ok_or(TxtError::InvalidSpan)?;
+                    (*category, owner.clone(), None)
                 }
-                MappingTarget::New { anchor } => {
-                    let target = entity(anchor)?;
-                    if !anchors.contains(&anchor) {
+                MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => {
+                    let target = entity(*anchor)?;
+                    if anchors.get(anchor).copied() != Some(&edit.target) {
                         return Err(TxtError::InvalidSpan);
                     }
-                    let choice = self.separate_choice(anchor)?;
-                    (target.category, choice.owner_and_form().0.to_owned())
+                    match &edit.target {
+                        MappingTarget::Replacement {
+                            alias, generation, ..
+                        } => {
+                            if *generation == 0
+                                || alias.as_deref().is_some_and(|alias| {
+                                    !valid_custom_alias(alias, target.category)
+                                })
+                            {
+                                return Err(TxtError::InvalidSpan);
+                            }
+                            let mut hash = Sha256::new();
+                            hash.update(b"pseudo-review-alias-v1");
+                            hash.update(self.occurrence_id(*anchor)?);
+                            hash.update(generation.to_le_bytes());
+                            if let Some(alias) = alias {
+                                hash.update(alias.as_bytes());
+                            }
+                            (
+                                target.category,
+                                format!("{SEPARATE_PREFIX}{:x}", hash.finalize()),
+                                alias.clone(),
+                            )
+                        }
+                        _ => {
+                            let choice = self.separate_choice(*anchor)?;
+                            (target.category, choice.owner_and_form().0.to_owned(), None)
+                        }
+                    }
                 }
             };
             if category != item.category || masked_owner_id(&owner).is_some() {
@@ -267,12 +308,16 @@ impl DetectionReport {
                 .map(|choice| choice.owner_and_form().1)
                 .or_else(|| item.identity.as_ref().map(|identity| identity.form))
                 .unwrap_or(Form::Full);
+            let identity = Identity {
+                canonical: owner,
+                form,
+            };
             choices.insert(
                 edit.span,
-                IdentityChoice::Link(Identity {
-                    canonical: owner,
-                    form,
-                }),
+                match custom {
+                    Some(base) => IdentityChoice::Custom { identity, base },
+                    None => IdentityChoice::Link(identity),
+                },
             );
         }
         self.review_choices.extend(choices);
@@ -307,7 +352,30 @@ impl IdentityChoice {
     pub(super) fn owner_and_form(&self) -> (&str, Form) {
         match self {
             Self::Separate(owner) | Self::Mask(owner) => (owner, Form::Full),
-            Self::Link(identity) => (&identity.canonical, identity.form),
+            Self::Link(identity) | Self::Custom { identity, .. } => {
+                (&identity.canonical, identity.form)
+            }
         }
     }
+}
+
+fn valid_custom_alias(alias: &str, category: Category) -> bool {
+    !alias.is_empty()
+        && alias.len() <= 160
+        && alias == alias.trim()
+        && alias.chars().all(|c| {
+            c.is_alphabetic()
+                || unicode_normalization_alignments::char::is_combining_mark(c)
+                || matches!(c, ' ' | '-' | '\'' | '’' | '.')
+                || (category == Category::Organization && c.is_ascii_digit())
+        })
+        && if category == Category::Person {
+            alias
+                .split_ascii_whitespace()
+                .filter(|part| part.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+                .count()
+                >= 2
+        } else {
+            alias.chars().filter(|c| c.is_alphabetic()).count() >= 2
+        }
 }

@@ -112,7 +112,8 @@ export interface ReviewDraft {
 
 export type MappingTarget =
   | { kind: "existing"; group: number }
-  | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> };
+  | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> }
+  | { kind: "replacement"; anchor: Pick<ManualSpan, "start" | "end">; generation: number; alias?: string };
 
 export interface MappingEdit {
   span: Pick<ManualSpan, "start" | "end">;

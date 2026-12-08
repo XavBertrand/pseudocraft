@@ -790,14 +790,18 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
         end: item.end,
     };
     let anchor = edit(&after.entities[0]);
-    let target = anonym_core::txt::MappingTarget::New { anchor };
+    let target = anonym_core::txt::MappingTarget::Replacement {
+        anchor,
+        generation: 1,
+        alias: Some("Thaïs Rivecourt".into()),
+    };
     let edits = ReviewEdits {
         mapping: after
             .entities
             .iter()
             .map(|item| MappingEdit {
                 span: edit(item),
-                target,
+                target: target.clone(),
             })
             .collect(),
         ..ReviewEdits::default()
@@ -809,6 +813,7 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
     let original_output = fs::read_to_string(root.path().join("avant.txt")).unwrap();
     let revised_output = fs::read_to_string(root.path().join("apres.txt")).unwrap();
     assert_ne!(original_output, revised_output);
+    assert!(revised_output.contains("Thaïs Rivecourt"));
     drop(workspace);
     let mut workspace = open(&database);
     let reopened = workspace

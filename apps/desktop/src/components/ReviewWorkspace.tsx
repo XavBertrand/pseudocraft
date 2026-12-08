@@ -22,12 +22,12 @@ function nameCategory(category: ManualSpan["category"]): category is MapRow["cat
 function mapReanchor(edits: MappingEdit[]) {
   const anchors = new Map<string, Range>();
   for (const edit of edits) {
-    if (edit.target.kind !== "new") continue;
+    if (edit.target.kind === "existing") continue;
     const key = targetKey(edit.target);
     if (!anchors.has(key) || spanKey(edit.span) === spanKey(edit.target.anchor)) anchors.set(key, edit.span);
   }
-  return edits.map(edit => edit.target.kind === "new"
-    ? { ...edit, target: { kind: "new" as const, anchor: anchors.get(targetKey(edit.target))! } } : edit);
+  return edits.map(edit => edit.target.kind !== "existing"
+    ? { ...edit, target: { ...edit.target, anchor: anchors.get(targetKey(edit.target))! } } : edit);
 }
 
 const priority = { identity_conflict: 0, ambiguous_identity: 1, identifier: 2 };
@@ -248,7 +248,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const title = useRef<HTMLHeadingElement>(null);
   const source = useRef<HTMLPreElement>(null);
   const savedSelection = useRef<readonly [number, number] | null>(null);
-  const [view, setView] = useState<"decisions" | "text" | "map">("decisions");
+  const [view, setView] = useState<"decisions" | "text" | "map">(() =>
+    draft.entities.some(item => nameCategory(item.category))
+      || draft.identifierReviews?.some(item => nameCategory(item.category)) ? "map" : "decisions");
   const [excluded, setExcluded] = useState<number[]>([]);
   const [added, setAdded] = useState<ReviewEdits["added"]>([]);
   const [separated, setSeparated] = useState<number[]>([]);
@@ -290,16 +292,23 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const mappingBySpan = useMemo(() => new Map(mapping.map(edit => [spanKey(edit.span), edit.target])), [mapping]);
   const mapRows: MapRow[] = [];
   const mapAliases = new Map<string, MapAlias>();
+  const originalColors = new Map(draft.entities.filter(item => item.group !== undefined)
+    .map(item => [spanKey(item), item.group!]));
+
   function addMapRow(item: ManualSpan, status: MapRow["status"], originalTarget?: MappingTarget) {
     if (!nameCategory(item.category)) return;
     const { start, end, category } = item;
     const key = spanKey(item);
     const target = status === "excluded" ? undefined : mappingBySpan.get(key) ?? originalTarget;
-    if (target?.kind === "new") mapAliases.set(targetKey(target), {
-      target, category, label: language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`,
+    if (target && target.kind !== "existing") mapAliases.set(targetKey(target), {
+      target, category, colorIndex: originalColors.get(spanKey(target.anchor)),
+      label: target.kind === "replacement"
+        ? (target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
+        : (language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`),
     });
     mapRows.push({ key, span: { start, end }, category, target,
       status: target && mappingBySpan.has(key) ? "confirmed" : status,
+      canExclude: status === "automatic",
       units: [offsets.units[start], offsets.units[end]], value: textAt(item),
       page: draft.pageStarts ? locateLine(draft.pageStarts, start) : undefined,
     });
@@ -357,6 +366,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
       ...mapping.filter(edit => !keys.has(spanKey(edit.span))),
       ...rows.map(row => ({ span: row.span, target })),
     ]));
+  }
+  function editMapAlias(alias: MapAlias, value?: string) {
+    const key = targetKey(alias.target);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    if (!rows.length) return;
+    const generation = alias.target.kind === "replacement" ? alias.target.generation + 1 : 1;
+    updateLinks(rows, { kind: "replacement", anchor: rows[0].span, generation, alias: value });
   }
   function excludeFromMap(row: MapRow) {
     const item = draft.entities.find(item => spanKey(item) === row.key);
@@ -589,6 +605,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
             : copy.needSubstitution}</p>
         {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
         <div className="review-controls">
+          {view === "map" && unresolved.length > 0 && <button className="button" type="button" disabled={busy}
+            onClick={() => leaveMap("decisions")}>{copy.decisions} ({unresolved.length})</button>}
           <button ref={previewButton} className="button" type="button" disabled={previewDisabled} onClick={() => submit(false)}>
             {copy.preview}
           </button>
@@ -639,7 +657,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
             if (!state) return;
             setPast([...past, snapshot()]); setFuture(future.slice(1)); restoreMap(state);
           }}
-          onLink={updateLinks} onExclude={excludeFromMap} onAdd={addMapHit}
+          onLink={updateLinks} onExclude={excludeFromMap} onAdd={addMapHit} onAlias={editMapAlias}
           onOriginal={() => leaveMap("text")} /> : view === "text" ? <>
           <p>{copy.inspectSource}</p>
           <div className="review-add">

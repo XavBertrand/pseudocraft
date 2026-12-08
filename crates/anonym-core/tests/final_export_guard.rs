@@ -333,7 +333,7 @@ fn explicit_mapping_edits_preserve_historical_restoration() {
         target: MappingTarget::New { anchor },
     };
     assert!(matches!(
-        report.apply_mapping(&plan, &[edit]),
+        report.apply_mapping(&plan, std::slice::from_ref(&edit)),
         Err(TxtError::InvalidSpan)
     ));
     assert!(matches!(
@@ -381,4 +381,81 @@ fn explicit_mapping_edits_preserve_historical_restoration() {
             .plain_text,
         source
     );
+}
+
+#[test]
+fn explicit_alias_replacement_validates_collisions_and_keeps_each_export_restorable() {
+    use anonym_core::txt::{ByteSpan, MappingEdit, MappingTarget};
+    let names = [
+        ("Alice Monval", "person", 0.97),
+        ("Marc Bruneval", "person", 0.97),
+    ];
+    let source = "Alice Monval écrit. Marc Bruneval répond.";
+    let anchor = ByteSpan {
+        start: 0,
+        end: names[0].0.len(),
+    };
+    let mut session = TxtSession::with_seed([44; 32]);
+    let first = process(source.as_bytes(), &mut Model(&names), &mut session).unwrap();
+    let revision_bytes = serde_json::to_vec(&session.snapshot()).unwrap();
+    let revision_one = || serde_json::from_slice::<DictionarySnapshot>(&revision_bytes).unwrap();
+    let (fresh, plan) = {
+        let mut report = session
+            .detect(source.as_bytes(), &mut Model(&names))
+            .unwrap();
+        let plan = session
+            .prepare_review(source.as_bytes(), &mut report)
+            .unwrap();
+        let known = report.clone();
+        let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+        report
+            .resolve_export_review(source.as_bytes(), &plan, &decisions, &known)
+            .unwrap();
+        (report, plan)
+    };
+    let use_alias = |alias: Option<&str>, generation| {
+        let mut report = fresh.clone();
+        let edits = [MappingEdit {
+            span: anchor,
+            target: MappingTarget::Replacement {
+                anchor,
+                generation,
+                alias: alias.map(str::to_owned),
+            },
+        }];
+        report.apply_mapping(&plan, &edits).map(|()| report)
+    };
+    assert!(matches!(
+        use_alias(Some("Léa\nColin"), 1),
+        Err(TxtError::InvalidSpan)
+    ));
+    assert!(matches!(use_alias(None, 0), Err(TxtError::InvalidSpan)));
+    assert!(matches!(
+        session.rewrite(
+            source.as_bytes(),
+            use_alias(Some("Marc Bruneval"), 1).unwrap()
+        ),
+        Err(TxtError::PseudonymCollision)
+    ));
+    let baseline = TxtSession::from_snapshot(revision_one()).unwrap();
+    let mut custom = TxtSession::from_snapshot(revision_one()).unwrap();
+    let manual = custom
+        .rewrite(
+            source.as_bytes(),
+            use_alias(Some("Thaïs Rivecourt"), 1).unwrap(),
+        )
+        .unwrap();
+    let output_manual = String::from_utf8(manual.bytes).unwrap();
+    assert!(output_manual.contains("Thaïs Rivecourt"));
+    assert_eq!(custom.restore(&output_manual).plain_text, source);
+    let mut regen = TxtSession::from_snapshot(revision_one()).unwrap();
+    let generated = regen
+        .rewrite(source.as_bytes(), use_alias(None, 2).unwrap())
+        .unwrap();
+    let output_generated = String::from_utf8(generated.bytes).unwrap();
+    let previous = String::from_utf8(first.bytes).unwrap();
+    assert_ne!(previous, output_generated);
+    assert_ne!(output_manual, output_generated);
+    assert_eq!(regen.restore(&output_generated).plain_text, source);
+    assert_eq!(baseline.restore(&previous).plain_text, source);
 }

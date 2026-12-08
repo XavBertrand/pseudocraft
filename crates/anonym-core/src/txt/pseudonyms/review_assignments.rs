@@ -309,6 +309,29 @@ pub(super) fn assign_reviewed(
         return Ok(emitted.clone());
     }
     let owner_key = (category, owner.to_owned());
+    if let IdentityChoice::Custom { base, .. } = choice {
+        if let Some(saved) = dictionary.names.get(&owner_key) {
+            if saved != base {
+                return Err(TxtError::PseudonymCollision);
+            }
+        } else {
+            let folded = canonical(base);
+            let family = canonical(surname(base));
+            if folded.is_empty()
+                || original.contains(&folded)
+                || reserved.contains(&folded)
+                || dictionary.reserved_names.contains(&folded)
+                || (category == Category::Person && dictionary.person_surnames.contains(&family))
+            {
+                return Err(TxtError::PseudonymCollision);
+            }
+            dictionary.reserved_names.insert(folded);
+            if category == Category::Person {
+                dictionary.person_surnames.insert(family);
+            }
+            dictionary.names.insert(owner_key.clone(), base.clone());
+        }
+    }
     let saved = dictionary.names.get(&owner_key);
     let name_source = if separate_owner(owner) {
         surface
