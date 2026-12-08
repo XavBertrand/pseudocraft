@@ -330,7 +330,7 @@ def run(args, driver):
         print("Native identity study, before manual edits: " + json.dumps(totals(study, observed), sort_keys=True))
         if args.identity_study == "measure":
             return
-        study_direct(driver, study, fixture_text, exe, export, work if args.local_screenshots else None)
+        study_direct(driver, study, fixture_text, exe, export, case_name, work if args.local_screenshots else None)
         return
 
     email_mention = "service@exemple.invalid"
@@ -470,7 +470,7 @@ def run(args, driver):
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
 
 
-def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
+def study_direct(driver, study, fixture_text, exe, export, case_name, screenshots=None):
     from identity_study import MEASURE, totals
 
     before = driver.actions
@@ -550,14 +550,14 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     check("card hover unexpectedly scrolled original source", start_scroll == driver.script(
         "return document.querySelector('.review-document-scroll').scrollTop"
     ))
-    driver.step("selecting two source occurrences and dragging both to one destination")
-    clear_map_selection(driver)
-    reveal_pair(driver, first_row, keys)
+    driver.step("selecting two source occurrences with the persistent occurrence expansion")
     clear_map_selection(driver)
     first_exact, other_exact = [f"{first_row}[@data-mention-key={literal(key)}]" for key in keys]
     driver.click(first_exact)
+    expand_pair_for_selection(driver, group, other_exact)
     driver.control_click(other_exact)
     assert_selection_count(driver, 2)
+    driver.step("dragging both selected occurrences onto the destination")
     start_gesture = driver.actions
     driver.drag(first_exact, second_row)
     multi_drag_actions = driver.actions - start_gesture
@@ -573,10 +573,10 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     wait_folded_alias(driver, group, first)
 
     driver.step("grouping Ctrl-selected mentions directly with the final selected target")
-    reveal_pair(driver, first_row, keys)
     clear_map_selection(driver)
     start_gesture = driver.actions
     driver.click(first_exact)
+    expand_pair_for_selection(driver, group, other_exact)
     driver.control_click(other_exact)
     driver.control_click(second_row)
     assert_selection_count(driver, 3)
@@ -651,6 +651,32 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     """, "one prepared neutral marker per eligible occurrence", neutral_count)
     check("neutral masking reused an alias across independent ambiguous occurrences",
           len(set(replacements)) == neutral_count and not driver.optional(batch))
+    # Keep one verified multi-drop in the producing revision. Use a fresh
+    # synthetic control word so the earlier removal test still preserves "repère".
+    driver.step("preparing a separate synthetic destination for the producing drag")
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='manual']")
+    clear_map_selection(driver)
+    source_mention(driver, "suivi")
+    click_add(driver)
+    producing_row = mention_row("suivi")
+    producing_group = mention_group("suivi")
+    producing_alias = alias_value(driver, producing_group)
+    producing_rendered = emitted_alias(driver, producing_row)
+    check("producing drag fixture must begin with distinct aliases", alias_value(driver, group) != producing_alias)
+    clear_map_selection(driver)
+    driver.click(first_exact)
+    expand_pair_for_selection(driver, group, other_exact)
+    driver.control_click(other_exact)
+    assert_selection_count(driver, 2)
+    driver.step("dragging both selected occurrences into the producing revision")
+    driver.drag(first_exact, producing_row)
+    wait_folded_alias(driver, group, producing_alias)
+    producing_moved = emitted_alias(driver, first_exact)
+    check("producing drag did not preserve the exact destination alias",
+          emitted_alias(driver, producing_row) == producing_rendered)
+    check("producing drag reused a reverse key for a different source spelling",
+          producing_moved != producing_rendered)
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
     observed = driver.script(MEASURE, study["lines"][0]["text"])
     check("direct actions corrupted the original", observed and observed["text"] == fixture_text)
     print("Native identity study, after direct actions: " + json.dumps(
@@ -665,11 +691,50 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     output_text = output.decode("utf-8-sig")
     check("merged replacement is inconsistent between the map and export",
           fused_alias in projection and fused_alias in output_text and "motif central" not in projection)
-    check("reference wording has been altered", "son père" in projection and "DEMO-2031" in output_text)
+    check("reference wording has been altered", "son père" in projection and "DEMO-2031" in output_text
+          and "repère" in projection and "repère" in output_text)
+    for result in (projection, output_text):
+        check("producing drag was not written with the selected destination and both moved spellings",
+              f"Le {producing_moved} reste à relire." in result
+              and f"Relire le {producing_moved}." in result
+              and f"repère de {producing_rendered}." in result)
     check("active neutral markers differ between the map and export",
           all(marker in projection and marker in output_text for marker in replacements))
-    driver.step("restoring the edited Markdown exactly through the application")
+    driver.step("restarting the application and reopening the direct-study mapping")
+    old_pids = process_ids(exe)
+    check("direct-study staged executable process was not observed", old_pids)
+    driver.stop()
+    for _ in range(80):
+        if not (old_pids & process_ids(exe)):
+            break
+        time.sleep(.25)
+    else:
+        raise Failure("old direct-study native process did not close")
+    driver.start(exe)
+    driver.click("//button[@aria-label=" + literal(case_name) + "]")
+    new_pids = process_ids(exe)
+    check("direct-study application did not restart into a new native process",
+          new_pids and not (old_pids & new_pids))
+    driver.button("Documents")
+    history = f"//li[contains(@class,'result-card')][.//p[contains(.,{literal(export.name)})]]"
+    driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
+    driver.locate("//section[contains(@class,'identity-map')]")
+    check("direct-study reopen changed the accepted source", driver.script(
+        """return document.querySelector('pre[aria-label="Texte original du document"]').textContent;"""
+    ) == accepted)
+    wait_alias(driver, fused, fused_alias)
+    wait_folded_alias(driver, group, producing_alias)
+    check("historical review did not retain the producing drag and destination spelling",
+          emitted_alias(driver, first_exact) == producing_moved
+          and emitted_alias(driver, producing_row) == producing_rendered)
+    check("direct-study reopen changed the exported Markdown file", export.read_bytes() == output)
+    driver.button("Annuler la revue")
+    driver.step("restoring the edited Markdown exactly after application restart")
     driver.button("Restaurer une réponse")
+    choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(export.name) + ")]")
+    check("direct-study restoration did not select the historical export", export.name in driver.script(
+        "return document.querySelector('#restoration-export').selectedOptions[0].textContent"
+    ))
     text_field = "//textarea[@id='llm-response']"
     driver.type(text_field, projection)
     for _ in range(80):
@@ -681,7 +746,7 @@ def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
         time.sleep(.2)
     else:
         raise Failure("reviewed batch projection did not restore exactly")
-    print("PASS: native direct identity actions, merged occurrence, Markdown and exact restoration", flush=True)
+    print("PASS: native single/multiple drags, direct grouping, Markdown, full process restart and exact restoration", flush=True)
 
 
 FORM = "//form[contains(@class,'review-selection-action')]"
@@ -793,10 +858,14 @@ def assert_selection_count(driver, count):
     driver.locate(f"//*[@aria-label='Actions sur les mentions sélectionnées']/strong[starts-with(normalize-space(.),'{count} ')]")
 
 
-def reveal_pair(driver, row, keys):
-    driver.click(f"//pre//mark[@data-mention={literal(keys[1])}]")
-    for key in keys:
-        driver.locate(f"{row}[@data-mention-key={literal(key)}]")
+def expand_pair_for_selection(driver, group, second_occurrence):
+    # A click in the original temporarily reveals its occurrence in the map.
+    # Selecting the first map row clears that source focus and folds it again.
+    # After selecting the first row, use the actual ×2 control if still folded.
+    if not driver.optional(second_occurrence):
+        driver.click(group + "//button[contains(@aria-label,'2 occurrences') and @aria-expanded='false']")
+    driver.locate(second_occurrence)
+    assert_selection_count(driver, 1)
 
 
 def wait_alias(driver, group, expected):
@@ -811,10 +880,54 @@ def wait_folded_alias(driver, group, expected):
 def set_alias(driver, group, alias):
     driver.click(group + "//button[starts-with(@aria-label,'Modifier le pseudonyme')]")
     editor = group + "//input[@aria-label='Nouveau pseudonyme']"
+
+    def exact_input(expected):
+        return driver.script(
+            "return arguments[0].value === arguments[1];",
+            {W3C_ELEMENT_FIELD: driver.locate(editor)}, expected,
+        )
+
+    # Diagnose the legacy WebDriver clear/type sequence without submitting
+    # a concatenated or stale value to Rust. The fallback uses real input
+    # events in the React-controlled field, not a script-set DOM value.
     driver.clear(editor)
+    cleared = exact_input("")
     driver.type(editor, alias)
+    exact = exact_input(alias)
+    print("WebView2 alias input: " + json.dumps(
+        {"legacy_clear_empty": cleared, "legacy_typed_exact": exact}, sort_keys=True,
+    ), flush=True)
+    if not exact:
+        driver.click(editor)
+        driver.type(editor, "\ue009a\ue000" + alias)
+        check("native Select All/type did not replace the alias input", exact_input(alias))
+        print("WebView2 alias input: native Select All/type readback exact", flush=True)
+
     driver.click(group + "//button[normalize-space(.)='Valider']")
-    driver.locate(group + "//button[contains(@class,'identity-map-alias')]//*[starts-with(@id,'identity-replacement-') and normalize-space(.)=" + literal(alias) + "]")
+    # A local label can echo the proposal before Rust prepares it. Require
+    # an active group for the exact proposed alias, or an explicit rejection.
+    active = (group + "[@data-export-state='active']//button[contains(@class,'identity-map-alias')]"
+              + "//*[starts-with(@id,'identity-replacement-') and normalize-space(.)=" + literal(alias) + "]")
+    outcome = driver.wait_for("""
+        const active = document.evaluate(arguments[0], document, null,
+            XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+        if (active?.getClientRects().length) return 'prepared';
+        const alert = document.querySelector('.review-action-bar [role=alert]');
+        if (!alert?.getClientRects().length) return null;
+        const text = alert.textContent;
+        const reasons = [
+            ['invalid_review', 'Sélectionnez des passages complets'],
+            ['integrity', 'La vérification du résultat a échoué'],
+            ['identity_conflict', 'Une substitution contredit une identité'],
+            ['pseudonym_collision', 'Le texte contient déjà un pseudonyme'],
+            ['unmasked_critical', 'Un identifiant sensible resterait en clair'],
+            ['unmasked_sensitive', 'Un passage sensible resterait en clair'],
+            ['identifier_review_required', 'Choisissez une action pour chaque passage'],
+            ['busy', 'Une opération est déjà en cours'],
+        ];
+        return reasons.find(([, prefix]) => text.includes(prefix))?.[0] ?? 'unclassified';
+    """, "Rust preparation of the edited alias", active)
+    check("Rust rejected the edited alias after exact native input (" + outcome + ")", outcome == "prepared")
 
 
 def save(driver, exe, destination):
