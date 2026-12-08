@@ -256,13 +256,14 @@ class Driver:
         self.cmd(f"{self.session}/element/{self.locate(xpath)}/value", {"text": text})
         self.actions += 1
 
-    def dialog(self, exe, button_xpath, title, path):
+    def dialog(self, exe, button_xpath, title, path, *, save=False):
         # Native Win32 dialog driver runs outside the WebView, armed before click in case
         # the WebDriver's click waits for the application's modal dialog.
         with subprocess.Popen([
             "powershell.exe", "-NoProfile", "-STA", "-File",
             str(Path(__file__).with_name("native-dialog.ps1").resolve()),
             "-Application", str(exe), "-Title", title, "-Path", str(path),
+            *(["-Save"] if save else []),
         ], stderr=subprocess.DEVNULL) as native:
             try:
                 self.click(button_xpath)
@@ -599,21 +600,33 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     driver.click(second_row)
     driver.button("Associer à une autre identité")
     driver.type("//div[contains(@class,'identity-target-picker')]//input[@type='search']", "gabarit")
-    driver.click("//div[contains(@class,'identity-target-picker')]//button[.//strong[normalize-space(.)='gabarit']]")
-    wait_alias(driver, second, first)
+    driver.click("//div[contains(@class,'identity-target-picker')]//button"
+                 + "[.//strong[normalize-space(.)='gabarit'] and "
+                 + ".//span[normalize-space(.)=" + literal(first) + "]]")
+    wait_shared_prepared_alias(driver, first_exact, second_row, first)
 
     driver.step("editing the pseudonym directly before detaching an occurrence")
     set_alias(driver, group, "Référent Alpha")
-    wait_alias(driver, second, "Référent Alpha")
+    driver.step("checking both prepared occurrences after the alias edit")
+    wait_shared_prepared_alias(driver, first_exact, second_row, "Référent Alpha")
     first = "Référent Alpha"
 
+    driver.step("selecting just the occurrence to detach")
+    clear_map_selection(driver)
     driver.click(second_row)
+    assert_selection_count(driver, 1)
+    driver.step("detaching the selected occurrence while preserving the original group alias")
     driver.button("Dissocier")
+    driver.locate(second + "[@data-export-state='unavailable' and not(@data-identity-owner)]")
     check("detaching one mention changed the other group's pseudonym", alias_value(driver, group) == first)
-    driver.click(second + "//button[contains(@class,'identity-map-mention')]")
+    driver.step("selecting the detached occurrence for recategorization")
+    clear_map_selection(driver)
+    driver.click(second_row)
+    assert_selection_count(driver, 1)
     choose_option(driver, "//div[contains(@class,'identity-selection-actions')]//select/option[@value='location']")
     driver.button("Appliquer la catégorie")
     driver.locate("//pre[@aria-label='Texte original du document']//mark[@title='Lieu' and normalize-space(.)='repère']")
+    driver.step("removing the recategorized synthetic occurrence")
     driver.click(second + "//button[starts-with(@aria-label,'Supprimer l’ajout')]")
     check("manual noise still in map", not driver.optional(second + "//button[contains(@class,'identity-map-mention')]"))
 
@@ -872,6 +885,33 @@ def wait_alias(driver, group, expected):
     driver.locate(group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(expected)}]")
 
 
+def wait_shared_prepared_alias(driver, left, right, expected):
+    # The canonical label alone cannot prove that two occurrences share an
+    # identity. Compare the owner keys but never print either key or alias.
+    query = """
+        const row = value => document.evaluate(value, document, null,
+            XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+        const [left, right] = [arguments[0], arguments[1]].map(row);
+        const first = left?.closest('.identity-map-group');
+        const second = right?.closest('.identity-map-group');
+        const owner = first?.dataset.identityOwner;
+        const label = group => group?.querySelector(
+          '.identity-map-alias [id^="identity-replacement-"]')?.textContent.trim();
+        return {
+            left: !!left, right: !!right,
+            sameOwner: !!owner && owner === second?.dataset.identityOwner,
+            leftPrepared: first?.dataset.exportState === 'active' && label(first) === arguments[2],
+            rightPrepared: second?.dataset.exportState === 'active' && label(second) === arguments[2],
+        };
+    """
+    for _ in range(120):
+        observed = driver.script(query, left, right, expected)
+        if all(observed.values()):
+            return
+        time.sleep(.2)
+    raise Failure("shared prepared alias not observed: " + json.dumps(observed, sort_keys=True))
+
+
 def wait_folded_alias(driver, group, expected):
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
     wait_alias(driver, group, expected)
@@ -940,7 +980,7 @@ def save(driver, exe, destination):
     choose_option(driver, "//form[@id='review-export']//select/option[@value='md']")
     check("duplicate synthetic destination", not destination.exists())
     driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
-                  "Enregistrer le document pseudonymisé / Save pseudonymized document", destination)
+                  "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
     driver.locate("//button[normalize-space(.)='Nouveau document']")
     check("native Markdown export not created", destination.is_file())
     return destination.read_bytes(), projection
