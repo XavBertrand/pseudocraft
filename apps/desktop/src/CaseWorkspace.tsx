@@ -67,6 +67,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
   const [reviewConflict, setReviewConflict] = useState<ReviewConflict | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
+  const [previewRequested, setPreviewRequested] = useState(true);
+  const [directPublishing, setDirectPublishing] = useState(false);
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
@@ -434,8 +436,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  async function finishReview(edits?: ReviewEdits) {
+  async function finishReview(edits?: ReviewEdits, direct = false) {
     if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
+    const pending = draft.identifierReviews?.length ?? 0;
+    if (direct && (!edits || reviewConflict || (pending > 0
+      && (edits.decisions?.length !== pending || edits.decisions.some(({ action }) => action === "automatic"))))) return;
     await run("review", async () => {
       setReviewError(null);
       setReviewConflict(null);
@@ -447,8 +452,19 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
             setReviewConflict(result);
             return;
           }
+          if (!sameSelection(selectionRef.current, draft.selection)) return;
+          const output = draft.ocrReviewed ? result.filename.replace(/\.(?:pdf|txt)$/i, ".md") : result.filename;
           setApproved(result);
-          setFilename(draft.ocrReviewed ? result.filename.replace(/\.(?:pdf|txt)$/i, ".md") : result.filename);
+          setFilename(output);
+          setPreviewRequested(!direct);
+          if (direct) {
+            setDirectPublishing(true);
+            try {
+              await publishApproved(draft.selection, result.token, output);
+            } finally {
+              setDirectPublishing(false);
+            }
+          }
         } else {
           await backend.cancel(draft.selection, draft.token);
           setApproved(null);
@@ -489,38 +505,42 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function publishApproved(scope: CaseSelection, token: string, output: string) {
+    try {
+      const record = await backend.exportFile(scope, token, output);
+      if (!record) {
+        setExportCancelled(true);
+        return;
+      }
+      setApproved(null);
+      setDraft(null);
+      if (record.state !== "published") throw "recovery_required";
+      setDestination("history");
+      const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
+      setNotice({ text: `Fichier ${format} exporté.` });
+      try {
+        await refreshHistory(scope);
+      } catch {
+        setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
+      }
+    } catch (error) {
+      if (expired(error) || error === "recovery_required" || error === "intervention_required") {
+        setApproved(null);
+        setDraft(null);
+        await refreshAfter(scope);
+        failure(error, "Impossible d’exporter le fichier.");
+      } else {
+        setReviewError(error);
+      }
+    }
+  }
+
   async function exportFile() {
     if (!selection || !approved) return;
     await run("export", async () => {
       setReviewError(null);
       setExportCancelled(false);
-      try {
-        const record = await backend.exportFile(selection, approved.token, filename);
-        if (!record) {
-          setExportCancelled(true);
-          return;
-        }
-        setApproved(null);
-        setDraft(null);
-        if (record.state !== "published") throw "recovery_required";
-        setDestination("history");
-        const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
-        setNotice({ text: `Fichier ${format} exporté.` });
-        try {
-          await refreshHistory(selection);
-        } catch {
-          setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
-        }
-      } catch (error) {
-        if (expired(error) || error === "recovery_required" || error === "intervention_required") {
-          setApproved(null);
-          setDraft(null);
-          await refreshAfter(selection);
-          failure(error, "Impossible d’exporter le fichier.");
-        } else {
-          setReviewError(error);
-        }
-      }
+      await publishApproved(selection, approved.token, filename);
     });
   }
 
@@ -573,8 +593,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       {draft ?
         <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
-    exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
-    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)}
+    exporting={work === "export" || directPublishing} previewRequested={previewRequested}
+    exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
+    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits, direct) => void finishReview(edits, direct)}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
@@ -655,7 +676,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
               </button></>}
               {importInProgress && importStage && <div role="status" className="feedback">
-                {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
+                <progress aria-label={stageLabel} /> {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
               </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}

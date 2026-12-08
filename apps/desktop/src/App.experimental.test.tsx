@@ -85,7 +85,7 @@ async function approveByPicker() {
   fireEvent.click(button(/Glisser un fichier TXT/));
   await screen.findByRole("main", { name: "Vérifier le document" });
   fireEvent.click(button("Aperçu avant export"));
-  await screen.findByRole("button", { name: "Exporter le TXT" });
+  await screen.findByRole("heading", { name: "Aperçu avant export" });
 }
 
 beforeEach(() => {
@@ -277,12 +277,12 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.pickDocument).toHaveBeenCalledOnce();
     expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(button("Aperçu avant export"));
-    await screen.findByRole("button", { name: "Exporter le Markdown" });
+    await screen.findByRole("button", { name: "Exporter en Markdown" });
     expect(screen.getByText("scan-synthetique.anon.md")).toBeTruthy();
-    fireEvent.click(button("Exporter le Markdown"));
+    fireEvent.click(button("Exporter en Markdown"));
     await screen.findByText("Export annulé.");
     expect(service.exportFile).toHaveBeenLastCalledWith(selection, draft.token, "scan-synthetique.anon.md");
-    expect(button("Exporter le Markdown").disabled).toBe(false);
+    expect(button("Exporter en Markdown").disabled).toBe(false);
     expect(screen.getByRole("complementary", { name: "Dossiers" })).toBe(sidebar);
     expect(button(first.name).getAttribute("aria-current")).toBe("true");
     const format = screen.getByRole("combobox", { name: "Format d’export" });
@@ -710,7 +710,7 @@ describe("persistent TXT desktop workspace", () => {
     let preview = within(review).getByLabelText("Texte original du document");
     expect(preview.textContent).toBe(text);
     expect(preview.querySelector("mark")?.textContent).toBe("Éloïse");
-    expect(screen.queryByRole("button", { name: "Exporter le TXT" })).toBeNull();
+    expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(button("Décisions"));
     const automatic = screen.getByText("Substitutions proposées automatiquement");
     expect(automatic.closest("details")?.open).toBe(false);
@@ -727,7 +727,7 @@ describe("persistent TXT desktop workspace", () => {
     window.getSelection()!.addRange(range);
     fireEvent.click(button("Ajouter la sélection"));
     fireEvent.click(button("Aperçu avant export"));
-    await screen.findByRole("button", { name: "Exporter le TXT" });
+    await screen.findByRole("heading", { name: "Aperçu avant export" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [0], added: [{ start: 15, end: 21, category: "person" }],
     });
@@ -767,20 +767,92 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByRole("heading", { name: "Faut-il masquer ce passage ?" });
     const approve = button("Aperçu avant export");
     expect(approve.disabled).toBe(false);
-    fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
-    fireEvent.click(button("Confirmer la conservation"));
+    const direct = button("Exporter le TXT");
+    expect(direct.disabled).toBe(true);
+    expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
+    fireEvent.click(button("Conserver en clair"));
     expect(approve.disabled).toBe(false);
     expect(service.approve).not.toHaveBeenCalled();
     expect(screen.getByText("1 décision restante")).toBeTruthy();
     expect(screen.getByText("5555 5555 5555 4445", { selector: "mark" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Faut-il masquer ce passage ?" }));
     fireEvent.click(button("Remplacer cette valeur"));
-    expect(document.activeElement).toBe(approve);
+    expect(document.activeElement).toBe(button("Exporter le TXT"));
     expect(approve.disabled).toBe(false);
-    fireEvent.click(approve);
+    fireEvent.click(direct);
+    await screen.findByText("Fichier TXT exporté.");
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [], decisions: [{ action: "keep" }, { action: "substitute" }],
     });
+  });
+
+  it("opens Markdown export in one review click, but only after native approval", async () => {
+    const service = backend();
+    const ocrDraft = { ...draft, format: "pdf" as const, filename: "Contrat.pdf", ocrReviewed: true };
+    const approved = { token: draft.token, filename: "Contrat.anon.pdf", substitutions: 1, text: "📎 Léo" };
+    let finish!: () => void;
+    vi.mocked(service.approve).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve(approved);
+    }));
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult(ocrDraft));
+    vi.mocked(service.exportFile).mockResolvedValueOnce(null).mockResolvedValueOnce({ ...published, outputFormat: "md" });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const direct = await screen.findByRole<HTMLButtonElement>("button", { name: "Exporter en Markdown" });
+    expect(screen.getByText("0 décisions restantes")).toBeTruthy();
+    fireEvent.click(direct);
+    expect(screen.getByText("Vérification en cours…")).toBeTruthy();
+    expect(service.approve).toHaveBeenCalledWith(selection, draft.token, { added: [], excluded: [] });
+    expect(service.exportFile).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await screen.findByText("Export annulé.");
+    expect(service.exportFile).toHaveBeenCalledExactlyOnceWith(selection, draft.token, "Contrat.anon.md");
+    expect(screen.getByRole("heading", { name: "Prêt à exporter" })).toBeTruthy();
+    expect(screen.getByLabelText("Texte pseudonymisé").closest("details")?.open).toBe(false);
+    fireEvent.click(button("Exporter en Markdown"));
+    await screen.findByText("Fichier Markdown exporté.");
+    expect(service.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs one click per identity decision, then one to export; conflicts still prevent the save", async () => {
+    const service = backend();
+    const names = "Petit ; Durand";
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text: names, entities: [],
+      identifierReviews: [
+        { start: 0, end: 5, category: "person", reason: "identity_conflict", candidates: [
+          { id: 1, original: "Anne Petit", pseudonym: "Léna Valin", saved: true, compatible: true },
+        ] },
+        { start: 8, end: 14, category: "person", reason: "identity_conflict", candidates: [
+          { id: 2, original: "Paul Durand", pseudonym: "Théo Valin", saved: false, compatible: true },
+        ] },
+      ],
+    }));
+    vi.mocked(service.approve).mockResolvedValueOnce({ conflict: { start: 8, end: 14 }, issue: "identity" });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const choose = await screen.findByRole("button", { name: /Associer à Anne Petit/ });
+    expect(screen.getByText("2 décisions restantes")).toBeTruthy();
+    expect(button("Exporter le TXT").disabled).toBe(true);
+    fireEvent.click(choose);
+    expect(screen.getByText("1 décision restante")).toBeTruthy();
+    expect(button("Exporter le TXT").disabled).toBe(true);
+    fireEvent.click(button(/Associer à Paul Durand/));
+    expect(screen.getByText("0 décisions restantes")).toBeTruthy();
+    expect(screen.getByText("Toutes les décisions sont prises.")).toBeTruthy();
+    const direct = button("Exporter le TXT");
+    expect(document.activeElement).toBe(direct);
+    fireEvent.click(direct);
+    await screen.findByRole("alert");
+    expect(service.exportFile).not.toHaveBeenCalled();
+    expect(button("Exporter le TXT").disabled).toBe(true);
+    expect(service.approve).toHaveBeenCalledExactlyOnceWith(selection, draft.token, {
+      added: [], excluded: [], decisions: [{ action: "link", candidate: 0 }, { action: "link", candidate: 0 }],
+    });
+    fireEvent.click(button("Aller à un passage"));
+    fireEvent.click(button(/Associer à Paul Durand/));
+    fireEvent.click(button("Exporter le TXT"));
+    await screen.findByText("Fichier TXT exporté.");
   });
 
   it("allows a checked preview without a manual identity choice and shows neutral masks", async () => {
@@ -880,12 +952,11 @@ describe("persistent TXT desktop workspace", () => {
     expect(button("Créer une identité distincte").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(button(/Associer à Sara Petit/));
     expect(screen.getByText("2 / 3 décisions vérifiées")).toBeTruthy();
-    fireEvent.click(screen.getByText("Conserver le texte original", { selector: "summary" }));
     expect(screen.getByText("Ce texte sera visible tel quel dans le fichier exporté.")).toBeTruthy();
     expect(button("Aperçu avant export").disabled).toBe(false);
-    fireEvent.click(button("Confirmer la conservation"));
+    fireEvent.click(button("Conserver en clair"));
     fireEvent.click(button("Aperçu avant export"));
-    await screen.findByRole("button", { name: "Exporter le TXT" });
+    await screen.findByRole("heading", { name: "Aperçu avant export" });
     expect(service.approve).toHaveBeenCalledWith(selection, draft.token, {
       excluded: [], added: [],
       decisions: [{ action: "link", candidate: 0 }, { action: "link", candidate: 1 }, { action: "keep" }],
@@ -938,9 +1009,9 @@ describe("persistent TXT desktop workspace", () => {
     await screen.findByRole("heading", { name: "Review the document" });
     expect(service.resumeReview).toHaveBeenCalledWith(selection, draft.token);
     expect(screen.getByText("0 decisions remaining")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Export TXT" })).toBeNull();
+    expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(button("Preview before export"));
-    await screen.findByRole("button", { name: "Export TXT" });
+    await screen.findByRole("heading", { name: "Preview before export" });
     expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, firstDecisions);
     expect(service.exportFile).not.toHaveBeenCalled();
   });
@@ -965,7 +1036,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(button("Retirer cet ajout en conflit"));
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(button("Aperçu avant export"));
-    await screen.findByRole("button", { name: "Exporter le TXT" });
+    await screen.findByRole("heading", { name: "Aperçu avant export" });
     expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, { added: [], excluded: [] });
   });
 

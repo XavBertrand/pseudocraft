@@ -142,14 +142,15 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
           onClick={() => onLinkAll(candidate.id)}>{copy.applyAll(candidate.original, choices.length + 1)}</button>)}
       </div>
     </details>}
-    {decision?.action === "keep" ? <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
-      : <details className="review-disclosure">
-        <summary>{copy.keep}</summary>
-        <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
-        <button type="button" className="button" disabled={busy} onClick={() => onChoose({ action: "keep" })}>
-          {copy.confirmKeep}
-        </button>
-      </details>}
+    <div className="review-disclosure">
+      <p className="review-privacy" id="review-keep-warning">
+        <ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}
+      </p>
+      {decision?.action !== "keep" && <button type="button" className="button" disabled={busy}
+        aria-describedby="review-keep-warning" onClick={() => onChoose({ action: "keep" })}>
+        {copy.keepClear}
+      </button>}
+    </div>
   </section>;
 }
 
@@ -199,7 +200,7 @@ function AutomaticList({ groups, draft, excluded, separated, offsets, lines, cop
   </details>;
 }
 
-export function ReviewWorkspace({ draft, approved, filename, busy, exporting, error, conflict, context,
+export function ReviewWorkspace({ draft, approved, filename, busy, exporting, previewRequested, error, conflict, context,
   exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue,
 }: {
   draft: ReviewDraft;
@@ -207,6 +208,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   filename: string;
   busy: boolean;
   exporting: boolean;
+  previewRequested: boolean;
   exportCancelled: boolean;
   error: unknown;
   conflict: ReviewConflict | null;
@@ -214,7 +216,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   language: ReviewLanguage;
   onLanguage(language: ReviewLanguage): void;
   onClose(): void;
-  onApprove(edits: ReviewEdits): void;
+  onApprove(edits: ReviewEdits, direct: boolean): void;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -280,13 +282,17 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const decisionHeading = useRef<HTMLHeadingElement>(null);
   const automaticList = useRef<HTMLDetailsElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
+  const directButton = useRef<HTMLButtonElement>(null);
   const focusAfterUpdate = useRef<"decision" | "preview" | "automatic" | null>(null);
   const previewDisabled = busy || Boolean(showIssue) || (active.length === 0 && unresolved.length === 0);
+  const directDisabled = previewDisabled || Boolean(conflict) || unresolved.length > 0;
   const position = current ? occurrences.indexOf(current) : -1;
   useLayoutEffect(() => {
     const target = focusAfterUpdate.current;
     focusAfterUpdate.current = null;
-    if (target === "preview" && !previewDisabled) {
+    if (target === "preview" && !directDisabled) {
+      directButton.current?.focus();
+    } else if (target === "preview" && !previewDisabled) {
       previewButton.current?.focus();
     } else if (target === "decision" || target === "preview") {
       cardAnchor.current?.scrollIntoView?.({ block: "start" });
@@ -365,10 +371,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
     clearSelection();
   }
 
-  function submit() {
+  function submit(direct: boolean) {
+    if (direct && directDisabled) return;
     setLocalError(null);
     onApprove({ excluded, added, ...(separated.length > 0 && { separated }),
-      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i] ?? { action: "automatic" }) }) });
+      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i] ?? { action: "automatic" }) }) }, direct);
   }
 
   function editIssue() {
@@ -425,7 +432,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         <div className="review-title-row">
           <div className="review-doc-heading">
             <FileText size={23} aria-hidden="true" />
-            <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
+            <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? (previewRequested ? copy.preview : copy.readyToExport) : copy.review}</h1>
               <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
               {draft.format === "pdf" && <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>}
               {ocrGaps > 0 && <p role="status">{language === "fr"
@@ -445,7 +452,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           <div className="review-counts" role="status">
             <span>{approved ? copy.confirmed(approved.substitutions) : copy.proposed(active.length + unresolved.length)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
-            {!approved && <span className={unresolved.length > 0 ? "review-count-pending" : "review-decided"}>{copy.remaining(unresolved.length)}</span>}
+            <span className={!approved && unresolved.length > 0 ? "review-count-pending" : "review-decided"}>
+              {copy.remaining(approved ? 0 : unresolved.length)}
+            </span>
+            {approved && <span>{copy.allResolved}</span>}
           </div>
           {!approved && <nav aria-label={copy.review} className="review-tabs">
             <button type="button" aria-pressed={view === "decisions"} onClick={() => { setView("decisions"); clearSelection(); }}>{copy.decisions}</button>
@@ -462,9 +472,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
           : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
             : copy.needSubstitution}</p>
         {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
-        <button ref={previewButton} className="button primary review-preview-action" type="button" disabled={previewDisabled} onClick={submit}>
-          {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
-        </button>
+        <div className="review-controls">
+          <button ref={previewButton} className="button" type="button" disabled={previewDisabled} onClick={() => submit(false)}>
+            {copy.preview}
+          </button>
+          <button ref={directButton} className="button primary review-preview-action" type="button"
+            disabled={directDisabled} onClick={() => submit(true)}>
+            {draft.ocrReviewed ? copy.exportMarkdown : copy.export}<ArrowRight size={17} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>}
 
@@ -476,7 +492,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             : "On synthetic documents, compare the proposed substitutions with the original text. Some passages may not have been detected."}
         </p>}
         {approved ? <>
-          <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
             {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={markdownOutput ? "md" : pdfOutput ? "pdf" : "txt"}
               onChange={(event) => {
@@ -491,7 +506,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
               ? "Seuls les tableaux dont les cellules ont pu être vérifiées sont structurés. Le reste est conservé en texte."
               : "Only tables whose cells could be verified are structured. Other content is kept as text."}</p>}
           </form>
-          <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
+          <details className="review-disclosure" open={previewRequested}>
+            <summary>{copy.preview}</summary>
+            <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
+            <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
+          </details>
         </> : view === "text" ? <>
           <p>{copy.inspectSource}</p>
           <div className="review-add">
@@ -557,6 +576,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
     <footer className="review-footer">
       <div className="review-frame">
         <ReviewError text={localError ? copy[localError] : errorText} />
+        {busy && <p className="review-meta" role="status">{exporting ? copy.exporting : copy.checking}</p>}
         {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
         {showIssue && <div className="feedback error" role="alert">
           <p>{conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
@@ -581,8 +601,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <p className="review-meta">{copy.experimental}</p>
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
               {exporting ? copy.exporting : markdownOutput
-                ? (language === "fr" ? "Exporter le Markdown" : "Export Markdown")
-                : pdfOutput ? copy.exportPdf : copy.export}
+                ? copy.exportMarkdown : pdfOutput ? copy.exportPdf : copy.export}
             </button> : null}
           </div>
         </div>
