@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ class Driver:
     def __init__(self, base: str):
         self.base, self.session = base, ""
         self.actions = 0
+        self.stage = "startup"
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def cmd(self, endpoint: str, data=None, method=None, timeout=100):
@@ -66,6 +68,18 @@ class Driver:
     def script(self, code, *args):
         return self.cmd(self.session + "/execute/sync", {"script": code, "args": list(args)})
 
+    def step(self, label):
+        self.stage = label
+        print(f"WebView2: {label}", flush=True)
+
+    def wait_for(self, code, name, *args):
+        for _ in range(120):
+            result = self.script(code, *args)
+            if result:
+                return result
+            time.sleep(.2)
+        raise Failure(f"timed out waiting for {name}")
+
     def locate(self, xpath):
         # Wait only for visible, enabled matches. Hidden alternate French labels
         # and sticky/inline duplicate buttons cannot satisfy it accidentally.
@@ -94,7 +108,9 @@ class Driver:
               alias_buttons: document.querySelectorAll('.identity-map-alias').length,
               map_rows: document.querySelectorAll('.identity-map-mention').length,
               restoration_picker: one('#restoration-export'),
-              visible_alert: [...document.querySelectorAll('[role=alert]')].some(n => n.getClientRects().length),
+              visible_alerts: [...document.querySelectorAll('[role=alert]')].filter(n => n.getClientRects().length).length,
+              selection_alert: one('.review-selection-action [role=alert]'),
+              draft_alert: one('.review-card [role=alert]'),
             };
         """)
         raise Failure("visible enabled control unavailable; " + json.dumps(state, sort_keys=True))
@@ -108,7 +124,9 @@ class Driver:
         """, xpath))
 
     def control_click(self, xpath):
-        element = {KEY: self.locate(xpath)}
+        element_id = self.locate(xpath)
+        self.scroll_to(element_id)
+        element = {KEY: element_id}
         self.cmd(self.session + "/actions", {"actions": [
             {"type": "key", "id": "keyboard", "actions": [
                 {"type": "keyDown", "value": "\ue009"},
@@ -123,8 +141,48 @@ class Driver:
         ]})
         self.actions += 1
 
+    def scroll_to(self, element):
+        # WebDriver scrolls the target to an edge if necessary. A sticky toolbar
+        # can then cover it inside the split pane; center it before genuine input.
+        self.script("""
+            arguments[0].scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+        """, {KEY: element})
+
     def click(self, xpath):
-        self.cmd(f"{self.session}/element/{self.locate(xpath)}/click", {})
+        element = self.locate(xpath)
+        self.scroll_to(element)
+        self.cmd(f"{self.session}/element/{element}/click", {})
+        self.actions += 1
+
+    def screenshot(self, path):
+        # Capture only the explicitly synthetic review, to local disk only.
+        data = base64.b64decode(self.cmd(self.session + "/screenshot"), validate=True)
+        check("WebDriver did not provide a PNG", data.startswith(b"\x89PNG\r\n\x1a\n"))
+        with path.open("xb") as file:
+            file.write(data)
+
+    def hover(self, xpath):
+        element = self.locate(xpath)
+        self.scroll_to(element)
+        self.pointer([{"type": "pointerMove", "duration": 120, "x": 0, "y": 0, "origin": {KEY: element}}])
+
+    def pointer(self, actions):
+        self.cmd(self.session + "/actions", {"actions": [{
+            "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": actions,
+        }]})
+
+    def drag(self, source, destination):
+        start, end = self.locate(source), self.locate(destination)
+        self.scroll_to(start)
+        self.pointer([
+            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {KEY: start}},
+            {"type": "pointerDown", "button": 0},
+            {"type": "pointerMove", "duration": 130, "x": 12, "y": 0, "origin": "pointer"},
+            {"type": "pointerMove", "duration": 300, "x": -5, "y": 0, "origin": {KEY: end}},
+            {"type": "pointerMove", "duration": 100, "x": 0, "y": 0, "origin": {KEY: end}},
+            {"type": "pause", "duration": 200},
+            {"type": "pointerUp", "button": 0},
+        ])
         self.actions += 1
 
     def button(self, text):
@@ -166,7 +224,7 @@ def run(args, driver):
     case_name = "Windows identité synthétique" if args.identity_study else "Windows WebView2 synthetic"
     check("synthetic output path exists", not export.exists())
 
-    print("WebView2: opening staged production release executable", flush=True)
+    driver.step("opening staged production release executable")
     driver.start(exe)
     # Strictly distinguish app WebView2 from regular Edge/demo/mocked backend.
     driver.locate("//button[normalize-space(.)='Créer un dossier']")
@@ -179,7 +237,7 @@ def run(args, driver):
     driver.button("Créer le dossier")
     driver.locate("//h1[normalize-space(.)=" + literal(case_name) + "]")
 
-    print("WebView2: opening synthetic PDF through native file picker", flush=True)
+    driver.step("opening synthetic PDF through native file picker")
     driver.dialog(exe, "//button[contains(@class,'drop-zone')]", "Choisir un document", doc)
     # Exercise the actual LPAC OCR first; then append labelled synthetic test
     # data using the existing OCR correction form so it is deterministic.
@@ -196,7 +254,9 @@ def run(args, driver):
             "Le gabarit reste à relire.", "Cette page porte un repère de suivi.",
             "Contact : service@exemple.invalid.", "Relire le gabarit.",
         ])
+    driver.step("preparing synthetic revisions in the OCR editor")
     driver.type(editor, "\ue009\ue010\ue000\n\n" + fixture_text)
+    driver.step("pseudonymizing the corrected synthetic document")
     driver.button("Pseudonymiser le document")
     driver.locate("//section[contains(@class,'identity-map')]")
 
@@ -206,7 +266,7 @@ def run(args, driver):
         print("Native identity study, before manual edits: " + json.dumps(totals(study, observed), sort_keys=True))
         if args.identity_study == "measure":
             return
-        study_direct(driver, study, fixture_text, exe, export)
+        study_direct(driver, study, fixture_text, exe, export, work if args.local_screenshots else None)
         return
 
     email_mention = "service@exemple.invalid"
@@ -218,6 +278,11 @@ def run(args, driver):
     print("WebView2: opening manual review and selecting end-of-document occurrences", flush=True)
     total = "return document.querySelector('.identity-map-totals')?.textContent"
     before = int(driver.script(total).strip().split()[0])
+    def wait_active_count(expected):
+        driver.wait_for(r"""
+            const label = document.querySelector('.identity-map-totals')?.textContent;
+            return !!label && Number(label.trim().split(/\s+/)[0]) === arguments[0];
+        """, "verified active replacement count", expected)
     source_mention(driver, "gabarit")
     print("WebView2: manual source-selection form displayed", flush=True)
     click_add(driver)
@@ -226,25 +291,29 @@ def run(args, driver):
     alias = alias_value(driver, group)
     check("Personne must have a concrete alias immediately", alias and not alias.startswith("Nouvelle identité"))
     print("WebView2: generated concrete alias displayed", flush=True)
-    check("manual mention count did not increment", int(driver.script(total).strip().split()[0]) == before + 1)
+    wait_active_count(before + 1)
     source_mention(driver, "gabarit")
     choose_option(driver, "(" + FORM + "//select)[2]/option[contains(normalize-space(.)," + literal(alias) + ")]")
     click_add(driver)
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
     print("WebView2: second occurrence linked", flush=True)
-    check("second occurrence was not registered", int(driver.script(total).strip().split()[0]) == before + 2)
+    wait_active_count(before + 2)
 
     # An explicitly added harmless word can be excluded without losing the
     # already-associated manual mentions or ordinary business text.
+    driver.step("adding the disposable third occurrence")
     source_mention(driver, "repère")
     click_add(driver)
+    driver.step("waiting for the disposable third occurrence")
     disposable = mention_group("repère")
     driver.locate(disposable)
-    check("independent addition missing", int(driver.script(total).strip().split()[0]) == before + 3)
+    wait_active_count(before + 3)
+    driver.step("removing the disposable third occurrence")
     driver.click(disposable + "//button[starts-with(@aria-label,'Supprimer l’ajout')]")
-    check("manual removal did not clear the added mention", int(driver.script(total).strip().split()[0]) == before + 2)
+    wait_active_count(before + 2)
     # Regeneration, reassignment, then a different final concrete alias. The
     # association counters prove both ranges remain linked after these edits.
+    driver.step("regenerating and editing the active pseudonym")
     driver.click(group + "//button[starts-with(@aria-label,'Générer un autre pseudonyme')]")
     generated = alias_value(driver, group, not_alias=alias)
     check("regenerated alias did not change", generated and generated != alias)
@@ -256,6 +325,7 @@ def run(args, driver):
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
+    driver.step("exporting the first Markdown revision")
     old_bytes, old_projection = save(driver, exe, export)
     old_export_alias = verify_export(old_bytes, "Luc Valdepin")
     check("confirmed map value differs from preview or Markdown",
@@ -264,6 +334,7 @@ def run(args, driver):
     check("source changed", hashlib.sha256(doc.read_bytes()).hexdigest() == PIN)
     original_pids = process_ids(exe)
     check("staged executable process was not observed", original_pids)
+    driver.step("stopping the first application process")
     driver.stop()
     for _ in range(80):
         if not (original_pids & process_ids(exe)):
@@ -271,6 +342,7 @@ def run(args, driver):
         time.sleep(.25)
     else:
         raise Failure("old native PseudoCraft process did not close")
+    driver.step("reopening the historical review after process restart")
     driver.start(exe)
     check("application did not restart into a new native process", process_ids(exe) and not (original_pids & process_ids(exe)))
     driver.click("//button[@aria-label=" + literal(case_name) + "]")
@@ -285,14 +357,16 @@ def run(args, driver):
     check("history reopen lost the prior alias", alias_value(driver, group) == "Luc Valdepin")
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
     check("history reopen reintroduced the removed manual mention", not driver.script(
-        "return [...document.querySelectorAll('.identity-map-mention')].some(item => item.title === 'repère')"
+        "return [...document.querySelectorAll('.identity-map-mention')].some(item => item.firstElementChild.textContent === 'repère')"
     ))
 
     set_alias(driver, group, "Emma Brumeflor")
     export_v2 = work / "synthetic-v2.anon.md"
+    driver.step("exporting the second Markdown revision")
     new_bytes, new_projection = save(driver, exe, export_v2)
     new_export_alias = verify_export(new_bytes, "Emma Brumeflor")
     check("old Markdown export changed", export.read_bytes() == old_bytes)
+    driver.step("restoring both historical Markdown revisions")
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     restored = "//div[@role='region' and @aria-label='Texte restauré']"
@@ -325,10 +399,11 @@ def run(args, driver):
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
 
 
-def study_direct(driver, study, fixture_text, exe, export):
+def study_direct(driver, study, fixture_text, exe, export, screenshots=None):
     from identity_study import MEASURE, totals
 
     before = driver.actions
+    driver.step("creating two synthetic homonymous occurrences")
     source_mention(driver, "gabarit")
     click_add(driver)
     group = mention_group("gabarit")
@@ -339,33 +414,81 @@ def study_direct(driver, study, fixture_text, exe, export):
     click_add(driver)
     driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
 
-    # A separate annotation allows both a real group-selection gesture and a
-    # stable reversion without depending on which names GLiNER found initially.
+    # A third annotation tests direct mention-to-mention native drag, not a
+    # programmatic application callback. Filtering keeps both endpoints onscreen.
+    driver.step("creating a separate synthetic drag target")
     source_mention(driver, "repère")
     click_add(driver)
     second = mention_group("repère")
-    driver.locate(second)
-    driver.click(group + "//button[starts-with(@aria-label,'Sélectionner le groupe')]")
-    check("select group missed occurrences", driver.text(
-        "//*[@aria-label='Actions sur les mentions sélectionnées']/strong"
-    ).startswith("2 "))
-    # The unmodified click selects only the target row; Regrouper must use
-    # its actual original-label search rather than a generated alias lookup.
-    driver.click(second + "//button[contains(@class,'identity-map-mention')]")
+    target_alias = alias_value(driver, second)
+    check("drag fixture must begin with two different aliases", target_alias and first != target_alias)
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='manual']")
+    first_row = mention_row("gabarit")
+    second_row = mention_row("repère")
+    keys = driver.script("""
+        return [...document.querySelectorAll('pre mark[data-mention]')]
+          .filter(mark => mark.textContent === arguments[0])
+          .map(mark => mark.dataset.mention);
+    """, "gabarit")
+    check("drag fixture lost one of its original occurrences", len(keys) == 2)
+
+    driver.step("revealing a folded map occurrence by clicking its source mark")
+    original_second = f"//pre//mark[@data-mention={literal(keys[1])}]"
+    driver.click(original_second)
+    driver.locate(f"{first_row}[@data-mention-key={literal(keys[1])}]")
+    if screenshots:
+        driver.screenshot(screenshots / "synthetic-map-before.png")
+    driver.step("dragging just one visible original mention onto another")
+    first_exact = f"{first_row}[@data-mention-key={literal(keys[0])}]"
+    driver.drag(first_exact, second_row)
+    moved_group = first_exact + "/ancestor::*[contains(@class,'identity-map-group')][1]"
+    driver.locate(moved_group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(target_alias)}]")
+    check("drag did not retain the destination alias", alias_value(driver, moved_group) == target_alias)
+    unchanged = f"{first_row}[@data-mention-key={literal(keys[1])}]/ancestor::*[contains(@class,'identity-map-group')][1]"
+    check("drag moved an occurrence that was not selected", alias_value(driver, unchanged) == first)
+    colors = driver.script("""
+        const marks = [...document.querySelectorAll('pre mark[data-mention]')];
+        function color(mark) { return getComputedStyle(mark).getPropertyValue('--mention-color').trim(); }
+        const [moved, untouched] = arguments[0].map(key => marks.find(mark => mark.dataset.mention === key));
+        const target = marks.find(mark => mark.textContent === 'repère');
+        return moved && untouched && target ? [color(moved), color(untouched), color(target)] : null;
+    """, keys)
+    check("drag did not synchronize the document colors", colors and colors[0] and colors[0] == colors[2] != colors[1])
+
+    if screenshots:
+        driver.screenshot(screenshots / "synthetic-map-after.png")
+
+    # Reset just the tested drag, without changing historical aliases, so the
+    # existing separation and reclassification scenarios remain independent.
+    driver.step("undoing the drag and locating the source from the card")
+    driver.button("Annuler l’action")
+    driver.locate(group + f"//*[@id[starts-with(.,'identity-replacement-')] and normalize-space(.)={literal(first)}]")
+    driver.script("const pane = document.querySelector('.review-document-scroll'); pane.scrollTop = pane.scrollHeight;")
+    check("source navigation fixture did not place the occurrence offscreen", not in_source_view(driver, "repère"))
+    driver.click(second_row)
+    driver.locate("//pre//mark[contains(@class,'source-mention-active') and normalize-space(.)='repère']")
+    check("clicking the card did not bring the original into view", in_source_view(driver, "repère"))
+    start_scroll = driver.script("return document.querySelector('.review-document-scroll').scrollTop")
+    driver.hover(first_row + "[1]")
+    check("card hover unexpectedly scrolled original source", start_scroll == driver.script(
+        "return document.querySelector('.review-document-scroll').scrollTop"
+    ))
+    driver.step("grouping by the real identity name with the click alternative")
     driver.button("Regrouper")
     driver.type("//div[contains(@class,'identity-target-picker')]//input[@type='search']", "gabarit")
     driver.click("//div[contains(@class,'identity-target-picker')]//button[.//strong[normalize-space(.)='gabarit']]")
     check("direct grouping emitted a different underlying alias", alias_value(driver, second) == first)
 
+    driver.step("renaming and then detaching an identity without modifying the remaining alias")
     driver.click(group + "//button[starts-with(@aria-label,'Renommer l’identité réelle')]")
     rename = "//input[@aria-label='Nom réel de l’identité']"
     driver.clear(rename)
     driver.type(rename, "Référent Alpha")
     driver.button("Valider")
-    driver.locate(group + "//button[contains(@class,'identity-map-alias')]//strong[normalize-space(.)='Référent Alpha']")
+    driver.locate(group + "//button[contains(@class,'identity-map-alias') and contains(@title,'Référent Alpha')]")
     check("renaming the real identity changed its pseudonym", alias_value(driver, group) == first)
 
-    driver.click(second + "//button[contains(@class,'identity-map-mention')]")
+    driver.click(second_row)
     driver.button("Dissocier")
     check("detaching one mention changed the other group's pseudonym", alias_value(driver, group) == first)
     driver.click(second + "//button[contains(@class,'identity-map-mention')]")
@@ -375,6 +498,7 @@ def study_direct(driver, study, fixture_text, exe, export):
     driver.click(second + "//button[starts-with(@aria-label,'Supprimer l’ajout')]")
     check("manual noise still in map", not driver.optional(second + "//button[contains(@class,'identity-map-mention')]"))
 
+    driver.step("adding and fusing adjacent synthetic name fragments")
     for fragment in ("motif", "central"):
         source_mention(driver, fragment)
         click_add(driver)
@@ -387,10 +511,24 @@ def study_direct(driver, study, fixture_text, exe, export):
     fused_alias = alias_value(driver, fused)
     check("merged span has no exact replacement", fused_alias and fused_alias != "motif central")
 
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
+    driver.step("masking only the eligible unresolved person mentions")
+    batch = "//button[contains(@class,'identity-neutral-batch')]"
+    neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
+    check("the synthetic study did not exercise an eligible unresolved person", neutral_label)
+    neutral_count = int(neutral_label.group(1))
+    driver.click(batch)
+    replacements = driver.wait_for(r"""
+        const matches = [...document.querySelectorAll('[data-export-state=active] [id^=identity-replacement-]')]
+          .map(node => node.textContent.trim()).filter(text => /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i.test(text));
+        return matches.length === arguments[0] ? matches : null;
+    """, "one prepared neutral marker per eligible occurrence", neutral_count)
+    check("neutral masking reused an alias across independent ambiguous occurrences",
+          len(set(replacements)) == neutral_count and not driver.optional(batch))
     observed = driver.script(MEASURE, study["lines"][0]["text"])
     check("direct actions corrupted the original", observed and observed["text"] == fixture_text)
     print("Native identity study, after direct actions: " + json.dumps(
-        {**totals(study, observed), "webdriver_actions": driver.actions - before}, sort_keys=True))
+        {**totals(study, observed), "webdriver_actions": driver.actions - before, "neutral_replacements": neutral_count}, sort_keys=True))
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
@@ -399,6 +537,8 @@ def study_direct(driver, study, fixture_text, exe, export):
     check("merged replacement is inconsistent between the map and export",
           fused_alias in projection and fused_alias in output_text and "motif central" not in projection)
     check("reference wording has been altered", "son père" in projection and "DEMO-2031" in output_text)
+    check("active neutral markers differ between the map and export",
+          all(marker in projection and marker in output_text for marker in replacements))
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     driver.type(text_field, projection)
@@ -464,13 +604,28 @@ def source_mention(driver, mention):
     ) == "person")
 
 
+def in_source_view(driver, mention):
+    return driver.script("""
+        const pane = document.querySelector('.review-document-scroll');
+        const mark = [...pane.querySelectorAll('pre mark[data-mention]')]
+          .find(node => node.textContent === arguments[0]);
+        if (!mark) return false;
+        const part = mark.getBoundingClientRect(), box = pane.getBoundingClientRect();
+        return part.top >= box.top && part.bottom <= box.bottom;
+    """, mention)
+
+
 def click_add(driver):
     driver.click(FORM + "//button[normalize-space(.)='Ajouter cette mention']")
 
 
-def mention_group(mention):
+def mention_row(mention):
     return ("//button[contains(@class,'identity-map-mention')][.//span[normalize-space(.)="
-            + literal(mention) + "]]/ancestor::*[contains(@class,'identity-map-group')][1]")
+            + literal(mention) + "]]")
+
+
+def mention_group(mention):
+    return mention_row(mention) + "/ancestor::*[contains(@class,'identity-map-group')][1]"
 
 
 def alias_value(driver, group, not_alias=None):
@@ -530,7 +685,10 @@ def main():
     for name in ("application", "driver", "work", "fixture"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--identity-study", choices=["measure", "direct"])
+    parser.add_argument("--local-screenshots", action="store_true", help="save the synthetic direct-study map before and after the drag to the local work directory")
     args = parser.parse_args()
+    if args.local_screenshots and args.identity_study != "direct":
+        parser.error("--local-screenshots requires --identity-study direct")
     if os.name != "nt":
         parser.error("requires a real Windows interactive desktop")
     with socket.socket() as sock:
@@ -555,7 +713,7 @@ def main():
         except (Failure, OSError, KeyError, ValueError, subprocess.SubprocessError) as err:
             # Do not publish documents, host paths, or raw driver responses.
             detail = str(err) if isinstance(err, Failure) else type(err).__name__
-            parser.exit(1, f"Real Windows WebView2 qualification failed: {detail}\n")
+            parser.exit(1, f"Real Windows WebView2 qualification failed during {controller.stage}: {detail}\n")
         finally:
             if controller.session:
                 try:
