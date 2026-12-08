@@ -292,11 +292,19 @@ impl Store {
             case_id,
             &payload.inspection_revision,
         )?;
-        let report = payload.basis.restore(
-            payload.text.as_bytes(),
-            &historical.dictionary,
-            &current.dictionary,
-        )?;
+        let report = payload
+            .basis
+            .restore(
+                payload.text.as_bytes(),
+                &historical.dictionary,
+                &current.dictionary,
+            )
+            // No freshly selected span is involved. A malformed persisted span
+            // belongs to the protected record, not to the manual selection UI.
+            .map_err(|error| match error {
+                TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
+                _ => error.into(),
+            })?;
         let draft = TxtDraft {
             source: files::Source {
                 path: document.source_path.clone(),
@@ -330,6 +338,11 @@ impl Store {
         draft: &mut TxtDraft,
     ) -> Result<ReviewPlan, ExportError> {
         let dictionary = self.inspected_txt_dictionary(case, expected, draft)?;
-        Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
+        dictionary
+            .prepare_review(&draft.input, &mut draft.report)
+            .map_err(|error| match error {
+                TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
+                _ => error.into(),
+            })
     }
 }

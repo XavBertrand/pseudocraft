@@ -37,7 +37,11 @@ d’entrée dans l’historique.
   l’ancien dictionnaire en tête. Les groupes sont rapprochés sur leur identité,
   non sur un index d’affichage. Lorsqu’une mention exigeait une décision,
   un rattachement ou une séparation peut être repris uniquement si la
-  décision redevient valide pour le même intervalle dans la nouvelle revue. Une association qui ne peut pas être transposée
+  décision redevient valide pour le même intervalle dans la nouvelle revue.
+  La propagation exacte d’une valeur non identitaire (par exemple une ville
+  répétée) reste attachée uniquement à la même valeur normalisée du texte.
+  Un intervalle historique invalide est signalé comme donnée protégée
+  illisible, et non comme erreur de sélection manuelle. Une association qui ne peut pas être transposée
   sûrement demande de réimporter le document. Une autorisation de laisser une
   donnée en clair doit être redonnée avant un nouvel export.
 - La revue peut s’ouvrir sans le fichier original, mais le mécanisme de preuve de

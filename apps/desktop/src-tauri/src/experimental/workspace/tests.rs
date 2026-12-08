@@ -1048,6 +1048,12 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
     struct Names;
     impl InferenceEngine for Names {
         fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let places = input.text.find("Toulouse").map(|start| EntitySpan {
+                start,
+                end: start + "Toulouse".len(),
+                label: "location".into(),
+                score: 0.99,
+            });
             Ok(["Éloïse Brumelle", "Lise Brumelle", "Porte Horizon"]
                 .into_iter()
                 .flat_map(|name| {
@@ -1061,6 +1067,7 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
                             score: 0.99,
                         })
                 })
+                .chain(places)
                 .collect())
         }
     }
@@ -1077,7 +1084,8 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
     .unwrap();
     let text = concat!(
         "Mme Éloïse Brumelle et Mme Lise Brumelle. ",
-        "Mme Brumelle écrit. Mme Brumelle répond. Porte Horizon est une référence. GABARIT."
+        "Mme Brumelle écrit. Mme Brumelle répond. Porte Horizon est une référence. GABARIT. ",
+        "Lieu : Toulouse. La réunion se tient à Toulouse."
     );
     let manual_start = text.find("GABARIT").unwrap();
     let manual = ByteSpan {
@@ -1099,6 +1107,21 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
     let review = workspace.begin(scope, revision, draft).unwrap();
     assert_eq!(review.text, text);
     assert_eq!(review.identifier_reviews.len(), 2);
+    assert_eq!(
+        review
+            .entities
+            .iter()
+            .filter(|item| item.category == Category::Location)
+            .count(),
+        2
+    );
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|item| item.category == Category::Location
+                && item.source == DetectionSource::Propagation)
+    );
 
     let excluded = vec![
         review
@@ -1161,6 +1184,7 @@ fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restar
     assert!(before.text.contains("Porte Horizon"));
     assert!(before.text.contains("NATHALIE-CORRAN"));
     assert!(!before.text.contains("Brumelle"));
+    assert!(!before.text.contains("Toulouse"));
     let first = workspace
         .export(scope, &review.token, root.path(), "ancien.md")
         .unwrap();

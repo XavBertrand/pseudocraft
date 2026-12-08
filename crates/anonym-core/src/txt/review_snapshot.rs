@@ -88,10 +88,17 @@ impl ReviewBasis {
             items
                 .iter()
                 .map(|item| {
-                    item.span.slice(body)?;
+                    let surface = item.span.slice(body)?;
                     if (disjoint && item.span.start < end)
                         || item.identity.as_ref().is_some_and(|id| {
-                            id.canonical.is_empty() || !id.form.valid_for(item.category)
+                            // The detector also records Full provenance for
+                            // exact repetitions of non-identity entities.
+                            // This is not a named identity form: it is valid
+                            // only when it names this very source surface.
+                            id.canonical.is_empty()
+                                || !(id.form.valid_for(item.category)
+                                    || (id.form == super::detection::Form::Full
+                                        && id.canonical == super::surface::canonical(surface)))
                         })
                     {
                         return Err(TxtError::InvalidSpan);
@@ -130,5 +137,78 @@ impl ReviewBasis {
             historical_occurrence_scope: Some(self.occurrence_scope),
             dictionary_digest: Some(current.dictionary_digest()?),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+    use crate::txt::detection::Form;
+
+    struct FirstPlace;
+    impl InferenceEngine for FirstPlace {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(input
+                .text
+                .find("Toulouse")
+                .map(|start| EntitySpan {
+                    start,
+                    end: start + "Toulouse".len(),
+                    label: "location".into(),
+                    score: 0.99,
+                })
+                .into_iter()
+                .collect())
+        }
+    }
+
+    #[test]
+    fn exact_non_identity_propagation_can_reopen_but_cannot_claim_another_owner_or_form() {
+        let input = "Lieu : Toulouse. La réunion se tient à Toulouse.".as_bytes();
+        let historical = TxtSession::new().unwrap();
+        let mut current = historical.clone();
+        let report = historical.detect(input, &mut FirstPlace).unwrap();
+        let mut basis = ReviewBasis::capture(&report).unwrap();
+        let repeated = report
+            .entities
+            .iter()
+            .find(|item| {
+                item.category == Category::Location && item.source == DetectionSource::Propagation
+            })
+            .expect("a real propagated location");
+        let bytes = current.rewrite(input, report.clone()).unwrap().bytes;
+        assert!(!std::str::from_utf8(&bytes).unwrap().contains("Toulouse"));
+
+        let resumed = basis.restore(input, &historical, &current).unwrap();
+        assert_eq!(current.rewrite(input, resumed).unwrap().bytes, bytes);
+        let saved = basis
+            .entities
+            .iter_mut()
+            .find(|item| item.span == repeated.span)
+            .unwrap()
+            .identity
+            .as_mut()
+            .expect("propagation records an exact owner");
+        assert_eq!(saved.form, Form::Full);
+        saved.canonical = "autre ville".into();
+        assert!(matches!(
+            basis.restore(input, &historical, &current),
+            Err(TxtError::InvalidSpan)
+        ));
+        let saved = basis
+            .entities
+            .iter_mut()
+            .find(|item| item.span == repeated.span)
+            .unwrap()
+            .identity
+            .as_mut()
+            .unwrap();
+        saved.form = Form::Surname;
+        saved.canonical = "toulouse".into();
+        assert!(matches!(
+            basis.restore(input, &historical, &current),
+            Err(TxtError::InvalidSpan)
+        ));
     }
 }
