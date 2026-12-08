@@ -5,6 +5,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{cell::RefCell, collections::BTreeMap};
 
+mod shadow;
+pub use shadow::{ShadowDecision, ShadowDisposition, ShadowPlan};
+
 /// Byte offsets are UTF-8 in the decoded document, after any BOM.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -176,13 +179,26 @@ pub(super) enum EvidenceState {
         reviewed: bool,
         strong_anchor: bool,
         civil_title_matches: Option<bool>,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::txt::identity_diagnostics::not_set"
+        )]
+        occurrence_context: bool,
     },
     LegacyProposed,
     LegacyRevoked,
+    PlanRetained {
+        group: usize,
+        anchor: bool,
+    },
     SpellingClaim,
     Review {
         technical_fit: TechnicalFit,
     },
+}
+
+fn not_set(flag: &bool) -> bool {
+    !flag
 }
 
 #[derive(Debug, Serialize)]
@@ -265,7 +281,7 @@ impl EvidenceTrace {
                     item.passed |= filter == LocalFilter::Passed;
                 }
                 EvidenceState::LegacyProposed => item.proposed = true,
-                EvidenceState::LegacyRevoked => {}
+                EvidenceState::LegacyRevoked | EvidenceState::PlanRetained { .. } => {}
                 EvidenceState::SpellingClaim => item.spelling = true,
                 EvidenceState::Review { technical_fit } => {
                     item.offered |= technical_fit != TechnicalFit::NoStagedBase;
@@ -320,6 +336,7 @@ struct Capture {
     groups: BTreeMap<(Category, [u8; 32]), usize>,
     evidence_owners: BTreeMap<(Category, [u8; 32]), usize>,
     model_base: usize,
+    capture_shadow: bool,
     reread: bool,
 }
 
@@ -336,6 +353,19 @@ pub fn capture<R>(run: impl FnOnce() -> R) -> (R, Trace) {
 /// Optional document byte spans restrict raw score detail (not counts).
 /// They do not affect inference, candidate admission, or other trace stages.
 pub fn capture_with_focus<R>(spans: &[ByteSpan], run: impl FnOnce() -> R) -> (R, Trace) {
+    capture_inner(spans, false, run)
+}
+
+/// Like the regular diagnostic, plus the transient bridge to the actual plan.
+pub fn capture_for_shadow<R>(spans: &[ByteSpan], run: impl FnOnce() -> R) -> (R, Trace) {
+    capture_inner(spans, true, run)
+}
+
+fn capture_inner<R>(
+    spans: &[ByteSpan],
+    capture_shadow: bool,
+    run: impl FnOnce() -> R,
+) -> (R, Trace) {
     struct Restore(Option<Capture>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -343,6 +373,7 @@ pub fn capture_with_focus<R>(spans: &[ByteSpan], run: impl FnOnce() -> R) -> (R,
         }
     }
     let current = Capture {
+        capture_shadow,
         focus: spans.iter().copied().take(FOCUS_LIMIT).collect(),
         ..Capture::default()
     };
@@ -418,6 +449,13 @@ pub(super) fn evidence_room() -> bool {
         }
         true
     })
+}
+
+pub(super) fn shadow_evidence_room() -> bool {
+    if !ACTIVE.with_borrow(|current| current.as_ref().is_some_and(|c| c.capture_shadow)) {
+        return false;
+    }
+    evidence_room()
 }
 
 pub(super) fn evidence(
@@ -733,6 +771,7 @@ mod tests {
             reviewed: false,
             strong_anchor: true,
             civil_title_matches: Some(false),
+            occurrence_context: false,
         };
         let applied = EvidenceState::Local {
             filter: LocalFilter::Passed,
@@ -741,6 +780,7 @@ mod tests {
             reviewed: false,
             strong_anchor: true,
             civil_title_matches: Some(true),
+            occurrence_context: false,
         };
         let review = EvidenceState::Review {
             technical_fit: TechnicalFit::Compatible,

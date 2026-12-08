@@ -53,6 +53,21 @@ def main():
         assert private["source"] == text
         assert private["replacements"][0]["source"] == {"start": start, "end": end}
         assert private["replacements"][0]["pseudonym"] != marked
+        shadow_dir = root / "shadow"
+        shadow_dir.mkdir(mode=0o700)
+        shadow_run = command[:-1] + [str(shadow_dir), "--shadow", "--private-report"]
+        assert subprocess.run(shadow_run, capture_output=True, timeout=30, check=False).returncode == 0
+        shadow = json.loads((shadow_dir / "identity-private.json").read_bytes())
+        aggregate_shadow = (shadow_dir / "identity-aggregate.json").read_bytes()
+        assert shadow["summary"]["shadow"]["status"] == "observed"
+        assert shadow["shadow_decisions"][0]["disposition"] == "singleton"
+        assert shadow["summary"]["counts"] == summary["counts"]
+        assert shadow["summary"]["strict_rewrite"] == summary["strict_rewrite"]
+        assert [x["detection"] for x in shadow["retained"]] == [x["detection"] for x in private["retained"]]
+        assert [x["identity_group"] for x in shadow["retained"]] == [x["identity_group"] for x in private["retained"]]
+        assert shadow["pending"] == private["pending"]
+        for marker in (marked.encode(), b"XX-2048", b"982676313", source.name.encode(), b'"anchor"', b'"shadow_decisions"'):
+            assert marker not in aggregate_shadow
         analysis_dir = root / "analysis"
         analysis_dir.mkdir(mode=0o700)
         query = root / "query.txt"

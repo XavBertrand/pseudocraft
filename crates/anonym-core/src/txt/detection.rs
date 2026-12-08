@@ -1708,6 +1708,13 @@ pub(super) fn propagate(
                     reviewed: witness.reviewed,
                     strong_anchor: strong_owners.contains(&(*category, identity.canonical.clone())),
                     civil_title_matches: title,
+                    occurrence_context: local.is_some_and(|owners| {
+                        owners.contains(&(*category, identity.canonical.clone()))
+                    }) || (matches!(
+                        identity.form,
+                        Form::Given | Form::Surname
+                    ) && same_role_owners
+                        .is_some_and(|owners| owners.contains(&identity.canonical))),
                 },
             );
         }

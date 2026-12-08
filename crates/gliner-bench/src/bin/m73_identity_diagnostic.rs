@@ -3,7 +3,10 @@ use anonym_core::{
     inference::direct::ProductionModel,
     txt::{
         ByteSpan, Category, DetectionReport, ExactIdentityMention, ReviewPlan, TxtError,
-        TxtSession, identity_diagnostics::capture_with_focus,
+        TxtSession,
+        identity_diagnostics::{
+            ShadowDisposition, ShadowPlan, capture_for_shadow, capture_with_focus,
+        },
     },
 };
 use serde::Deserialize;
@@ -260,6 +263,128 @@ fn score(gold: &Gold, observed: &[Observed]) -> Value {
     })
 }
 
+fn shadow_category(category: Category) -> bool {
+    matches!(category, Category::Person | Category::Organization)
+}
+
+fn shadow_scores(gold: &Gold, legacy: &[Observed], shadow: &ShadowPlan) -> Value {
+    // All annotated pairs of determinate owners in-scope, even when either
+    // side is undetected or abstains. Never shrink the common denominator.
+    let old: BTreeMap<_, _> = legacy
+        .iter()
+        .map(|m| ((m.span, m.category), m.group))
+        .collect();
+    let new: BTreeMap<_, _> = shadow
+        .decisions
+        .iter()
+        .map(|m| ((m.span, m.category), m.anchor))
+        .collect();
+    let reference: Vec<_> = gold
+        .mentions
+        .iter()
+        .filter(|g| g.owner.is_some() && shadow_category(g.category))
+        .collect();
+    let mut same = 0;
+    let mut distinct = 0;
+    let mut before = [0; 6];
+    let mut after = [0; 6];
+    let (mut correct_preserved, mut correct_lost, mut correct_gained) = (0, 0, 0);
+    for (i, a) in reference.iter().enumerate() {
+        for b in reference
+            .iter()
+            .skip(i + 1)
+            .filter(|b| b.category == a.category)
+        {
+            let is_same = a.owner == b.owner;
+            same += usize::from(is_same);
+            distinct += usize::from(!is_same);
+            let keys = ((a.span(), a.category), (b.span(), b.category));
+            let (o, n) = (
+                old.get(&keys.0)
+                    .copied()
+                    .flatten()
+                    .zip(old.get(&keys.1).copied().flatten())
+                    .map(|(x, y)| x == y),
+                new.get(&keys.0)
+                    .copied()
+                    .flatten()
+                    .zip(new.get(&keys.1).copied().flatten())
+                    .map(|(x, y)| x == y),
+            );
+            let slot = |link| match (is_same, link) {
+                (true, Some(true)) => 0,
+                (true, Some(false)) => 1,
+                (true, None) => 2,
+                (false, Some(true)) => 3,
+                (false, Some(false)) => 4,
+                (false, None) => 5,
+            };
+            before[slot(o)] += 1;
+            after[slot(n)] += 1;
+            correct_preserved += usize::from(is_same && o == Some(true) && n == Some(true));
+            correct_lost += usize::from(is_same && o == Some(true) && n != Some(true));
+            correct_gained += usize::from(is_same && o != Some(true) && n == Some(true));
+        }
+    }
+    let report = |v: [usize; 6]| {
+        json!({"correct_links":v[0], "false_splits":v[1],
+        "unresolved_same_owner":v[2], "false_merges":v[3], "correct_separations":v[4],
+        "unresolved_distinct_owners":v[5]})
+    };
+    let owners: BTreeMap<_, _> = reference
+        .iter()
+        .map(|g| ((g.span(), g.category), g.owner))
+        .collect();
+    let (mut right, mut wrong, mut unscored) = (0, 0, 0);
+    for d in shadow
+        .decisions
+        .iter()
+        .filter(|d| d.disposition == ShadowDisposition::Proposed)
+    {
+        let a = owners.get(&(d.span, d.category));
+        let b = d.anchor.and_then(|span| owners.get(&(span, d.category)));
+        match a.zip(b) {
+            Some((a, b)) if a == b => right += 1,
+            Some(_) => wrong += 1,
+            None => unscored += 1,
+        }
+    }
+    json!({"same_owner_pairs":same,"different_owner_pairs":distinct,
+        "before":report(before),"shadow":report(after),"correct_links_preserved":correct_preserved,
+        "correct_links_lost":correct_lost,"correct_links_gained":correct_gained,
+        "proposed_correct":right,"proposed_incorrect":wrong,"proposed_unscored":unscored})
+}
+
+fn summarize_shadow(plan: &ShadowPlan, gold: Option<&Gold>, observed: &[Observed]) -> Value {
+    use ShadowDisposition::*;
+    let count = |d| {
+        plan.decisions
+            .iter()
+            .filter(|item| item.disposition == d)
+            .count()
+    };
+    json!({
+        "eligible_mentions": plan.decisions.len(),
+        "legacy_pending": count(Proposed) + count(Ambiguous) + count(RetainedForReview),
+        "legacy_pending_with_proposal": count(Proposed),
+        "legacy_pending_still_ambiguous": count(Ambiguous),
+        "legacy_pending_kept_in_review_without_clear_alternative": count(RetainedForReview),
+        "additional_abstentions": count(AdditionalAbstention),
+        "retained_links_locally_preserved": count(Preserved),
+        "retained_singletons_or_unique_anchors": count(Singleton),
+        "explicit_incompatibilities":plan.explicit_incompatibilities,
+        "soft_counterindications":plan.soft_counterindications,
+        "insufficient_evidence":plan.insufficient_evidence,
+        "technical_blockers":plan.technical_blockers,
+        "owners_with_multiple_anchors":plan.owners_with_multiple_anchors,
+        "reproposed_explicitly_incompatible":plan.reproposed_explicitly_incompatible,
+        "reproposed_soft_counterindications":plan.reproposed_soft_counterindications,
+        "reproposed_insufficient_evidence":plan.reproposed_insufficient_evidence,
+        "reproposed_technical_blockers":plan.reproposed_technical_blockers,
+        "reference_comparison":gold.map(|g| shadow_scores(g, observed, plan)),
+    })
+}
+
 fn status(error: TxtError) -> &'static str {
     match error {
         TxtError::ReviewRequired => "review_required",
@@ -332,7 +457,12 @@ fn run() -> Outcome<()> {
     let mut args = BTreeMap::new();
     let mut input = std::env::args_os().skip(1);
     let mut private = false;
+    let mut run_shadow = false;
     while let Some(flag) = input.next() {
+        if flag == "--shadow" && !run_shadow {
+            run_shadow = true;
+            continue;
+        }
         if flag == "--private-report" && !private {
             private = true;
             continue;
@@ -417,7 +547,7 @@ fn run() -> Outcome<()> {
         None
     };
     let load_ms = start.elapsed().as_millis() as u64;
-    let (analysis, trace) = capture_with_focus(&focus, || {
+    let prepare = || {
         let mut report = match (&oracle, &mut model) {
             (Some(mentions), None) => session.diagnostic_exact_mentions(&input, mentions),
             (None, Some(engine)) => session.detect(&input, engine),
@@ -428,7 +558,12 @@ fn run() -> Outcome<()> {
             .prepare_review(&input, &mut report)
             .map_err(status)?;
         Ok::<_, &'static str>((report, plan))
-    });
+    };
+    let (analysis, trace) = if run_shadow {
+        capture_for_shadow(&focus, prepare)
+    } else {
+        capture_with_focus(&focus, prepare)
+    };
     let (report, plan) = analysis?;
     let observed = observations(&report, &plan);
     let decisions = plan.pending.len();
@@ -449,6 +584,31 @@ fn run() -> Outcome<()> {
     // Public report: schema allowlist. No source strings, aliases, offsets, group IDs,
     // file names, dataset IDs, fingerprints, paths, or human-entered free text.
     let identity_evidence = trace.identity_evidence.summary();
+    let (shadow, shadow_summary) = if run_shadow {
+        let mut retained = Vec::new();
+        let mut pending = Vec::new();
+        for m in observed.iter().filter(|m| shadow_category(m.category)) {
+            if let Some(group) = m.group {
+                retained.push((m.span, m.category, group));
+            } else {
+                pending.push((m.span, m.category));
+            }
+        }
+        let shadow_start = Instant::now();
+        let shadow_cpu = process_usage().0;
+        let shadow = trace.identity_evidence.shadow_plan(&retained, &pending);
+        let (after_cpu, after_peak) = process_usage();
+        let shadow_summary = json!({
+            "status": if shadow.is_some() { "observed" } else { "incomplete_evidence" },
+            "metrics": shadow.as_ref().map(|p| summarize_shadow(p, gold.as_ref(), &observed)),
+            "wall_us": shadow_start.elapsed().as_micros() as u64,
+            "cpu_us": after_cpu.zip(shadow_cpu).and_then(|(a,b)|a.checked_sub(b)),
+            "process_peak_memory_bytes": after_peak,
+        });
+        (shadow, Some(shadow_summary))
+    } else {
+        (None, None)
+    };
     let summary = json!({
         "schema_version": 1,
         "mode": if oracle.is_some() { "oracle" } else { "automatic" },
@@ -464,6 +624,7 @@ fn run() -> Outcome<()> {
         },
         "stage_counts": trace.counts,
         "identity_evidence": identity_evidence,
+        "shadow": shadow_summary,
         "reference_scores": gold.as_ref().map(|g|score(g,&observed)),
         "strict_rewrite": result,
         "model_load_wall_ms": if oracle.is_some() { None } else { Some(load_ms) },
@@ -477,6 +638,7 @@ fn run() -> Outcome<()> {
             "schema_version": 1,
             "source": body,
             "trace": trace,
+            "shadow_decisions": shadow.as_ref().map(|p| &p.decisions),
             "locally_rejected_review_candidates": identity_evidence.private_reproposals(),
             "retained": report.entities.iter().zip(&plan.proposed).map(|(d,p)|json!({
                 "detection":d, "identity_group":p.group, "proposed_pseudonym":p.pseudonym,
@@ -501,7 +663,7 @@ fn run() -> Outcome<()> {
 fn main() -> std::process::ExitCode {
     if std::env::args_os().any(|arg| arg == "--help") {
         println!(
-            "m73-identity-diagnostic --txt FILE --out PRIVATE_DIR [--private-report] [--gold JSON] [--focus JSON] (--models DIR --ort FILE | --oracle JSON)"
+            "m73-identity-diagnostic --txt FILE --out PRIVATE_DIR [--private-report] [--shadow] [--gold JSON] [--focus JSON] (--models DIR --ort FILE | --oracle JSON)"
         );
         return std::process::ExitCode::SUCCESS;
     }

@@ -119,10 +119,30 @@ impl TxtSession {
                     .map(|(_, emitted)| emitted)
                     .or_else(|| staged.forward.get(&key))
                     .cloned();
-                Ok(ReviewProposal {
-                    group: id((item.category, owner.to_owned())),
-                    pseudonym,
-                })
+                let group = id((item.category, owner.to_owned()));
+                #[cfg(feature = "identity-diagnostics")]
+                if crate::txt::identity_diagnostics::shadow_evidence_room()
+                    && matches!(item.category, Category::Person | Category::Organization)
+                {
+                    use crate::txt::identity_diagnostics::{self, EvidenceState};
+                    let form = staged
+                        .identity_forms
+                        .get(&key)
+                        .copied()
+                        .or_else(|| item.identity.as_ref().map(|identity| identity.form))
+                        .unwrap_or(Form::Full);
+                    let anchor = form == Form::Full
+                        && owner == default
+                        && surface.split_whitespace().take(2).count() == 2;
+                    identity_diagnostics::evidence(
+                        item.span,
+                        item.category,
+                        owner,
+                        form,
+                        EvidenceState::PlanRetained { group, anchor },
+                    );
+                }
+                Ok(ReviewProposal { group, pseudonym })
             })
             .collect::<Result<_, TxtError>>()?;
         let pending = report
