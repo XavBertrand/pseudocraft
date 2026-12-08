@@ -8,6 +8,8 @@ mod name_recovery;
 mod protected;
 mod pseudonyms;
 mod review;
+mod review_snapshot;
+pub use review_snapshot::ReviewBasis;
 mod rules;
 mod surface;
 
@@ -15,8 +17,8 @@ pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
 pub use review::{
-    IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewPlan,
-    ReviewProposal, ReviewReason,
+    IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewKeys,
+    ReviewPlan, ReviewProposal, ReviewReason,
 };
 
 use crate::inference::{InferenceEngine, InferenceError};
@@ -152,6 +154,10 @@ pub struct DetectionReport {
     export_guard: Vec<ByteSpan>,
     #[serde(skip)]
     source_digest: [u8; 32],
+    // Restored reviews keep their own occurrence namespace while their
+    // analysis and publication are checked against the current dictionary.
+    #[serde(skip)]
+    historical_occurrence_scope: Option<[u8; 32]>,
     #[serde(skip)]
     dictionary_digest: Option<[u8; 32]>,
 }
@@ -206,7 +212,7 @@ pub struct PseudonymMapping {
 }
 
 /// The exact source and output ranges of one successful substitution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct ReplacementSpan {
     /// UTF-8 byte range in the original body, excluding any BOM.
     pub source: ByteSpan,

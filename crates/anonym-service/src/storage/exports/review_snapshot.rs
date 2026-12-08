@@ -1,0 +1,335 @@
+//! An export can reference a separate, lazily decrypted review snapshot.
+use super::*;
+use anonym_core::txt::{ReplacementSpan, ReviewBasis};
+
+const VERSION: u8 = 1;
+const MAX_PAYLOAD: usize = 63 * 1024 * 1024;
+const MAX_SEALED: usize = 64 * 1024 * 1024;
+const MAX_EDITS: usize = 2 * 1024 * 1024;
+
+pub(super) struct ReviewSnapshot {
+    basis: ReviewBasis,
+    inspection_revision: String,
+    edits: Zeroizing<String>,
+    input: Arc<Zeroizing<Vec<u8>>>,
+    pdf: Option<Arc<PdfEvidence>>,
+}
+
+#[derive(Serialize)]
+struct PayloadRef<'a> {
+    version: u8,
+    engine_version: u32,
+    inspection_revision: &'a str,
+    revision: &'a str,
+    source_digest: [u8; 32],
+    projection_digest: [u8; 32],
+    output_digest: [u8; 32],
+    approved_digest: [u8; 32],
+    approved_len: usize,
+    substitutions: &'a [ReplacementSpan],
+    basis: &'a ReviewBasis,
+    text: &'a str,
+    edits: &'a str,
+    pdf: Option<&'a PdfEvidence>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Payload {
+    version: u8,
+    engine_version: u32,
+    inspection_revision: String,
+    revision: String,
+    source_digest: [u8; 32],
+    projection_digest: [u8; 32],
+    output_digest: [u8; 32],
+    approved_digest: [u8; 32],
+    approved_len: usize,
+    substitutions: Vec<ReplacementSpan>,
+    basis: ReviewBasis,
+    text: String,
+    edits: String,
+    pdf: Option<PdfEvidence>,
+}
+
+impl Drop for Payload {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.text.zeroize();
+        self.edits.zeroize();
+    }
+}
+
+impl TxtDraft {
+    /// Capture the Rust-approved edit metadata with the original detection
+    /// basis. This does not bypass the preview or publish integrity guards.
+    pub fn record_review(
+        &mut self,
+        basis: ReviewBasis,
+        edits: Zeroizing<String>,
+    ) -> Result<(), ExportError> {
+        if self.input.len() > files::MAX_INPUT {
+            return Err(StoreError::Integrity.into());
+        }
+        self.review_snapshot = Some(Arc::new(ReviewSnapshot {
+            basis,
+            inspection_revision: self.revision_id.clone(),
+            edits,
+            input: Arc::clone(&self.input),
+            pdf: self.pdf.clone(),
+        }));
+        Ok(())
+    }
+}
+
+pub(super) struct ExportBinding<'a> {
+    pub case: &'a str,
+    pub operation: &'a str,
+    pub revision: &'a str,
+    pub document: &'a DocumentDetails,
+    pub approved_digest: [u8; 32],
+    pub approved_len: usize,
+    pub substitutions: &'a [ReplacementSpan],
+}
+
+pub(super) fn save(
+    tx: &Connection,
+    protector: &dyn Protector,
+    binding: ExportBinding<'_>,
+    snapshot: &ReviewSnapshot,
+) -> Result<(), ExportError> {
+    let insert = |protected: Option<&[u8]>| -> Result<(), ExportError> {
+        tx.execute(
+            "INSERT INTO review_snapshots VALUES (?1, ?2)",
+            params![binding.operation, protected],
+        )?;
+        Ok(())
+    };
+    if snapshot.edits.len() > MAX_EDITS {
+        return insert(None);
+    }
+    let payload = PayloadRef {
+        version: VERSION,
+        engine_version: DICTIONARY_ENGINE_VERSION,
+        inspection_revision: &snapshot.inspection_revision,
+        revision: binding.revision,
+        source_digest: binding.document.source_sha256,
+        projection_digest: Sha256::digest(snapshot.input.as_slice()).into(),
+        output_digest: binding.document.export_sha256,
+        approved_digest: binding.approved_digest,
+        approved_len: binding.approved_len,
+        substitutions: binding.substitutions,
+        basis: &snapshot.basis,
+        text: std::str::from_utf8(snapshot.input.as_slice()).map_err(|_| TxtError::Integrity)?,
+        edits: &snapshot.edits,
+        pdf: snapshot.pdf.as_deref(),
+    };
+    let envelope = Envelope {
+        version: ENVELOPE_VERSION,
+        kind: "review_snapshot".into(),
+        case_id: binding.case.into(),
+        subject: binding.operation.into(),
+        payload,
+    };
+    let mut bytes = Zeroizing::new(Vec::new());
+    let mut too_large = false;
+    let mut write = |chunk: &[u8]| {
+        if chunk.len() > MAX_PAYLOAD - bytes.len() {
+            too_large = true;
+            return Err(std::io::Error::other("review snapshot exceeds limit"));
+        }
+        bytes.extend_from_slice(chunk);
+        Ok(chunk.len())
+    };
+    struct BoundedWriter<F>(F);
+    impl<F: FnMut(&[u8]) -> std::io::Result<usize>> std::io::Write for BoundedWriter<F> {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            (self.0)(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let result = serde_json::to_writer(BoundedWriter(&mut write), &envelope);
+    if too_large {
+        return insert(None);
+    }
+    result.map_err(|_| StoreError::Integrity)?;
+    let protected = protector.protect(&bytes)?;
+    if protected.len() > MAX_SEALED {
+        return insert(None);
+    }
+    insert(Some(&protected))
+}
+
+impl Store {
+    pub fn has_review_snapshot(&self, id: &str) -> Result<bool, ExportError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM review_snapshots WHERE export_id = ?1 AND protected IS NOT NULL)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn review_snapshot_too_large(&self, id: &str) -> Result<bool, ExportError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM review_snapshots WHERE export_id = ?1 AND protected IS NULL)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Build a NEW draft from the historical review without invoking a PDF
+    /// parser, renderer or detector. Source proof is still required by preview
+    /// and publication; lookup/case ownership is always checked natively.
+    pub fn reopen_review(
+        &self,
+        case_id: &str,
+        expected: &str,
+        id: &str,
+    ) -> Result<(TxtDraft, ReviewBasis, Zeroizing<String>), ExportError> {
+        let (record, intent) = protocol::load_export(&self.connection, &*self.protector, id)?;
+        if record.case_id != case_id || record.state != ExportState::Published {
+            return Err(ExportError::OperationNotFound);
+        }
+        let current = self.active_txt_revision(case_id, expected)?;
+        let sealed: Option<Vec<u8>> = self.connection.query_row(
+            "SELECT protected FROM review_snapshots WHERE export_id = ?1 AND length(protected) <= ?2",
+            params![id, MAX_SEALED as i64],
+            |r| r.get(0),
+        ).optional()?;
+        let sealed = sealed.ok_or(ExportError::OperationNotFound)?;
+        let plaintext = self.protector.unprotect(&sealed)?;
+        if plaintext.len() > MAX_PAYLOAD {
+            return Err(StoreError::UnsupportedPayload.into());
+        }
+        let envelope: Envelope<Payload> =
+            serde_json::from_slice(&plaintext).map_err(|_| StoreError::Integrity)?;
+        if envelope.version != ENVELOPE_VERSION
+            || envelope.payload.version != VERSION
+            || envelope.payload.engine_version != DICTIONARY_ENGINE_VERSION
+        {
+            return Err(StoreError::UnsupportedPayload.into());
+        }
+        let mut payload = envelope.payload;
+        let document = &record.document;
+        if envelope.kind != "review_snapshot"
+            || envelope.case_id != case_id
+            || envelope.subject != id
+            || payload.revision != record.revision_id
+            || payload.source_digest != document.source_sha256
+            || payload.output_digest != document.export_sha256
+            || payload.approved_digest != document.preview_sha256.unwrap_or(document.export_sha256)
+            || payload.projection_digest
+                != document.projection_sha256.unwrap_or(document.source_sha256)
+            || payload.projection_digest
+                != <[u8; 32]>::from(Sha256::digest(payload.text.as_bytes()))
+            || payload.text.len() > files::MAX_INPUT
+            || payload.edits.len() > MAX_EDITS
+            || payload.pdf.is_some() != (document.format == "pdf")
+        {
+            return Err(StoreError::Integrity.into());
+        }
+        let source_body = payload
+            .text
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&payload.text);
+        let mut last_source_end = 0;
+        let mut last_output_end = 0;
+        if payload.substitutions.len() as u64
+            != document
+                .statistics
+                .get("substitutions")
+                .copied()
+                .unwrap_or_default()
+            || !payload.substitutions.iter().all(|edit| {
+                let valid = edit.source.start >= last_source_end
+                    && edit.output.start >= last_output_end
+                    && edit.source.start - last_source_end == edit.output.start - last_output_end
+                    && edit.source.start < edit.source.end
+                    && edit.output.start < edit.output.end
+                    && source_body
+                        .get(edit.source.start..edit.source.end)
+                        .is_some()
+                    && edit.output.end <= payload.approved_len;
+                last_source_end = edit.source.end;
+                last_output_end = edit.output.end;
+                valid
+            })
+            || source_body.len() - last_source_end != payload.approved_len - last_output_end
+        {
+            return Err(StoreError::Integrity.into());
+        }
+        if let Some(pdf) = &payload.pdf {
+            let text = &payload.text;
+            if pdf.projection_sha256 != payload.projection_digest
+                || pdf
+                    .spans
+                    .iter()
+                    .any(|span| span.start >= span.end || text.get(span.start..span.end).is_none())
+                || pdf
+                    .geometry
+                    .as_ref()
+                    .is_some_and(|geometry| !geometry.valid_snapshot(text))
+            {
+                return Err(StoreError::Integrity.into());
+            }
+        }
+        let producing = read_revision(
+            &self.connection,
+            &*self.protector,
+            case_id,
+            &record.revision_id,
+        )?;
+        if payload.inspection_revision != producing.id
+            && producing.previous.as_deref() != Some(&payload.inspection_revision)
+        {
+            return Err(StoreError::Integrity.into());
+        }
+        let historical = read_revision(
+            &self.connection,
+            &*self.protector,
+            case_id,
+            &payload.inspection_revision,
+        )?;
+        let report = payload.basis.restore(
+            payload.text.as_bytes(),
+            &historical.dictionary,
+            &current.dictionary,
+        )?;
+        let draft = TxtDraft {
+            source: files::Source {
+                path: document.source_path.clone(),
+                identity: intent.source,
+            },
+            pdf: payload.pdf.take().map(Arc::new),
+            case_id: case_id.to_owned(),
+            revision_id: expected.to_owned(),
+            operation_id: random_id()?,
+            digest: payload.source_digest,
+            input: Arc::new(Zeroizing::new(
+                std::mem::take(&mut payload.text).into_bytes(),
+            )),
+            report,
+            preview_digest: None,
+            review_snapshot: None,
+        };
+        Ok((
+            draft,
+            payload.basis.clone(),
+            Zeroizing::new(std::mem::take(&mut payload.edits)),
+        ))
+    }
+
+    /// Recompute staging and mandatory review without reopening original PDF
+    /// bytes. Export and preview still independently verify the original.
+    pub fn prepare_reopened_review(
+        &self,
+        case: &str,
+        expected: &str,
+        draft: &mut TxtDraft,
+    ) -> Result<ReviewPlan, ExportError> {
+        let dictionary = self.inspected_txt_dictionary(case, expected, draft)?;
+        Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
+    }
+}

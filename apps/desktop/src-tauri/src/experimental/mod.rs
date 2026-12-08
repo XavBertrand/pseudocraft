@@ -76,6 +76,7 @@ enum Error {
     Busy,
     ReviewPending,
     ReviewExpired,
+    HistoricalReviewConflict,
     InvalidReview,
     IdentifierReviewRequired,
     UnmaskedSensitive,
@@ -435,6 +436,28 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
 }
 
 #[tauri::command]
+async fn reopen_case_mappings(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+) -> Result<workspace::Review, Error> {
+    exclusive(app, move |state| {
+        if state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .is_some()
+        {
+            return Err(Error::ReviewPending);
+        }
+        state
+            .workspace()?
+            .reopen_mappings(&selection, &operation_id)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn case_history(app: AppHandle, selection: Selection) -> Result<CaseView, Error> {
     worker(app, move |state| state.workspace()?.snapshot(&selection)).await
 }
@@ -776,6 +799,7 @@ pub fn run() {
             rename_case,
             delete_case,
             case_history,
+            reopen_case_mappings,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,

@@ -550,6 +550,20 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function reopenMappings(id: string) {
+    if (!selection || !backend.reopenMappings || draft || ocr) return;
+    await run("review", async () => {
+      try {
+        const reopened = await backend.reopenMappings!(selection, id);
+        if (!sameSelection(selectionRef.current, reopened.selection)) return;
+        showReview(reopened);
+        setDestination("protect");
+      } catch (error) {
+        failure(error, "Impossible de rouvrir cette revue enregistrée.");
+      }
+    });
+  }
+
   async function fileAction(action: "reveal" | "verify" | "copyFile", id: string) {
     if (!selection) return;
     await run("file", async () => {
@@ -701,6 +715,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           <div id="section-history" hidden={destination !== "history"}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
               onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration}
+              onReopen={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined}
               onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={destination !== "restore"}>

@@ -3,7 +3,7 @@ use anonym_core::{
     DeanonymizeResult,
     txt::{
         ByteSpan, Category, Detection, DetectionReport, DetectionSource, MappingEdit,
-        PendingReview, ReviewDecision, ReviewPlan, ReviewProposal,
+        PendingReview, ReviewBasis, ReviewDecision, ReviewKeys, ReviewPlan, ReviewProposal,
     },
 };
 use anonym_service::{
@@ -74,6 +74,8 @@ struct DocumentViewDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     output_format: Option<String>,
     substitutions: Option<u64>,
+    can_edit_mappings: bool,
+    review_snapshot_too_large: bool,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -89,6 +91,8 @@ impl From<ExportRecord> for DocumentView {
                 format: record.document.format,
                 output_format: record.document.output_format,
                 substitutions: record.document.statistics.get("substitutions").copied(),
+                can_edit_mappings: false,
+                review_snapshot_too_large: false,
             }),
             error: None,
         }
@@ -111,6 +115,8 @@ pub struct Review {
     text: String,
     entities: Vec<ReviewEntity>,
     identifier_reviews: Vec<ReviewItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    historical_edits: Option<HistoricalEdits>,
 }
 
 #[derive(Serialize)]
@@ -132,7 +138,8 @@ struct ReviewItem {
     pending: PendingReview,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(Default))]
 pub struct ReviewEdits {
     excluded: Vec<usize>,
@@ -145,13 +152,31 @@ pub struct ReviewEdits {
     mapping: Vec<MappingEdit>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ManualSpan {
     start: usize,
     end: usize,
     category: Category,
     #[serde(default)]
     separate: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct HistoricalEdits {
+    excluded: Vec<usize>,
+    added: Vec<ManualSpan>,
+    separated: Vec<usize>,
+    mapping: Vec<MappingEdit>,
+    decisions: Vec<Option<ReviewDecision>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredReview {
+    edits: ReviewEdits,
+    keys: ReviewKeys,
+    automatic: Vec<(ByteSpan, Category)>,
 }
 
 #[derive(Serialize)]
@@ -186,6 +211,8 @@ struct ReviewOperation {
     draft: TxtDraft,
     plan: ReviewPlan,
     approved: Option<TxtDraft>,
+    basis: ReviewBasis,
+    historical_edits: Option<HistoricalEdits>,
 }
 
 #[derive(Default)]
@@ -345,7 +372,17 @@ impl Workspace {
             .list_exports(&case.id)?
             .into_iter()
             .map(|id| match store.export_record(&id) {
-                Ok(record) => record.into(),
+                Ok(record) => {
+                    let has_snapshot = record.state == ExportState::Published
+                        && store.has_review_snapshot(&id).unwrap_or_default();
+                    let mut view = DocumentView::from(record);
+                    if let Some(details) = &mut view.details {
+                        details.can_edit_mappings = has_snapshot;
+                        details.review_snapshot_too_large = details.state == ExportState::Published
+                            && store.review_snapshot_too_large(&id).unwrap_or_default();
+                    }
+                    view
+                }
                 Err(error) => DocumentView {
                     id,
                     details: None,
@@ -404,6 +441,7 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
+        let basis = ReviewBasis::capture(draft.report())?;
         let plan =
             self.store()?
                 .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)?;
@@ -413,8 +451,81 @@ impl Workspace {
             draft,
             plan,
             approved: None,
+            basis,
+            historical_edits: None,
         });
         Ok(review)
+    }
+
+    pub fn reopen_mappings(&mut self, selection: &Selection, id: &str) -> Result<Review, Error> {
+        self.require_selection(selection)?;
+        if self.operation.is_some() {
+            return Err(Error::ReviewPending);
+        }
+        let store = self.store()?;
+        let revision_id = store.case(&selection.case_id)?.active_revision;
+        let (mut draft, _, serialized) =
+            store.reopen_review(&selection.case_id, &revision_id, id)?;
+        let basis = ReviewBasis::capture(draft.report())?;
+        let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
+        let stored: StoredReview =
+            serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;
+        let automatic = automatic_keys(&draft);
+        let mut reconcile = false;
+        let reindex = |old: usize| {
+            let key = stored.automatic.get(old)?;
+            automatic.iter().position(|current| current == key)
+        };
+        let excluded: Vec<_> = stored
+            .edits
+            .excluded
+            .iter()
+            .filter_map(|&id| reindex(id))
+            .collect();
+        let separated: Vec<_> = stored
+            .edits
+            .separated
+            .iter()
+            .filter_map(|&id| reindex(id))
+            .collect();
+        reconcile |= excluded.len() != stored.edits.excluded.len()
+            || separated.len() != stored.edits.separated.len();
+        let decisions = plan.restore_decisions(&stored.keys, &stored.edits.decisions);
+        let mut mapping = stored.edits.mapping;
+        mapping.retain_mut(|edit| {
+            let known = automatic.iter().any(|(span, _)| span == &edit.span)
+                || stored
+                    .edits
+                    .added
+                    .iter()
+                    .any(|item| item.start == edit.span.start && item.end == edit.span.end);
+            let restored = known && plan.restore_mapping(&stored.keys, edit);
+            reconcile |= !restored;
+            restored
+        });
+        // Do not partially rebase a relationship graph. Reconciliation needs
+        // clear user action, not silently dropping or reassigning saved edits.
+        if reconcile {
+            return Err(Error::HistoricalReviewConflict);
+        }
+        let historical_edits = HistoricalEdits {
+            separated,
+            excluded,
+            decisions,
+            mapping,
+            added: stored.edits.added,
+        };
+        let mut view = review_view(selection, &revision_id, &draft, &plan)?;
+        view.historical_edits = Some(historical_edits.clone());
+        self.operation = Some(ReviewOperation {
+            revision_id,
+            draft,
+            plan,
+            basis,
+            approved: None,
+            historical_edits: Some(historical_edits),
+        });
+        Ok(view)
     }
 
     pub fn review(
@@ -437,7 +548,10 @@ impl Workspace {
                     &operation.draft,
                     &operation.plan,
                 )
-                .map(Some)
+                .map(|mut view| {
+                    view.historical_edits = operation.historical_edits.clone();
+                    Some(view)
+                })
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),
@@ -481,7 +595,16 @@ impl Workspace {
             return Err(Error::ReviewExpired);
         }
         let mut draft = operation.draft.clone();
+        let saved = StoredReview {
+            edits: edits.clone(),
+            keys: operation.plan.historical_keys(),
+            automatic: automatic_keys(&draft),
+        };
         let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
+        draft.record_review(
+            operation.basis.clone(),
+            zeroize::Zeroizing::new(serde_json::to_string(&saved).map_err(|_| Error::Integrity)?),
+        )?;
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
@@ -574,8 +697,17 @@ impl Workspace {
         };
         match export {
             Ok(record) if record.state == ExportState::Published => {
+                let has_snapshot = store.has_review_snapshot(&record.id).unwrap_or_default();
+                let too_large = store
+                    .review_snapshot_too_large(&record.id)
+                    .unwrap_or_default();
                 self.operation = None;
-                Ok(record.into())
+                let mut view = DocumentView::from(record);
+                if let Some(details) = &mut view.details {
+                    details.can_edit_mappings = has_snapshot;
+                    details.review_snapshot_too_large = too_large;
+                }
+                Ok(view)
             }
             Ok(_) => {
                 self.operation = None;
@@ -743,6 +875,7 @@ fn review_view(
             .zip(&plan.proposed)
             .map(|((index, entity), proposal)| view(index, entity, Some(proposal.clone())))
             .collect(),
+        historical_edits: None,
         identifier_reviews: draft
             .report()
             .identifier_reviews()
@@ -783,6 +916,15 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
         .ok_or(Error::InvalidSelection)?;
     let extension = if draft.is_ocr() { "pdf" } else { "txt" };
     Ok(format!("{stem}.anon.{extension}"))
+}
+
+fn automatic_keys(draft: &TxtDraft) -> Vec<(ByteSpan, Category)> {
+    draft
+        .report()
+        .entities
+        .iter()
+        .map(|item| (item.span(), item.category()))
+        .collect()
 }
 
 fn apply_edits(

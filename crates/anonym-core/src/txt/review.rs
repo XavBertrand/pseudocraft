@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum ReviewDecision {
     Substitute,
@@ -62,7 +62,7 @@ pub struct ReviewPlan {
 
 /// Links are scoped to one prepared review. A new group is anchored to a
 /// retained occurrence; the application generates its pseudonym.
-#[derive(Clone, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MappingTarget {
     Existing {
@@ -78,7 +78,7 @@ pub enum MappingTarget {
     },
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct MappingEdit {
     pub span: ByteSpan,
     pub target: MappingTarget,
@@ -341,7 +341,11 @@ impl DetectionReport {
     fn occurrence_id(&self, span: ByteSpan) -> Result<String, TxtError> {
         let mut digest = Sha256::new();
         digest.update(self.source_digest);
-        digest.update(self.dictionary_digest.ok_or(TxtError::StaleReport)?);
+        digest.update(
+            self.historical_occurrence_scope
+                .or(self.dictionary_digest)
+                .ok_or(TxtError::StaleReport)?,
+        );
         digest.update((span.start as u64).to_le_bytes());
         digest.update((span.end as u64).to_le_bytes());
         Ok(format!("{:x}", digest.finalize()))
@@ -378,4 +382,78 @@ fn valid_custom_alias(alias: &str, category: Category) -> bool {
         } else {
             alias.chars().filter(|c| c.is_alphabetic()).count() >= 2
         }
+}
+
+/// Only used in a protected historical-review snapshot, never a UI projection.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewKeys {
+    identities: BTreeMap<usize, (Category, String)>,
+    pending: Vec<(ByteSpan, Vec<Identity>)>,
+}
+
+impl ReviewPlan {
+    pub fn historical_keys(&self) -> ReviewKeys {
+        ReviewKeys {
+            identities: self.identities.clone(),
+            pending: self
+                .pending
+                .iter()
+                .map(|item| {
+                    (
+                        item.span,
+                        item.candidates
+                            .iter()
+                            .map(|candidate| candidate.identity.clone())
+                            .collect(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Translate only proven identity matches. Never trust a historical index
+    /// as a reference to a current group or candidate.
+    pub fn restore_mapping(&self, keys: &ReviewKeys, edit: &mut MappingEdit) -> bool {
+        if let MappingTarget::Existing { group } = &mut edit.target {
+            let Some(key) = keys.identities.get(group) else {
+                return false;
+            };
+            let Some((id, _)) = self.identities.iter().find(|(_, current)| *current == key) else {
+                return false;
+            };
+            *group = *id;
+        }
+        true
+    }
+
+    /// Keep is a disclosure permission for one export, not blanket consent for
+    /// another. Re-present it. Other decisions survive only on the same span
+    /// with a matching eligible candidate where applicable.
+    pub fn restore_decisions(
+        &self,
+        keys: &ReviewKeys,
+        old: &[ReviewDecision],
+    ) -> Vec<Option<ReviewDecision>> {
+        self.pending
+            .iter()
+            .map(|item| {
+                let previous = keys
+                    .pending
+                    .iter()
+                    .position(|(span, _)| *span == item.span)?;
+                match *old.get(previous)? {
+                    ReviewDecision::Keep | ReviewDecision::Automatic => None,
+                    ReviewDecision::Link { candidate } => {
+                        let identity = keys.pending[previous].1.get(candidate)?;
+                        let candidate = item.candidates.iter().position(|current| {
+                            current.compatible && &current.identity == identity
+                        })?;
+                        Some(ReviewDecision::Link { candidate })
+                    }
+                    decision => Some(decision),
+                }
+            })
+            .collect()
+    }
 }

@@ -28,6 +28,8 @@ pub(crate) fn markdown_shape_for_research(
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod review_snapshot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExportError {
@@ -114,6 +116,8 @@ impl std::fmt::Display for PdfInspectionError {
 impl std::error::Error for PdfInspectionError {}
 
 /// Metadata for the exact PDF projection used by the text review.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PdfEvidence {
     pub projection_sha256: [u8; 32],
     pub spans: Vec<pdf::Span>,
@@ -165,9 +169,20 @@ pub struct TxtDraft {
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
     preview_digest: Option<[u8; 32]>,
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
 }
 
 impl TxtDraft {
+    #[cfg(not(any(windows, all(test, target_os = "linux"))))]
+    pub fn record_review(
+        &mut self,
+        _: anonym_core::txt::ReviewBasis,
+        _: Zeroizing<String>,
+    ) -> Result<(), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn operation_id(&self) -> &str {
         &self.operation_id
     }
@@ -566,6 +581,8 @@ impl TxtInspection {
             input: Arc::new(bytes),
             report,
             preview_digest: None,
+            #[cfg(any(windows, all(test, target_os = "linux")))]
+            review_snapshot: None,
         })
     }
 }
@@ -912,6 +929,32 @@ pub(super) fn guard_case_deletion(
 
 #[cfg(not(any(windows, all(test, target_os = "linux"))))]
 impl Store {
+    pub fn has_review_snapshot(&self, _: &str) -> Result<bool, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn review_snapshot_too_large(&self, _: &str) -> Result<bool, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn reopen_review(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<(TxtDraft, anonym_core::txt::ReviewBasis, Zeroizing<String>), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn prepare_reopened_review(
+        &self,
+        _: &str,
+        _: &str,
+        _: &mut TxtDraft,
+    ) -> Result<ReviewPlan, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn export_pdf(
         &mut self,
         _: &str,

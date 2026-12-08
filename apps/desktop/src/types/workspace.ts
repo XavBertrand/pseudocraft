@@ -46,7 +46,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
+  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
@@ -108,6 +108,13 @@ export interface ReviewDraft {
   text: string;
   entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
   identifierReviews?: PendingOccurrence[];
+  historicalEdits?: {
+    excluded: number[];
+    added: ReviewEdits["added"];
+    separated: number[];
+    decisions: (ReviewDecision | null)[];
+    mapping: MappingEdit[];
+  };
 }
 
 export type MappingTarget =
@@ -166,6 +173,8 @@ export type DocumentRecord =
     format: string;
     outputFormat?: string;
     substitutions: number | null;
+    canEditMappings?: boolean;
+    reviewSnapshotTooLarge?: boolean;
   };
 
 export interface CaseView {
@@ -286,6 +295,7 @@ export interface CaseBackend {
   rename(selection: CaseSelection, name: string): Promise<CaseSummary>;
   delete(caseId: string): Promise<void>;
   history(selection: CaseSelection): Promise<CaseView>;
+  reopenMappings?(selection: CaseSelection, operationId: string): Promise<CaseReview>;
   modelStatus(): Promise<ModelStatus>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;

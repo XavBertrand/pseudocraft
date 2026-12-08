@@ -13,12 +13,13 @@ const status = {
 
 export const exportDate = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
-export function CaseHistory({ documents, disabled, checks, onAction, onRestore, onImport, importDisabled }: {
+export function CaseHistory({ documents, disabled, checks, onAction, onRestore, onReopen, onImport, importDisabled }: {
   documents: DocumentRecord[];
   disabled: boolean;
   checks: Record<string, string>;
   onAction: (action: "verify" | "reveal" | "copyFile", id: string) => void;
   onRestore: (id: string) => void;
+  onReopen?: (id: string) => void;
   onImport: () => void;
   importDisabled: boolean;
 }) {
@@ -55,7 +56,14 @@ export function CaseHistory({ documents, disabled, checks, onAction, onRestore, 
             </details>
             {entry.state === "attention" && <p>La destination peut avoir changé ou le fichier temporaire n’a pas pu être vérifié. Cette opération est bloquée.</p>}
             {(entry.state === "pending" || entry.state === "ready") && <p>Utilisez la vérification des exports interrompus pour contrôler cette opération.</p>}
+            {entry.state === "published" && onReopen && !entry.canEditMappings
+              && <p className="result-note">{entry.reviewSnapshotTooLarge
+                ? "Cet export peut être restauré, mais sa revue dépasse la taille maximale d’enregistrement."
+                : "Cet export peut être restauré, mais sa revue n’a pas été enregistrée."}</p>}
             {entry.state === "published" && <div className="result-actions">
+              {entry.canEditMappings && onReopen && <button className="button" disabled={disabled}
+                onClick={() => onReopen(entry.id)}>Modifier les mappings</button>}
+
               <button className="button" disabled={disabled} onClick={() => onAction("reveal", entry.id)}><FolderOpen size={16} aria-hidden="true" /> Ouvrir le dossier</button>
               <button className="button" disabled={disabled} onClick={() => onAction("copyFile", entry.id)}><Clipboard size={16} aria-hidden="true" /> Copier le fichier</button>
               <button className="button" disabled={disabled} onClick={() => onAction("verify", entry.id)}>Vérifier le fichier</button>

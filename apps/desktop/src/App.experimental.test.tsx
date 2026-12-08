@@ -102,6 +102,27 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("persistent TXT desktop workspace", () => {
+  it("reopens the protected history directly without importing or reprocessing", async () => {
+    const service = backend();
+    const recorded: CaseView = { ...firstView, documents: [
+      { ...published, canEditMappings: true } as DocumentRecord,
+      { ...published, id: "legacy" },
+    ] };
+    vi.mocked(service.open).mockResolvedValue(recorded);
+    service.reopenMappings = vi.fn().mockResolvedValue({
+      ...draft, token: "new-review",
+      historicalEdits: { excluded: [0], added: [], separated: [], mapping: [], decisions: [] },
+    } satisfies CaseReview);
+    await openFirst(service);
+    goTo("Documents");
+    expect(screen.getByText("Cet export peut être restauré, mais sa revue n’a pas été enregistrée.")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Modifier les mappings" }));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    expect(service.reopenMappings).toHaveBeenCalledWith(selection, published.id);
+    expect(service.pickDocument).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
   it("lists, creates, renames, closes and reopens independent cases without loading the GLiNER engine", async () => {
     const service = backend();
     renderBackend(service);

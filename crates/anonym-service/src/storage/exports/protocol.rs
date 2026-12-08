@@ -14,12 +14,12 @@ const ADAPTER_VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Intent {
+pub(super) struct Intent {
     version: u32,
     document_id: String,
     revision_id: String,
     state: ExportState,
-    source: files::Identity,
+    pub(super) source: files::Identity,
     directory: Stamp,
     temporary: Option<Stamp>,
 }
@@ -182,6 +182,15 @@ impl Store {
         {
             return Err(TxtError::Integrity.into());
         }
+        let approved_len = output
+            .bytes
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(&output.bytes)
+            .len();
+        let substitutions = draft
+            .review_snapshot
+            .as_ref()
+            .map(|_| output.replacement_spans().to_vec());
         let mut markdown_snapshot = None;
         let bytes = match format {
             OutputFormat::Pdf => {
@@ -284,6 +293,22 @@ impl Store {
             "INSERT INTO exports VALUES (?1, ?2, 'pending', ?3)",
             params![operation_id, document_id, journal],
         )?;
+        if let Some(snapshot) = &draft.review_snapshot {
+            review_snapshot::save(
+                &tx,
+                &*self.protector,
+                review_snapshot::ExportBinding {
+                    case: case_id,
+                    operation: &operation_id,
+                    revision: &revision_id,
+                    document: &payload.details,
+                    approved_digest: preview_sha256,
+                    approved_len,
+                    substitutions: substitutions.as_deref().ok_or(TxtError::Integrity)?,
+                },
+                snapshot,
+            )?;
+        }
         fault(Boundary::InTransaction);
         tx.commit()?;
         fault(Boundary::Committed);
@@ -635,7 +660,7 @@ pub(super) fn guard_case_deletion(
     Ok(())
 }
 
-fn load_export(
+pub(super) fn load_export(
     connection: &Connection,
     protector: &dyn Protector,
     id: &str,

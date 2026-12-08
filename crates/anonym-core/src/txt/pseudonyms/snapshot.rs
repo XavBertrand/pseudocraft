@@ -79,7 +79,7 @@ impl Assignment {
 }
 
 impl TxtSession {
-    pub(super) fn dictionary_digest(&self) -> Result<[u8; 32], TxtError> {
+    pub(in crate::txt) fn dictionary_digest(&self) -> Result<[u8; 32], TxtError> {
         if let Some(digest) = self.revision.digest.get() {
             return Ok(*digest);
         }

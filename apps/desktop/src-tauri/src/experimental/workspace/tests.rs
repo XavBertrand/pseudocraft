@@ -831,3 +831,119 @@ fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
         assert_eq!(restored.plain_text, source);
     }
 }
+
+#[test]
+fn historical_mapping_edit_starts_a_new_native_operation_and_keeps_both_revisions() {
+    use anonym_core::txt::MappingTarget;
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "Contact : premier@bureau.invalid. Marianne Vervain signe.";
+    fs::write(&source, original).unwrap();
+    let start = original.find("Marianne").unwrap();
+    let end = start + "Marianne Vervain".len();
+    let edits = |alias: &str, generation| ReviewEdits {
+        added: vec![ManualSpan {
+            start,
+            end,
+            category: Category::Person,
+            separate: false,
+        }],
+        mapping: vec![MappingEdit {
+            span: ByteSpan { start, end },
+            target: MappingTarget::Replacement {
+                anchor: ByteSpan { start, end },
+                generation,
+                alias: Some(alias.into()),
+            },
+        }],
+        ..ReviewEdits::default()
+    };
+
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    workspace
+        .approve(&case.selection, &review.token, edits("Nathalie Corran", 1))
+        .unwrap();
+    let first = workspace
+        .export(&case.selection, &review.token, root.path(), "ancien.txt")
+        .unwrap();
+    let first_revision = first.details.unwrap().revision_id;
+    let first_bytes = fs::read_to_string(root.path().join("ancien.txt")).unwrap();
+    assert!(first_bytes.contains("Nathalie Corran"));
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let view = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    assert!(
+        view.documents[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .can_edit_mappings
+    );
+    let reopened = workspace
+        .reopen_mappings(&view.selection, &first.id)
+        .unwrap();
+    assert_ne!(reopened.token, first.id);
+    assert_eq!(reopened.text, original);
+    let state = reopened.historical_edits.unwrap();
+    assert_eq!(state.added[0].start, start);
+    assert!(
+        matches!(&state.mapping[0].target, MappingTarget::Replacement { alias: Some(alias), .. }
+        if alias == "Nathalie Corran")
+    );
+    let unchanged = workspace
+        .approve(
+            &view.selection,
+            &reopened.token,
+            edits("Nathalie Corran", 1),
+        )
+        .unwrap();
+    assert_eq!(unchanged.text, first_bytes);
+    workspace
+        .resume_review(&view.selection, &reopened.token)
+        .unwrap();
+    workspace
+        .approve(
+            &view.selection,
+            &reopened.token,
+            edits("Estelle Somerin", 2),
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.export(&view.selection, &reopened.token, root.path(), "ancien.txt"),
+        Err(Error::DestinationOccupied)
+    ));
+    let second = workspace
+        .export(&view.selection, &reopened.token, root.path(), "nouveau.txt")
+        .unwrap();
+    let second_revision = second.details.unwrap().revision_id;
+    assert_ne!(first_revision, second_revision);
+    assert_eq!(
+        fs::read_to_string(root.path().join("ancien.txt")).unwrap(),
+        first_bytes
+    );
+    let second_bytes = fs::read_to_string(root.path().join("nouveau.txt")).unwrap();
+    assert!(second_bytes.contains("Estelle Somerin"));
+    for (document, revision_id, output) in [
+        (first.id, first_revision, first_bytes),
+        (second.id, second_revision, second_bytes),
+    ] {
+        assert_eq!(
+            workspace
+                .restore(
+                    &view.selection,
+                    &RestoreTarget {
+                        revision_id,
+                        operation_id: Some(document),
+                    },
+                    &output
+                )
+                .unwrap()
+                .plain_text,
+            original
+        );
+    }
+}

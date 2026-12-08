@@ -53,7 +53,8 @@ impl Form {
     }
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Identity {
     pub canonical: String,
     pub form: Form,
@@ -305,6 +306,7 @@ pub(super) fn detect_with_history(
         review_prepared: false,
         export_guard: Vec::new(),
         source_digest: Sha256::digest(input).into(),
+        historical_occurrence_scope: None,
         dictionary_digest: None,
     })
 }

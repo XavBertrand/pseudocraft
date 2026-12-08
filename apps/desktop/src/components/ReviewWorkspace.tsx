@@ -259,11 +259,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, pr
   const [sourceAlias, setSourceAlias] = useState("");
   const [focusedMention, setFocusedMention] = useState<string>();
   const documentScroll = useRef<HTMLDivElement>(null);
-  const [excluded, setExcluded] = useState<number[]>([]);
-  const [added, setAdded] = useState<ReviewEdits["added"]>([]);
-  const [separated, setSeparated] = useState<number[]>([]);
-  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>({});
-  const [mapping, setMapping] = useState<MappingEdit[]>([]);
+  const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
+  const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
+  const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
+  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>(() =>
+    Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) =>
+      decision ? [[index, decision]] : [])));
+  const [mapping, setMapping] = useState<MappingEdit[]>(() => draft.historicalEdits?.mapping ?? []);
   const [past, setPast] = useState<MapSnapshot[]>([]);
   const [future, setFuture] = useState<MapSnapshot[]>([]);
   const [index, setIndex] = useState<number>();
