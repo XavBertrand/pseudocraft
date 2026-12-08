@@ -1,7 +1,8 @@
 use super::{
     AssignmentConflicts, Category, Detection, DetectionReport, Dictionary, Form, Identity, Key,
     TxtError, TxtSession, assign, canonical, decode, fold_name, given_name, given_name_gender,
-    name, name_attempt, random, render_name, separate_owner, set_date_shift, surname,
+    name, name_attempt, organization_name_candidate, random, render_name, separate_owner,
+    set_date_shift, surname,
 };
 use crate::txt::{
     IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
@@ -342,10 +343,27 @@ pub(super) fn assign_reviewed(
         .then(|| given_name(name_source).map(fold_name))
         .flatten();
     let gender = first.as_deref().and_then(given_name_gender);
+    let organization_roots = (category == Category::Organization && saved.is_none())
+        .then(|| dictionary.organization_roots_in_use());
+    let root_start = organization_roots
+        .as_ref()
+        .map(|_| random(seed, category, owner, 0));
     for attempt in 0..512 {
-        let base = saved
-            .cloned()
-            .unwrap_or_else(|| name(category, random(seed, category, owner, attempt), gender));
+        let base = match (saved, &organization_roots, root_start) {
+            (Some(base), _, _) => base.clone(),
+            (None, Some(roots), Some(start)) => {
+                let Some(base) = organization_name_candidate(
+                    random(seed, category, owner, attempt),
+                    start,
+                    attempt,
+                    roots,
+                ) else {
+                    continue;
+                };
+                base
+            }
+            (None, _, _) => name(category, random(seed, category, owner, attempt), gender),
+        };
         if saved.is_none()
             && (original.contains(&canonical(&base))
                 || dictionary.reserved_names.contains(&canonical(&base))

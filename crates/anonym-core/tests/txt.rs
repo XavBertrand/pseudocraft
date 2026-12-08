@@ -1091,6 +1091,52 @@ fn organization_variants_share_a_base_and_preserve_legal_forms_exactly() {
 }
 
 #[test]
+fn new_organizations_favor_unused_roots_without_rewriting_saved_aliases() {
+    let source = "Vitrail Argenté SAS.";
+    let fixture = [("Vitrail Argenté SAS", "organization", 0.98)];
+    let mut slot = session(40);
+    let first = process(source.as_bytes(), &mut Fixture(&fixture), &mut slot).unwrap();
+    let saved = slot.snapshot();
+    let first_export = std::str::from_utf8(&first.bytes).unwrap();
+    let first_root = first_export.split_whitespace().next().unwrap();
+    let mut reopened = TxtSession::from_snapshot(slot.snapshot()).unwrap();
+    let mut roots = std::collections::BTreeSet::from([first_root.to_owned()]);
+    let mut aliases = std::collections::BTreeSet::from([first_export.to_owned()]);
+
+    for index in 0..52 {
+        let designation = format!(
+            "Opérateur{}{} Témoin SAS",
+            char::from(b'A' + index / 26),
+            char::from(b'a' + index % 26)
+        );
+        let source = format!("{designation}.");
+        let rewritten = process(
+            source.as_bytes(),
+            &mut Fixture(&[(&designation, "organization", 0.98)]),
+            &mut reopened,
+        )
+        .unwrap();
+        let exported = std::str::from_utf8(&rewritten.bytes).unwrap();
+        let unused = roots.insert(exported.split_whitespace().next().unwrap().to_owned());
+        if index < 47 {
+            assert!(unused, "prefer unused organization roots while available");
+        } else {
+            assert!(!unused, "reuse roots after the vocabulary is exhausted");
+        }
+        assert!(
+            aliases.insert(exported.to_owned()),
+            "whole aliases stay unique"
+        );
+        assert_eq!(rewritten.restore(exported).plain_text, source);
+    }
+    let repeat = process(source.as_bytes(), &mut Fixture(&fixture), &mut reopened).unwrap();
+    assert_eq!(repeat.bytes, first.bytes);
+    assert_eq!(reopened.restore(first_export).plain_text, source);
+    let original = TxtSession::from_snapshot(saved).unwrap();
+    assert_eq!(original.restore(first_export).plain_text, source);
+}
+
+#[test]
 fn competing_organization_forms_and_shared_tokens_remain_distinct() {
     let source = "Atlas Orme ; Atlas Orme SAS ; Atlas Orme SARL ; Atlas Orme Finance SA.";
     let mut model = Fixture(&[
