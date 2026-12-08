@@ -57,6 +57,11 @@ def main():
         raise RuntimeError("shadow reintroduced a known false merge in the eight public oracle cases")
     if sum(c["correct_links_preserved"] for c in comparisons) < 2:
         raise RuntimeError("previously corroborated public shadow links were lost")
+    incremental = [c["oracle"]["incremental"]["metrics"]["reference_comparison"] for c in cases.values()]
+    if sum(c["shadow"]["false_merges"] for c in incremental) != 0:
+        raise RuntimeError("incremental shadow left a known public homonym merge unresolved")
+    if sum(c["correct_links_preserved"] for c in incremental) < sum(c["correct_links_preserved"] for c in comparisons):
+        raise RuntimeError("incremental shadow lost publicly corroborated links")
     print(json.dumps({"schema_version": 1, "diagnostic_sha256": binary_hash, "public_cases": cases}, indent=2, sort_keys=True))
 
 

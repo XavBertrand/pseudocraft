@@ -1,5 +1,6 @@
 """Synthetic fixture for local analysis and privacy boundary regressions."""
 from collections import Counter
+import csv
 import json
 from pathlib import Path
 import subprocess
@@ -159,6 +160,76 @@ class AnalyzerTests(unittest.TestCase):
             self.assertEqual(self.invoke(root, *args).returncode, 0)
             self.assertEqual(json.loads((out / "ORACLE.json").read_bytes()),
                              [{"span": analyze.as_span(pair), "category": "person"}])
+
+    def test_local_csv_round_trip_is_exact_and_requires_no_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            out.mkdir(mode=0o700)
+            source = root / "document.txt"
+            raw = b"\xef\xbb\xbf" + (BODY + " =2+2 " + "x" * 250).encode()
+            source.write_bytes(raw)
+            query = root / "graphies.txt"
+            # The surname only query finds the unrecognized third occurrence
+            # while the two contained surname hits are not duplicate rows.
+            query.write_text(f"{SECRET}\nBrumelPrivé\n", encoding="utf-8-sig")
+            base = [sys.executable, str(SCRIPT), "--txt", str(source), "--queries",
+                    str(query), "--out", str(out)]
+            make = subprocess.run([*base, "--make-table"], capture_output=True, timeout=30)
+            self.assertEqual(make.returncode, 0, make.stderr)
+            target = out / "ANNOTATIONS.csv"
+            self.assertTrue(target.read_bytes().startswith(b"\xef\xbb\xbf"))
+            with target.open(encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.reader(f, delimiter=";"))
+            self.assertEqual(rows[0], list(analyze.TABLE_HEADER))
+            self.assertEqual([x[1] for x in rows[1:]], ["1", "2", "2"])
+            self.assertIn(SECRET, rows[1][2])
+            self.assertIn("⟦BrumelPrivé⟧", rows[3][3])
+            self.assertTrue(all(not cell.startswith(("=", " ", "+", "-", "@"))
+                                for row in rows for cell in row))
+            self.assertTrue(all(not row[-1] for row in rows[1:]))
+            if sys.platform != "win32":
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(SECRET.encode(), make.stdout + make.stderr)
+            self.assertEqual(subprocess.run([*base, "--make-table"], capture_output=True).returncode, 1)
+
+            rows[1][-1] = "2"
+            rows[2][-1] = "2"
+            rows[3][-1] = "?"
+
+            def save(rows_to_save):
+                with target.open("w", encoding="utf-8-sig", newline="") as f:
+                    csv.writer(f).writerows(rows_to_save)  # Alternate Excel locale delimiter.
+
+            def compile_csv():
+                return subprocess.run([*base, "--table-import", str(target)],
+                                      capture_output=True, timeout=30)
+
+            # Reordered rows work, edited details, missing/duplicate rows and
+            # formulas (including private free text) never become annotations.
+            good = [rows[0], *reversed(rows[1:])]
+            for bad in ([*good, good[-1]], good[:-1],
+                        [*good[:-1], [*good[-1][:3], "edited", "2"]],
+                        [*good[:-1], [*good[-1][:-1], f"=({SECRET})"]]):
+                save(bad)
+                result = compile_csv()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(SECRET.encode(), result.stdout + result.stderr)
+                self.assertFalse((out / "GOLD.json").exists())
+            save(good)
+            source.write_bytes(raw + b"!")  # Changed outside the shown contexts.
+            self.assertEqual(compile_csv().returncode, 1)
+            source.write_bytes(raw)
+
+            result = compile_csv()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            gold = json.loads((out / "GOLD.json").read_bytes())
+            self.assertEqual([m.get("owner") for m in gold["mentions"]], [2, 2, None])
+            mentions = [raw[3:][m["start"]:m["end"]].decode() for m in gold["mentions"]]
+            self.assertEqual(mentions, [SECRET, SECRET.upper(), "BrumelPrivé"])
+            self.assertNotIn(SECRET, json.dumps(gold, ensure_ascii=False))
+            self.assertNotIn(SECRET.encode(), result.stdout + result.stderr)
+            self.assertEqual(compile_csv().returncode, 1)
 
     def test_report_count_mismatch_and_git_destination_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

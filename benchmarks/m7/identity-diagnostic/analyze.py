@@ -3,7 +3,9 @@
 import argparse
 from bisect import bisect_right
 from collections import Counter, defaultdict
+import csv
 from getpass import GetPassWarning, getpass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,8 @@ import warnings
 MAX_REPORT = 128 * 1024 * 1024
 MAX_ANNOTATIONS = 4096
 FOCUS_SIZE = 128
+TABLE_HEADER = ("Repère", "Ligne", "Occurrence", "Contexte", "Identité")
+TABLE_LIMIT = 4 * 1024 * 1024
 CATEGORIES = frozenset("""
 person organization location address email phone_number date iban nir siren siret username
 case_id credit_card bank_account license_plate passport url employee_id student_id
@@ -429,7 +433,7 @@ def trail(parts, targets, decisions):
         }
 
 
-def annotations(body, doc):
+def annotations(body, doc, *, allow_unknown=False):
     refs, negatives = doc.get("mentions", []), doc.get("legal_negative", [])
     if not isinstance(refs, list) or not isinstance(negatives, list):
         raise Invalid("Les mentions et contre-exemples doivent être des listes.")
@@ -441,11 +445,14 @@ def annotations(body, doc):
         cat = code(entry.get("category"), ORACLE)
         owner = entry.get("owner")
         surface = body[pair[0]:pair[1]].decode()
-        if (cat == "unrecognized" or type(owner) is not int or not 1 <= owner <= 0xFFFFFFFF
+        valid_owner = (type(owner) is int and 1 <= owner <= 0xFFFFFFFF
+                       or allow_unknown and owner is None)
+        if (cat == "unrecognized" or not valid_owner
                 or surface != surface.strip() or not any(c.isalnum() for c in surface)):
             raise Invalid("Confirmer une catégorie person/organization, un groupe positif et un texte exact.")
         ranges.append(pair)
-        gold.append({**as_span(pair), "category": cat, "owner": owner})
+        gold.append({**as_span(pair), "category": cat,
+                     **({"owner": owner} if owner is not None else {})})
         oracle.append({"span": as_span(pair), "category": cat})
     for entry in negatives:
         pair = valid_span(entry, body)
@@ -457,6 +464,87 @@ def annotations(body, doc):
     return {"mentions": gold, "legal_negative": legal_negative}, oracle
 
 
+def table_rows(original, graphies):
+    """Exact source ranges, built independently of model output."""
+    body = original.removeprefix(b"\xef\xbb\xbf")
+    source = body.decode("utf-8")
+    if "\x00" in source:
+        raise Invalid("Le TXT contient un caractère interdit.")
+    variants = list(dict.fromkeys(x.strip() for x in graphies.splitlines() if x.strip()))
+    if not 1 <= len(variants) <= 64:
+        raise Invalid("Fournir entre 1 et 64 graphies, une par ligne.")
+    targets = set()
+    for variant in variants:
+        targets.update(find_ranges(source, variant))
+        if len(targets) > MAX_ANNOTATIONS:
+            raise Invalid("Trop d’occurrences ; préciser les graphies.")
+    if not targets:
+        raise Invalid("Aucune des graphies n’a été retrouvée dans le TXT.")
+
+    def clean(raw):
+        return " ".join(raw.decode("utf-8", errors="ignore").split())
+
+    exact_digest = sha256(original).hexdigest()
+    rows, previous, line, covered_end = {}, 0, 1, 0
+    for start, end in sorted(targets, key=lambda pair: (pair[0], -pair[1])):
+        # An exact full name takes precedence over a contained shorter query.
+        if end <= covered_end:
+            continue
+        covered_end = end
+        line += body.count(b"\n", previous, start)
+        previous = start
+        marker = sha256(f"{exact_digest}:{start}:{end}".encode("ascii")).hexdigest()[:16]
+        id_ = f"O{len(rows) + 1:04}-{marker}"
+        surface = clean(body[start:end])
+        before = clean(body[max(0, start - 112):start])
+        after = clean(body[end:end + 112])
+        # Static prefixes make every source-derived cell text, not a formula.
+        row = (id_, str(line), f"« {surface} »", f"… {before} ⟦{surface}⟧ {after} …")
+        rows[id_] = (row, (start, end))
+    return body, rows
+
+
+def write_table(folder, rows):
+    with os.fdopen(os.open(folder / "ANNOTATIONS.csv",
+                           os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                   "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f, delimiter=";")
+        writer.writerow(TABLE_HEADER)
+        writer.writerows((*row, "") for row, _ in rows.values())
+
+
+def import_table(path, body, rows):
+    text = small_read(path, TABLE_LIMIT).decode("utf-8-sig")
+    reader = csv.reader(text.splitlines(), delimiter=";", strict=True)
+    if next(reader, None) != list(TABLE_HEADER):
+        # Excel's UTF-8 CSV delimiter can depend on the machine locale.
+        reader = csv.reader(text.splitlines(), delimiter=",", strict=True)
+        if next(reader, None) != list(TABLE_HEADER):
+            raise Invalid("Colonnes inattendues ; conserver le tableau au format CSV UTF-8.")
+    refs, seen = [], set()
+    for values in reader:
+        if len(values) != len(TABLE_HEADER):
+            raise Invalid("Ligne CSV incomplète ; modifier seulement la colonne Identité.")
+        id_ = values[0]
+        if id_ in seen or id_ not in rows or tuple(values[:-1]) != rows[id_][0]:
+            raise Invalid("Ligne modifiée ou dupliquée, TXT ou graphies incompatibles.")
+        seen.add(id_)
+        label = values[-1].strip()
+        if not label:
+            continue
+        if label == "?":
+            owner = None
+        elif re.fullmatch(r"[1-9][0-9]{0,9}", label):
+            owner = int(label)
+        else:
+            raise Invalid("Identité : utiliser un entier positif, ? ou laisser vide.")
+        refs.append({**as_span(rows[id_][1]), "category": "person", "owner": owner})
+    if seen != rows.keys():
+        raise Invalid("Des lignes manquent ; les laisser en place avec une identité vide.")
+    refs.sort(key=span)
+    return annotations(body, {"mentions": refs}, allow_unknown=True)[0]
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, _):
         raise Invalid("Arguments invalides ; utiliser --help.")
@@ -464,16 +552,35 @@ class Parser(argparse.ArgumentParser):
 
 def run():
     p = Parser(description=__doc__)
-    p.add_argument("--report", required=True, help="identity-private.json, uniquement en local")
+    p.add_argument("--report", help="identity-private.json, uniquement en local")
     p.add_argument("--out", required=True, help="dossier privé existant, hors Git")
     action = p.add_mutually_exclusive_group()
     action.add_argument("--find", action="store_true", help="saisir le nom sans écho")
     action.add_argument("--query-file", help="lire l’expression dans un fichier UTF-8 privé")
     action.add_argument("--annotations", help="convertir des annotations relues en GOLD et ORACLE")
-    p.add_argument("--txt", help="TXT d’origine requis avec --annotations pour vérifier les octets")
+    action.add_argument("--make-table", action="store_true", help="préparer le CSV local à annoter")
+    action.add_argument("--table-import", help="lire le CSV annoté et produire GOLD.json")
+    p.add_argument("--queries", help="fichier UTF-8 : une graphie de personne par ligne pour le CSV")
+    p.add_argument("--txt", help="TXT d’origine requis pour l’annotation")
     p.add_argument("--private-details", action="store_true", help="écrire aussi anomalies-locales.json")
     args = p.parse_args()
     folder = private_dir(args.out)
+    if args.make_table or args.table_import:
+        if not args.txt or not args.queries or args.report or args.private_details:
+            raise Invalid("Pour le CSV, fournir --txt, --queries et --out, sans --report.")
+        original = small_read(args.txt, 1024 * 1024)
+        graphies = small_read(args.queries, 16 * 1024).decode("utf-8-sig")
+        body, rows = table_rows(original, graphies)
+        if args.make_table:
+            write_table(folder, rows)
+            print("ANNOTATIONS.csv créé en local. Remplir uniquement la colonne Identité.")
+        else:
+            gold = import_table(args.table_import, body, rows)
+            write_report(folder, "GOLD.json", gold)
+            print("GOLD.json créé en local. Aucun modèle n’a été chargé.")
+        return
+    if not args.report or args.queries:
+        raise Invalid("Fournir --report pour analyser le diagnostic, ou choisir le mode CSV.")
     parts = shape(read_json(args.report, MAX_REPORT))
     source, body, _, _, _, coverage = parts
     outputs = {}
@@ -531,5 +638,5 @@ if __name__ == "__main__":
         run()
     except Invalid as error:
         sys.exit(f"Analyse arrêtée : {error}")
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, EOFError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, EOFError, csv.Error):
         sys.exit("Analyse arrêtée : fichier inaccessible, invalide ou incompatible.")

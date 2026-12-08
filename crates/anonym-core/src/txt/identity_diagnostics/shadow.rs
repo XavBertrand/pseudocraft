@@ -2,7 +2,7 @@
 //! Each proposed edge must terminate at one independently observed anchor,
 //! so neither an ambiguous occurrence nor a spelling match can be a bridge.
 use super::{ByteSpan, Category, EvidenceState, EvidenceTrace, LocalFilter, TechnicalFit};
-use crate::txt::surface::canonical;
+use crate::txt::{pseudonyms::explicit_person_gender, surface::canonical};
 use regex::Regex;
 use serde::Serialize;
 use std::{
@@ -21,9 +21,10 @@ pub enum ShadowDisposition {
     Ambiguous,
     RetainedForReview,
     AdditionalAbstention,
+    InheritedUnverified,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ShadowDecision {
     pub span: ByteSpan,
     pub category: Category,
@@ -31,7 +32,7 @@ pub struct ShadowDecision {
     pub anchor: Option<ByteSpan>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ShadowPlan {
     pub decisions: Vec<ShadowDecision>,
     pub explicit_incompatibilities: usize,
@@ -41,6 +42,8 @@ pub struct ShadowPlan {
     pub owners_with_multiple_anchors: usize,
     pub scoped_anchor_links: usize,
     pub restored_local_proposals: usize,
+    pub inherited_unverified: usize,
+    pub proposals_blocked_by_inherited_group: usize,
     pub reproposed_explicitly_incompatible: usize,
     pub reproposed_soft_counterindications: usize,
     pub reproposed_insufficient_evidence: usize,
@@ -235,6 +238,8 @@ impl EvidenceTrace {
             owners_with_multiple_anchors: anchors.values().filter(|v| v.len() > 1).count(),
             scoped_anchor_links: 0,
             restored_local_proposals: 0,
+            inherited_unverified: 0,
+            proposals_blocked_by_inherited_group: 0,
             reproposed_explicitly_incompatible: 0,
             reproposed_soft_counterindications: 0,
             reproposed_insufficient_evidence: 0,
@@ -395,6 +400,186 @@ impl EvidenceTrace {
     }
 }
 
+impl EvidenceTrace {
+    /// Risk-first overlay on the same legacy plan. Carrying unchanged legacy
+    /// membership is not evidence that the occurrences belong together.
+    /// No new edge can connect across inherited, unverified legacy relations.
+    pub fn incremental_shadow(
+        &self,
+        text: &str,
+        strict: &ShadowPlan,
+        retained: &[(ByteSpan, Category, usize)],
+    ) -> ShadowPlan {
+        let baseline: BTreeMap<_, _> = retained.iter().map(|&(s, c, g)| ((s, c), (c, g))).collect();
+        let owners: BTreeMap<_, _> = self
+            .events
+            .iter()
+            .filter_map(|e| {
+                matches!(e.state, EvidenceState::PlanRetained { .. })
+                    .then_some(((e.span, e.category), e.owner))
+            })
+            .collect();
+        let known_owners: BTreeSet<_> = owners.values().copied().collect();
+        let full_anchors: BTreeSet<_> = self
+            .events
+            .iter()
+            .filter_map(|e| {
+                matches!(e.state, EvidenceState::PlanRetained { anchor: true, .. })
+                    .then_some((e.span, e.category))
+            })
+            .collect();
+
+        let mut group_scopes = BTreeMap::<_, BTreeSet<_>>::new();
+        // Gender cues use only the explicit local title already recognized by the
+        // engine, not a classifier or the name itself.
+        let mut group_titles = BTreeMap::<_, (bool, bool)>::new();
+        let mut rejected = BTreeSet::new();
+        let mut passed = BTreeSet::new();
+        let mut risks = BTreeSet::new();
+        for e in &self.events {
+            let key = (e.span, e.category);
+            let Some(group) = baseline.get(&key) else {
+                continue;
+            };
+            let own = owners.get(&key) == Some(&e.owner);
+            match e.state {
+                EvidenceState::PlanRetained { anchor: true, .. }
+                    if e.category == Category::Person =>
+                {
+                    if let Some(scope) = legal_referent(text, e.span) {
+                        group_scopes.entry(*group).or_default().insert(scope);
+                    }
+                    if let Some(gender) = text
+                        .get(e.span.start..e.span.end)
+                        .and_then(|surface| explicit_person_gender(text, e.span.start, surface))
+                    {
+                        use crate::txt::pseudonyms::GivenNameGender;
+                        let titles = group_titles.entry(*group).or_default();
+                        match gender {
+                            GivenNameGender::Masculine => titles.0 = true,
+                            GivenNameGender::Feminine => titles.1 = true,
+                        }
+                    }
+                }
+                EvidenceState::Local {
+                    current,
+                    historical,
+                    reviewed,
+                    strong_anchor,
+                    filter,
+                    civil_title_matches,
+                    ..
+                } => {
+                    if own {
+                        if filter == LocalFilter::Passed {
+                            passed.insert(key);
+                        }
+                        if civil_title_matches == Some(false)
+                            || (filter != LocalFilter::Passed
+                                && (current || historical || reviewed))
+                        {
+                            rejected.insert(key);
+                        }
+                    } else if strong_anchor
+                        && known_owners.contains(&e.owner)
+                        && filter == LocalFilter::Passed
+                        && (current || historical || reviewed)
+                    {
+                        risks.insert(key);
+                    }
+                }
+                EvidenceState::LegacyRevoked if own => {
+                    risks.insert(key);
+                }
+                EvidenceState::Review {
+                    technical_fit:
+                        TechnicalFit::ExplicitSeparation | TechnicalFit::SeparationAndConflict,
+                } if own => {
+                    risks.insert(key);
+                }
+                _ => {}
+            }
+        }
+        let group_contested = |g| {
+            group_scopes.get(&g).is_some_and(|s| s.len() > 1)
+                || group_titles.get(&g).is_some_and(|&(a, b)| a && b)
+        };
+        risks.extend(rejected.difference(&passed).copied());
+
+        let revoked: BTreeSet<_> = self
+            .events
+            .iter()
+            .filter_map(|e| {
+                matches!(e.state, EvidenceState::LegacyRevoked)
+                    .then_some((e.span, e.category, e.owner))
+            })
+            .collect();
+        let mut answer = strict.clone();
+        let mut first = BTreeMap::new();
+        let mut inherited_groups = BTreeSet::new();
+        for d in &answer.decisions {
+            let k = (d.span, d.category);
+            if let Some(&group) = baseline.get(&k) {
+                if group_contested(group) {
+                    continue;
+                }
+                if d.disposition != ShadowDisposition::AdditionalAbstention || !risks.contains(&k) {
+                    first.entry(group).or_insert(d.span);
+                }
+                if d.disposition == ShadowDisposition::AdditionalAbstention && !risks.contains(&k) {
+                    inherited_groups.insert(group);
+                }
+            }
+        }
+        for d in &mut answer.decisions {
+            let k = (d.span, d.category);
+            if let Some(&group) = baseline.get(&k) {
+                if group_contested(group) {
+                    if group_titles.get(&group).is_some_and(|&(a, b)| a && b)
+                        && d.disposition == ShadowDisposition::Preserved
+                    {
+                        if full_anchors.contains(&k) {
+                            answer.scoped_anchor_links =
+                                answer.scoped_anchor_links.saturating_sub(1);
+                        }
+                        d.disposition = ShadowDisposition::AdditionalAbstention;
+                        d.anchor = None;
+                    }
+                    continue;
+                }
+                if d.disposition == ShadowDisposition::AdditionalAbstention {
+                    if risks.contains(&k) {
+                        continue;
+                    }
+                    d.disposition = ShadowDisposition::InheritedUnverified;
+                    answer.inherited_unverified += 1;
+                }
+                d.anchor = first.get(&group).copied();
+            } else if d.disposition == ShadowDisposition::Proposed
+                && let Some(&group) = d.anchor.and_then(|a| baseline.get(&(a, d.category)))
+            {
+                if inherited_groups.contains(&group)
+                    || group_titles.get(&group).is_some_and(|&(a, b)| a && b)
+                {
+                    if d.anchor
+                        .and_then(|a| owners.get(&(a, d.category)))
+                        .is_some_and(|&owner| revoked.contains(&(d.span, d.category, owner)))
+                    {
+                        answer.restored_local_proposals =
+                            answer.restored_local_proposals.saturating_sub(1);
+                    }
+                    d.disposition = ShadowDisposition::RetainedForReview;
+                    d.anchor = None;
+                    answer.proposals_blocked_by_inherited_group += 1;
+                } else if !group_contested(group) {
+                    d.anchor = first.get(&group).copied().or(d.anchor);
+                }
+            }
+        }
+        answer
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,12 +732,67 @@ mod tests {
                 Some(spans[1])
             ]
         );
+        let overlay = trace.incremental_shadow(text, &report, &legacy);
+        assert_eq!(
+            overlay
+                .decisions
+                .iter()
+                .map(|d| d.anchor)
+                .collect::<Vec<_>>(),
+            anchors
+        );
         // A missing scope blocks all attempted grouping for this owner.
         let bare = text.replace("du dossier RG-31", &" ".repeat("du dossier RG-31".len()));
         assert_eq!(bare.len(), text.len());
         let report = trace.shadow_plan(&bare, &legacy, &[]).unwrap();
         assert_eq!(report.scoped_anchor_links, 0);
         assert!(report.decisions.iter().all(|d| d.anchor.is_none()));
+    }
+
+    #[test]
+    fn overlay_does_not_add_a_bridge_through_an_unverified_legacy_group() {
+        let trace = EvidenceTrace {
+            truncated: false,
+            events: vec![
+                retained(1, 1, 1, true),
+                retained(2, 1, 1, false),
+                local(3, 1, true, LocalFilter::Passed),
+                review(3, 1, TechnicalFit::Compatible),
+            ],
+        };
+        let legacy = [(span(1), CAT, 1), (span(2), CAT, 1)];
+        let strict = trace.shadow_plan("", &legacy, &[(span(3), CAT)]).unwrap();
+        assert_eq!(strict.decisions[2].disposition, ShadowDisposition::Proposed);
+        let got = trace.incremental_shadow("", &strict, &legacy);
+        assert_eq!(
+            got.decisions[1].disposition,
+            ShadowDisposition::InheritedUnverified
+        );
+        assert_eq!(
+            got.decisions[2].disposition,
+            ShadowDisposition::RetainedForReview
+        );
+        assert!(got.decisions[2].anchor.is_none());
+        assert_eq!(got.proposals_blocked_by_inherited_group, 1);
+    }
+
+    #[test]
+    fn overlay_does_not_inherit_a_locally_rejected_assignment() {
+        let trace = EvidenceTrace {
+            truncated: false,
+            events: vec![
+                retained(1, 1, 1, true),
+                retained(2, 1, 1, false),
+                local(2, 1, false, LocalFilter::ApplicabilityRejected),
+            ],
+        };
+        let legacy = [(span(1), CAT, 1), (span(2), CAT, 1)];
+        let strict = trace.shadow_plan("", &legacy, &[]).unwrap();
+        let got = trace.incremental_shadow("", &strict, &legacy);
+        assert_eq!(
+            got.decisions[1].disposition,
+            ShadowDisposition::AdditionalAbstention
+        );
     }
 
     #[test]

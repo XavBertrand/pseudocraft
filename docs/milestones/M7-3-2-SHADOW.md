@@ -136,3 +136,69 @@ La v2 préserve deux liens par rôle et dossier, et retrouve deux propositions
 locales précédemment révoquées. Ces propositions sont correctes sur les
 annotations publiques, pas encore sur un lot indépendant. **18 des 20 liens
 historiques corrects restent non confirmés : ne pas activer ce résolveur.**
+
+## Comparaison incrémentale : préserver avant de réexaminer
+
+`--shadow` calcule désormais les deux variantes sur **la même passe**. La
+rubrique `shadow.metrics` reste la mesure stricte. La rubrique
+`shadow.incremental.metrics` montre une politique qui part des liens actuels
+et ne rouvre que les cas signalés : rejet local du propriétaire, concurrent
+ancré, révocation, séparation explicite, civilités incompatibles ou dossiers
+explicitement distincts. En présence d'un de ces signaux, elle n'hérite
+pas aveuglément du rattachement. Elle réutilise les liens corroborés de la
+variante stricte et garde à part les sous-groupes déjà étayés.
+
+Sans signal, un rattachement historique peut être **laissé en place sans
+nouvelle validation**. Il n'est ni un nouveau lien, ni une preuve, ni une
+amélioration de la justesse. Une nouvelle proposition ne peut pas traverser
+un groupe comportant de tels liens non vérifiés. Les comparaisons annotées
+séparent les bonnes et les mauvaises paires héritées des liens étayés.
+L'absence de signal n'exclut pas un homonyme caché. Ce test n'autorise aucune
+modification du plan de production.
+
+### Annoter 3 à 5 identités avec un tableau local
+
+1. Dans un dossier local hors Git et hors synchronisation, créer `graphies.txt`
+   en UTF-8 : une graphie par ligne. Reprendre en priorité les prénoms, noms et
+   variantes qui posaient problème dans les premiers essais, et inclure au
+   moins un homonyme et un cas sans attribution certaine. Choisir ces
+   graphies avant de regarder les propositions d'identité du moteur.
+2. Préparer `ANNOTATIONS.csv` directement depuis le TXT original (pas besoin
+   de rapport privé ni d'inférence). Exemple WSL, avec des chemins privés :
+   ```bash
+   OUT="$(mktemp -d "$HOME/pc-annotations.XXXXXXXX")"
+   A=benchmarks/m7/identity-diagnostic/analyze.py
+   python3 "$A" --txt "$TXT" --queries "$GRAPHIES" --make-table --out "$OUT"
+   ```
+   Sous Windows natif, utiliser les mêmes arguments avec `py -3.11`,
+   un dossier local déjà créé et des chemins PowerShell entre guillemets.
+3. Dans Excel ou LibreOffice, remplir **uniquement Identité** : même numéro
+   pour la même personne, numéro différent pour un homonyme, `?` si le
+   contexte ne permet pas de trancher ; vide pour une ligne hors échantillon.
+   Garder toutes les lignes et enregistrer en **CSV UTF-8**. Aucun offset à
+   saisir. Le contexte est celui de l'original, sans prédiction du moteur.
+4. Importer le tableau et rejouer le diagnostic avec
+   `--shadow --gold "$OUT/GOLD.json"` :
+   ```bash
+   python3 "$A" --txt "$TXT" --queries "$GRAPHIES" \
+     --table-import "$OUT/ANNOTATIONS.csv" --out "$OUT"
+   ```
+   L'import vérifie le TXT exact, les colonnes et les lignes, puis produit
+   `GOLD.json`. Ne partager que `identity-aggregate.json`, pas le CSV,
+   le fichier de graphies, l'original ou les annotations.
+
+| Huit cas publics, oracle | Moteur actuel | Ombre stricte v2 | Ombre incrémentale |
+| --- | ---: | ---: | ---: |
+| Liens corrects au total (27 paires de même identité) | 20 | 4 | 22 |
+| Dont liens corrects étayés par les preuves de l'ombre | n/a | 4 | 4 |
+| Dont liens corrects repris sans nouvelle preuve | n/a | 0 | 18 |
+| Fausses fusions (12 paires d'identités différentes) | 4 | 0 | 0 |
+| Fausses séparations | 5 | 0 | 5 |
+| Paires positives non résolues | 2 | 23 | 0 |
+| Décisions existantes avec proposition | 0 | 2 | 2 |
+| Abstentions supplémentaires | 0 | 19 | 0 |
+
+Les deux propositions sur décisions existantes sont confirmées sur les
+annotations publiques, sans nouveau lien à partir d'un groupe hérité non
+vérifié. Les 18 bons liens repris ne sont pas des gains de résolution.
+Aucun verdict d'activation n'est établi par les huit cas de développement.

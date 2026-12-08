@@ -349,10 +349,43 @@ fn shadow_scores(gold: &Gold, legacy: &[Observed], shadow: &ShadowPlan) -> Value
             None => unscored += 1,
         }
     }
+    let indeterminate: Vec<_> = gold
+        .mentions
+        .iter()
+        .filter(|g| g.owner.is_none() && shadow_category(g.category))
+        .collect();
+    let indeterminate_before = indeterminate
+        .iter()
+        .filter(|g| {
+            old.get(&(g.span(), g.category))
+                .is_some_and(Option::is_some)
+        })
+        .count();
+    let indeterminate_after = indeterminate
+        .iter()
+        .filter(|g| {
+            new.get(&(g.span(), g.category))
+                .is_some_and(Option::is_some)
+        })
+        .count();
+    let indeterminate_proposed = shadow
+        .decisions
+        .iter()
+        .filter(|d| {
+            d.disposition == ShadowDisposition::Proposed
+                && indeterminate
+                    .iter()
+                    .any(|g| d.span == g.span() && d.category == g.category)
+        })
+        .count();
     json!({"same_owner_pairs":same,"different_owner_pairs":distinct,
         "before":report(before),"shadow":report(after),"correct_links_preserved":correct_preserved,
         "correct_links_lost":correct_lost,"correct_links_gained":correct_gained,
-        "proposed_correct":right,"proposed_incorrect":wrong,"proposed_unscored":unscored})
+        "proposed_correct":right,"proposed_incorrect":wrong,"proposed_unscored":unscored,
+        "indeterminate_reference_mentions":indeterminate.len(),
+        "indeterminate_retained_before":indeterminate_before,
+        "indeterminate_retained_after":indeterminate_after,
+        "indeterminate_new_proposals":indeterminate_proposed})
 }
 
 fn summarize_shadow(plan: &ShadowPlan, gold: Option<&Gold>, observed: &[Observed]) -> Value {
@@ -378,6 +411,8 @@ fn summarize_shadow(plan: &ShadowPlan, gold: Option<&Gold>, observed: &[Observed
         "technical_blockers":plan.technical_blockers,
         "owners_with_multiple_anchors":plan.owners_with_multiple_anchors,
         "scoped_anchor_links":plan.scoped_anchor_links,
+        "inherited_links_not_revalidated":plan.inherited_unverified,
+        "new_proposals_blocked_by_transitivity":plan.proposals_blocked_by_inherited_group,
         "restored_local_proposals":plan.restored_local_proposals,
         "reproposed_explicitly_incompatible":plan.reproposed_explicitly_incompatible,
         "reproposed_soft_counterindications":plan.reproposed_soft_counterindications,
@@ -385,6 +420,54 @@ fn summarize_shadow(plan: &ShadowPlan, gold: Option<&Gold>, observed: &[Observed
         "reproposed_technical_blockers":plan.reproposed_technical_blockers,
         "reference_comparison":gold.map(|g| shadow_scores(g, observed, plan)),
     })
+}
+
+fn incremental_provenance(gold: &Gold, strict: &ShadowPlan, incremental: &ShadowPlan) -> Value {
+    let confirmed: BTreeMap<_, _> = strict
+        .decisions
+        .iter()
+        .filter_map(|d| d.anchor.map(|a| ((d.span, d.category), a)))
+        .collect();
+    let result: BTreeMap<_, _> = incremental
+        .decisions
+        .iter()
+        .filter_map(|d| d.anchor.map(|a| ((d.span, d.category), a)))
+        .collect();
+    let references: Vec<_> = gold
+        .mentions
+        .iter()
+        .filter(|g| g.owner.is_some() && shadow_category(g.category))
+        .collect();
+    let (mut verified_correct, mut verified_wrong, mut inherited_correct, mut inherited_wrong) =
+        (0, 0, 0, 0);
+    for (i, a) in references.iter().enumerate() {
+        for b in references
+            .iter()
+            .skip(i + 1)
+            .filter(|b| b.category == a.category)
+        {
+            let keys = ((a.span(), a.category), (b.span(), b.category));
+            if result
+                .get(&keys.0)
+                .zip(result.get(&keys.1))
+                .is_none_or(|(a, b)| a != b)
+            {
+                continue;
+            }
+            let verified = confirmed
+                .get(&keys.0)
+                .zip(confirmed.get(&keys.1))
+                .is_some_and(|(a, b)| a == b);
+            match (verified, a.owner == b.owner) {
+                (true, true) => verified_correct += 1,
+                (true, false) => verified_wrong += 1,
+                (false, true) => inherited_correct += 1,
+                (false, false) => inherited_wrong += 1,
+            }
+        }
+    }
+    json!({"evidence_supported_correct_pairs":verified_correct,"evidence_supported_false_merges":verified_wrong,
+        "inherited_correct_pairs":inherited_correct,"inherited_false_merges":inherited_wrong})
 }
 
 fn status(error: TxtError) -> &'static str {
@@ -586,7 +669,7 @@ fn run() -> Outcome<()> {
     // Public report: schema allowlist. No source strings, aliases, offsets, group IDs,
     // file names, dataset IDs, fingerprints, paths, or human-entered free text.
     let identity_evidence = trace.identity_evidence.summary();
-    let (shadow, shadow_summary) = if run_shadow {
+    let (shadow, incremental, shadow_summary) = if run_shadow {
         let mut retained = Vec::new();
         let mut pending = Vec::new();
         for m in observed.iter().filter(|m| shadow_category(m.category)) {
@@ -602,16 +685,29 @@ fn run() -> Outcome<()> {
             .identity_evidence
             .shadow_plan(body, &retained, &pending);
         let (after_cpu, after_peak) = process_usage();
+        let shadow_wall_us = shadow_start.elapsed().as_micros() as u64;
+        let incremental_start = Instant::now();
+        let incremental = shadow.as_ref().map(|plan| {
+            trace
+                .identity_evidence
+                .incremental_shadow(body, plan, &retained)
+        });
+        let incremental_wall_us = incremental_start.elapsed().as_micros() as u64;
         let shadow_summary = json!({
+            "incremental": incremental.as_ref().map(|p|json!({
+                "metrics":summarize_shadow(p,gold.as_ref(),&observed),
+                "wall_us":incremental_wall_us,
+                "reference_provenance":gold.as_ref().zip(shadow.as_ref()).map(|(g,s)|incremental_provenance(g,s,p)),
+            })),
             "status": if shadow.is_some() { "observed" } else { "incomplete_evidence" },
             "metrics": shadow.as_ref().map(|p| summarize_shadow(p, gold.as_ref(), &observed)),
-            "wall_us": shadow_start.elapsed().as_micros() as u64,
+            "wall_us": shadow_wall_us,
             "cpu_us": after_cpu.zip(shadow_cpu).and_then(|(a,b)|a.checked_sub(b)),
             "process_peak_memory_bytes": after_peak,
         });
-        (shadow, Some(shadow_summary))
+        (shadow, incremental, Some(shadow_summary))
     } else {
-        (None, None)
+        (None, None, None)
     };
     let summary = json!({
         "schema_version": 1,
@@ -643,6 +739,7 @@ fn run() -> Outcome<()> {
             "source": body,
             "trace": trace,
             "shadow_decisions": shadow.as_ref().map(|p| &p.decisions),
+            "incremental_shadow_decisions": incremental.as_ref().map(|p| &p.decisions),
             "locally_rejected_review_candidates": identity_evidence.private_reproposals(),
             "retained": report.entities.iter().zip(&plan.proposed).map(|(d,p)|json!({
                 "detection":d, "identity_group":p.group, "proposed_pseudonym":p.pseudonym,
