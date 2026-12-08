@@ -19,6 +19,7 @@ fn main() {
             "approve_ocr_review",
             "get_txt_review",
             "approve_txt_review",
+            "suggest_mapping_alias",
             "resume_txt_review",
             "cancel_txt_review",
             "export_txt",
@@ -28,6 +29,7 @@ fn main() {
             "rename_case",
             "delete_case",
             "case_history",
+            "reopen_case_mappings",
             "verify_case_export",
         ]),
     ))

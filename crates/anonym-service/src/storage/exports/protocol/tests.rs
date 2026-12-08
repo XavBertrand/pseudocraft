@@ -1205,6 +1205,8 @@ fn explicit_review_keeps_homonyms_separate_and_reuses_the_chosen_key_after_reope
     );
 }
 
+#[cfg(feature = "ocr-preview")]
+mod manual_alias;
 mod pdf;
 
 #[cfg(feature = "ocr-preview")]
