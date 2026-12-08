@@ -49,7 +49,14 @@ try {
     # Application loaders independently check the staged immutable assets.
     $fixture = Join-Path $root 'crates/anonym-service/tests/fixtures/ocr-review/printed.pdf'
     py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $work --fixture $fixture
-    if ($LASTEXITCODE -ne 0) { throw 'Real Windows WebView2 qualification did not pass.' }
+    $durableSmoke = $LASTEXITCODE
+    $studyWork = Join-Path $work 'identity-study'
+    New-Item -ItemType Directory -Path $studyWork | Out-Null
+    py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $studyWork --fixture $fixture --identity-study direct
+    $directStudy = $LASTEXITCODE
+    if ($durableSmoke -ne 0 -or $directStudy -ne 0) {
+        throw "Real Windows WebView2 qualification did not pass (durable smoke: $durableSmoke, direct identities: $directStudy)."
+    }
 } finally {
     Remove-Item -Recurse -Force -LiteralPath $work
 }

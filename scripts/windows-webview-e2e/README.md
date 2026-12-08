@@ -17,3 +17,13 @@ py -3 scripts/windows-webview-e2e/run.py `
 ```
 
 [Documentation Microsoft WebView2 / WebDriver](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webdriver)
+
+## Étude contrôlée des identités
+
+`identity-study.json` contient 44 lignes fictives et 45 mentions annotées, dont 24 mentions homonymes. Deux personnes partagent leur prénom et leur nom, mais ont des prénoms intermédiaires et des secteurs différents. Le document couvre les mentions inversées, partielles ou OCR déformées, une ambiguïté volontaire sans vérité d'association, des organismes proches, des variantes de lieux, des fragments utiles à préserver et des ajouts manuels de référence.
+
+Rejouer les **mêmes fichiers de qualification** sur deux exécutables (base et candidat), dans deux dossiers temporaires et deux dossiers applicatifs distincts. Ajouter `--identity-study measure` à la commande ci-dessus pour obtenir les compteurs avant correction. Ils viennent de la couche réelle WebView après l'OCR, avec le texte synthétique saisi via le véritable éditeur OCR. Ils distinguent les plages exactes et catégories correctes des plages supplémentaires. Les associations ne sont comptées que si leurs identifiants sont observables dans l'interface : zéro paire observable ne signifie pas zéro erreur.
+
+Aucun écart non observé ne doit être imputé à l'extraction OCR de ces mentions ajoutées au texte : seule l'ancre de la fixture PDF d'origine vérifie ici le véritable OCR. Les nombres sont propres à ce fichier ; ils ne sont ni un rappel statistique, ni une assurance d'absence de fuite dans d'autres documents.
+
+Le mode `--identity-study direct` rejoue en plus l’ajout de deux occurrences, la recherche d’un vrai nom pour regrouper, le changement de nom réel sans modifier le pseudonyme, la dissociation, le changement de catégorie, la fusion de deux fragments adjacents avec Ctrl, et teste le Markdown et la restauration exacte, avec conservation du rôle « son père ». Il compte les actions WebDriver (clic/saisie exercés, hors vérifications) et remesure les annotations sans compter les sélections ou les clics d’infrastructure. Un échec du poste hôte ou du dialogue est un résultat non qualifié, pas une dégradation fonctionnelle mesurée.
