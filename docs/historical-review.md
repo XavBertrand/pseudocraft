@@ -49,3 +49,25 @@ d’entrée dans l’historique.
   changé, remettre le fichier d’origine n’est pas garanti suffisant : son
   identité native doit également correspondre. L’ancien export n’est jamais
   modifié. Choisir un autre nom en cas de collision.
+
+## Valeurs affichées dans la carte
+
+La carte native relit à blanc le plan d'export via Rust avec les mêmes
+réglages et gardes que l'approbation. Elle n'écrit ni export, ni dictionnaire,
+ni instantané. Les valeurs sont extraites par intervalle UTF-8 du texte
+effectivement réécrit, et non du plan indicatif de détection. Les décisions
+encore ouvertes ne reçoivent pas de valeur active : la simulation ne décide
+pas à la place de l'utilisateur. L'export direct conserve son prérequis de
+décisions explicites ; le chemin d'aperçu et ses contrôles restent distincts.
+
+L'approbation vérifie une empreinte éphémère des valeurs et du texte produits.
+Si le résultat diffère, elle renvoie la carte actualisée, sans ouvrir de
+dialogue de destination ni modifier le dossier. L'export utilise ensuite
+la vérification existante de l'empreinte d'aperçu et la révision productrice.
+Les valeurs typées critiques sont calculées par le moteur, sans édition
+libre dans React. Les faux positifs que Rust autorise à écarter restent
+réintégrables ; les pseudonymes d'identité restent modifiables.
+
+Le retrait de l'historique est accessible à côté de « Copier le fichier ».
+Il modifie seulement la visibilité de l'export, sans effacer le fichier
+ou son dictionnaire.

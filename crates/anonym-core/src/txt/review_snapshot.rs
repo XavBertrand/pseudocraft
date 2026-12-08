@@ -167,7 +167,7 @@ mod tests {
     fn exact_non_identity_propagation_can_reopen_but_cannot_claim_another_owner_or_form() {
         let input = "Lieu : Toulouse. La réunion se tient à Toulouse.".as_bytes();
         let historical = TxtSession::new().unwrap();
-        let mut current = historical.clone();
+        let mut current = TxtSession::from_snapshot(historical.snapshot()).unwrap();
         let report = historical.detect(input, &mut FirstPlace).unwrap();
         let mut basis = ReviewBasis::capture(&report).unwrap();
         let repeated = report

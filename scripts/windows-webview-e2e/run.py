@@ -145,9 +145,15 @@ def run(args, driver):
     driver.locate(editor)
     recognized = driver.script("return document.querySelector('.ocr-text-pane textarea').value")
     check("OCR did not recognize the synthetic source anchor", "FIC-0427" in recognized)
-    driver.type(editor, "\ue009\ue010\ue000\n\nLe gabarit reste à relire.\nCette page porte un repère de suivi.\nRelire le gabarit.")
+    driver.type(editor, "\ue009\ue010\ue000\n\nLe gabarit reste à relire.\nCette page porte un repère de suivi.\nContact : service@exemple.invalid.\nRelire le gabarit.")
     driver.button("Pseudonymiser le document")
     driver.locate("//section[contains(@class,'identity-map')]")
+
+    email_mention = "service@exemple.invalid"
+    email_group = mention_group(email_mention)
+    field = driver.text(email_group + "[@data-export-state='active']//strong[starts-with(@id,'identity-replacement-')]")
+    check("automatic email is missing a verified replacement", field and field != email_mention)
+    driver.locate(email_group + "[@data-export-state='active']//*[contains(@class,'identity-map-connector')]/*[local-name()='svg']")
 
     print("WebView2: opening manual review and selecting end-of-document occurrences", flush=True)
     total = "return document.querySelector('.identity-map-totals')?.textContent"
@@ -188,6 +194,9 @@ def run(args, driver):
     )
     old_bytes, old_projection = save(driver, exe, export)
     old_export_alias = verify_export(old_bytes, "Luc Valdepin")
+    check("confirmed map value differs from preview or Markdown",
+          field in old_projection and field in old_bytes.decode("utf-8-sig")
+          and email_mention not in old_projection)
     check("source changed", hashlib.sha256(doc.read_bytes()).hexdigest() == PIN)
     original_pids = process_ids(exe)
     check("staged executable process was not observed", original_pids)
@@ -311,7 +320,7 @@ def mention_group(mention):
 
 
 def alias_value(driver, group, not_alias=None):
-    alias = group + "//button[contains(@class,'identity-map-alias')]/strong"
+    alias = group + "[@data-export-state='active']//button[contains(@class,'identity-map-alias')]/strong"
     if not_alias:
         alias += "[normalize-space(.)!=" + literal(not_alias) + "]"
     return driver.text(alias)

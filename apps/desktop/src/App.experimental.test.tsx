@@ -958,7 +958,7 @@ describe("persistent TXT desktop workspace", () => {
     fireEvent.click(map.getByRole("button", { name: /^Écarter le faux positif : rue/ }));
     expect(button("Aperçu avant export").disabled).toBe(true);
     fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "excluded" } });
-    expect(map.getByText("Reste en clair").closest(".identity-map-group")?.querySelector("svg")).toBeNull();
+    expect(map.getByText("Reste en clair").closest(".identity-map-group")?.querySelector(".identity-map-connector svg")).toBeNull();
     fireEvent.click(map.getByRole("button", { name: /^Réintégrer : rue/ }));
     await waitFor(() => expect(button("Aperçu avant export").disabled).toBe(false));
   });
