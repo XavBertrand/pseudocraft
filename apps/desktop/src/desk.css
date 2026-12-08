@@ -375,3 +375,8 @@ dialog::backdrop { background: #132d25a6; }
 .review-document-note summary { font-size: .75rem; cursor: pointer; }
 .identity-row-folded .identity-map-mention { padding-inline-end: 3.35rem; }
 .review-selected-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.identity-field-replacement { display: grid; min-width: 0; gap: .12rem; padding: .2rem .4rem; overflow-wrap: anywhere; }
+.identity-field-replacement small { color: var(--muted); font-size: .73rem; }
+.identity-field-replacement strong { font-size: .82rem; }
+
+#review-inline-decision h2 { scroll-margin-block-start: 8rem; }

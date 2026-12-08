@@ -76,7 +76,7 @@ it("updates the fixed excerpt by hover, resets its own scroll only, and keeps a 
   const { container } = render(<IdentityMap rows={rows} aliases={aliases} text={text}
     disabled={false} english={false} undo={false} redo={false}
     onUndo={noop} onRedo={noop} onLink={noop} onExclude={noop} onRestore={noop} onAdd={noop}
-    onAddBatch={noop} onOriginal={noop} onAlias={noop} onFocusMention={focusMention} onDecisions={noop} onOther={noop} />);
+    onAddBatch={noop} onOriginal={noop} onAlias={noop} onFocusMention={focusMention} onDecisions={noop} />);
   const region = screen.getByRole("region", { name: "Extrait du document original" });
   const alpha = screen.getByRole("button", { name: /^Alpha/ });
   const beta = screen.getByRole("button", { name: /^Bêta/ });
