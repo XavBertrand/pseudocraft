@@ -2534,3 +2534,42 @@ fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
         );
     }
 }
+
+#[test]
+fn manually_suggested_organization_aliases_use_the_pool_and_avoid_used_roots() {
+    let source = "Référence de qualification FIC-0427.";
+    let start = source.find("FIC-0427").unwrap();
+    let span = ByteSpan {
+        start,
+        end: start + "FIC-0427".len(),
+    };
+    let active = session(32);
+    let report = active.detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    let first = active
+        .suggest_review_alias(
+            source.as_bytes(),
+            &report,
+            span,
+            Category::Organization,
+            &[],
+        )
+        .unwrap();
+    let second = active
+        .suggest_review_alias(
+            source.as_bytes(),
+            &report,
+            span,
+            Category::Organization,
+            &[first.rendered.clone()],
+        )
+        .unwrap();
+    let (first_root, _) = first
+        .alias
+        .split_once(' ')
+        .expect("organization base of two words");
+    let (second_root, _) = second
+        .alias
+        .split_once(' ')
+        .expect("organization base of two words");
+    assert_ne!(first_root, second_root);
+}

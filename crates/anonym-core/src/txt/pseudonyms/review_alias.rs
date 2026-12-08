@@ -1,7 +1,7 @@
 use super::{
     ByteSpan, Category, Detection, DetectionReport, Form, Identity, Sha256, TxtError, TxtSession,
-    assign_reviewed, canonical, decode, fold_name, given_name, given_name_gender, name, random,
-    surname,
+    assign_reviewed, canonical, decode, fold_name, given_name, given_name_gender, name,
+    organization_name_candidate, random, surname,
 };
 use crate::txt::{
     SuggestedReviewAlias,
@@ -74,12 +74,31 @@ impl TxtSession {
             .find(|item| item.span == span && item.category == category)
             .and_then(|item| item.identity.as_ref())
             .map_or(Form::Full, |identity| identity.form);
+        let organization_roots = (category == Category::Organization).then(|| {
+            let mut used = prior.organization_roots_in_use();
+            // The UI can send a rendered single-token alias (e.g. ROOT-CONSEIL)
+            // as well as a canonical base.
+            used.extend(current_aliases.iter().filter_map(|alias| {
+                alias
+                    .split(|c: char| c.is_whitespace() || c == '-')
+                    .next()
+                    .filter(|root| !root.is_empty())
+                    .map(canonical)
+            }));
+            used
+        });
+        let root_start = random(&self.seed, category, &owner, 0);
         for attempt in 0..512 {
-            let base = name(
-                category,
-                random(&self.seed, category, &owner, attempt),
-                gender,
-            );
+            let number = random(&self.seed, category, &owner, attempt);
+            let base = if let Some(roots) = &organization_roots {
+                let Some(base) = organization_name_candidate(number, root_start, attempt, roots)
+                else {
+                    continue;
+                };
+                base
+            } else {
+                name(category, number, gender)
+            };
             if !valid_custom_alias(&base, category)
                 || unavailable.contains(&canonical(&base))
                 || (category == Category::Person && families.contains(&canonical(surname(&base))))
