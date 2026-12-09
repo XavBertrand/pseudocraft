@@ -1,0 +1,115 @@
+name: M7.3 · Politique lexicale locale, panel figé
+on:
+  push:
+    branches: [qualification/m73-b-0d28184]
+    paths: ['.github/workflows/m73-local-proof-carrier.yml', 'qualification/m73-b.bundle']
+permissions:
+  contents: read
+jobs:
+  qualify-seam:
+    name: Q1 Rust et Q2 témoins ONNX, sans Q3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CANDIDATE_SHA: 0d28184dd5de2aa28ba9c683fcd23fb4252019f2
+      CANDIDATE_TREE: 5610546e788a66481fd7d616a506511301ca5dd6
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recover and attest the actual candidate, not the carrier SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          install -d -m 700 "$work" "$work/runtime" "$work/gliner"
+          cp qualification/m73-b.bundle "$work/raccord.bundle"
+          printf '%s  %s\n' 69d1461de02008c57f0fc4f2e7e4e8e6a55842a2ef93eea4049ecbde6b7355b6 "$work/raccord.bundle" | sha256sum -c
+          git bundle verify "$work/raccord.bundle"
+          git fetch "$work/raccord.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          git diff --quiet HEAD --
+          printf 'Candidat exact : `%s` ; arbre : `%s`\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Q1 · Rustfmt, Clippy strict and existing tests
+        id: q1
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup component add rustfmt clippy
+          cargo fmt --all -- --check
+          cargo clippy --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic --tests -- -D warnings
+          cargo test --locked -p anonym-core --features native,identity-diagnostics
+          cargo test --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic -- --skip seam_witness_
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Q2 · Fetch exact public model and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          python -m pip download --only-binary=:all: --no-deps --dest "$work/runtime" 'onnxruntime==1.24.3'
+          python benchmarks/m7/identity-diagnostic/run_ablation_campaign.py prepare-ort "$work/runtime"
+          python tools/m3b/prepare-offline-models.py "$work/models" gliner
+          asset=$(python -c 'import json; print(json.load(open("tools/m3b/model-release.json"))["file"])')
+          unzip -q "$work/models/gliner/$asset" -d "$work/gliner"
+      - name: Q2 · W1-W3 native ONNX, readback, restore and historical control
+        id: witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          python benchmarks/m7/identity-diagnostic/pack_seam_witnesses.py \
+            --models "$work/gliner" --ort "$work/runtime/libonnxruntime.so" \
+            --out "$work/verified" --expected-head "$CANDIDATE_SHA" 
+      - name: Archive only validated public synthetic evidence
+        if: ${{ always() && steps.witnesses.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m73-b-q2-witnesses-0d28184
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/m73-q12/verified/txt-seam-witnesses.json
+            ${{ runner.temp }}/m73-q12/verified/SHA256SUMS
+      - name: Q2 · Reproduce all eight fixed public and synthetic cases
+        id: bpanel
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          export PSEUDOCRAFT_SEAM_MODELS="$work/gliner"
+          export PSEUDOCRAFT_SEAM_ORT="$work/runtime/libonnxruntime.so"
+          cargo --config 'profile.test.package.sha2.opt-level=3' test --locked -p gliner-bench --features identity-diagnostics \
+            --bin m73-identity-diagnostic pipeline::b_panel::b_frozen_public_panel -- --exact --ignored --nocapture > "$work/b-run.log" 2>&1 || {
+              echo 'The frozen B panel did not execute successfully.'
+              exit 1
+            }
+          python benchmarks/m7/identity-diagnostic/pack_b_panel.py \
+             --log "$work/b-run.log" --models "$work/gliner" --ort "$work/runtime/libonnxruntime.so" \
+             --expected-head "$CANDIDATE_SHA" --out "$work/b-verified"
+          echo 'ready=true' >>"$GITHUB_OUTPUT"
+          jq -r '"Masques lexicaux propres effectivement écrits : " + (.lexical_gains_written|tostring)' \
+            "$work/b-verified/b-panel-offsets.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Archive only frozen-panel offsets and attestation
+        if: ${{ always() && steps.bpanel.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m73-b-panel-0d28184
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/m73-q12/b-verified/b-panel-offsets.json
+            ${{ runner.temp }}/m73-q12/b-verified/SHA256SUMS
+      - name: Print distinct verdicts
+        if: always()
+        shell: bash
+        env:
+          Q1: ${{ steps.q1.outcome }}
+          Q2: ${{ steps.witnesses.outcome }}
+        run: |
+          printf 'Q1 : %s\n\nQ2 : %s\n\nQ3 : non exécutée.\n' "$Q1" "$Q2" >> "$GITHUB_STEP_SUMMARY"
