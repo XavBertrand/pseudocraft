@@ -136,6 +136,26 @@ public static class PcSyntheticFileDialog {
         return text.ToString();
     }
 
+    public static IntPtr SaveEditBySyntheticDefault(IntPtr dialog, out int visibleEdits) {
+        // Some themed shell Save dialogs do not put their actual Edit
+        // inside the usual 1148 HWND. Never choose an arbitrary first Edit:
+        // fingerprint the known pre-filled fixture basename as well.
+        List<IntPtr> choices = new List<IntPtr>();
+        int owner, count = 0;
+        GetWindowThreadProcessId(dialog, out owner);
+        EnumChildWindows(dialog, (child, data) => {
+            int pid; GetWindowThreadProcessId(child, out pid);
+            string type = Class(child);
+            if (pid != owner || !IsWindowVisible(child) || !IsWindowEnabled(child) ||
+                !(type == "Edit" || type.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))) return true;
+            count++;
+            if (IsSyntheticDefault(ReadEdit(child, 260))) choices.Add(child);
+            return true;
+        }, IntPtr.Zero);
+        visibleEdits = count;
+        return choices.Count == 1 ? choices[0] : IntPtr.Zero;
+    }
+
     public static bool IsSyntheticDefault(string value) {
         return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
             || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
@@ -164,7 +184,16 @@ function Submit-SaveViaAccessibility([IntPtr]$Dialog, [int]$OwnerPid, [string]$F
     # Bind UI Automation to the exact Win32 filename HWND already verified by
     # FilenameEdit, not to an arbitrary writable field or a localized label.
     $filenameHwnd = [PcSyntheticFileDialog]::FilenameEdit($Dialog)
-    if ($filenameHwnd -eq [IntPtr]::Zero) { return 'accessibility_filename_hwnd_unavailable' }
+    if ($filenameHwnd -ne [IntPtr]::Zero) {
+        Write-Output 'Native picker: filename HWND matched standard control' | Out-Host
+    } else {
+        $visibleEdits = 0
+        $filenameHwnd = [PcSyntheticFileDialog]::SaveEditBySyntheticDefault($Dialog, [ref]$visibleEdits)
+        if ($filenameHwnd -eq [IntPtr]::Zero) {
+            return "accessibility_fixture_filename_hwnd_unavailable (visible_edits=${visibleEdits})"
+        }
+        Write-Output 'Native picker: filename HWND matched unique synthetic default' | Out-Host
+    }
     $field = [System.Windows.Automation.AutomationElement]::FromHandle($filenameHwnd)
     if ($null -eq $field -or $field.Current.ProcessId -ne $OwnerPid -or
         $field.Current.NativeWindowHandle -ne $filenameHwnd.ToInt64() -or
