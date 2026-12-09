@@ -8,6 +8,18 @@ use std::{cell::RefCell, collections::BTreeMap};
 mod shadow;
 pub use shadow::{ShadowDecision, ShadowDisposition, ShadowPlan};
 
+/// Developer-only access to the existing name parser. The slices borrow the
+/// input and must remain local to the diagnostic (given, middle, surname).
+pub fn diagnostic_person_parts(value: &str) -> Option<(&str, &str, &str)> {
+    let name = super::identity::person_name(value)?;
+    Some((name.given, name.middle, name.surname))
+}
+
+/// Accent-insensitive lexical key; not an identity claim or serializable report.
+pub fn diagnostic_person_spelling(value: &str) -> String {
+    super::identity::remove_accents(&super::identity::person_spelling(value))
+}
+
 /// Byte offsets are UTF-8 in the decoded document, after any BOM.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]

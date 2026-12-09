@@ -5,7 +5,7 @@ use anonym_core::{
         ByteSpan, Category, DetectionReport, ExactIdentityMention, ReviewPlan, TxtError,
         TxtSession,
         identity_diagnostics::{
-            ShadowDisposition, ShadowPlan, capture_for_shadow, capture_with_focus,
+            ShadowDisposition, ShadowPlan, Stage, Trace, capture_for_shadow, capture_with_focus,
         },
     },
 };
@@ -33,6 +33,14 @@ struct Gold {
     mentions: Vec<GoldMention>,
     #[serde(default)]
     legal_negative: Vec<ByteSpan>,
+    #[serde(default)]
+    components: Vec<GoldComponent>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoldComponent {
+    span: ByteSpan,
+    family: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,8 +142,34 @@ fn overlap(a: ByteSpan, b: ByteSpan) -> bool {
     a.start < b.end && b.start < a.end
 }
 fn validate_gold(gold: &Gold, body: &str) -> Outcome<()> {
-    if gold.mentions.len() + gold.legal_negative.len() > MAX_ANNOTATIONS {
+    if gold.mentions.len() + gold.legal_negative.len() + gold.components.len() > MAX_ANNOTATIONS {
         return Err("too many annotations");
+    }
+    let people: Vec<_> = gold
+        .mentions
+        .iter()
+        .filter(|m| m.category == Category::Person)
+        .map(GoldMention::span)
+        .collect();
+    let mut components = BTreeSet::new();
+    for component in &gold.components {
+        let span = component.span;
+        if span.start >= span.end
+            || body.get(span.start..span.end).is_none()
+            || !people
+                .iter()
+                .any(|m| m.start <= span.start && m.end >= span.end)
+            || !components.insert(span)
+        {
+            return Err("invalid or duplicate component annotation");
+        }
+    }
+    if components
+        .iter()
+        .zip(components.iter().skip(1))
+        .any(|(a, b)| a.end > b.start)
+    {
+        return Err("overlapping component annotations");
     }
     let mut spans = BTreeSet::new();
     for span in gold
@@ -670,6 +704,88 @@ fn score_lexical_projections(
     })
 }
 
+fn exhaustive_reference(
+    body: &str,
+    gold: &Gold,
+    trace: &Trace,
+    observed_people: &[ByteSpan],
+    exhaustive: &lexical::Exhaustive,
+) -> Value {
+    let absent_from = |reference: &[ByteSpan], span: ByteSpan| {
+        reference
+            .get(reference.partition_point(|p| p.end <= span.start))
+            .is_none_or(|p| p.start >= span.end)
+    };
+    let people = coverage_spans(observed_people.to_vec());
+    let edits = coverage_spans(exhaustive.edits.clone());
+    let evidence_complete = trace
+        .counts
+        .get(&Stage::SeedInput)
+        .is_none_or(|n| n.dropped == 0 && n.outside_focus == 0);
+    // Seeds of model origin entering arbitration, not raw GLiNER logits.
+    let model_seeds = coverage_spans(
+        trace
+            .events
+            .iter()
+            .filter(|e| {
+                e.stage == Stage::SeedInput
+                    && e.category == Some(Category::Person)
+                    && e.source == Some(anonym_core::txt::DetectionSource::Model)
+            })
+            .map(|e| e.span)
+            .collect(),
+    );
+    let metrics_for = |refs: &[ByteSpan]| {
+        let full = |span| name_coverage(body, span, &edits) == 2;
+        json!({
+            "reference":refs.len(),
+            "absent_from_final_person":refs.iter().filter(|&&s| absent_from(&people,s)).count(),
+            "recovered_from_final_person_absence":refs.iter().filter(|&&s| absent_from(&people,s) && full(s)).count(),
+            "absent_from_admitted_model_seed":evidence_complete.then(|| refs.iter().filter(|&&s| absent_from(&model_seeds,s)).count()),
+            "recovered_from_admitted_model_seed_absence":evidence_complete.then(|| refs.iter().filter(|&&s| absent_from(&model_seeds,s) && full(s)).count()),
+            "fully_covered":refs.iter().filter(|&&s| full(s)).count(),
+        })
+    };
+    let mentions = gold
+        .mentions
+        .iter()
+        .filter(|g| g.category == Category::Person)
+        .map(GoldMention::span)
+        .collect::<Vec<_>>();
+    let components = gold.components.iter().map(|g| g.span).collect::<Vec<_>>();
+    let keys: BTreeSet<_> = gold
+        .components
+        .iter()
+        .map(|c| {
+            (
+                lexical::exhaustive_key(&body[c.span.start..c.span.end]),
+                c.family,
+            )
+        })
+        .collect();
+    let role_result = |family| {
+        json!({
+            "reference_keys":keys.iter().filter(|(_,r)| *r == family).count(),
+            "predicted_keys": exhaustive.discovered.iter().filter(|(_,r)| *r == family).count(),
+            "reference_keys_discovered": keys.intersection(&exhaustive.discovered)
+                .filter(|(_,r)| *r == family).count(),
+            // An extra key is not by itself a demonstrated false positive; those
+            // are counted separately on the explicitly negative spans.
+        })
+    };
+    let overlaps = |reference: &[ByteSpan], span| !absent_from(reference, span);
+    json!({
+        "role_key_discovery": (!keys.is_empty()).then(|| json!({
+            "given":role_result(false), "family":role_result(true),
+        })),
+        "mentions":metrics_for(&mentions),
+        "components":(!components.is_empty()).then(||metrics_for(&components)),
+        "model_seed_evidence_complete":evidence_complete,
+        "new_negative_ranges_hit_outside_final_person":gold.legal_negative.iter()
+            .filter(|&&s| overlaps(&edits,s) && absent_from(&people,s)).count(),
+    })
+}
+
 fn run() -> Outcome<()> {
     let mut args = BTreeMap::new();
     let mut input = std::env::args_os().skip(1);
@@ -846,13 +962,14 @@ fn run() -> Outcome<()> {
     } else {
         (None, None, None)
     };
-    let lexical_summary = run_lexical.then(|| {
+    // Always use the same frozen detection for both lexical projections.
+    let lexical_inputs = || {
         let people: Vec<_> = observed
             .iter()
             .filter(|o| o.category == Category::Person)
             .map(|o| o.span)
             .collect();
-        let blocked = coverage_spans(
+        let other = coverage_spans(
             report
                 .entities
                 .iter()
@@ -861,6 +978,10 @@ fn run() -> Outcome<()> {
                 .map(|d| d.span())
                 .collect(),
         );
+        (people, other)
+    };
+    let lexical_summary = run_lexical.then(|| {
+        let (people, blocked) = lexical_inputs();
         let start = Instant::now();
         let before = process_usage().0;
         // No reference spans, owners or labels are ever passed to the prototype.
@@ -887,6 +1008,24 @@ fn run() -> Outcome<()> {
                 body, g, &observed, shadow.as_ref(), incremental.as_ref(), &evaluation.edits)),
         })
     });
+    let exhaustive_summary = run_lexical.then(|| {
+        let (people, blocked) = lexical_inputs();
+        let start = Instant::now();
+        let before = process_usage().0;
+        let evaluation = lexical::evaluate_exhaustive(body, &people, &blocked);
+        let (after, peak) = process_usage();
+        let wall_us = start.elapsed().as_micros() as u64;
+        json!({
+            "counts": evaluation.counts,
+            "projection_wall_us": wall_us,
+            "projection_cpu_us": after.zip(before).and_then(|(a,b)|a.checked_sub(b)),
+            "process_peak_memory_bytes": peak,
+            "reference_coverage": gold.as_ref().map(|g| score_lexical_projections(
+                body, g, &observed, shadow.as_ref(), incremental.as_ref(), &evaluation.edits)),
+            "discovery_and_recovery": gold.as_ref().map(|g| exhaustive_reference(
+                body, g, &trace, &people, &evaluation)),
+        })
+    });
     let summary = json!({
         "schema_version": 1,
         "mode": if oracle.is_some() { "oracle" } else { "automatic" },
@@ -904,6 +1043,7 @@ fn run() -> Outcome<()> {
         "identity_evidence": identity_evidence,
         "shadow": shadow_summary,
         "lexical_experiment": lexical_summary,
+        "lexical_exhaustive_experiment": exhaustive_summary,
         "reference_scores": gold.as_ref().map(|g|score(g,&observed)),
         "strict_rewrite": result,
         "model_load_wall_ms": if oracle.is_some() { None } else { Some(load_ms) },
@@ -1043,6 +1183,7 @@ mod tests {
                 },
             ],
             legal_negative: vec![other],
+            components: vec![],
         };
         let lexical = [
             ByteSpan {

@@ -3,10 +3,64 @@
 import argparse
 import hashlib
 import json
+import re
+import unicodedata
 from pathlib import Path
 import tempfile
 
 from compare_oracle import FIXTURES, call_binary, materialize
+
+
+LEXICAL_CASES = Path(__file__).with_name("lexical_cases.json")
+MARK = re.compile(r"\{([1-9][0-9]*|\?|!):([^{}]+)\}")
+NAME_PART = re.compile(r"[^\W\d_]+(?:[-‐‑'’][^\W\d_]+)*", re.UNICODE)
+
+
+def reference_key(value):
+    # Independent convenience for binding the hand-listed roles to source
+    # spans, not used to compute algorithmic scores or seed either detector.
+    value = unicodedata.normalize("NFD", value.casefold().replace("’", "'"))
+    return "".join(ch for ch in value if not unicodedata.combining(ch)).translate(
+        str.maketrans({"‑": "-", "‐": "-"})
+    )
+
+
+def materialize_lexical(marked, roles, controlled):
+    display = bytearray()
+    last, negatives = 0, []
+    for m in MARK.finditer(marked):
+        display.extend(marked[last:m.start()].encode())
+        a = len(display)
+        display.extend(m[2].encode())
+        if m[1] == "!":
+            negatives.append({"start": a, "end": len(display)})
+        last = m.end()
+    display.extend(marked[last:].encode())
+    body, gold, exact = materialize(MARK.sub(lambda m: m[2] if m[1] == "!" else m[0], marked))
+    if body != display:
+        raise ValueError("lexical fixture offsets do not align")
+    gold["legal_negative"] = negatives
+    manifest = {(reference_key(text), family)
+                for label, family in (("given", False), ("family", True))
+                for text in roles[label]}
+    ref = []
+    for m in gold["mentions"]:
+        a, b = m["start"], m["end"]
+        shown = body[a:b].decode()
+        # This small public corpus uses one word per component apart from
+        # joined hyphens/apostrophes. Require every marked token to be labeled.
+        for term in NAME_PART.finditer(shown):
+            value = reference_key(term[0])
+            tags = [family for key, family in manifest if key == value]
+            if len(tags) != 1:
+                raise ValueError("each public fixture component needs an unambiguous gold role")
+            start = a + len(shown[:term.start()].encode())
+            ref.append({"span": {"start": start, "end": start + len(term[0].encode())},
+                        "family": tags[0]})
+    gold["components"] = ref
+    # Control, not an actual GLiNER miss: expose only the first full name in
+    # the exact-span replay, and never tell the algorithm the withheld spans.
+    return body, gold, exact[:1] if controlled else exact
 
 
 def main():
@@ -23,13 +77,21 @@ def main():
         with binary.open("rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()
     binary_hash = fingerprint()
-    cases = {}
+    cases, controls = {}, {}
+    public = json.loads(FIXTURES.read_bytes())
+    suite = [(name, marked, None, False) for name, marked in public.items()]
+    if args.lexical:
+        fixtures = json.loads(LEXICAL_CASES.read_bytes())
+        suite = [(name, marked, fixtures["public_components"][name], False)
+                 for name, marked in public.items()]
+        suite += [(name, entry["text"], entry, True) for name, entry in fixtures["controls"].items()]
     with tempfile.TemporaryDirectory(prefix="m73-public-shadow-") as work:
-        for i, (name, marked) in enumerate(json.loads(FIXTURES.read_bytes()).items()):
+        for i, (name, marked, roles, controlled) in enumerate(suite):
             root = Path(work) / str(i)
             root.mkdir(mode=0o700)
             source, gold, oracle = (root / f for f in ("source.txt", "gold.json", "oracle.json"))
-            body, reference, exact = materialize(marked)
+            body, reference, exact = (materialize(marked) if roles is None
+                                      else materialize_lexical(marked, roles, controlled))
             source.write_bytes(body)
             gold.write_text(json.dumps(reference), encoding="utf-8")
             oracle.write_text(json.dumps(exact), encoding="utf-8")
@@ -54,16 +116,17 @@ def main():
                     raise RuntimeError("public comparison has incomplete evidence")
                 results[mode] = {"counts": result["counts"], **shadow}
                 if args.lexical:
-                    lex = result["lexical_experiment"]
-                    if lex["counts"]["status"] != "ok" or not lex["counts"]["exact_roundtrip"]:
-                        raise RuntimeError("experimental lexical proof failed")
-                    metrics = lex["reference_coverage"]
-                    for view in ("historical", "shadow_strict", "shadow_incremental", "lexical"):
-                        coverage = metrics[view]
-                        if sum(coverage[key] for key in ("full", "partial", "uncovered")) != metrics["reference_person_mentions"]:
-                            raise RuntimeError("lexical comparison changed the coverage denominator")
-                    results[mode]["lexical_experiment"] = lex
-            cases[name] = results
+                    for key in ("lexical_experiment", "lexical_exhaustive_experiment"):
+                        lex = result[key]
+                        if lex["counts"]["status"] != "ok" or not lex["counts"]["exact_roundtrip"]:
+                            raise RuntimeError("experimental lexical proof failed")
+                        metrics = lex["reference_coverage"]
+                        for view in ("historical", "shadow_strict", "shadow_incremental", "lexical"):
+                            coverage = metrics[view]
+                            if sum(coverage[k] for k in ("full", "partial", "uncovered")) != metrics["reference_person_mentions"]:
+                                raise RuntimeError("lexical comparison changed the coverage denominator")
+                        results[mode][key] = lex
+            (controls if controlled else cases)[name] = results
     comparisons = [c["oracle"]["metrics"]["reference_comparison"] for c in cases.values()]
     if sum(c["shadow"]["false_merges"] for c in comparisons) != 0:
         raise RuntimeError("shadow reintroduced a known false merge in the eight public oracle cases")
@@ -74,7 +137,16 @@ def main():
         raise RuntimeError("incremental shadow left a known public homonym merge unresolved")
     if sum(c["correct_links_preserved"] for c in incremental) < sum(c["correct_links_preserved"] for c in comparisons):
         raise RuntimeError("incremental shadow lost publicly corroborated links")
-    print(json.dumps({"schema_version": 1, "diagnostic_sha256": binary_hash, "public_cases": cases}, indent=2, sort_keys=True))
+    if controls:
+        for c in controls.values():
+            measured = c["oracle"]["lexical_exhaustive_experiment"]
+            if measured["discovery_and_recovery"]["mentions"]["recovered_from_admitted_model_seed_absence"] < 2:
+                raise RuntimeError("targeted seed-only control did not recover its withheld occurrences")
+        v = controls["02-common-word-collisions"]["oracle"]["lexical_exhaustive_experiment"]
+        if v["reference_coverage"]["lexical"]["annotated_legal_negative_touched"] != 2:
+            raise RuntimeError("the exhaustive projection unexpectedly hid its two known false positives")
+    print(json.dumps({"schema_version": 1, "diagnostic_sha256": binary_hash,
+                      "public_cases": cases, "lexical_controls": controls}, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

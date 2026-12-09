@@ -1,0 +1,29 @@
+{
+  "public_components": {
+    "01-title-surname": {"given": ["Édith"], "family": ["Lorvane"]},
+    "02-given-surname": {"given": ["Nora"], "family": ["Bellive"]},
+    "03-multiple-given": {"given": ["Théo", "Gabriel"], "family": ["Norvillon"]},
+    "04-composed-variants": {"given": ["Élise"], "family": ["Verne-Dorval"]},
+    "05-shared-surname": {"given": ["Agnès", "Yann"], "family": ["Selvonne"]},
+    "06-shared-given": {"given": ["Nina"], "family": ["Dorvelle", "Palvère"]},
+    "07-exact-homonyms": {"given": ["Camille"], "family": ["Varnelle"]},
+    "08-typography": {"given": ["Maëlle"], "family": ["D’Orvan"]}
+  },
+  "controls": {
+    "01-bare-components": {
+      "text": "Mme {1:Éline Verron} signe le mémoire. Index de la même personne : {1:eline} ; {1:verron}. Token adjacent à conserver : {!:verron2}.",
+      "given": ["Éline"],
+      "family": ["Verron"]
+    },
+    "02-common-word-collisions": {
+      "text": "Mme {1:Rose Marchand} confirme. Pour la même personne : {1:rose} / {1:marchand}. La pastille est {!:rose}. Le {!:marchand} du quartier ouvre sa boutique.",
+      "given": ["Rose"],
+      "family": ["Marchand"]
+    },
+    "03-spaced-given-and-compound": {
+      "text": "Mme {1:Théa Lucie D’Orval} signe. Index de la même personne : {1:lucie} / {1:d'orval}. La série télévisée « {!:Lucie} » a repris.",
+      "given": ["Théa", "Lucie"],
+      "family": ["D’Orval"]
+    }
+  }
+}

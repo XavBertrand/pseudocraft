@@ -1,4 +1,8 @@
 //! Diagnostic-only scoped lexical substitution. Never exposes strings or its restoration ledger.
+#[path = "lexical/exhaustive.rs"]
+mod exhaustive;
+pub(super) use exhaustive::{Exhaustive, evaluate_exhaustive, exhaustive_key};
+
 use anonym_core::txt::ByteSpan;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -493,6 +497,14 @@ pub(super) fn evaluate(text: &str, people: &[ByteSpan], blocked: &[ByteSpan]) ->
 // The ordered byte ledger (not a canonicalization-based inverse) is required
 // where one normalized key replaces multiple distinct original graphies.
 fn verify(text: &str, selected: &[(ByteSpan, Role)]) -> (bool, usize, usize, bool) {
+    verify_with_key(text, selected, key)
+}
+
+fn verify_with_key(
+    text: &str,
+    selected: &[(ByteSpan, Role)],
+    normalizer: impl Fn(&str) -> String,
+) -> (bool, usize, usize, bool) {
     const STEM: &str = "⟦M73LEX:";
     let used: BTreeSet<usize> = text
         .match_indices(STEM)
@@ -515,7 +527,7 @@ fn verify(text: &str, selected: &[(ByteSpan, Role)]) -> (bool, usize, usize, boo
             Role::Family => &mut family_keys,
         };
         let next = keys.len();
-        let id = *keys.entry(key(original)).or_insert(next);
+        let id = *keys.entry(normalizer(original)).or_insert(next);
         output.push_str(untouched);
         let marker = format!("{prefix}{}{id}⟧", role.code());
         let index = output.len();

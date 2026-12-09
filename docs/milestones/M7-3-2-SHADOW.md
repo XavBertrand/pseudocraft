@@ -285,3 +285,68 @@ Ne pas remplacer le moteur historique par ce prototype. Le prochain test
 utile est le même comparatif sur les 3 à 5 identités annotées localement,
 en gardant séparés le masquage d'un composant et l'identité à laquelle il
 appartient.
+
+### Variante exhaustive : dissocier découverte et recherche
+
+La même commande `--lexical` conserve le résultat conservateur et ajoute
+`lexical_exhaustive_experiment`. Les détections Personne servent à découvrir
+les composants, jamais à autoriser leur substitution à chaque occurrence.
+Le découpage et la clé sont ceux des utilitaires d’identité existants, y
+compris les prénoms intermédiaires et la normalisation canonique sans accents.
+La recherche relit le texte **original** aux frontières lexicales, quelle que
+soit la casse, sans civilité, score individuel, paire attestée ni groupe
+d’identité. Les deux dictionnaires et le plan non chevauchant sont
+vérifiés en mémoire ; aucune substitution expérimentale n’est exportée.
+
+Les chevauchements de composants sont départagés de façon déterministe ;
+une même plage n’est jamais remplacée deux fois. Une graphie présente dans
+les deux dictionnaires est remplacée selon le rôle de l’ancre exacte quand
+il est connu ; sinon le patronyme est prioritaire et ce choix est compté comme
+ambigu. Les collisions avec les autres catégories détectées **sont
+comptées**, pas filtrées dans cette expérience brute. En production, les
+catégories et leurs gardes ne changent pas.
+
+Le runner existant ajoute trois petits contrôles annotés, **séparés** des
+huit cas publics. En mode oracle, seule la première mention complète est
+injectée : les autres mentions sont des absences provoquées, pas des
+erreurs attribuables à GLiNER. En vrai ONNX, on mesure séparément les
+occurrences sans recouvrement par une proposition d’origine modèle **à
+l’entrée de l’arbitrage** et les occurrences sans détection Personne finale.
+L’absence de proposition à cette étape ne renseigne pas les scores bruts
+sous seuil. Les annotations couvrent les rôles des composants et les
+homographes métier attendus ; les composants supplémentaires hors
+annotation ne sont pas assimilés automatiquement à des faux positifs.
+
+**Résultats avec GLiNER ONNX et ses actifs épinglés.** La couverture compte
+les mentions entièrement couvertes sur une projection ; aucune couverture
+partielle sur ces deux lots.
+
+| Projection | 8 cas publics (31 mentions) | 3 contrôles (9 mentions) | Faux positifs sur 4 négatifs des contrôles |
+| --- | ---: | ---: | ---: |
+| Historique | 26 | 3 | 0 |
+| Ombre stricte | 9 | 3 | 0 |
+| Ombre incrémentale | 28 | 3 | 0 |
+| Lexicale conservatrice | 25 | 2 | 0 |
+| Lexicale exhaustive | 31 | 9 | 3 |
+
+- **Découverte :** 10/10 clés prénom et 9/9 patronyme dans les huit cas ;
+  4/4 et 3/3 dans les contrôles. Les rôles de référence sont annotés
+  indépendamment ; nombres de clés par document additionnés.
+- **Récupération :** sur les huit cas, 9/9 mentions sans proposition
+  Personne d’origine modèle à l’entrée de l’arbitrage sont couvertes, dont
+  3/3 sans détection Personne finale. Sur les contrôles, 6/6 mentions isolées
+  sans détection finale sont couvertes. Le cas à prénoms multiples passe de
+  0/3 à 3/3 par rapport au lexical conservateur.
+- **Erreurs :** zéro résidu sur les mentions annotées des deux lots. Les huit
+  cas publics n’ont pas de négatifs annotés ; zéro édition hors annotation.
+  Les trois témoins de collision sont le mot de couleur « rose », le nom
+  commun « marchand » et un titre d’œuvre contenant « Lucie ». Les trois
+  éditions touchent aussi une plage classée dans une autre catégorie par le
+  moteur ONNX. La frontière protège le code « verron2 ». Avec la seule
+  première mention injectée par contrôle, le résultat reste 6/6 récupérations
+  et 3/4 négatifs touchés, sans utiliser les prédictions de GLiNER.
+- **Cohérence et restauration :** une valeur par clé et par dictionnaire,
+  espaces de marqueurs distincts et restauration exacte en mémoire sur
+  11/11 textes. Ni sortie réelle ni garantie de restauration d’une réponse
+  libre. Cela justifie de mesurer la recherche exhaustive sur des annotations
+  réelles, pas de l’activer telle quelle.
