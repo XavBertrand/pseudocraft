@@ -1086,6 +1086,52 @@ def set_alias(driver, group, alias):
     check("Rust rejected the edited alias after exact native input (" + outcome + ")", outcome == "prepared")
 
 
+
+def observe_save_path(driver, destination):
+    def kind(name):
+        lower = name.casefold()
+        if lower == destination.name.casefold():
+            return "requested"
+        if lower == destination.name.casefold() + ".md":
+            return "requested_with_duplicate_extension"
+        if lower in ("synthetic-webview.anon.md", "synthetic-webview.anon"):
+            return "dialog_default"
+        if lower in ("synthetic-new.anon.md", "synthetic-v2.anon.md"):
+            return "other_fixture_revision"
+        return "other"
+
+    def snapshot():
+        ui = driver.script("""
+            const history = document.querySelector('#section-history');
+            return {
+              paths: [...document.querySelectorAll('.case-history .export-path')].map(p => p.textContent.trim()),
+              hasPublished: !!document.querySelector('.case-history .history-status.published'),
+              historyVisible: Boolean(history && !history.hidden),
+              exportSuccess: [...document.querySelectorAll('[role=status]')].some(n => n.textContent.includes('Fichier Markdown exporté.')),
+              alerts: [...document.querySelectorAll('[role=alert]')].filter(n => n.getClientRects().length).length,
+            };
+        """)
+        paths = []
+        for raw in ui.pop("paths"):
+            path = Path(raw)
+            same_folder = path.parent == destination.parent
+            paths.append({"name_class": kind(path.name), "same_folder": same_folder,
+                          "exists_in_fixture": path.is_file() if same_folder else None})
+        return {
+            **ui, "expected_exists": destination.is_file(), "records": paths,
+            "fixture_markdown": sorted(kind(p.name) for p in destination.parent.glob("*.md") if p.is_file()),
+        }
+
+    initial = snapshot()
+    print("Native Save evidence at original check: " + json.dumps(initial, sort_keys=True), flush=True)
+    for _ in range(120):
+        current = snapshot()
+        if current["expected_exists"] or current["records"] or current["alerts"]:
+            break
+        time.sleep(.2)
+    if current != initial:
+        print("Native Save evidence after original check: " + json.dumps(current, sort_keys=True), flush=True)
+
 def save(driver, exe, destination):
     driver.button("Aperçu avant export")
     driver.locate("//pre[@aria-label='Texte pseudonymisé']")
@@ -1098,7 +1144,12 @@ def save(driver, exe, destination):
     driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
                   "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
     driver.locate("//button[normalize-space(.)='Nouveau document']")
-    check("native Markdown export not created", destination.is_file())
+    observed_late = not destination.is_file()
+    if observed_late:
+        # This temporary probe diagnoses the same failing assertion. Never
+        # accept an alternate name, directory or delayed result as a pass.
+        observe_save_path(driver, destination)
+    check("native Markdown export not created at original check", destination.is_file() and not observed_late)
     return destination.read_bytes(), projection
 
 
