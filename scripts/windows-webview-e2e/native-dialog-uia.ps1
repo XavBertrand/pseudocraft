@@ -160,36 +160,22 @@ function Submit-SaveViaAccessibility([IntPtr]$Dialog, [int]$OwnerPid, [string]$F
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($Dialog)
     if ($null -eq $root -or $root.Current.ProcessId -ne $OwnerPid) { return 'accessibility_wrong_owner' }
     $scope = [System.Windows.Automation.TreeScope]::Descendants
-    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
-    $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
-    $edit = [System.Windows.Automation.ControlType]::Edit
-    $combo = [System.Windows.Automation.ControlType]::ComboBox
-    $label = '^(File name|Nom du fichier)\s*:?$'
-    $visibleWithValue = 0
-    $fields = @(foreach ($field in $root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition)) {
-        $current = $field.Current
-        if ($current.ProcessId -ne $OwnerPid -or !$current.IsEnabled -or $current.IsOffscreen -or
-            ($current.ControlType -ne $edit -and $current.ControlType -ne $combo)) { continue }
-        $candidate = $null
-        if (!$field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$candidate) -or
-            $candidate.Current.IsReadOnly) { continue }
-        $visibleWithValue++
-        $parent = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($field)
-        $hostId = if ($null -ne $parent) { $parent.Current.AutomationId } else { '' }
-        if ($current.AutomationId -in 'FileNameControlHost', '1148' -or
-            $hostId -in 'FileNameControlHost', '1148' -or $current.Name -match $label -or
-            ($null -ne $current.LabeledBy -and $current.LabeledBy.Current.Name -match $label) -or
-            [PcSyntheticFileDialog]::IsSyntheticDefault($candidate.Current.Value)) {
-            [PSCustomObject]@{ Type = $current.ControlType; Value = $candidate }
-        }
-    })
-    $edits = @($fields | Where-Object Type -eq $edit)
-    # Providers sometimes expose both the combo container and its own Edit.
-    # Prefer the unique actual Edit; reject ambiguity rather than guessing.
-    if ($edits.Count -gt 1 -or ($edits.Count -eq 0 -and $fields.Count -ne 1)) {
-        return "accessibility_filename_unavailable (visible_writable=${visibleWithValue}; verified=$($fields.Count))"
+    # The hosted provider exposed writable values but no matching metadata.
+    # Bind UI Automation to the exact Win32 filename HWND already verified by
+    # FilenameEdit, not to an arbitrary writable field or a localized label.
+    $filenameHwnd = [PcSyntheticFileDialog]::FilenameEdit($Dialog)
+    if ($filenameHwnd -eq [IntPtr]::Zero) { return 'accessibility_filename_hwnd_unavailable' }
+    $field = [System.Windows.Automation.AutomationElement]::FromHandle($filenameHwnd)
+    if ($null -eq $field -or $field.Current.ProcessId -ne $OwnerPid -or
+        $field.Current.NativeWindowHandle -ne $filenameHwnd.ToInt64() -or
+        !$field.Current.IsEnabled -or $field.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) {
+        return 'accessibility_filename_hwnd_provider_mismatch'
     }
-    $value = if ($edits.Count -eq 1) { $edits[0].Value } else { $fields[0].Value }
+    $value = $null
+    if (!$field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$value) -or
+        $value.Current.IsReadOnly) { return 'accessibility_filename_hwnd_value_unavailable' }
+    Write-Output 'Native picker: exact filename HWND exposes writable accessibility value' | Out-Host
+    $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $okType = [System.Windows.Automation.ControlType]::Button
     $okCondition = [System.Windows.Automation.PropertyCondition]::new($type, $okType)
     $buttons = @($root.FindAll($scope, $okCondition) | ForEach-Object { $_ } | Where-Object {
