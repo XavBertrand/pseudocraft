@@ -37,8 +37,23 @@ if ($saveDialog) {
     $fixtureSha = 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33'
     $stage = 'save_fixture_exists'
     $fixtureExists = Test-Path -LiteralPath $fixture -PathType Leaf
-    $stage = 'save_fixture_hash'
-    if (!$fixtureExists -or (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine $fixtureSha) {
+    $actualSha = $null
+    if ($fixtureExists) {
+        # The Windows PowerShell child need not have the Get-FileHash cmdlet.
+        $stage = 'save_fixture_hash'
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $inputStream = [IO.File]::OpenRead($fixture)
+            try {
+                $actualSha = [BitConverter]::ToString($sha256.ComputeHash($inputStream)).Replace('-', '')
+            } finally {
+                $inputStream.Dispose()
+            }
+        } finally {
+            $sha256.Dispose()
+        }
+    }
+    if ($actualSha -ine $fixtureSha) {
         Write-Output 'Native picker: rejected missing or unverified synthetic PDF'
         exit 4
     }
