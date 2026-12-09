@@ -1,0 +1,266 @@
+[
+  {
+    "id": "VAL-01",
+    "family": "val-conclusions-temps-travail",
+    "kind": "conclusions prud’homales d'appel",
+    "tags": [
+      "personnes_multiples",
+      "patronyme_partage",
+      "informations_metier"
+    ],
+    "text": "CONCLUSIONS D’INTIMÉE — rappel du temps de travail\nPour Mme [[P:salariee|Soline Aurore Tervel]], assistée de Me [[P:conseil|Numa Kervelis]].\nContre la société [[O:employeur|Ateliers Nacrelume]], représentée par M. [[P:directeur|Renaud Tervel]].\n\nLa discussion ne porte plus sur le principe du rappel, mais sur les semaines pendant lesquelles le planning affiché ne correspondait pas au temps passé en tournée. Mme [[P:salariee|Soline Tervel]] produit son relevé, rapproché des bons d’intervention et du tableau diffusé chaque lundi. Une ligne rayée signale une tournée annulée ; elle ne doit pas être additionnée aux heures demandées.\n\nM. [[P:directeur|Renaud Tervel]] expose que l’accès au dépôt s’ouvrait avant la prise de poste. Cela peut expliquer un badgeage isolé. En revanche, la remise des véhicules au [[N:_|chef d’équipe]] n’intervenait qu’après enregistrement des retours et des incidents. La société [[O:employeur|Nacrelume]] ne produit aucun relevé contradictoire pour cette dernière opération.\n\nIl est demandé de confirmer la condamnation à [[B:_|1 740,50 euros brut]], outre [[B:_|174,05 euros au titre des congés payés afférents]], et d’écarter du calcul les semaines comportant une fermeture complète. Le montant subsidiaire ne vaut pas reconnaissance d’une pause non prise."
+  },
+  {
+    "id": "VAL-02",
+    "family": "val-observations-incident-communicabilite",
+    "kind": "observations sur incident de communication",
+    "tags": [
+      "identite_ambigue",
+      "homonyme_exact",
+      "mentions_partielles"
+    ],
+    "text": "OBSERVATIONS SUR INCIDENT — communication du fichier source\n\nPour la société [[O:employeur|Éditions Brumegrès]], défenderesse.\nLa demanderesse, Mme [[P:demanderesse|Louise Narel]], s’appuie sur un export du registre des accès dont les colonnes d’origine ne figurent pas dans la copie versée aux débats. Deux personnes portent exactement le nom [[A:demanderesse,gestionnaire|Louise Narel]] dans ce dossier. La seconde, Mme [[P:gestionnaire|Louise Narel]], intervenait au service des inventaires et n’est pas partie à l’instance. Les extraits dont le champ « service » subsiste les distinguent.\n\nLa ligne contestée indique seulement « [[A:demanderesse,gestionnaire|L. Narel]] — reprise autorisée ». Ni l’auteur ni l’objet de cette validation ne peuvent être déduits de la copie. Le [[N:_|greffe]] a versé aux débats une reproduction de l’annexe, pas le fichier demandé. Il appartient à la partie qui se prévaut de la ligne d’en produire une version lisible, sans exposer les accès étrangers au litige.\n\nLa société [[O:employeur|Brumegrès]] sollicite une communication sous [[B:_|quinze jours]] et demande que l’incident soit réservé. La version recevable devra préserver l’ordre des lignes, y compris les annulations."
+  },
+  {
+    "id": "VAL-03",
+    "family": "val-replique-clause-mobilite",
+    "kind": "réplique prud’homale",
+    "tags": [
+      "nom_usage",
+      "nom_naissance",
+      "mentions_partielles",
+      "minuscules"
+    ],
+    "text": "RÉPLIQUE — mise en œuvre de la clause de mobilité\n\nMme [[P:salariee|Amarande Liffreval]], née [[P:salariee|Morécin]], ne conteste pas l’existence de la clause. Elle conteste que l’annonce orale du changement d’établissement ait fait courir le délai qui figurait dans l’avenant. La note produite par [[O:employeur|Comptoirs Orbelance]] est datée, mais aucun registre ne constate sa remise. Dans le tableau de formation, l’abréviation « [[P:salariee|a. morécin]] » correspond au même badge que celui utilisé à la remise des clés. Il ne s’agit pas d’un second contrat.\n\nMme [[P:temoin|Maud Morécin]], entendue par les parties avant l’audience, indique qu’elle a récupéré les trousseaux à la fermeture du service. Son témoignage ne porte pas sur le refus de mutation. Le seul [[N:_|responsable de site]] n’avait d’ailleurs reçu aucune instruction relative au délai de prévenance.\n\nLa date de prise d’effet demeure celle figurant dans le [[B:_|courrier remis contre signature]], non celle du tableau prévisionnel. La demanderesse maintient sa demande principale et ne sollicite pas le rétablissement du planning du trimestre précédent."
+  },
+  {
+    "id": "VAL-04",
+    "family": "val-courrier-contradictoire-expertise-paie",
+    "kind": "courrier contradictoire d’avocat à expert",
+    "tags": [
+      "titre_professionnel",
+      "organisations",
+      "fragment_et_homographe"
+    ],
+    "text": "Objet : observations sur le pré-rapport de contrôle des bulletins\nCourriel de procédure : [[C:_|contact@exercice-dossier.example]]\nDocteure [[P:expert|Léna d’Aubrelis]],\n\nEn qualité de conseil de Mme [[P:salariee|Juliette Viremont]], je vous remercie de distinguer dans le tableau de synthèse la date du versement et le mois auquel celui-ci se rapporte. L’opération de caisse du [[B:_|28 février 2025]] apparaît deux fois : dans les écritures de février, puis en report du mois suivant. Il ne s’agit pas de deux paiements.\n\nLa société [[O:employeur|Services Clarté Viremont]] considère que la seconde ligne annule la première. Le libellé original doit être conservé, y compris le mot « [[N:_|virement]] », qui n’a ici aucun rapport avec le nom de notre cliente. La pièce communiquée par Mme [[P:salariee|Viremont]] mentionne un report et non une extourne ; un rapprochement bancaire borné à ces deux écritures devrait suffire à trancher.\n\nJe vous prie de faire figurer le [[B:_|solde restant dû avant déduction]] dans une colonne distincte. Sans cette distinction, la ligne de total ne permet pas de contrôler le calcul.\nMe [[P:avocat|Gaspard Torrivel]]"
+  },
+  {
+    "id": "VAL-05",
+    "family": "val-bordereau-scellement",
+    "kind": "bordereau commenté de pièces",
+    "tags": [
+      "variantes_typographiques",
+      "nom_compose",
+      "metadonnees_metier"
+    ],
+    "text": "BORDEREAU COMPLÉMENTAIRE — origine et lisibilité des pièces\nDossier de Mme [[P:partie|Diane Noéle Varnel-Ducès]] contre [[O:societe|Marais Logistique Ostreval]].\n\nPièce 12 : copie lisible du planning de garde. Dans le cartouche du document, « [[P:partie|D. VARNEL ‑ DUCÈS]] » est la forme imprimée du nom de la même salariée. Le marquage au crayon en marge n’indique pas une signature. La période utile va du [[B:_|12 au 19 janvier 2025]], sans inclure le week-end suivant.\n\nPièce 13 : feuillet signé par Mme [[P:temoin|Myrtille Ducès]]. Il décrit l’ouverture de la zone de livraison, sans préciser l’heure d’arrivée de la salariée. La seconde feuille, qui ne porte que le [[N:_|visa du chef de service]], n’est pas un complément à cette attestation.\n\nPièce 14 : extrait de la main courante transmis par [[O:societe|Ostreval]]. Les colonnes [[B:_|Entrée autorisée]] et [[B:_|Entrée constatée]] sont distinctes : les deux horodatages reproduits ne doivent pas être fusionnés. L’original peut être consulté au greffe si la reproduction ne permet pas la lecture."
+  },
+  {
+    "id": "VAL-06",
+    "family": "val-note-apres-audience-inaptitude",
+    "kind": "note après audience sur invitation",
+    "tags": [
+      "personnes_multiples",
+      "role_non_nominatif",
+      "information_metier"
+    ],
+    "text": "NOTE SUR INVITATION DU CONSEIL — périmètre des recherches\n\nLe débat à l’audience a porté sur la distinction entre la liste des postes vacants et celle des postes compatibles avec les préconisations médicales. Pour Mme [[P:salariee|Nine Aurélie Penval]], la première liste n’est pas contestée en tant que telle. Elle ne contient toutefois aucun élément sur les aménagements étudiés. Le courrier adressé à M. [[P:rh|Aymeric Penval]], responsable du personnel chez [[O:societe|Fabrique Sérénac]], le signalait dès la réunion préparatoire ; les deux personnes n’ont pas le même rôle dans cet échange.\n\nLe [[N:_|médecin du travail]] n’a pas constaté d’impossibilité absolue de reclassement dans le document versé. La formule [[B:_|« sans port répétitif de charges »]] doit être lue avec la mention de reprise à temps partiel, et non remplacée par une interdiction générale de travailler. L’annexe signée par la Dre [[P:medecin|Claire Navelin]] comporte les deux indications.\n\nLa demanderesse renvoie à ses écritures pour les conséquences indemnitaires. Cette note n’introduit aucun chef de demande nouveau."
+  },
+  {
+    "id": "VAL-07",
+    "family": "val-memoire-avis-cartographie-transfert",
+    "kind": "mémoire contradictoire sur le transfert d’activité",
+    "tags": [
+      "organisations_multiples",
+      "homographe_exact",
+      "informations_metier"
+    ],
+    "text": "MÉMOIRE — identification du périmètre d’activité\n\nLa société [[O:sortante|Fontaines Sablenuage]] n’a transmis à la société [[O:entrante|Canaux Lucarne]] que les tournées d’entretien régulier. L’équipe chargée des urgences est restée en place. Dans la pièce 8, les tableaux « régulier » et « astreinte » ne sont donc pas deux versions du même planning. Le renvoi à la colonne « [[N:_|Lucarne]] » désigne dans cette pièce le type de trappe vitrée photographiée, et non le nom du prestataire.\n\nM. [[P:temoin|Achille Montberel]] décrit la remise des clés. Mme [[P:gestionnaire|Isaline Céleste Rivelan]] a signé le registre pour la société [[O:entrante|Canaux Lucarne]], mais n’a pas repris le matériel d’astreinte. Une note séparée de M. [[P:temoin|Montberel]] ajoute que le local restait réservé aux interventions urgentes.\n\nLe périmètre se limite aux [[B:_|31 bâtiments du marché d’entretien courant]]. La colonne des dépenses d’astreinte ne doit pas intégrer le total produit à l’appui de la demande. Les parties sollicitent une vérification contradictoire à partir de ces deux inventaires."
+  },
+  {
+    "id": "VAL-08",
+    "family": "val-sommation-production-pointage",
+    "kind": "sommation de communiquer entre avocats",
+    "tags": [
+      "ocr_l_i",
+      "titre_professionnel",
+      "propagation"
+    ],
+    "text": "SOMMATION DE COMMUNIQUER — pointages et pièces rapprochées\nÀ Me [[P:defense|Loris Villanec]], conseil de la société [[O:employeur|Techniforge Avelune]].\n\nJe vous prie de produire l’état des modifications du registre des heures pour Mme [[P:salariee|Nélie Sorval]], avec l’identifiant du poste de saisie et la version antérieure à chaque modification. Dans l’index de la photocopie, la ligne « [[P:salariee|Sorvai]] » est rattachée au numéro interne de notre cliente ; l’original repris en annexe donne la graphie [[P:salariee|Sorval]]. L’écart graphique n’explique pas la différence entre les totaux.\n\nLe registre de production déjà communiqué mentionne l’[[N:_|exploitation]] de la chaîne, pas la durée de présence. Merci de préciser si le cahier de consignes conservé par M. [[P:temoin|Eliot Branverc]] comporte notamment les heures de démarrage et d’interruption. Si la collecte de ce cahier expose des données étrangères au litige, une production limitée à la [[B:_|période du 3 au 17 mars 2025]] est possible.\n\nLe délai indiqué au calendrier de mise en état demeure inchangé.\nMe [[P:conseil|Alix Tramelain]]"
+  },
+  {
+    "id": "VAL-09",
+    "family": "val-projet-transaction-execution",
+    "kind": "projet de clause d’exécution transactionnelle",
+    "tags": [
+      "variantes_typographiques",
+      "nom_usage",
+      "identite_ambigue",
+      "information_metier"
+    ],
+    "text": "PROJET DE PROTOCOLE — exécution matérielle des engagements\n\nMme [[P:ancienne|Paloma Éline Mircel]], également connue dans les échanges sous le nom [[P:ancienne|Paloma Valnès]], et la société [[O:societe|Réseau Verrenoix]] conviennent que le versement ne vaut pas quittance anticipée. La société remettra le certificat rectifié dans un délai distinct de celui prévu pour le paiement. Le texte définitif précisera que ces deux délais courent à compter de la réception de l’exemplaire signé.\n\nMme [[P:paie|Éline Rocheverle]], chargée de la paie, indique que l’échange archivé « [[A:ancienne,paie|Éline]] — vérifier avant validation » ne permet pas de savoir qui devait agir. Ce renvoi ne sera pas repris dans l’engagement contractuel. L’[[N:_|ancienne salariée]] pourra joindre au reçu la copie de l’attestation effectivement remise, sans formalité supplémentaire.\n\nL’indemnité convenue se monte à [[B:_|2 850 euros nets]], sans compensation sur un autre poste. Le terme [[B:_|net]] doit être maintenu dans chaque exemplaire, y compris dans le tableau de suivi. Aucune pénalité ne peut être retenue avant l’expiration du délai de remise."
+  },
+  {
+    "id": "VAL-10",
+    "family": "val-notification-dossier-pieces-internes",
+    "kind": "notification de recours interne",
+    "tags": [
+      "personnes_multiples",
+      "initiales",
+      "homographe_exact"
+    ],
+    "text": "RECOURS INTERNE — inscription d’un incident au registre\n\nMme [[P:recourante|Agathe Laurène Duneval]] demande la rectification du compte rendu établi après l’interruption de la chaîne. Le relevé technique émane de la société [[O:prestataire|Mesures du Cap d’Orme]], et le compte rendu du service interne. Ces deux pièces ne décrivent pas la même opération.\n\nM. [[P:temoin|Loris Duneval]], agent de maintenance, a consigné le contrôle visuel. L’abréviation « [[P:recourante|A. Duneval]] » en haut de la fiche du personnel désigne, en revanche, la salariée à l’origine du recours. Elle n’a pas signé le contrôle. Le [[N:_|chef d’atelier]] a reporté le nom du signataire de la fiche précédente sans consulter le registre de maintenance.\n\nLes parties conviennent qu’il faut maintenir le relevé de [[B:_|17 h 42]] et la mention de la [[B:_|réouverture conditionnelle de la ligne]]. La contestation ne vise ni l’heure déclarée ni l’application de la consigne. Elle porte uniquement sur l’attribution de la signature et sur le rôle décrit dans la fiche d’incident."
+  },
+  {
+    "id": "VAL-11",
+    "family": "val-reconstitution-probatoire-astreintes",
+    "kind": "mémoire de reconstitution probatoire",
+    "tags": [
+      "personnes_multiples",
+      "organisations_multiples",
+      "homonyme_exact",
+      "identite_ambigue",
+      "chronologie",
+      "document_long"
+    ],
+    "text": "MÉMOIRE DE RECONSTITUTION — permanences du secteur Nord\n\nPour Mme [[P:demanderesse|Jade Marilou Querniac]], ancienne coordinatrice de la société [[O:employeur|Veille et Balises Ormeval]], assistée de Me [[P:conseil|Arsène Pérelune]]. La demande concerne la rémunération des interventions et le respect des temps de repos entre deux opérations. Le paiement forfaitaire des permanences, pris isolément, n’est pas contesté. Les parties n’utilisent cependant pas la même définition de l’intervention : l’une retient la prise d’appel, l’autre le passage effectif sur site. L’expertise amiable est annexée au mémoire sans lui conférer la valeur d’une décision de justice.\n\nI. Mise en service et changement de prestataire\n\nLe [[B:_|2 septembre 2024]], la société [[O:technique|Transmission Gaëliner]] a remis à [[O:employeur|Veille et Balises Ormeval]] un fichier d’essais comportant volontairement des déconnexions. La note de M. [[P:technicien|Maël Yvrin]], son technicien, rappelle que ce fichier ne se confond pas avec le relevé de production. Le fichier porte le mot « [[N:_|balises]] » dans l’intitulé de la colonne de diagnostic. Sa présence ne désigne pas nécessairement la société défenderesse. Le premier relevé de production commence le lendemain à [[B:_|6 h 00]] et ne reprend aucune ligne de l’essai. Mme [[P:demanderesse|Jade Querniac]] produit la version brute de ce premier relevé.\n\nLe [[B:_|16 septembre 2024]], l’entreprise [[O:traitant|Maintenance Sillonclair]] a commencé à traiter une partie des appels. Mme [[P:cheffe|Clémence Avranet]], responsable des passages sur site, a reçu un nouveau registre. Une autre Mme [[P:gestionnaire|Clémence Avranet]], gestionnaire des contrats chez [[O:technique|Transmission Gaëliner]], disposait d’un accès de consultation, mais ne validait pas de passage. La note identifiée « [[A:cheffe,gestionnaire|C. Avranet]] — retour à vérifier » ne suffit donc pas à établir qui l’a rédigée. Aucun identifiant de session n’y figure. La partie qui produit cette note ne prétend pas identifier son auteur.\n\nII. Les deux nuits discutées\n\nLa première nuit, M. [[P:agent|Swan Belmorin]] confirme que l’appel de [[B:_|22 h 14]] a été transféré à l’entreprise [[O:traitant|Sillonclair]]. La mention « ouverture » figurant dans le journal est un statut de ligne ; elle n’établit pas l’ouverture physique des locaux. La technicienne Mme [[P:cheffe|Clémence Avranet]] n’enregistre un passage qu’à [[B:_|23 h 08]]. Entre ces deux horaires, aucun créneau n’est déduit au titre d’un repos continu sans que le tableau le signale séparément.\n\nLa seconde nuit, Mme [[P:demanderesse|Querniac]] était destinataire de deux appels successifs portant la même référence technique. Le courriel de M. [[P:technicien|Yvrin]] explique que le second correspond à un [[B:_|rappel de l’automate après expiration]], non à une nouvelle opération sur place. La société [[O:employeur|Ormeval]] en déduit une seule intervention. La demanderesse accepte ce décompte mais conteste le retrait complet de la seconde période de disponibilité.\n\nIII. Demandes\n\nLe conseil est invité à distinguer [[B:_|le rappel de salaire de 842,30 euros brut]] et la demande de remise du registre rectifié. À défaut de preuve suffisante sur la seconde nuit, le calcul subsidiaire exclut ce seul poste. Les parties s’accordent sur le maintien de la chronologie, des durées et des marqueurs de test dans toute copie de travail.\n\nIV. Pièce tardive et calcul de contrôle\n\nLa version de travail transmise après la clôture du fichier reprend la même colonne de référence, mais le nom de l'auteur a été remplacé par le nom du compte qui a importé les données. Le compte était celui de Mme [[P:gestionnaire|Clémence Avranet]], pour [[O:technique|Transmission Gaëliner]]. Le procès-verbal contradictoire précise que cette importation [[B:_|ne vaut pas validation des passages]]. La société [[O:employeur|Veille et Balises Ormeval]] ne peut donc pas s'appuyer sur le nom affiché par le logiciel pour attribuer à cette personne les heures de présence sur site.\n\nDans le bordereau de remise, le seul libellé « [[A:cheffe,gestionnaire|Avranet]] » est encore dépourvu de service et de date de création. En revanche, la feuille de passage de la première nuit est signée « [[P:cheffe|Clémence Avranet]] », immédiatement après l'adresse du site, sur une liasse dont la version papier a été conservée. M. [[P:agent|Swan Belmorin]] a signé cette même feuille à la ligne suivante en qualité de remettant, non en qualité d'auteur de la note d'importation.\n\nL'état de calcul joint en dernier ne retient que les passages dont le début et la fin sont documentés. Il isole [[B:_|43 minutes de présence certaine]] et laisse les autres interruptions dans une colonne distincte. Mme [[P:demanderesse|Jade Marilou Querniac]] n'invoque pas cette annexe comme un aveu de la partie adverse. Le chiffrage principal figurant dans le corps du mémoire reste celui du dispositif."
+  },
+  {
+    "id": "VAL-12",
+    "family": "val-rapport-mediation-transfert-donnees",
+    "kind": "rapport contradictoire préparatoire de médiation",
+    "tags": [
+      "document_long",
+      "chronologie",
+      "personnes_multiples",
+      "organisations_multiples",
+      "nom_usage",
+      "nom_naissance",
+      "variantes_typographiques",
+      "sensibilite_ambigue"
+    ],
+    "text": "RAPPORT PRÉPARATOIRE À LA MÉDIATION — reprise du centre de maintenance\n\nLa société [[O:cedante|Équipements Riveporcelaine]] et la société [[O:repreneuse|Entretien Griselac]] ont confié à Mme [[P:mediatrice|Ludivine Orvécan]] l’établissement d’une chronologie contradictoire. Le présent document ne tranche pas la qualification du transfert. Il distingue les déclarations, les constats appuyés par des pièces et les points sur lesquels les parties n’ont pas signé de constat commun. Les relevés nominatifs des heures d’accès ne sont pas joints à cette version ; seules les heures utiles à la chronologie sont reprises.\n\n1. Inventaire avant la reprise\n\nDans son courrier du [[B:_|7 avril 2025]], M. [[P:responsable|Armel Jan Helbern]], responsable du site pour [[O:cedante|Riveporcelaine]], indique que deux zones restaient réservées aux essais. Mme [[P:relais|Tessa Dervénis]], née [[P:relais|Vancourt]], assurait alors le suivi du matériel prêté. Le paraphe « [[P:relais|T. Vancourt]] » figure sur la version signée du relevé de prêts. Il est lié à une copie de la même fiche et non à un transfert de responsabilité vers une nouvelle personne. Le [[N:_|repreneur]] est désigné par sa qualité dans plusieurs bordereaux, sans que ce terme constitue le nom d’une personne physique.\n\nLe premier tableau comporte [[B:_|28 lots inventoriés, dont 6 hors service]]. Les parties ont corrigé un report de ligne mais ont expressément conservé les lots hors service dans le total. La note interne qui mentionne un écart de deux unités n’est pas une révision du tableau : elle concerne les éléments dépourvus de badge de maintenance.\n\n2. Remise effective et reprise des interventions\n\nÀ la date du [[B:_|22 avril 2025]], Mme [[P:superviseuse|Farah Le Cavelin]], pour [[O:repreneuse|Entretien Griselac]], confirme avoir réceptionné les accès de la zone B. Le prestataire [[O:installateur|Installations Captelierre]] aurait conservé ceux de la zone A pour achever une opération de sécurité. M. [[P:technicien|Gérald Cavelin]], technicien chez [[O:installateur|Captelierre]], conteste que cette opération ait comporté une prise en charge de la maintenance courante. Deux tickets ont été clôturés ce jour-là ; aucun n’établit en lui-même un changement de titulaire du marché.\n\nMme [[P:superviseuse|Le Cavelin]] produit enfin une liste de rappels où la ligne « [[U:_|Frêne]] » figure sans en-tête lisible. Le même atelier utilise des noms d’arbres pour ses tables d’essais. La ligne pourrait aussi désigner un intervenant, mais aucune pièce conservée ne permet de trancher. La médiatrice refuse d’en déduire une présence ou une absence de salarié le jour de la remise.\n\n3. Conséquences opérationnelles et positions réservées\n\nLe procès-verbal de reprise signé par M. [[P:responsable|Helbern]] et Mme [[P:superviseuse|Farah Le Cavelin]] réserve l’accès à une armoire de contrôle. Il ne suspend pas l’ensemble des opérations. Le courrier daté du lendemain constate un [[B:_|arrêt limité à la tôleuse n° 3]], sans incidence sur l’atelier adjacent. Mme [[P:mediatrice|Orvécan]] demande que le dossier conserve distinctement la date de remise, la date d’ouverture effective et la date de constat contradictoire.\n\nLes deux sociétés proposent de signer un état des éléments dont elles s’accordent à reconnaître la remise. Les archives de [[O:cedante|Équipements Riveporcelaine]] et de [[O:repreneuse|Entretien Griselac]] resteront séparées, sans réattribution rétrospective des annotations de chacun. La liste des points réservés ne vaut ni reconnaissance d’une dette, ni retrait d’une prétention. Un comité de suivi réunira les parties uniquement pour comparer les états de stock ; le différend relatif aux horaires demeure ouvert.\n\n4. Suite du relevé contradictoire\n\nPour la seconde réunion, [[O:installateur|Installations Captelierre]] accepte de produire le ticket de l'armoire de contrôle. M. [[P:technicien|Gérald Cavelin]] précise qu'il a rejoint les lieux après la levée de consignation. La mention « accès technique » du ticket décrit un état du badge ; elle ne permet pas de déduire une délégation de signature. Dans le tableau de reprise, le nom « [[P:superviseuse|Farah Le Cavelin]] » reste associé à la zone B, indépendamment du titulaire du compte qui a saisi la ligne.\n\nLes écritures d'inventaire ont été reprises sous deux formes : une liste des matériels effectivement remis, puis une liste des éléments présents mais laissés en attente. Mme [[P:relais|Tessa Dervénis]] a remis à la médiatrice une enveloppe portant son ancien paraphe « [[P:relais|T. Vancourt]] ». L'enveloppe ne contient qu'un relevé d'état, non un reçu du matériel. La partie qui produit le relevé demande de laisser visibles, dans la copie de travail, les cotes supprimées par accord et le statut [[B:_|hors service, non repris]].\n\nLe courrier de M. [[P:responsable|Armel Jan Helbern]] annonce la correction des seuls éléments admis par les deux sociétés. Mme [[P:mediatrice|Ludivine Orvécan]] arrête la colonne commune à [[B:_|23 lignes acceptées et 5 sous réserve]]. L'emplacement du double des clés reste contesté. La médiation est poursuivie sur ce seul point, sans rouvrir l'accord partiel de remise."
+  },
+  {
+    "id": "VAL-13",
+    "family": "val-protestation-rectification-attestation",
+    "kind": "protestation motivée contre une attestation",
+    "tags": [
+      "teneur_metier",
+      "noms_composes",
+      "roles_generiques"
+    ],
+    "text": "OBSERVATION SUR ATTESTATION — portée de la rectification\n\nMme [[P:temoin|Zélie Laure Brun-Cordelan]] a signé une attestation décrivant la remise du dossier de caisse. Le feuillet rectificatif est signé de la même main, avec la graphie [[P:temoin|Brun Cordelan]]. Selon la société [[O:societe|Fluviales Longuebrume]], cette correction retire tout crédit au premier feuillet. En réalité, elle modifie l’heure de remise sans revenir sur le fait matériel constaté.\n\nM. [[P:agent|Rémi Torvelec]], présent à la fermeture, précise que le [[N:_|titulaire du poste]] quittait alors les locaux par le sas technique. Cette précision ne permet pas de déduire le prénom de la personne filmée ; elle situe la prise de vue. La mention [[B:_|« remis après fermeture »]] est la seule portée sur le registre de dépôt, lequel ne comporte pas de case pour l’heure.\n\nMme [[P:temoin|Brun-Cordelan]] sollicite que les deux versions restent au dossier et que la comparaison porte sur la [[B:_|séquence des opérations]], non sur la seule heure déclarée."
+  },
+  {
+    "id": "VAL-14",
+    "family": "val-courrier-mise-en-etat-messagerie",
+    "kind": "courrier de mise en état sur une messagerie",
+    "tags": [
+      "contact",
+      "ambiguite",
+      "homographes"
+    ],
+    "text": "CHRONOLOGIE DES ENVOIS — observations au magistrat chargé de la mise en état\n\nMe [[P:conseil|Nils Pontarel]], pour Mme [[P:salariee|Délia Marine Salvrin]], expose que le message produit par la société [[O:societe|Façonnage Clairnacre]] est précédé d’une réponse automatique. L’adresse [[C:_|greffe-fixture@courrier-synthetique.example]] a été ajoutée à la liste lors de l’envoi de la copie ; elle ne figure pas sur le premier message.\n\nLe compte rendu édité ensuite imprime « bleu [[N:_|marine]] » dans la description de la couleur du filigrane de la note. Le prénom de Mme [[P:salariee|Salvrin]] n’apparaît pas sur cette version de la note. Le tableau récapitulatif préparé par M. [[P:informaticien|Sébastien Trégomel]] distingue la date de réception et la date d’indexation. La différence ne signifie pas un délai de réponse supplémentaire.\n\nNous demandons de conserver les deux marqueurs [[B:_|« remis »]] et [[B:_|« lu »]] et de ne déduire aucun acquiescement du second. Les autres pièces ne sont pas concernées par cette contestation."
+  },
+  {
+    "id": "VAL-15",
+    "family": "val-courrier-droit-reponse-registre",
+    "kind": "droit de réponse à une mention de registre",
+    "tags": [
+      "homonyme_exact",
+      "mentions_partielles",
+      "identite_ambigue"
+    ],
+    "text": "DEMANDE D’ANNEXION D’UNE OBSERVATION AU REGISTRE\n\nMme [[P:declarant|Anaëlle Hivernac]], employée de la société [[O:societe|Services Landevieille]], conteste qu’une mention relative à un stock manquant lui soit attribuée. Le rapport désigne une autre personne du même nom, Mme [[P:tiers|Anaëlle Hivernac]], salariée de [[O:partenaire|Assistance Penteclaire]], qui a réalisé le comptage. Le relevé horaire distingue leurs interventions. La note manuscrite « [[A:declarant,tiers|A. Hivernac]] — à rappeler » ne comporte en revanche ni date ni numéro de poste.\n\nIl est demandé que l’observation figure à la suite de la note, et non à sa place. L’expression [[B:_|« stock physique non vérifié »]] doit rester lisible : elle qualifie le niveau de contrôle du registre, non la conduite d’une salariée. L’appréciation de l’[[N:_|agent habilité]] reste indépendante des deux relevés.\n\nLa correction sollicitée ne concerne pas les quantités ni l’inventaire clos. Elle vise exclusivement la présentation de l’observation et l’attribution de la mention initiale."
+  },
+  {
+    "id": "VAL-16",
+    "family": "val-declaration-reserves-inventaire-denommees",
+    "kind": "déclaration de réserves lors d’une remise de matériel",
+    "tags": [
+      "nom_usage",
+      "nom_naissance",
+      "variantes_typographiques",
+      "sensibilite_ambigue"
+    ],
+    "text": "DÉCLARATION DE RÉSERVES — restitution des appareils de mesure\n\nMme [[P:remettante|Marjolaine de Sernaval]], née [[P:remettante|Brécinel]], remet pour [[O:sortante|Assemblages Sèchepierre]] trois appareils et leur carnet d’étalonnage. La réception est constatée pour [[O:reception|Contrôles Hautebrise]] par Mme [[P:receptionnaire|Lison Jaëc]]. Le carnet original contient une page signée « [[P:remettante|BRECINEL]] » correspondant à la remettante avant son changement de nom.\n\nUne pastille porte « [[U:_|Blanche]] ». Deux hypothèses subsistent : il peut s’agir du prénom d’une intervenante prévu par l’ancien système d’affectation ou du code couleur du rack, dont la légende n’a pas été conservée. Ce marquage n’est pas repris comme nom de signataire. Le [[N:_|réceptionnaire]] a signé au pied de la page, avec la liste des équipements remis.\n\nLe troisième appareil restera [[B:_|hors service jusqu’au prochain étalonnage]]. Le délai ne concerne pas les deux autres instruments. La mention du numéro de lot et la distinction entre remise et autorisation d’emploi ne sont pas affectées par la réserve."
+  },
+  {
+    "id": "VAL-17",
+    "family": "val-creance-execution-service",
+    "kind": "conclusions civiles en recouvrement",
+    "tags": [
+      "dates_metier",
+      "organisation",
+      "preuve_facturation"
+    ],
+    "text": "CONCLUSIONS EN DEMANDE — règlement d’une prestation de relevé\n\nLa société [[O:prestataire|Relevés Haltebrune]] demande le paiement du solde convenu pour la remise d’un carnet de relevés. La société [[O:cliente|Études Rochazur]] ne conteste ni la commande ni la remise ; elle invoque une réserve portant sur trois feuillets illisibles. M. [[P:technicien|Florian Arvenec]] a remis les feuillets de remplacement le [[B:_|11 mars 2025]]. Le bordereau signé par Mme [[P:destinataire|Salomé Vircellin]] identifie les seules feuilles remplacées.\n\nLe [[N:_|débiteur]] n’a demandé aucun nouveau relevé. La réserve n’affecte donc pas, par elle-même, l’ensemble de la prestation. Les parties conviennent que l’acompte a déjà été porté au crédit du compte client. Retrancher une seconde fois cet acompte fausserait le montant contesté.\n\nLa demanderesse sollicite [[B:_|le solde de 1 270 euros TTC]]. À titre subsidiaire, elle demande que le tribunal distingue le coût des trois feuillets et celui du reste de la prestation, sans assimiler la remise des pièces à un nouveau bon de commande."
+  },
+  {
+    "id": "VAL-18",
+    "family": "val-doctrine-piece-originale",
+    "kind": "demande motivée de production d’original",
+    "tags": [
+      "charge_preuve",
+      "personnes_multiples",
+      "delais"
+    ],
+    "text": "PRODUCTION D’ORIGINAL — observations sur une feuille numérisée\n\nMme [[P:partie|Lauriane Méradès]] produit une copie d’un état de réception en réponse aux écritures de M. [[P:defendeur|Théophile Courvaine]]. La marge droite de cette copie manque. La ligne située immédiatement au-dessus de la signature reste lisible, mais le mot final pourrait modifier la portée de la réserve. Le relevé dressé par Mme [[P:temoin|Maëva Tirval]] a été établi après la remise et ne remplace pas l’original.\n\nLa requête ne tend pas à imposer à la partie adverse la preuve de tout le contrat. Elle porte sur la production de cette feuille ou, si celle-ci n’est plus disponible, sur l’indication précise de ce qui a été conservé. Le [[N:_|signataire]] peut être identifié sans résoudre la question de la réserve.\n\nIl est demandé que la communication intervienne avant le [[B:_|prochain échange d’écritures]] et que la mention [[B:_|« copie partielle »]] soit maintenue chaque fois que la feuille est citée. Aucune présomption de paiement ne devrait découler de la seule numérisation."
+  },
+  {
+    "id": "VAL-19",
+    "family": "val-retrait-piece-depassee",
+    "kind": "demande de retrait d’une pièce devenue sans objet",
+    "tags": [
+      "integrite_dossier",
+      "organisations",
+      "version"
+    ],
+    "text": "RETRAIT DE LA VERSION PROVISOIRE D’UN INVENTAIRE\n\nLa société [[O:deposante|Inventaires Lanterive]] a adressé deux pièces lors du même envoi. La seconde porte une date d’établissement identique mais comporte une colonne supplémentaire. Selon Mme [[P:conseil|Nora Bretanec]], le nom de fichier utilisé par le service d’accueil crée une confusion entre ces reproductions. M. [[P:temoin|Aubin Delvère]], qui a établi l’état initial, a confirmé que la colonne n’avait pas été enregistrée dans le premier envoi.\n\nLa déposante sollicite le retrait de la version provisoire de son bordereau de communication. Elle ne demande pas la suppression de toute trace du premier envoi, ni la disparition de l’[[N:_|accusé de réception]]. L’intitulé de la pièce conservée précisera sa fonction.\n\nIl convient de maintenir [[B:_|le numéro de l’inventaire et la date de remise]] dans les deux références. Les parties pourront toujours discuter le contenu initial si cette discussion devient utile. La pièce corrigée sera communiquée contradictoirement avant toute citation dans les prochaines écritures."
+  },
+  {
+    "id": "VAL-20",
+    "family": "val-mediation-passage-prive",
+    "kind": "ordre du jour de médiation civile",
+    "tags": [
+      "sensibilite_ambigue",
+      "preservation_metier",
+      "personnes_multiples"
+    ],
+    "text": "MÉDIATION — usage d’un passage et accès au portail\n\nMme [[P:occupante|Inès Varnézel]] et M. [[P:voisin|Éwen Parteloup]] souhaitent convenir d’heures de livraison compatibles avec l’occupation des deux parcelles. Le désaccord porte sur la condamnation du portail, non sur la délimitation des parcelles. La société [[O:installateur|Fermetures Chardonrive]] propose de vérifier si le système se verrouille en cas de panne.\n\nDans le carnet d’entretien, le mot « [[U:_|Rose]] » figure sous un en-tête effacé. Il pourrait désigner la personne ayant demandé une intervention ou la couleur du boîtier vérifié. Le constat produit ne résout pas la question. Aucune responsabilité ne sera attribuée à partir de cette seule ligne.\n\nIl est proposé de conserver le [[B:_|créneau de livraison de 8 h à 11 h]] pendant deux semaines. La [[N:_|médiatrice]] recueillera ensuite les observations des parties. Le relevé d’essai distinguera toute fermeture volontaire et toute panne, sans indiquer l’objet personnel des déplacements effectués par le passage."
+  },
+  {
+    "id": "VAL-21",
+    "family": "val-notification-conciliation-charge-commune",
+    "kind": "notification des points d’accord en conciliation",
+    "tags": [
+      "organisations_multiples",
+      "dates_metier",
+      "roles_generiques"
+    ],
+    "text": "NOTIFICATION — points constatés lors de la conciliation\n\nLa société [[O:gestion|Gestion Cournebrise]] a présenté le relevé des frais de remise en état de l’entrée. M. [[P:occupant|Étienne Marceau Valdrune]] accepte que la main-d’œuvre correspondant à l’intervention du [[B:_|4 juin 2025]] figure au relevé. Il conteste le report automatique du forfait de déplacement de la seconde entreprise, [[O:prestataire|Atelier Soldebise]], qui n’a pas réalisé la réparation.\n\nMme [[P:mediatrice|Lise Ornavel]] a constaté l’accord provisoire sur la communication du détail des prix avant tout règlement. Le [[N:_|conciliateur]] n’a pas fixé lui-même le montant dû. Le budget mentionné à la deuxième page est un plafond de devis, pas une somme reconnue par les occupants.\n\nLa présente notification maintient la distinction entre [[B:_|poste accepté]], [[B:_|poste contesté]] et [[B:_|poste sans justificatif]]. Un relevé mis à jour sera communiqué aux parties. L’acceptation d’une première ligne ne vaut ni validation de l’ensemble du devis, ni acquiescement au report de la seconde facture."
+  },
+  {
+    "id": "VAL-22",
+    "family": "val-observations-depot-garantie",
+    "kind": "observations sur la restitution d’un dépôt de garantie",
+    "tags": [
+      "homographe_contextuel",
+      "informations_metier",
+      "chronologie"
+    ],
+    "text": "OBSERVATIONS — retenue sur le dépôt de garantie\n\nMme [[P:sortante|Aurore Guernil]], partie sortante, accepte que le relevé distingue les frais de remplacement de la serrure et le nettoyage du logement. Elle conteste que ces deux opérations aient été motivées par un seul incident. Le rapport signé par M. [[P:gestionnaire|Alban Ferlune]] ne décrit qu’un défaut de restitution du double des clés.\n\nLa société [[O:travaux|Nettoyage Aubefalaise]] a facturé une intervention le [[B:_|9 mai 2025]], après la remise du logement. Le créneau intitulé « [[N:_|aurore]] » figure dans l’agenda comme repère horaire. Il ne désigne pas Mme [[P:sortante|Guernil]], qui ne figure pas sur la fiche d’intervention.\n\nLe montant retenu est de [[B:_|126,80 euros]]. Le relevé communiqué ne permet pas de savoir quelle part correspond au déplacement. Il est donc demandé de produire un état ventilé et de ne pas présenter la somme entière comme un coût de serrurerie. Les autres postes ont déjà été rapprochés des justificatifs."
+  },
+  {
+    "id": "VAL-23",
+    "family": "val-demande-expertise-limitee-tache",
+    "kind": "observations civiles sur le périmètre d’une expertise",
+    "tags": [
+      "personnes_multiples",
+      "organisation",
+      "information_metier"
+    ],
+    "text": "OBSERVATIONS SUR LE PROJET DE MISSION — infiltration du local voisin\n\nMme [[P:demanderesse|Nolwenn Bérégase]] demande le constat du cheminement de l’eau depuis le mur séparatif. La société [[O:assurance|Mutuelle Pluiegrise]] accepte la visite du local, sous réserve de distinguer les observations sur place du récit des occupants. M. [[P:expert|Pavel Cressaroc]], désigné pour les constatations, propose de photographier les traces visibles avant tout essai d’arrosage.\n\nM. [[P:voisin|Jonas Charnelar]] indique que le registre porte une intervention antérieure du [[N:_|gardien de l’immeuble]], mais qu’il n’a pas assisté à cette intervention. L’absence de détail ne peut donc pas servir à situer l’apparition des premières traces. Il est en revanche possible de dater les photographies communiquées par les deux parties.\n\nIl est demandé d’indiquer séparément [[B:_|l’état observé avant essai]] et [[B:_|l’effet constaté après essai]]. Les travaux urgents restent hors de l’objet du constat, sauf nécessité de sécuriser la visite. La mission proposée ne préjuge pas l’imputation finale des frais."
+  }
+]
