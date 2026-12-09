@@ -276,6 +276,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          rustup component add rustfmt clippy
           cargo fmt --all -- --check
           cargo clippy --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic --tests -- -D warnings
           cargo test --locked -p anonym-core --features native,identity-diagnostics
