@@ -8,6 +8,9 @@ pub(super) use unified::{Unified, evaluate_unified};
 #[path = "lexical/ablation.rs"]
 mod ablation;
 pub(super) use ablation::{AblationPolicy, LexicalEvidence, evaluate_ablation};
+#[path = "lexical/v5.rs"]
+mod v5;
+pub(super) use v5::evaluate_v5;
 
 use anonym_core::txt::ByteSpan;
 use regex::Regex;

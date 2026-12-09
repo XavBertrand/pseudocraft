@@ -20,6 +20,97 @@ pub fn diagnostic_person_spelling(value: &str) -> String {
     super::identity::remove_accents(&super::identity::person_spelling(value))
 }
 
+/// Pre-review adapter for the developer-only lexical experiment. An edit
+/// which is not already covered can only become a mandatory ownerless review;
+/// this API cannot populate entities, approve decisions, or rewrite bytes.
+#[derive(Default, Debug, Serialize)]
+pub struct LexicalReviewAdmission {
+    pub proposed: usize,
+    pub duplicate: usize,
+    pub added_mandatory: usize,
+    pub already_person: usize,
+    pub pending_person: usize,
+    pub conflicting_person: usize,
+    pub conflicting_nonperson: usize,
+    pub conflicting_nonperson_pending: usize,
+    pub protected: usize,
+    pub invalid: usize,
+    pub conflicting_proposals: usize,
+}
+
+pub fn diagnostic_stage_lexical_reviews(
+    input: &[u8],
+    report: &mut super::DetectionReport,
+    spans: &[ByteSpan],
+) -> Result<LexicalReviewAdmission, super::TxtError> {
+    use super::{
+        Confidence, TxtError, decode, protected::ProtectedRanges, surface::restoration_boundary,
+    };
+    if report.review_prepared
+        || !report.review_choices.is_empty()
+        || !report.export_guard.is_empty()
+        || report.source_digest != <[u8; 32]>::from(Sha256::digest(input))
+    {
+        return Err(TxtError::StaleReport);
+    }
+    let (body, _) = decode(input)?;
+    let protections = ProtectedRanges::find(body);
+    let touches = |a: ByteSpan, b: ByteSpan| a.start < b.end && b.start < a.end;
+    let contains = |a: ByteSpan, b: ByteSpan| a.start <= b.start && a.end >= b.end;
+    let mut list = spans.to_vec();
+    list.sort_unstable();
+    list.dedup();
+    let mut stats = LexicalReviewAdmission {
+        proposed: spans.len(),
+        duplicate: spans.len() - list.len(),
+        ..LexicalReviewAdmission::default()
+    };
+    let mut additions: Vec<Detection> = vec![];
+    for span in list {
+        if span.slice(body).is_err()
+            || !restoration_boundary(body, span.start, span.end)
+            || span
+                .slice(body)
+                .is_ok_and(|s| s.trim() != s || !s.chars().any(char::is_alphabetic))
+        {
+            stats.invalid += 1;
+            continue;
+        }
+        let existing = report.entities.iter().filter(|d| touches(d.span, span));
+        let pending = report
+            .identifier_reviews
+            .iter()
+            .filter(|d| touches(d.span, span));
+        if pending.clone().any(|d| d.category != Category::Person) {
+            stats.conflicting_nonperson_pending += 1;
+        } else if existing.clone().any(|d| d.category != Category::Person) {
+            stats.conflicting_nonperson += 1;
+        } else if protections.overlaps(span) {
+            stats.protected += 1;
+        } else if existing.clone().any(|d| contains(d.span, span)) {
+            stats.already_person += 1;
+        } else if pending.clone().any(|d| contains(d.span, span)) {
+            stats.pending_person += 1;
+        } else if existing.count() + pending.count() != 0 {
+            stats.conflicting_person += 1;
+        } else if additions.last().is_some_and(|d| touches(d.span, span)) {
+            stats.conflicting_proposals += 1;
+        } else {
+            additions.push(Detection {
+                span,
+                category: Category::Person,
+                confidence: Confidence(0.0),
+                source: DetectionSource::Manual,
+                identity: None,
+            });
+        }
+    }
+    stats.added_mandatory = additions.len();
+    report.identifier_reviews.extend(additions);
+    report.identifier_reviews.sort_by_key(Detection::span);
+    Ok(stats)
+}
+
 /// Byte offsets are UTF-8 in the decoded document, after any BOM.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]

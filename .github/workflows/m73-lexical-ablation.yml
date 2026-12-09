@@ -7,6 +7,10 @@ on:
         type: boolean
         description: Exécuter aussi les variantes V1 à V3
         default: false
+      v5:
+        type: boolean
+        description: "Avec full, exécuter V5 et contrôler les réécritures historiques, V0 et V5"
+        default: false
       v4_mask:
         type: string
         description: "V4 : avec full, variantes à combiner (exemple : v1,v3), vide pour désactiver V4"
@@ -37,6 +41,7 @@ jobs:
     timeout-minutes: 180
     env:
       ABLATION_FULL: ${{ (inputs.full || github.event_name == 'pull_request') && '1' || '0' }}
+      ABLATION_V5: ${{ (inputs.v5 || github.event_name == 'pull_request') && '1' || '0' }}
       ABLATION_V4_MASK: ${{ github.event_name == 'pull_request' && 'v2,v3' || inputs.v4_mask || '' }}
       PYTHONDONTWRITEBYTECODE: "1"
     steps:

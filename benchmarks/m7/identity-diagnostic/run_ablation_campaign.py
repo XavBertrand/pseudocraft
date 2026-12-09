@@ -72,13 +72,17 @@ def prepare_ort(directory):
         target.write(engine)
 
 
-def mode_arguments(full, mask):
-    require(full in {"0", "1"}, "Invalid full ablation configuration.")
+def mode_arguments(full, mask, v5="0"):
+    require(full in {"0", "1"} and v5 in {"0", "1"}, "Invalid ablation configuration.")
     chosen = mask.split(",") if mask else []
     require(len(chosen) == len(set(chosen)) and set(chosen) <= OPTIONAL, "Invalid V4 variant mask.")
     require(not chosen or full == "1", "V4 requires full ablation.")
+    require(v5 == "0" or full == "1", "V5 requires full ablation.")
     modes = BASELINE | (OPTIONAL if full == "1" else set()) | ({"v4"} if chosen else set())
     switches = (["--ablation-full"] if full == "1" else []) + (["--v4-mask", mask] if chosen else [])
+    if v5 == "1":
+        modes.add("v5")
+        switches.append("--v5")
     return modes, switches
 
 
@@ -175,8 +179,103 @@ def verify_aggregate_fields(report, modes):
 
 
 
+
+PIPELINE_MODES = {"historical", "v0", "v5"}
+PIPELINE_OUTCOMES = {"written", "blocked_review", "blocked_guard", "technical_error"}
+PIPELINE_COUNTERS = PIPELINE_OUTCOMES | {
+    "attempted", "restored_exact", "critical_residual_documents", "protected_touched_documents",
+}
+
+
+def verify_pipeline(report, case_count):
+    pipeline = report["pipeline"]
+    require(type(pipeline) is dict and pipeline.keys() == PIPELINE_MODES,
+            "Incomplete pipeline evidence.")
+    for mode in PIPELINE_MODES:
+        counts = pipeline[mode]
+        require(count_map(counts, PIPELINE_COUNTERS), "Unexpected pipeline counters.")
+        require(counts["attempted"] == case_count
+                and sum(counts[outcome] for outcome in PIPELINE_OUTCOMES) == case_count
+                and counts["restored_exact"] == counts["written"]
+                and counts["critical_residual_documents"] <= counts["written"]
+                and counts["protected_touched_documents"] <= counts["written"],
+                "Inconsistent pipeline outcomes or non-exact restoration.")
+
+
+PIPELINE_PAIRS = (("historical", "v0"), ("historical", "v5"), ("v0", "v5"))
+PIPELINE_COMPARISON_FIELDS = {
+    f"{first}_{second}_{field}"
+    for first, second in PIPELINE_PAIRS
+    for field in ("both_written", "identical")
+} | {f"{mode}_{field}" for mode in ("v0", "v5")
+     for field in ("newly_review_blocked", "new_critical_when_written")}
+
+
+def verify_pipeline_comparison(report, case_count):
+    comparison = report["pipeline_comparison"]
+    pipeline = report["pipeline"]
+    require(count_map(comparison, PIPELINE_COMPARISON_FIELDS)
+            and all(value <= case_count for value in comparison.values()),
+            "Unexpected pipeline comparison evidence.")
+    for first, second in PIPELINE_PAIRS:
+        label = f"{first}_{second}"
+        require(comparison[f"{label}_identical"] <= comparison[f"{label}_both_written"]
+                <= min(pipeline[first]["written"], pipeline[second]["written"]),
+                "Invalid alias comparison denominators.")
+    for mode in ("v0", "v5"):
+        require(comparison[f"{mode}_newly_review_blocked"] <= pipeline[mode]["blocked_review"]
+                and comparison[f"{mode}_new_critical_when_written"] <= pipeline[mode]["critical_residual_documents"],
+                "Invalid pipeline regression counters.")
+
+
+TRANSITION_OUTCOMES = {
+    "full_person", "full_other", "partial", "uncovered",
+    "blocked_review", "blocked_guard", "technical_error",
+}
+PROJECTION_FIELDS = {
+    "projection_typed_full", "projection_all_full", "projection_partial", "projection_uncovered",
+}
+TRANSITION_TOTALS = {"historical_only": 191, "v0_only": 1}
+
+
+def verify_transitions(report):
+    transitions = report["transitions_v5"]
+    require(type(transitions) is dict and transitions.keys() == TRANSITION_TOTALS.keys(),
+            "Invalid V5 transition cohorts.")
+    for name, total in TRANSITION_TOTALS.items():
+        cohort = transitions[name]
+        require(type(cohort) is dict and cohort.keys() == PROJECTION_FIELDS | PIPELINE_MODES | {"total"}
+                and count(cohort["total"]) and cohort["total"] == total
+                and all(count(cohort[field]) and cohort[field] <= total for field in PROJECTION_FIELDS)
+                and cohort["projection_typed_full"] <= cohort["projection_all_full"]
+                and sum(cohort[field] for field in PROJECTION_FIELDS - {"projection_typed_full"}) == total,
+                "Invalid V5 transition projection evidence.")
+        verify_transition_outcomes(cohort, PIPELINE_MODES, total)
+    conflicts = report["v2_conflicts_in_pipeline"]
+    require(type(conflicts) is dict and conflicts.keys() == {"total", "v0", "v5"}
+            and count(conflicts["total"]) and conflicts["total"] == 47,
+            "Invalid V2 conflict cohort.")
+    verify_transition_outcomes(conflicts, {"v0", "v5"}, conflicts["total"])
+    witnesses = report["username_witnesses"]
+    require(type(witnesses) is dict and witnesses.keys() == PIPELINE_MODES | {"total"}
+            and count(witnesses["total"]) and witnesses["total"] == 3,
+            "Invalid username witness cohort.")
+    verify_transition_outcomes(witnesses, PIPELINE_MODES, witnesses["total"])
+
+
+def verify_transition_outcomes(cohort, modes, total):
+    for mode in modes:
+        outcomes = cohort[mode]
+        require(count_map(outcomes, TRANSITION_OUTCOMES) and sum(outcomes.values()) == total,
+                "Invalid transition outcome counts.")
+
+
 def verify_report(report, case_count, modes, mask):
-    require(type(report) is dict and report.keys() == TOP, "Unexpected aggregate schema.")
+    expected = TOP
+    if "v5" in modes:
+        expected = expected | {"pipeline", "transitions_v5", "v2_conflicts_in_pipeline", "username_witnesses",
+                               "pipeline_comparison"}
+    require(type(report) is dict and report.keys() == expected, "Unexpected aggregate schema.")
     require(type(report["schema_version"]) is int and report["schema_version"] == 1
             and report["corpus_sha256"] == CORPUS_SHA and report["case_count"] == case_count,
             "Aggregate provenance differs from the frozen baseline.")
@@ -195,6 +294,10 @@ def verify_report(report, case_count, modes, mask):
         mode: shared["legacy_exported"] if mode == "historical" else case_count for mode in modes
     }, "Non-exact restoration encountered.")
     verify_aggregate_fields(report, modes)
+    if "v5" in modes:
+        verify_pipeline(report, case_count)
+        verify_pipeline_comparison(report, case_count)
+        verify_transitions(report)
 
 
 def run(args):
@@ -204,7 +307,8 @@ def run(args):
     require(args.work.is_dir() and not any(args.work.iterdir()), "Diagnostic work directory is not empty.")
     require(args.artifact.name == REPORT_NAME and args.artifact.parent.resolve() != args.work.resolve(),
             "Choose a separate verified-artifact directory.")
-    modes, switches = mode_arguments(os.getenv("ABLATION_FULL", "0"), os.getenv("ABLATION_V4_MASK", ""))
+    mask = os.getenv("ABLATION_V4_MASK", "")
+    modes, switches = mode_arguments(os.getenv("ABLATION_FULL", "0"), mask, os.getenv("ABLATION_V5", "0"))
     command = [args.binary, "--ablation-corpus", args.corpus, "--models", args.models,
                "--ort", args.ort, "--out", args.work, *switches]
     proc = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -214,7 +318,7 @@ def run(args):
             "Lexical diagnostic produced unexpected output.")
     require(output.stat().st_size <= 1024 * 1024, "Aggregate exceeds the artifact size limit.")
     report = json.loads(output.read_bytes(), object_pairs_hook=unique_keys)
-    verify_report(report, case_count, modes, os.getenv("ABLATION_V4_MASK", ""))
+    verify_report(report, case_count, modes, mask)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     require(bool(re.fullmatch(r"[a-f0-9]{40}", revision)), "Cannot identify executed candidate commit.")
     report["verified_campaign_inputs"] = {

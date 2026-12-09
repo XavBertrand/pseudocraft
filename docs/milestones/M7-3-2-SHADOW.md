@@ -437,3 +437,81 @@ V3 et V4 couvrent 6/9 plages typées Personne, contre 9/9 pour V0 à V2.
 Cela ne démontre pas une fuite en sortie, mais constitue une régression
 de couverture typée à surveiller. Les trois faux positifs annotés des
 témoins sont inchangés.
+
+### Dépendances du moteur historique et protocole d’isolation
+
+Le comparateur stable est `f6d1f18f4666dd84a9ea3483d9fce2bbb21b7dc5`.
+Un écart avec ce comparateur n’attribue pas à lui seul un gain ou une perte
+à un étage du moteur. La chaîne réelle suit cet ordre :
+
+| Étage | Entrées et dépendances | Effets à distinguer |
+| --- | --- | --- |
+| [`resolve_seeds`](../../crates/anonym-core/src/txt/detection.rs) | Candidats modèle/règles admis ; les conflits avec une revue existante ont déjà été retirés. Priorités, bornes, répétitions indépendantes et indices de civilité/forme légale peuvent régler les inclusions entre plages. | Produit les graines. Modifier cette sélection change les ancres de tous les étages suivants, pas uniquement une plage détectée. |
+| [`propagate`](../../crates/anonym-core/src/txt/detection.rs) | Graines, texte original, plages protégées, historique facultatif. Détermine des propriétaires, rapproche les graphies et propage selon les indices et conflits ; une forme faible peut empêcher un rattachement sans pouvoir l’établir. | Produit entités, revues d’alias et propositions d’association. Filtrer les revues concurrentes et soustraire leur chevauchement aux entités modifie également le contexte donné à l’étage suivant. |
+| [`name_recovery::recover`](../../crates/anonym-core/src/txt/name_recovery.rs) | Texte, entités et revues déjà consolidées, protections et relecture locale GLiNER bornée. | Ajoute des candidats **en revue**, avec des propriétaires possibles quand la preuve le permet. Ne produit ni substitution automatique ni dictionnaire. Retirer un rattachement amont peut changer les fenêtres et la consommation du budget de relecture. |
+| [`resolve_export_review`](../../crates/anonym-core/src/txt/export_guard.rs) | Rapport préparé, rapport connu, texte et empreintes compatibles, une décision par revue ; retrouve aussi les identifiants critiques selon les règles. | Résout les décisions et vérifie la couverture avant réécriture ; une décision automatique sur une identité incertaine peut masquer sans rattacher. Les gardes, la vérification d’intégrité et la restauration restent obligatoires. |
+
+Ainsi, les contributions des quatre étages ne sont ni indépendantes ni
+additives. La couverture d’une plage Personne, la décision de la masquer et
+son propriétaire sont trois observations différentes. En particulier, une
+mention masquée sous une autre catégorie n’est pas comptée comme Personne ;
+une revue obligatoire sans fichier produit n’est pas une fuite exportée,
+mais ne doit pas non plus être comptée comme un export propre.
+
+**Protocole ultérieur, seulement sur demande.** Il ne crée ni variante
+supplémentaire, ni nouvelle règle d’apprentissage de composants. Geler
+d’abord les sorties intermédiaires de la référence et les annotations
+avant d’inspecter les erreurs. Épingler textes, version, modèle/tokenizer,
+runtime, conditions et politique de décision. En diagnostic hors
+production, comparer observation par observation de part et d’autre
+des quatre frontières ci-dessus, avec des dénominateurs appariés. Si une
+isolation devient nécessaire, figer les entrées d’un étage et son protocole
+de mesure ; ne réexécuter la chaîne aval que dans un second essai explicite,
+afin de séparer l’effet local des conséquences cumulées. Signaler les
+changements de fenêtre, de provenance, de catégorie, de revue et
+d’association, et attribuer le premier écart prouvé seulement. Ne jamais
+désactiver `resolve_export_review` pour fabriquer un export comparable :
+au besoin, faire une comparaison contrefactuelle de plans en mémoire,
+étiquetée comme telle, distincte des vrais exports.
+
+Les mesures de rappel/précision exacts, les faux positifs contextualisés,
+les mentions non tranchées, les décisions imposées et la restauration
+exacte ont des dénominateurs distincts. Aucune extrapolation du lot public
+et aucune conclusion finale sur V5 avant le résultat de la CI appariée ;
+la branche expérimentale ne recommande pas un remplacement de
+l’historique. Hors corpus public/synthétique, les traces détaillées,
+correspondances et extraits restent hors GitHub.
+
+### V5 : conserver les masques historiques sans réapprendre une clé
+
+V5 part des mêmes substitutions V0 que `f6d1f18`, sans activer V1–V4.
+Elle ne change ni les racines ni la propagation. Dans la projection, une
+Personne automatique insuffisamment couverte peut reprendre sa plage
+historique entière. Les petits fragments inclus sont alors remplacés par
+cette plage ; un chevauchement traversant ou une revue concurrente n'est
+ni scindé ni fusionné. Les autres catégories gardent leurs plages.
+Le registre en mémoire sépare les marqueurs des composants et les masques
+entiers ; il vérifie la cohérence par clé dans chaque famille de masques
+et l'inversion exacte, sans prétendre résoudre l'identité entre les deux.
+
+`--ablation-full --v4-mask v2,v3 --v5` active la projection V5 et une
+qualification TXT supplémentaire, uniquement sur le corpus public
+épinglé, plus deux témoins synthétiques. L'adaptateur expérimental ne
+transforme jamais une proposition lexicale en autorisation : si elle
+n'est pas déjà couverte et ne heurte ni les autres catégories ni les
+protections, elle arrive en revue obligatoire. Les trois branches
+repartent de la même inspection et du même dictionnaire initial ; elles
+emploient la préparation de revue, la garde d'export et la réécriture
+réelles. Aucune décision ne leur est fournie. Seules les sorties valides
+sont écrites à neuf, relues et restaurées avec le dictionnaire producteur
+réinstancié. Les TXT témoins sont supprimés sans être archivés.
+Ce banc ne teste pas le service de publication Windows, SQLite ou DPAPI.
+
+Les comptes historiques M7 sur rapport brut et ceux de la qualification
+TXT avec revue préparée sont deux références distinctes. Les cohortes
+des 191 pertes et du gain unique sont évaluées en projection puis sur les
+plages de remplacement émises ; une revue bloquée n'est pas un succès.
+Le banc ne prétend pas produire automatiquement chaque masque lexical.
+Le compteur critique du nouveau banc TXT inclut également téléphone,
+e-mail, carte d'identité et plaque, suivant le périmètre de la garde
+d'export. Le compteur de la campagne précédente n'est pas réinterprété.

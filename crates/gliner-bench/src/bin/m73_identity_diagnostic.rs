@@ -1,4 +1,4 @@
-//! Developer-only local TXT diagnostic. Never writes an export or a case dictionary.
+//! Developer-only TXT diagnostic. Only the pinned public V5 campaign can write disposable benchmark outputs.
 use anonym_core::{
     inference::direct::ProductionModel,
     txt::{
@@ -25,6 +25,8 @@ mod ablation_cli;
 mod campaign;
 #[path = "m73_identity_diagnostic/lexical.rs"]
 mod lexical;
+#[path = "m73_identity_diagnostic/pipeline.rs"]
+mod pipeline;
 
 type Outcome<T> = Result<T, &'static str>;
 const MAX_TEXT: u64 = 8 * 1024 * 1024;
@@ -797,7 +799,12 @@ fn run() -> Outcome<()> {
     let mut run_shadow = false;
     let mut run_lexical = false;
     let mut ablation_full = false;
+    let mut run_v5 = false;
     while let Some(flag) = input.next() {
+        if flag == "--v5" && !run_v5 {
+            run_v5 = true;
+            continue;
+        }
         if flag == "--ablation-full" && !ablation_full {
             ablation_full = true;
             continue;
@@ -851,6 +858,9 @@ fn run() -> Outcome<()> {
     if combined.is_some() && !ablation_full {
         return Err("V4 selection requires --ablation-full");
     }
+    if run_v5 && (!ablation_full || !args.contains_key("--ablation-corpus")) {
+        return Err("V5 qualification requires the pinned public corpus and --ablation-full");
+    }
     if let Some(corpus) = args.get("--ablation-corpus") {
         if private
             || run_shadow
@@ -868,6 +878,7 @@ fn run() -> Outcome<()> {
             path("--out")?,
             ablation_full,
             combined,
+            run_v5,
         );
     }
     if ablation_full && !run_lexical {

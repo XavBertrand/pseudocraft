@@ -1,6 +1,8 @@
 //! Public pinned M7 campaign. Predictions and ordinal pairs stay inside the
 //! process; output contains counts only. Experimental plans are not exports.
 use super::*;
+#[path = "campaign_v5.rs"]
+mod v5_audit;
 use ablation_cli::{Evidence, Selection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -243,6 +245,7 @@ pub(super) fn run(
     output: &Path,
     full: bool,
     combined: Option<Selection>,
+    run_v5: bool,
 ) -> Outcome<()> {
     let bytes = read_local(input, 128 * 1024 * 1024)?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
@@ -279,6 +282,15 @@ pub(super) fn run(
     let model_load_wall_ms = start.elapsed().as_millis() as u64;
     let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
     let mut per_corpus: BTreeMap<&str, BTreeMap<&str, Totals>> = BTreeMap::new();
+    let mut pipeline_runs = [
+        v5_audit::Runs::default(),
+        v5_audit::Runs::default(),
+        v5_audit::Runs::default(),
+    ];
+    let mut pipeline_comparison = v5_audit::PairedRuns::default();
+    let mut historical_only = v5_audit::Transitions::default();
+    let mut v0_only = v5_audit::Transitions::default();
+    let mut v2_pipeline_conflicts = v5_audit::Conflicts::default();
     let mut exported = 0u64;
     let mut review = 0u64;
     let mut guard_blocked = 0u64;
@@ -327,7 +339,7 @@ pub(super) fn run(
         // Match the historical M7 qualification route and fixed seed.
         // Do not simulate acceptance or use a prepared lexical plan here.
         let hround =
-            match session.rewrite(input, raw) {
+            match session.rewrite(input, raw.clone()) {
                 Ok(out) => {
                     if let Ok(rendered) = std::str::from_utf8(&out.bytes) {
                         exported += 1;
@@ -448,11 +460,101 @@ pub(super) fn run(
         record("historical", &history);
         record("exhaustive", &exp);
         record("v0", &v0);
+        let compared = if run_v5 {
+            let historical_people: Vec<_> = history
+                .ranges
+                .iter()
+                .copied()
+                .filter_map(|(c, s)| (c == Category::Person).then_some(s))
+                .collect();
+            let pending_spans: Vec<_> = pending.iter().map(|&(_, s)| s).collect();
+            let start5 = Instant::now();
+            let cpu5 = process_usage().0;
+            let v5 = lexical::evaluate_v5(
+                &case.text,
+                &baseline,
+                &historical_people,
+                &blocked,
+                &pending_spans,
+            );
+            if v5.counts["status"] != "ok"
+                || v5.counts["exact_roundtrip"] != true
+                || v5.counts["whole_historical_person_fallbacks"].as_u64()
+                    != Some(v5.fallback.len() as u64)
+            {
+                return Err("V5 plan or ledger invalid");
+            }
+            let p5 = projection(
+                &v5.edits,
+                v0.wall_us + start5.elapsed().as_micros() as u64,
+                process_usage()
+                    .0
+                    .zip(cpu5)
+                    .and_then(|(a, b)| a.checked_sub(b))
+                    .zip(v0.cpu_us)
+                    .and_then(|(a, b)| a.checked_add(b)),
+                true,
+            );
+            let final_groups = groups(&p5.ranges);
+            let all5 = coverage_spans(p5.ranges.iter().map(|&(_, s)| s).collect());
+            // Use a clean initial dictionary, not the one advanced by the M7 legacy comparison above.
+            let initial = TxtSession::with_seed([0x31; 32]);
+            let p =
+                pipeline::compare_files(&initial, input, &raw, &baseline.edits, &v5.edits, &output);
+            if [&p.historical, &p.v0, &p.v5].iter().any(|arm| {
+                arm.summary["approval_supplied"] != false
+                    || arm.summary["published"] != (arm.disposition == "written")
+            }) {
+                return Err("guarded experiment arm did not attest its disposition");
+            }
+            pipeline_comparison.record(case, &p);
+            for (record, arm) in pipeline_runs.iter_mut().zip([&p.historical, &p.v0, &p.v5]) {
+                record.record(case, arm);
+            }
+            for g in case
+                .entities
+                .iter()
+                .filter(|g| g.category == Category::Person)
+            {
+                let old = covered(&case.text, g, &historic_groups) == 2;
+                let zero = covered(&case.text, g, &v0_groups) == 2;
+                if old != zero {
+                    let stat = if old {
+                        &mut historical_only
+                    } else {
+                        &mut v0_only
+                    };
+                    stat.record(
+                        &case.text,
+                        g.span(),
+                        covered(&case.text, g, &final_groups),
+                        name_coverage(&case.text, g.span(), &all5),
+                        &p,
+                    );
+                }
+            }
+            record("v5", &p5);
+            Some(p)
+        } else {
+            None
+        };
         if full {
             let evidence = Evidence::from(&trace, &report, false);
             for (name, m) in ablation_cli::run(&case.text, &people, &blocked, &evidence, combined) {
                 if m.value.counts["status"] != "ok" || m.value.counts["native_execution"] != true {
                     return Err("an ablation did not execute on complete independent evidence");
+                }
+                if name == "v2"
+                    && let Some(p) = &compared
+                {
+                    for &s in m
+                        .value
+                        .edits
+                        .iter()
+                        .filter(|&&s| blocked.iter().any(|&b| overlap(b, s)))
+                    {
+                        v2_pipeline_conflicts.record(&case.text, s, p);
+                    }
                 }
                 record(
                     name,
@@ -481,7 +583,7 @@ pub(super) fn run(
             (mode, v)
         })
         .collect();
-    let report = json!({
+    let mut report = json!({
         "schema_version":1,"corpus_sha256":digest,"case_count":corpus.cases.len(),"corpus_totals":sizes,
         "mode_executions":totals.iter().map(|(&n,t)|(n,t.executions)).collect::<BTreeMap<_,_>>(),
         "roundtrip_exact":totals.iter().map(|(&n,t)|(n,t.roundtrip)).collect::<BTreeMap<_,_>>(),
@@ -493,5 +595,13 @@ pub(super) fn run(
             "legacy_exports_with_critical_residual":critical_exports,"technical_errors":n_error,
         }
     });
+    if run_v5 {
+        let [history, v0, v5] = pipeline_runs;
+        report["pipeline"] = json!({"historical":history,"v0":v0,"v5":v5});
+        report["pipeline_comparison"] = json!(pipeline_comparison);
+        report["transitions_v5"] = json!({"historical_only":historical_only,"v0_only":v0_only});
+        report["v2_conflicts_in_pipeline"] = json!(v2_pipeline_conflicts);
+        report["username_witnesses"] = json!(v5_audit::witnesses(&mut engine, &output)?);
+    }
     write_json(&output, "lexical-campaign.json", &report)
 }
