@@ -1,0 +1,19 @@
+name: PR 33 · Windows PowerShell Save preflight
+on:
+  push:
+    branches: ['ci/pr33-save-preflight']
+permissions:
+  contents: read
+jobs:
+  save-preflight:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Save through the same Python and PowerShell process
+        shell: pwsh
+        run: |
+          py -3 scripts/windows-webview-e2e/native-dialog-preflight.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
