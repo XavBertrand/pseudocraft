@@ -605,6 +605,59 @@ async fn deanonymize_text(
     .await
 }
 
+// Temporary test-branch telemetry for the synthetic hosted WebView2 scenario.
+fn synthetic_save_trace(record: impl FnOnce(&Path) -> serde_json::Value) {
+    use std::io::Write;
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return;
+    }
+    let Some(file) = std::env::var_os("PC_SYNTHETIC_SAVE_TRACE").map(PathBuf::from) else {
+        return;
+    };
+    let Some(root) =
+        std::env::var_os("RUNNER_TEMP").and_then(|v| PathBuf::from(v).canonicalize().ok())
+    else {
+        return;
+    };
+    if !file.is_absolute()
+        || !file
+            .file_name()
+            .is_some_and(|name| name == "save-chain.jsonl")
+        || !file.symlink_metadata().is_ok_and(|m| m.is_file())
+        || !file.canonicalize().is_ok_and(|path| path.starts_with(root))
+    {
+        return;
+    }
+    if let Ok(mut opened) = std::fs::OpenOptions::new().append(true).open(&file) {
+        let _ = writeln!(opened, "{}", record(&file));
+    }
+}
+
+fn synthetic_save_error(error: Error) -> &'static str {
+    match error {
+        Error::Busy => "busy",
+        Error::ReviewPending => "review_pending",
+        Error::ReviewExpired => "review_expired",
+        Error::StaleRevision => "stale_revision",
+        Error::StaleSelection => "stale_selection",
+        Error::StorageUnavailable => "storage_unavailable",
+        Error::SourceChanged => "source_changed",
+        Error::DestinationOccupied => "destination_occupied",
+        Error::DestinationChanged => "destination_changed",
+        Error::LocalPathRequired => "local_path_required",
+        Error::OriginalDestination => "original_destination",
+        Error::InvalidSelection => "invalid_selection",
+        Error::ExportFormatMismatch => "export_format_mismatch",
+        Error::ExportFailed => "export_failed",
+        Error::Integrity => "integrity",
+        Error::InterventionRequired => "intervention_required",
+        Error::RecoveryRequired => "recovery_required",
+        _ => "other",
+    }
+}
+
 #[tauri::command]
 async fn export_txt(
     app: AppHandle,
@@ -623,7 +676,7 @@ async fn export_txt(
             "md" => "Markdown",
             _ => "TXT",
         };
-        let Some(file) = handle
+        let file = handle
             .dialog()
             .file()
             .set_parent(&window)
@@ -631,15 +684,47 @@ async fn export_txt(
             .set_directory(directory)
             .set_file_name(filename)
             .add_filter(filter, &[extension])
-            .blocking_save_file()
-        else {
+            .blocking_save_file();
+        let Some(file) = file else {
+            synthetic_save_trace(|_| serde_json::json!({"stage":"dialog_return","result":"none"}));
             return Ok(None);
         };
-        let file = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        let file = file.into_path().map_err(|_| Error::InvalidSelection);
+        synthetic_save_trace(|_| serde_json::json!({
+            "stage":"dialog_return","result": if file.is_ok() { "some_path" } else { "some_non_path" }
+        }));
+        let file = file?;
+        synthetic_save_trace(|trace| {
+            let suffix = file.extension().and_then(|ext| ext.to_str());
+            let actual_extension = suffix.map(str::to_ascii_lowercase);
+            let actual_extension = match actual_extension.as_deref() {
+                Some(x @ ("md" | "pdf" | "txt")) => x,
+                None => "none",
+                _ => "other",
+            };
+            let leaf = file.file_name().and_then(|name| name.to_str()).map(str::to_ascii_lowercase);
+            let leaf = match leaf.as_deref() {
+                Some("synthetic-new.anon.md") => "synthetic_new",
+                Some("synthetic-v2.anon.md") => "synthetic_v2",
+                Some("synthetic-webview.anon.md" | "synthetic-webview.anon") => "synthetic_default",
+                Some("synthetic-new.anon.md.md" | "synthetic-v2.anon.md.md" | "synthetic-webview.anon.md.md") =>
+                    "synthetic_double_extension",
+                _ => "other",
+            };
+            let same_work_directory = file.parent().zip(trace.parent()).is_some_and(|(selected, work)| {
+                let paths = selected.canonicalize().ok().zip(work.canonicalize().ok());
+                paths.is_some_and(|(selected, work)| {
+                    selected.to_string_lossy().eq_ignore_ascii_case(&work.to_string_lossy())
+                })
+            });
+            serde_json::json!({"stage":"selected", "leaf":leaf, "extension":actual_extension,
+                "expected_extension":extension, "same_work_directory":same_work_directory})
+        });
         if !file
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         {
+            synthetic_save_trace(|_| serde_json::json!({"stage":"validation","result":"export_format_mismatch"}));
             return Err(Error::ExportFormatMismatch);
         }
         let directory = file.parent().ok_or(Error::InvalidSelection)?;
@@ -647,10 +732,24 @@ async fn export_txt(
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(Error::InvalidSelection)?;
-        state
-            .workspace()?
-            .export(&selection, &token, directory, filename)
-            .map(Some)
+        let result = state.workspace()?.export(&selection, &token, directory, filename);
+        synthetic_save_trace(|_| {
+            let (outcome, document_state) = match &result {
+                Ok(document) => {
+                    let rendered = serde_json::to_value(document).ok();
+                    let state = match rendered.as_ref().and_then(|v| v.get("state")).and_then(|v| v.as_str()) {
+                        Some("published") => "published",
+                        Some(_) => "other",
+                        None => "none",
+                    };
+                    ("ok", state)
+                }
+                Err(error) => (synthetic_save_error(*error), "none"),
+            };
+            serde_json::json!({"stage":"publish","result":outcome,"state":document_state,
+                "exists":file.is_file()})
+        });
+        result.map(Some)
     })
     .await
 }

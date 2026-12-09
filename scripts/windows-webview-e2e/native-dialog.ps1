@@ -76,6 +76,7 @@ public static class PcSyntheticFileDialog {
     private delegate bool Visitor(IntPtr hwnd, IntPtr param);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor callback, IntPtr ctx);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, Visitor callback, IntPtr ctx);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
@@ -159,6 +160,40 @@ public static class PcSyntheticFileDialog {
     public static bool IsSyntheticDefault(string value) {
         return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
             || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static int ObservedDialogThread(IntPtr dialog, int processId) {
+        int pid;
+        int thread = GetWindowThreadProcessId(dialog, out pid);
+        return pid == processId && Class(dialog) == "#32770" ? thread : 0;
+    }
+
+    public static string ObservePostedSave(IntPtr dialog, int processId, int thread, DateTime deadline) {
+        if (thread == 0) return "identity_unavailable";
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        bool sawHidden = false;
+        string state;
+        do {
+            // Read only: don't find a replacement dialog, send window messages,
+            // or refire IDOK. A changed owner/thread is not the selected HWND.
+            if (!IsWindow(dialog)) {
+                state = "handle_gone_observed";
+                break;
+            }
+            int observed = ObservedDialogThread(dialog, processId);
+            if (observed != thread) {
+                state = "handle_identity_lost";
+                break;
+            }
+            bool visible = IsWindowVisible(dialog);
+            sawHidden |= !visible;
+            state = visible ? "visible_at_deadline" : "hidden_at_deadline";
+            double remaining = (deadline - DateTime.UtcNow).TotalMilliseconds;
+            if (remaining < 1) break;
+            System.Threading.Thread.Sleep((int)Math.Min(50, remaining));
+        } while (true);
+        return state + " observed_hidden=" + (sawHidden ? "true" : "false")
+            + " elapsed_ms=" + elapsed.ElapsedMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static string Submit(IntPtr dialog, IntPtr edit, string path) {
@@ -256,11 +291,25 @@ while ([DateTime]::UtcNow -lt $end) {
                     $nativeCount = $visibleEdits
                 }
             }
+            $closureThread = 0
+            if ($saveDialog -and $file -ne [IntPtr]::Zero) {
+                try { $closureThread = [PcSyntheticFileDialog]::ObservedDialogThread($dialog, $owners[0].Id) }
+                catch { [Console]::WriteLine('Native picker: Save closure identity unavailable') }
+            }
             $stage = if ($file -eq [IntPtr]::Zero) { 'no_filename_control' } else {
                 [PcSyntheticFileDialog]::Submit($dialog, $file, $Path)
             }
             if ($stage -eq 'submitted') {
                 Write-Output 'Native picker: submitted exact filename control'
+                if ($saveDialog) {
+                    try {
+                        $lifetime = [PcSyntheticFileDialog]::ObservePostedSave($dialog, $owners[0].Id, $closureThread, $end)
+                        [Console]::WriteLine("Native picker: Save HWND after BM_CLICK $lifetime")
+                    } catch {
+                        [Console]::WriteLine('Native picker: Save HWND after BM_CLICK observer_failed')
+                    }
+                }
+                # The observer is not a success criterion; preserve Submit status.
                 exit 0
             }
             if ($stage -ne $lastStage -or !$loggedStage) {

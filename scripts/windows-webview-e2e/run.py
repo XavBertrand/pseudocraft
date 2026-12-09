@@ -1087,7 +1087,7 @@ def set_alias(driver, group, alias):
 
 
 
-def observe_save_path(driver, destination):
+def observe_save_path(driver, destination, started, *, poll):
     def kind(name):
         lower = name.casefold()
         if lower == destination.name.casefold():
@@ -1103,12 +1103,23 @@ def observe_save_path(driver, destination):
     def snapshot():
         ui = driver.script("""
             const history = document.querySelector('#section-history');
+            const visible = selector => [...document.querySelectorAll(selector)].filter(n => n.getClientRects().length);
+            const alerts = visible('[role=alert]');
+            const codes = [
+              ['format_mismatch', /extension|format choisi/i],
+              ['recovery_required', /interrompu|récupération/i],
+              ['destination_exists', /existe déjà/i],
+              ['source_changed', /source a changé|document a changé/i],
+              ['permission', /autorisation|accès refusé/i],
+            ];
             return {
               paths: [...document.querySelectorAll('.case-history .export-path')].map(p => p.textContent.trim()),
               hasPublished: !!document.querySelector('.case-history .history-status.published'),
               historyVisible: Boolean(history && !history.hidden),
               exportSuccess: [...document.querySelectorAll('[role=status]')].some(n => n.textContent.includes('Fichier Markdown exporté.')),
-              alerts: [...document.querySelectorAll('[role=alert]')].filter(n => n.getClientRects().length).length,
+              cancelled: visible('[role=status]').some(n => /export annulé|enregistrement annulé/i.test(n.textContent)),
+              review_active: Boolean(document.querySelector('#review-export')),
+              alerts: alerts.map(n => codes.find(([, pattern]) => pattern.test(n.textContent))?.[0] ?? 'other'),
             };
         """)
         paths = []
@@ -1123,14 +1134,28 @@ def observe_save_path(driver, destination):
         }
 
     initial = snapshot()
-    print("Native Save evidence at original check: " + json.dumps(initial, sort_keys=True), flush=True)
+    def emit(stage, state):
+        state = dict(state, elapsed_ms=round((time.monotonic() - started) * 1000))
+        print("Native Save React/disk " + stage + ": " + json.dumps(state, sort_keys=True), flush=True)
+
+    emit("at original check", initial)
+    if not poll:
+        return
     for _ in range(120):
         current = snapshot()
-        if current["expected_exists"] or current["records"] or current["alerts"]:
-            break
+        if current != initial:
+            emit("after original check", current)
+            initial = current
+        if current["expected_exists"] or current["records"] or current["alerts"] or current["cancelled"]:
+            return
         time.sleep(.2)
-    if current != initial:
-        print("Native Save evidence after original check: " + json.dumps(current, sort_keys=True), flush=True)
+
+def safe_save_observation(driver, destination, started, *, poll):
+    try:
+        observe_save_path(driver, destination, started, poll=poll)
+    except (Failure, OSError, KeyError, TypeError, ValueError):
+        print("Native Save React/disk observation unavailable", flush=True)
+
 
 def save(driver, exe, destination):
     driver.button("Aperçu avant export")
@@ -1141,15 +1166,19 @@ def save(driver, exe, destination):
     check("approved text projection is unavailable", projection and "gabarit" not in projection)
     choose_option(driver, "//form[@id='review-export']//select/option[@value='md']")
     check("duplicate synthetic destination", not destination.exists())
-    driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
-                  "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
-    driver.locate("//button[normalize-space(.)='Nouveau document']")
-    observed_late = not destination.is_file()
-    if observed_late:
-        # This temporary probe diagnoses the same failing assertion. Never
-        # accept an alternate name, directory or delayed result as a pass.
-        observe_save_path(driver, destination)
-    check("native Markdown export not created at original check", destination.is_file() and not observed_late)
+    started = time.monotonic()
+    try:
+        driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
+                      "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
+        driver.locate("//button[normalize-space(.)='Nouveau document']")
+    except (Failure, subprocess.SubprocessError):
+        safe_save_observation(driver, destination, started, poll=False)
+        raise
+    present_at_original_check = destination.is_file()
+    # Observe the original assertion on this diagnostic branch without making
+    # a late file, different publication path or UI message into a success.
+    safe_save_observation(driver, destination, started, poll=not present_at_original_check)
+    check("native Markdown export not created at original check", present_at_original_check)
     return destination.read_bytes(), projection
 
 
@@ -1170,6 +1199,41 @@ def process_ids(exe):
     return {int(line) for line in out.decode("ascii").splitlines() if line.strip()}
 
 
+
+def emit_save_chain(path):
+    # Only export closed tokens from the temporary Rust diagnostic file.
+    tokens = {
+        "stage": {"dialog_return", "selected", "validation", "publish"},
+        "result": {"some_path", "some_non_path", "none", "ok", "other", "invalid_selection",
+                   "export_format_mismatch", "recovery_required", "destination_exists",
+                   "source_changed", "conflict", "store_error", "unavailable", "busy", "review_pending",
+                   "review_expired", "stale_revision", "stale_selection", "storage_unavailable",
+                   "destination_occupied", "destination_changed", "local_path_required",
+                   "original_destination", "export_failed", "integrity", "intervention_required"},
+        "leaf": {"synthetic_new", "synthetic_v2", "synthetic_default",
+                 "synthetic_double_extension", "other"},
+        "extension": {"md", "txt", "pdf", "none", "other"},
+        "expected_extension": {"md", "txt", "pdf", "none", "other"},
+        "state": {"published", "other", "none", "pending", "ready", "attention"},
+    }
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()[:24]
+    except (OSError, UnicodeError):
+        print("Native Save Rust: trace file unavailable", flush=True)
+        return
+    for line in lines:
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                continue
+            safe = {k: v if isinstance(v, str) and v in allowed else "unclassified"
+                    for k, allowed in tokens.items() if (v := row.get(k)) is not None}
+            safe.update({k: row[k] for k in ("exists", "same_work_directory", "extension_matches")
+                         if type(row.get(k)) is bool})
+            print("Native Save Rust: " + json.dumps(safe, sort_keys=True), flush=True)
+        except (ValueError, TypeError):
+            print("Native Save Rust: malformed trace record", flush=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("application", "driver", "work", "fixture"):
@@ -1185,8 +1249,11 @@ def main():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     controller = Driver(f"http://127.0.0.1:{port}")
+    trace = args.work.resolve() / "save-chain.jsonl"
+    trace.touch(exist_ok=False)
+    env = dict(os.environ, PC_SYNTHETIC_SAVE_TRACE=str(trace))
     with subprocess.Popen([str(args.driver.resolve()), f"--port={port}", "--allowed-ips=127.0.0.1"],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env) as gateway:
         try:
             for _ in range(80):
                 if gateway.poll() is not None:
@@ -1212,6 +1279,7 @@ def main():
                     pass
             if gateway.poll() is None:
                 gateway.terminate()
+            emit_save_chain(trace)
 
 
 if __name__ == "__main__":
