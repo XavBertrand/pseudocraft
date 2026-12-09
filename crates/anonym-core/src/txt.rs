@@ -310,3 +310,7 @@ pub fn process(
     let report = session.detect(input, detector)?;
     session.rewrite(input, report)
 }
+
+#[cfg(test)]
+#[path = "txt/repeated_review_regression.rs"]
+mod repeated_review_regression;

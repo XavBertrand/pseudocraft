@@ -1779,6 +1779,27 @@ pub(super) fn propagate(
                 trace_detection!(&detection, Propagation, RepeatedExact);
                 additions.push(detection);
             } else {
+                // Reproduce the rejected M7.4 change in unit tests only.
+                // Production must retain the user's opportunity to Keep or Mask.
+                #[cfg(test)]
+                if super::repeated_review_regression::trial()
+                    && evidence.repeat == Some(RepeatPerson::Review)
+                    && !contradicted
+                    && entries.iter().all(|((other_category, other), evidence)| {
+                        *other_category == *category
+                            && other.canonical == identity.canonical
+                            && !evidence.historical
+                            && !evidence.reviewed
+                    })
+                    && person_name(surface).is_some()
+                    && !(surface.starts_with(char::is_uppercase) && bounded_end(text, end))
+                    && !surname_context(text, start)
+                    && !spelled_medical_title(text, start)
+                    && !alias_context(text, start, end, Form::Given, false)
+                    && !alias_context(text, start, end, Form::Reversed, false)
+                {
+                    continue;
+                }
                 trace_detection!(&detection, Propagation, RepeatedUncertain);
                 reviews.push(detection);
             }
