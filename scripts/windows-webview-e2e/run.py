@@ -287,6 +287,8 @@ def run(args, driver):
     doc.write_bytes(fixture.read_bytes())
     export = work / "synthetic-new.anon.md"
     case_name = "Windows identité synthétique" if args.identity_study else "Windows WebView2 synthetic"
+    if os.environ.get("PC_SYNTHETIC_SAVE_ARM") == "verify":
+        case_name += " vérification"
     check("synthetic output path exists", not export.exists())
 
     driver.step("opening staged production release executable")

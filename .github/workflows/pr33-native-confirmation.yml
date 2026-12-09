@@ -90,7 +90,27 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
-      - name: Verify both native WebView2 scenarios (synthetic only)
+      - name: Trace the proven native Save failure before changing the harness
         shell: pwsh
         timeout-minutes: 10
-        run: ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'native-save-observation.log'
+          $failed = $false
+          try {
+            ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe *>&1 | Tee-Object -FilePath $log
+          } catch {
+            $failed = $true
+          }
+          $lines = @((Get-Content -LiteralPath $log) -match 'Native Save Rust:.*"leaf": "synthetic_default"')
+          $closed = @((Get-Content -LiteralPath $log) -match 'Save HWND after BM_CLICK handle_gone_observed')
+          $published = @((Get-Content -LiteralPath $log) -match 'Native Save Rust:.*"exists": true.*"result": "ok".*"state": "published"')
+          if (!$failed -or $lines.Count -ne 2 -or $closed.Count -ne 2 -or $published.Count -ne 2) {
+            throw 'The baseline did not exhibit the complete, expected Save path mismatch in both scenarios.'
+          }
+      - name: Verify both native WebView2 scenarios through the existing Save provider
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $env:PC_SYNTHETIC_SAVE_ARM = 'verify'
+          Copy-Item -LiteralPath scripts/windows-webview-e2e/native-dialog-uia.ps1 -Destination scripts/windows-webview-e2e/native-dialog.ps1 -Force
+          ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
