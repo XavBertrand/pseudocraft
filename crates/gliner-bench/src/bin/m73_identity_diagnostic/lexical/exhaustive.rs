@@ -17,6 +17,7 @@ pub(crate) struct Exhaustive {
     pub(crate) edits: Vec<ByteSpan>,
     pub(crate) counts: Value,
     pub(crate) discovered: BTreeSet<(String, bool)>,
+    pub(super) selected: Vec<Component>,
 }
 
 pub(crate) fn exhaustive_key(s: &str) -> String {
@@ -27,7 +28,7 @@ pub(crate) fn exhaustive_key(s: &str) -> String {
 
 type Component = (ByteSpan, Role);
 
-fn alpha_component(part: &str) -> bool {
+pub(super) fn alpha_component(part: &str) -> bool {
     part.split(['-', '‐', '‑'])
         .all(|p| p.chars().filter(|c| c.is_alphabetic()).take(2).count() == 2)
 }
@@ -273,11 +274,12 @@ pub(crate) fn evaluate_exhaustive(
             .copied()
             .collect(),
     );
-    let edits = if restores && collision_free {
-        choices.into_iter().map(|(b, _)| b).collect::<Vec<_>>()
+    let selected = if restores && collision_free {
+        choices
     } else {
         vec![]
     };
+    let edits = selected.iter().map(|&(b, _)| b).collect::<Vec<_>>();
     Exhaustive {
         counts: json!({
             "status": if restores && collision_free { "ok" } else { "ledger_verification_failed" },
@@ -304,6 +306,7 @@ pub(crate) fn evaluate_exhaustive(
         }),
         edits,
         discovered,
+        selected,
     }
 }
 

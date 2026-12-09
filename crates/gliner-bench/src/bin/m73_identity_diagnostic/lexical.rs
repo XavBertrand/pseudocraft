@@ -2,6 +2,9 @@
 #[path = "lexical/exhaustive.rs"]
 mod exhaustive;
 pub(super) use exhaustive::{Exhaustive, evaluate_exhaustive, exhaustive_key};
+#[path = "lexical/unified.rs"]
+mod unified;
+pub(super) use unified::{Unified, evaluate_unified};
 
 use anonym_core::txt::ByteSpan;
 use regex::Regex;
@@ -20,14 +23,6 @@ pub(super) struct Lexical {
 enum Role {
     Given,
     Family,
-}
-impl Role {
-    fn code(self) -> char {
-        match self {
-            Self::Given => 'G',
-            Self::Family => 'F',
-        }
-    }
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -505,6 +500,32 @@ fn verify_with_key(
     selected: &[(ByteSpan, Role)],
     normalizer: impl Fn(&str) -> String,
 ) -> (bool, usize, usize, bool) {
+    verify_common(
+        text,
+        selected.iter().map(|&(b, role)| {
+            (
+                b,
+                match role {
+                    Role::Given => 0,
+                    Role::Family => 1,
+                },
+            )
+        }),
+        normalizer,
+        ['G', 'F'],
+    )
+    .map_or(
+        (false, 0, 0, false),
+        |(restores, [given, family], disjoint)| (restores, given, family, disjoint),
+    )
+}
+
+fn verify_common<const N: usize>(
+    text: &str,
+    selected: impl IntoIterator<Item = (ByteSpan, usize)>,
+    normalizer: impl Fn(&str) -> String,
+    codes: [char; N],
+) -> Option<(bool, [usize; N], bool)> {
     const STEM: &str = "⟦M73LEX:";
     let used: BTreeSet<usize> = text
         .match_indices(STEM)
@@ -514,22 +535,17 @@ fn verify_with_key(
         .find(|i| !used.contains(i))
         .expect("unused marker nonce");
     let prefix = format!("{STEM}{nonce}:");
-    let (mut given_keys, mut family_keys) = (BTreeMap::new(), BTreeMap::new());
+    let mut maps: [BTreeMap<String, usize>; N] = std::array::from_fn(|_| BTreeMap::new());
     let (mut output, mut ledger) = (String::with_capacity(text.len()), Vec::new());
     let mut at = 0;
-    for &(b, role) in selected {
-        let Some(untouched) = text.get(at..b.start) else {
-            return (false, 0, 0, false);
-        };
-        let original = surface(text, b);
-        let keys = match role {
-            Role::Given => &mut given_keys,
-            Role::Family => &mut family_keys,
-        };
+    for (b, namespace) in selected {
+        let untouched = text.get(at..b.start)?;
+        let original = text.get(b.start..b.end)?;
+        let keys = maps.get_mut(namespace)?;
         let next = keys.len();
         let id = *keys.entry(normalizer(original)).or_insert(next);
         output.push_str(untouched);
-        let marker = format!("{prefix}{}{id}⟧", role.code());
+        let marker = format!("{prefix}{}{id}⟧", codes[namespace]);
         let index = output.len();
         output.push_str(&marker);
         ledger.push((index, marker, original));
@@ -540,27 +556,23 @@ fn verify_with_key(
     let mut previous = 0;
     let collision_free =
         !text.contains(&prefix) && output.match_indices(&prefix).count() == ledger.len();
-    let given = given_keys.len();
-    let family = family_keys.len();
+    let counts = maps.each_ref().map(BTreeMap::len);
     for (index, marker, original) in ledger {
-        let Some(unedited) = output.get(previous..index) else {
-            return (false, given, family, collision_free);
-        };
-        let end = index + marker.len();
+        let unedited = output.get(previous..index)?;
+        let end = index.checked_add(marker.len())?;
         if output.get(index..end) != Some(marker.as_str()) {
-            return (false, given, family, collision_free);
+            return Some((false, counts, collision_free));
         }
         restored.push_str(unedited);
         restored.push_str(original);
         previous = end;
     }
     restored.push_str(&output[previous..]);
-    (
+    Some((
         restored.as_bytes() == text.as_bytes(),
-        given,
-        family,
+        counts,
         collision_free,
-    )
+    ))
 }
 
 #[cfg(test)]

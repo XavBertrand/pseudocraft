@@ -1015,7 +1015,19 @@ fn run() -> Outcome<()> {
         let evaluation = lexical::evaluate_exhaustive(body, &people, &blocked);
         let (after, peak) = process_usage();
         let wall_us = start.elapsed().as_micros() as u64;
+        let unified_start = Instant::now();
+        let unified_before = process_usage().0;
+        let unified: lexical::Unified = lexical::evaluate_unified(body, &people, &evaluation);
+        let unified_after = process_usage().0;
+        let unified_wall_us = unified_start.elapsed().as_micros() as u64;
         json!({
+            "unified": {
+                "counts": unified.counts,
+                "projection_wall_us": unified_wall_us,
+                "projection_cpu_us": unified_after.zip(unified_before).and_then(|(a,b)|a.checked_sub(b)),
+                "reference_coverage": gold.as_ref().map(|g| score_lexical_projections(
+                    body, g, &observed, shadow.as_ref(), incremental.as_ref(), &unified.edits)),
+            },
             "counts": evaluation.counts,
             "projection_wall_us": wall_us,
             "projection_cpu_us": after.zip(before).and_then(|(a,b)|a.checked_sub(b)),

@@ -350,3 +350,26 @@ partielle sur ces deux lots.
   11/11 textes. Ni sortie réelle ni garantie de restauration d’une réponse
   libre. Cela justifie de mesurer la recherche exhaustive sur des annotations
   réelles, pas de l’activer telle quelle.
+
+### Dictionnaire unique : alias et propagation sont deux décisions
+
+Le même diagnostic compare maintenant la variante exhaustive précédente à
+`lexical_exhaustive_experiment.unified`. Le plan exhaustif global est conservé
+à l'identique. La nouvelle politique n'ajoute que des composants isolés
+ancrés sur une plage que le détecteur a classée Personne ; une civilité
+éventuelle reste en clair. Un composant découvert ainsi ne devient **pas**
+une clé autorisée pour une recherche globale. Aucun filtre de vocabulaire
+et aucune modification du moteur ne sont introduits dans cette expérience.
+
+Chaque clé normalisée produit un seul marqueur lexical, même si les indices
+de rôle sont contradictoires ou absents. Ces indices restent des métadonnées,
+ni une décision d'identité ni un préalable au masquage. L'alias commun ne
+prouve pas que deux personnes sont identiques. Il ne rend pas à lui seul
+réversible une réponse libre : le test octet pour octet utilise le relevé
+des graphies originales par position. Aucun dictionnaire n'est persisté.
+
+Le runner et les trois contrôles publics vérifient que l'unification ne retire
+aucun intervalle global, n'en introduit aucun nouveau et que les tests
+d'homographes gardent leur portée : fusionner les marqueurs n'est pas
+corriger les faux positifs de la propagation. Les nouvelles substitutions
+exactes sont comptées séparément des marqueurs coalescés.

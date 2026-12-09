@@ -126,6 +126,16 @@ def main():
                             if sum(coverage[k] for k in ("full", "partial", "uncovered")) != metrics["reference_person_mentions"]:
                                 raise RuntimeError("lexical comparison changed the coverage denominator")
                         results[mode][key] = lex
+                    before = result["lexical_exhaustive_experiment"]
+                    unified = before["unified"]
+                    c = unified["counts"]
+                    if c["status"] != "ok" or not c["exact_roundtrip"]:
+                        raise RuntimeError("unified lexical proof failed")
+                    if c["existing_exhaustive_edits_retained"] != before["counts"]["component_edits"] or c["additional_global_matches"] != 0:
+                        raise RuntimeError("unified lexical plan changed propagation")
+                    full = unified["reference_coverage"]["lexical"]["full"]
+                    if full < before["reference_coverage"]["lexical"]["full"]:
+                        raise RuntimeError("unified lexical plan lost reference coverage")
             (controls if controlled else cases)[name] = results
     comparisons = [c["oracle"]["metrics"]["reference_comparison"] for c in cases.values()]
     if sum(c["shadow"]["false_merges"] for c in comparisons) != 0:
