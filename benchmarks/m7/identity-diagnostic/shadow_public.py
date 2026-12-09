@@ -14,6 +14,7 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--models", type=Path)
     parser.add_argument("--ort", type=Path)
+    parser.add_argument("--lexical", action="store_true")
     args = parser.parse_args()
     if (args.models is None) != (args.ort is None):
         parser.error("--models and --ort must be supplied together")
@@ -43,7 +44,8 @@ def main():
                 if fingerprint() != binary_hash:
                     raise RuntimeError("diagnostic executable changed during the campaign")
                 call_binary([str(binary), "--txt", str(source), "--gold", str(gold),
-                             "--out", str(target), "--shadow", *flags])
+                             "--out", str(target), "--shadow",
+                             *(["--lexical"] if args.lexical else []), *flags])
                 if fingerprint() != binary_hash:
                     raise RuntimeError("diagnostic executable changed during the campaign")
                 result = json.loads((target / "identity-aggregate.json").read_bytes())
@@ -51,6 +53,16 @@ def main():
                 if shadow["status"] != "observed":
                     raise RuntimeError("public comparison has incomplete evidence")
                 results[mode] = {"counts": result["counts"], **shadow}
+                if args.lexical:
+                    lex = result["lexical_experiment"]
+                    if lex["counts"]["status"] != "ok" or not lex["counts"]["exact_roundtrip"]:
+                        raise RuntimeError("experimental lexical proof failed")
+                    metrics = lex["reference_coverage"]
+                    for view in ("historical", "shadow_strict", "shadow_incremental", "lexical"):
+                        coverage = metrics[view]
+                        if sum(coverage[key] for key in ("full", "partial", "uncovered")) != metrics["reference_person_mentions"]:
+                            raise RuntimeError("lexical comparison changed the coverage denominator")
+                    results[mode]["lexical_experiment"] = lex
             cases[name] = results
     comparisons = [c["oracle"]["metrics"]["reference_comparison"] for c in cases.values()]
     if sum(c["shadow"]["false_merges"] for c in comparisons) != 0:

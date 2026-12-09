@@ -19,6 +19,9 @@ use std::{
     time::Instant,
 };
 
+#[path = "m73_identity_diagnostic/lexical.rs"]
+mod lexical;
+
 type Outcome<T> = Result<T, &'static str>;
 const MAX_TEXT: u64 = 8 * 1024 * 1024;
 const MAX_ANNOTATIONS: usize = 4096;
@@ -538,12 +541,146 @@ fn process_usage() -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
+// These metrics compare projected name coverage, not successful exports or
+// owner resolution. Annotated unknown owners still count for privacy coverage.
+fn name_coverage(body: &str, span: ByteSpan, edits: &[ByteSpan]) -> u8 {
+    let mut matched = false;
+    let mut exposed = false;
+    let mut i = edits.partition_point(|edit| edit.end <= span.start);
+    for (offset, ch) in body[span.start..span.end].char_indices() {
+        // Count combining marks too; otherwise a decomposed spelling can be
+        // incorrectly claimed as fully covered. Whitespace/punctuation are not
+        // part of the denominator.
+        if !(ch.is_alphabetic() || ('\u{0300}'..='\u{036f}').contains(&ch)) {
+            continue;
+        }
+        let start = span.start + offset;
+        while edits.get(i).is_some_and(|edit| edit.end <= start) {
+            i += 1;
+        }
+        if edits
+            .get(i)
+            .is_some_and(|edit| edit.start <= start && start + ch.len_utf8() <= edit.end)
+        {
+            matched = true;
+        } else {
+            exposed = true;
+        }
+    }
+    match (matched, exposed) {
+        (true, false) => 2,
+        (true, true) => 1,
+        _ => 0,
+    }
+}
+
+fn coverage_spans(mut spans: Vec<ByteSpan>) -> Vec<ByteSpan> {
+    spans.sort_unstable();
+    let mut union: Vec<ByteSpan> = Vec::new();
+    for span in spans {
+        if let Some(last) = union.last_mut().filter(|last| span.start <= last.end) {
+            last.end = last.end.max(span.end);
+        } else {
+            union.push(span);
+        }
+    }
+    union
+}
+
+fn score_lexical_projections(
+    body: &str,
+    gold: &Gold,
+    observed: &[Observed],
+    strict: Option<&ShadowPlan>,
+    incremental: Option<&ShadowPlan>,
+    lexical: &[ByteSpan],
+) -> Value {
+    let gold_people: Vec<_> = gold
+        .mentions
+        .iter()
+        .filter(|g| g.category == Category::Person)
+        .map(GoldMention::span)
+        .collect();
+    let all_annotated = coverage_spans(gold.mentions.iter().map(GoldMention::span).collect());
+    let historic = coverage_spans(
+        observed
+            .iter()
+            .filter(|o| o.category == Category::Person && o.group.is_some())
+            .map(|o| o.span)
+            .collect(),
+    );
+    let shadow_spans = |plan: &ShadowPlan| {
+        coverage_spans(
+            plan.decisions
+                .iter()
+                .filter(|d| d.category == Category::Person && d.anchor.is_some())
+                .map(|d| d.span)
+                .collect(),
+        )
+    };
+    let hits = |edits: &[ByteSpan]| {
+        let overlaps = |span: ByteSpan| {
+            edits
+                .get(edits.partition_point(|edit| edit.end <= span.start))
+                .is_some_and(|edit| edit.start < span.end)
+        };
+        let mut counts = [0usize; 3];
+        for &span in &gold_people {
+            counts[name_coverage(body, span, edits) as usize] += 1;
+        }
+        json!({
+            "full": counts[2], "partial": counts[1], "uncovered": counts[0],
+            "annotated_nonperson_mentions_touched": gold.mentions.iter()
+                .filter(|g| g.category != Category::Person && overlaps(g.span())).count(),
+            "annotated_legal_negative_touched": gold.legal_negative.iter()
+                .filter(|&&span| overlaps(span)).count(),
+        })
+    };
+    let lexical_union = coverage_spans(lexical.to_vec());
+    let unannotated = lexical
+        .iter()
+        .filter(|edit| {
+            let j = all_annotated.partition_point(|span| span.end <= edit.start);
+            all_annotated
+                .get(j)
+                .is_none_or(|span| span.start >= edit.end)
+        })
+        .count();
+    let mut new_full = 0;
+    let mut lost_full = 0;
+    for &span in &gold_people {
+        let prior = name_coverage(body, span, &historic) == 2;
+        let after = name_coverage(body, span, &lexical_union) == 2;
+        new_full += usize::from(!prior && after);
+        lost_full += usize::from(prior && !after);
+    }
+    json!({
+        "reference_person_mentions": gold_people.len(),
+        "reference_person_mentions_without_owner": gold.mentions.iter()
+            .filter(|g| g.category == Category::Person && g.owner.is_none()).count(),
+        "reference_legal_negative_ranges": gold.legal_negative.len(),
+        "reference_nonperson_mentions": gold.mentions.len() - gold_people.len(),
+        "historical": hits(&historic),
+        "shadow_strict": strict.map(|p| hits(&shadow_spans(p))),
+        "shadow_incremental": incremental.map(|p| hits(&shadow_spans(p))),
+        "lexical": hits(&lexical_union),
+        "lexical_fully_covered_previously_not_full": new_full,
+        "lexical_not_full_previously_fully_covered": lost_full,
+        "lexical_edits_outside_annotated_mentions": unannotated,
+    })
+}
+
 fn run() -> Outcome<()> {
     let mut args = BTreeMap::new();
     let mut input = std::env::args_os().skip(1);
     let mut private = false;
     let mut run_shadow = false;
+    let mut run_lexical = false;
     while let Some(flag) = input.next() {
+        if flag == "--lexical" && !run_lexical {
+            run_lexical = true;
+            continue;
+        }
         if flag == "--shadow" && !run_shadow {
             run_shadow = true;
             continue;
@@ -709,6 +846,47 @@ fn run() -> Outcome<()> {
     } else {
         (None, None, None)
     };
+    let lexical_summary = run_lexical.then(|| {
+        let people: Vec<_> = observed
+            .iter()
+            .filter(|o| o.category == Category::Person)
+            .map(|o| o.span)
+            .collect();
+        let blocked = coverage_spans(
+            report
+                .entities
+                .iter()
+                .chain(report.identifier_reviews())
+                .filter(|d| d.category() != Category::Person)
+                .map(|d| d.span())
+                .collect(),
+        );
+        let start = Instant::now();
+        let before = process_usage().0;
+        // No reference spans, owners or labels are ever passed to the prototype.
+        let evaluation = lexical::evaluate(body, &people, &blocked);
+        let (after, peak) = process_usage();
+        let wall_us = start.elapsed().as_micros() as u64;
+        let union = coverage_spans(evaluation.edits.clone());
+        let mut pending = [0usize; 3];
+        for o in observed
+            .iter()
+            .filter(|o| o.category == Category::Person && o.group.is_none())
+        {
+            pending[name_coverage(body, o.span, &union) as usize] += 1;
+        }
+        json!({
+            "counts": evaluation.counts,
+            "historical_pending_person_projections": {
+                "covered": pending[2], "partial": pending[1], "uncovered": pending[0],
+            },
+            "projection_wall_us": wall_us,
+            "projection_cpu_us": after.zip(before).and_then(|(a,b)|a.checked_sub(b)),
+            "process_peak_memory_bytes": peak,
+            "reference_coverage": gold.as_ref().map(|g| score_lexical_projections(
+                body, g, &observed, shadow.as_ref(), incremental.as_ref(), &evaluation.edits)),
+        })
+    });
     let summary = json!({
         "schema_version": 1,
         "mode": if oracle.is_some() { "oracle" } else { "automatic" },
@@ -725,6 +903,7 @@ fn run() -> Outcome<()> {
         "stage_counts": trace.counts,
         "identity_evidence": identity_evidence,
         "shadow": shadow_summary,
+        "lexical_experiment": lexical_summary,
         "reference_scores": gold.as_ref().map(|g|score(g,&observed)),
         "strict_rewrite": result,
         "model_load_wall_ms": if oracle.is_some() { None } else { Some(load_ms) },
@@ -764,7 +943,7 @@ fn run() -> Outcome<()> {
 fn main() -> std::process::ExitCode {
     if std::env::args_os().any(|arg| arg == "--help") {
         println!(
-            "m73-identity-diagnostic --txt FILE --out PRIVATE_DIR [--private-report] [--shadow] [--gold JSON] [--focus JSON] (--models DIR --ort FILE | --oracle JSON)"
+            "m73-identity-diagnostic --txt FILE --out PRIVATE_DIR [--private-report] [--shadow] [--lexical] [--gold JSON] [--focus JSON] (--models DIR --ort FILE | --oracle JSON)"
         );
         return std::process::ExitCode::SUCCESS;
     }
@@ -831,6 +1010,73 @@ mod tests {
         assert_eq!(got["reference_mentions_with_comparable_group"], 3);
         assert!(!got.to_string().contains("123456789"));
     }
+    #[test]
+    fn projection_counts_full_partial_unknown_and_unannotated_separately() {
+        let body = "Élie Durand, Nora, Ville.";
+        let n = body.find("Nora").unwrap();
+        let v = body.find("Ville").unwrap();
+        let full = ByteSpan {
+            start: 0,
+            end: body.find(',').unwrap(),
+        };
+        let short = ByteSpan {
+            start: n,
+            end: n + 4,
+        };
+        let other = ByteSpan {
+            start: v,
+            end: v + 5,
+        };
+        let gold = Gold {
+            mentions: vec![
+                GoldMention {
+                    start: 0,
+                    end: full.end,
+                    category: Category::Person,
+                    owner: Some(1),
+                },
+                GoldMention {
+                    start: short.start,
+                    end: short.end,
+                    category: Category::Person,
+                    owner: None,
+                },
+            ],
+            legal_negative: vec![other],
+        };
+        let lexical = [
+            ByteSpan {
+                start: 0,
+                end: "Élie".len(),
+            },
+            short,
+            other,
+        ];
+        let observed = [Observed {
+            span: full,
+            category: Category::Person,
+            group: Some(0),
+        }];
+        let got = score_lexical_projections(body, &gold, &observed, None, None, &lexical);
+        assert_eq!(got["reference_person_mentions"], 2);
+        assert_eq!(got["reference_person_mentions_without_owner"], 1);
+        assert_eq!(got["historical"]["full"], 1);
+        assert_eq!(got["lexical"]["full"], 1);
+        assert_eq!(got["lexical"]["partial"], 1);
+        assert_eq!(got["lexical"]["annotated_legal_negative_touched"], 1);
+        assert_eq!(got["lexical_fully_covered_previously_not_full"], 1);
+        assert_eq!(got["lexical_not_full_previously_fully_covered"], 1);
+        assert!(got["shadow_strict"].is_null());
+        let joined = [
+            lexical[0],
+            ByteSpan {
+                start: body.find("Durand").unwrap(),
+                end: full.end,
+            },
+        ];
+        assert_eq!(name_coverage(body, full, &joined), 2);
+    }
+
     #[test]
     fn gold_rejects_split_utf8_offsets_and_overlaps() {
         let bad: Gold =

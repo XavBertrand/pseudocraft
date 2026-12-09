@@ -202,3 +202,86 @@ Les deux propositions sur décisions existantes sont confirmées sur les
 annotations publiques, sans nouveau lien à partir d'un groupe hérité non
 vérifié. Les 18 bons liens repris ne sont pas des gains de résolution.
 Aucun verdict d'activation n'est établi par les huit cas de développement.
+
+## Expérience lexicale locale
+
+Ajouter `--lexical` à la commande existante `--shadow --gold "$OUT/GOLD.json"`
+pour comparer les quatre projections sur une seule détection. Aucun
+nouvel outil, format d’annotation ou fichier privé n’est nécessaire. Transmettre
+seulement `identity-aggregate.json`. Le moteur de production ne lit ni le
+prototype ni les annotations. Ne pas utiliser le lot indépendant de seize
+documents pour cette expérience.
+
+Pour les huit cas publics :
+
+```bash
+python benchmarks/m7/identity-diagnostic/shadow_public.py "$DIAGNOSTIC" \
+  --models "$MODELS" --ort "$ORT" --lexical
+```
+
+`lexical_experiment.reference_coverage` compare le nombre de mentions
+**personne** dont toutes les lettres sont couvertes, dont une partie est
+couverte, ou qui restent entièrement non couvertes. Une occurrence annotée
+`?` reste sensible même si son propriétaire est indéterminé. Les mêmes
+mentions annotées servent de dénominateur partout. La projection historique
+compte les substitutions automatiques prévues, les modes ombre ceux dont
+l’ancre est renseignée, y compris leurs propositions. Ce ne sont pas des
+exports validés. Les modifications hors annotation ne prouvent pas à elles
+seules une sur-pseudonymisation : une annotation ciblée n’est jamais exhaustive.
+Les plages métier explicitement annotées, lorsqu’il y en a, sont mesurées
+séparément.
+
+Le prototype mesure la couverture, **pas** la résolution des identités : deux
+homonymes exacts restent indiscernables dans leur graphie produite. Une
+bijection entre composants ne reconstitue pas seule une graphie originale
+(casse, accents, ponctuation). L’aller-retour mémoire s’appuie donc aussi sur
+la valeur exacte par occurrence. Un usage en production exigerait un contrat
+compatible avec le dictionnaire, les collisions et la restauration des
+réponses libres ; aucun stockage ni migration n’est introduit ici. Les
+autres catégories et les gardes de production restent inchangées.
+
+La stratégie conserve le partage de patronyme et de prénom, donc aussi des
+indices de fréquence et de lien entre mentions. Elle ne constitue pas une
+anonymisation. Conserver les initiales accroîtrait en plus la possibilité
+de recoupement ; elles ne sont pas réécrites par défaut. Ne pas conclure
+à une réduction de la revue ni à une confidentialité effective sans
+qualification sur des documents annotés et des exports réels.
+
+Les clés replient casse, espaces, apostrophes et traits d’union typographiques
+sans enlever les accents ni traiter NFC/NFD comme équivalents. Le découpage
+admet les formes avec trait d’union, apostrophe ou particule attestée ; il
+s’abstient sur une suite de prénoms séparés par des espaces quand la
+frontière avec le patronyme n’est pas établie. La recherche globale exige
+soit une paire déjà attestée, soit un patronyme attesté avec civilité.
+Une mention Personne isolée peut être couverte si son rôle lexical est unique.
+Une même graphie attestée dans les deux rôles, un chevauchement non résolu
+ou la rencontre d’une autre catégorie détectée font reculer le prototype.
+
+### Premier résultat avec les vrais actifs ONNX
+
+Huit documents publics de développement, 31 mentions Personne annotées,
+dont deux avec propriétaire indéterminé :
+
+| Projection | Complète | Partielle | Absente |
+| --- | ---: | ---: | ---: |
+| Historique | 26 | 0 | 5 |
+| Ombre stricte | 9 | 0 | 22 |
+| Ombre incrémentale | 28 | 0 | 3 |
+| Lexicale | 25 | 0 | 6 |
+
+La projection lexicale couvre deux patronymes que l’historique laisse en
+revue, mais que l’ombre incrémentale couvre déjà. Elle perd trois mentions
+dans le cas des prénoms multiples. Aucun des 44 remplacements de composants
+ne se situe hors d'une plage Personne détectée sur ce petit lot : la
+recherche globale n'y rattrape donc pas de détection manquée. Les 8
+allers-retours lexicaux du TXT sont exacts en mémoire. Aucun remplacement
+en dehors des mentions annotées, mais aucun fragment métier négatif
+annoté sur ce lot : pas d’estimation fiable de la précision en pratique.
+L'oracle de mentions exactes couvre 28/31 en lexical contre 27/31 en
+historique et 29/31 en incrémental : ne pas confondre ce contrôle de
+segmentation avec le résultat ONNX.
+
+Ne pas remplacer le moteur historique par ce prototype. Le prochain test
+utile est le même comparatif sur les 3 à 5 identités annotées localement,
+en gardant séparés le masquage d'un composant et l'identité à laquelle il
+appartient.
