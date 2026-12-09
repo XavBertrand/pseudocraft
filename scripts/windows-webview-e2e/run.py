@@ -260,10 +260,10 @@ class Driver:
         # Native Win32 dialog driver runs outside the WebView, armed before click in case
         # the WebDriver's click waits for the application's modal dialog.
         with subprocess.Popen([
-            "powershell.exe", "-NoProfile", "-STA", "-File",
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-File",
             str(Path(__file__).with_name("native-dialog.ps1").resolve()),
             "-Application", str(exe), "-Title", title, "-Path", str(path),
-            *(["-Save"] if save else []),
+            "-Mode", "Save" if save else "Open",
         ], stderr=subprocess.DEVNULL) as native:
             try:
                 self.click(button_xpath)
@@ -645,12 +645,15 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     assert_selection_count(driver, 2)
     driver.step("merging the selected fragments and checking the prepared replacement")
     driver.button("Fusionner les fragments")
+    # The merged span is a structural edit, not an individually added mention.
+    # Leaving the manual-only filter active hides the row even after Rust has
+    # prepared the exact replacement successfully.
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
     fused = mention_group("motif central")
     fused_alias = alias_value(driver, fused)
     fused_replacement = emitted_alias(driver, mention_row("motif central"))
     check("merged span has no exact replacement", fused_replacement != "motif central")
 
-    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
     driver.step("opening a pending identity decision directly from its status on the map")
     pending = "//button[@data-decision-key and normalize-space(.)='À décider']"
     pending_camille = mention_group("Camille") + pending

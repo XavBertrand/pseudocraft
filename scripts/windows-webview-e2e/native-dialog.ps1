@@ -2,22 +2,43 @@ param(
     [Parameter(Mandatory)][string]$Application,
     [Parameter(Mandatory)][string]$Title,
     [Parameter(Mandatory)][string]$Path,
-    [switch]$Save
+    [ValidateSet('Open', 'Save')][string]$Mode = 'Open',
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
-if ($Save) {
+$saveDialog = $Mode -eq 'Save'
+$stage = 'initialization'
+trap {
+    # Never print the exception message or invocation: either can contain paths.
+    $kind = $_.Exception.GetType().Name
+    Write-Output "Native picker: unexpected error stage=$stage type=$kind"
+    exit 5
+}
+if ($saveDialog) {
+    # Validate the target before using its parent or accessing any fixture.
     # Never submit an existing file or another document with this synthetic harness.
-    $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
+    $stage = 'save_destination'
     if (![IO.Path]::IsPathRooted($Path) -or [IO.Path]::GetFullPath($Path) -cne $Path -or
         [IO.Path]::GetFileName($Path) -cnotin @('synthetic-new.anon.md', 'synthetic-v2.anon.md') -or
-        (Test-Path -LiteralPath $Path) -or
-        !(Test-Path -LiteralPath $fixture -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine
-            'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33') {
+        (Test-Path -LiteralPath $Path)) {
         Write-Output 'Native picker: rejected non-synthetic or existing Save destination'
         exit 4
     }
+    $stage = 'save_fixture'
+    $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
+    $fixtureSha = 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33'
+    if (!(Test-Path -LiteralPath $fixture -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine $fixtureSha) {
+        Write-Output 'Native picker: rejected missing or unverified synthetic PDF'
+        exit 4
+    }
+    Write-Output 'Native picker: synthetic Save target and source verified'
 }
+if ($ValidateOnly) {
+    if (!$saveDialog) { exit 4 }
+    exit 0
+}
+$stage = 'win32_helper'
 # Win32 common dialog controls driven under the same Windows account. Avoid
 # synchronous UIAutomation Invoke on a hosted desktop: it can block even after
 # displaying the native modal, defeating the original script's polling bound.
@@ -190,6 +211,7 @@ $lastFallback = ''
 $loggedStage = $false
 $nativeCount = -1
 while ([DateTime]::UtcNow -lt $end) {
+    $stage = 'find_owned_dialog'
     $owners = @(Get-Process -Name $image -ErrorAction SilentlyContinue | Where-Object Path -eq $Application)
     if ($owners.Count -eq 1) {
         $dialog = [PcSyntheticFileDialog]::Find($owners[0].Id, $Title)
@@ -199,8 +221,9 @@ while ([DateTime]::UtcNow -lt $end) {
                 $fallbackAfter = [DateTime]::UtcNow.AddMilliseconds(700)
             }
             $sawDialog = $true
+            $stage = 'submit_owned_dialog'
             $file = [PcSyntheticFileDialog]::FilenameEdit($dialog)
-            if ($Save -and $file -eq [IntPtr]::Zero) {
+            if ($saveDialog -and $file -eq [IntPtr]::Zero) {
                 $visibleEdits = 0
                 $file = [PcSyntheticFileDialog]::SaveEditBySyntheticDefault($dialog, [ref]$visibleEdits)
                 if ($file -eq [IntPtr]::Zero -and $visibleEdits -ne $nativeCount) {
@@ -220,7 +243,7 @@ while ([DateTime]::UtcNow -lt $end) {
                 $lastStage = $stage
                 $loggedStage = $true
             }
-            if ($Save -and [DateTime]::UtcNow -ge $fallbackAfter) {
+            if ($saveDialog -and [DateTime]::UtcNow -ge $fallbackAfter) {
                 # Wait for the shell provider to materialize its Save controls
                 # and retry within the existing deadline. Driver.dialog also
                 # kills this helper if a cross-process provider stalls.
