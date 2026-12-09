@@ -1,0 +1,131 @@
+name: M7.3 · Ablation civile H/B/H−/C, panels figés
+on:
+  push:
+    branches: [qualification/m73-factorial-7aa1f5d]
+    paths: ['.github/workflows/m73-local-proof-carrier.yml', 'qualification/m73-factorial.bundle']
+permissions:
+  contents: read
+jobs:
+  qualify-seam:
+    name: Q1 Rust et Q2 témoins ONNX, sans Q3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CANDIDATE_SHA: 7aa1f5d30279435287f2763b83cf4aa4d812ea13
+      CANDIDATE_TREE: 5e953e338ae9cb2f4ee9daae347845297376b696
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recover and attest the actual candidate, not the carrier SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          install -d -m 700 "$work" "$work/runtime" "$work/gliner"
+          cp qualification/m73-factorial.bundle "$work/raccord.bundle"
+          printf '%s  %s\n' 8073c65b286c82002207d0d7680e1b89604debf0cedb65da823795c8316b4501 "$work/raccord.bundle" | sha256sum -c
+          git bundle verify "$work/raccord.bundle"
+          git fetch "$work/raccord.bundle" HEAD
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_SHA"
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          git diff --quiet HEAD --
+          printf 'Candidat exact : `%s` ; arbre : `%s`\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Q1 · Rustfmt, Clippy strict and existing tests
+        id: q1
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup component add rustfmt clippy
+          cargo fmt --all -- --check
+          cargo clippy --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic --tests -- -D warnings
+          cargo test --locked -p anonym-core --features native,identity-diagnostics
+          cargo test --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic -- --skip seam_witness_
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Q2 · Fetch exact public model and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          python -m pip download --only-binary=:all: --no-deps --dest "$work/runtime" 'onnxruntime==1.24.3'
+          python benchmarks/m7/identity-diagnostic/run_ablation_campaign.py prepare-ort "$work/runtime"
+          python tools/m3b/prepare-offline-models.py "$work/models" gliner
+          asset=$(python -c 'import json; print(json.load(open("tools/m3b/model-release.json"))["file"])')
+          unzip -q "$work/models/gliner/$asset" -d "$work/gliner"
+      - name: Q2 · W1-W3 native ONNX, readback, restore and historical control
+        id: witnesses
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          python benchmarks/m7/identity-diagnostic/pack_seam_witnesses.py \
+            --models "$work/gliner" --ort "$work/runtime/libonnxruntime.so" \
+            --out "$work/verified" --expected-head "$CANDIDATE_SHA" 
+      - name: Archive only validated public synthetic evidence
+        if: ${{ always() && steps.witnesses.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m73-factorial-witnesses-7aa1f5d
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/m73-q12/verified/txt-seam-witnesses.json
+            ${{ runner.temp }}/m73-q12/verified/SHA256SUMS
+      - name: Q2 · Rejouer les deux panels synthétiques et publics figés
+        id: civil
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-q12"
+          out="$work/civil-verified"
+          mkdir -p "$out"
+          fixture=benchmarks/m7/identity-diagnostic
+          export PSEUDOCRAFT_CONTEXT_PANEL="$PWD/$fixture/context-holdout"
+          for d in b-panel context-holdout; do
+            (cd "$fixture/$d"; sha256sum -c SHA256SUMS)
+            cp "$fixture/$d/manifest.json" "$out/$d-manifest.json"
+            cp "$fixture/$d/SHA256SUMS" "$out/$d-fixtures.sha256"
+          done
+          printf '%s  %s\n' b4909cadc2b018dbc38eef8af37ed778527ee390a54cf69b60963e13978a7418 "$out/b-panel-manifest.json" | sha256sum -c
+          printf '%s  %s\n' 9edc2e83a36c7bf95270c815da4a42468dfff74676f4b444dde35e754ecb88de "$out/context-holdout-manifest.json" | sha256sum -c
+          export PSEUDOCRAFT_SEAM_MODELS="$work/gliner"
+          export PSEUDOCRAFT_SEAM_ORT="$work/runtime/libonnxruntime.so"
+          cargo --config 'profile.test.package.sha2.opt-level=3' test --locked -p gliner-bench --features identity-diagnostics \
+            --bin m73-identity-diagnostic pipeline::b_panel::civil_factorial_frozen_panels -- --exact --ignored --nocapture > "$work/civil.log" 2>&1 || {
+              tail -80 "$work/civil.log"
+              exit 1
+            }
+          sed -n 's/^CIVIL_FACTORIAL_RESULT //p' "$work/civil.log" | jq -s '.' > "$out/civil-offsets.json"
+          jq -e 'length == 2 and ([.[].panel] | sort == ["independent","regression"])' "$out/civil-offsets.json" >/dev/null
+          jq -Sc 'map(.cases[]|del(.factorial))' "$out/civil-offsets.json" > "$work/frozen-controls.json"
+          printf '%s  %s\n' b7cbe9b3654400195aa58487ce144fbe087e81175404839b3f692e590f917483 "$work/frozen-controls.json" | sha256sum -c
+          printf '%s\n' b7cbe9b3654400195aa58487ce144fbe087e81175404839b3f692e590f917483 > "$out/controls-34201b5.sha256"
+          test "$(jq '[.[]|.cases[]|select(.factorial != null)]|length' "$out/civil-offsets.json")" = 28
+          jq -n --arg candidate "$CANDIDATE_SHA" --arg tree "$CANDIDATE_TREE" \
+            --arg model aaa003afb6e272691c58f8ca2e22d0d19de35d073bf903af9efebf1d340f9256 \
+            --arg ort 12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b \
+            '{candidate:$candidate,tree:$tree,model_sha256:$model,onnxruntime_sha256:$ort,retention_days:90,q3:false}' > "$out/manifest.json"
+          (cd "$out"; sha256sum *.json *.sha256 > SHA256SUMS; sha256sum -c SHA256SUMS)
+          echo 'ready=true' >>"$GITHUB_OUTPUT"
+      - name: Archiver les résultats et les empreintes des deux panels
+        if: ${{ always() && steps.civil.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m73-factorial-panels-7aa1f5d
+          retention-days: 90
+          if-no-files-found: error
+          path: ${{ runner.temp }}/m73-q12/civil-verified/
+      - name: Afficher les verdicts séparés
+        if: always()
+        shell: bash
+        env:
+          Q1: ${{ steps.q1.outcome }}
+          Q2_W: ${{ steps.witnesses.outcome }}
+          Q2_C: ${{ steps.civil.outcome }}
+        run: |
+          printf 'Q1 : %s\n\nQ2 témoins : %s\n\nQ2 panels : %s\n\nQ3 : non exécutée.\n' "$Q1" "$Q2_W" "$Q2_C" >> "$GITHUB_STEP_SUMMARY"
