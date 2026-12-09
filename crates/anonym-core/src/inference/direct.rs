@@ -1,4 +1,6 @@
 use super::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+#[cfg(feature = "identity-diagnostics")]
+use crate::txt::identity_diagnostics::{Reason, Stage, raw as diagnostics};
 use ort::{
     session::{Session, builder::GraphOptimizationLevel},
     value::Tensor,
@@ -79,6 +81,20 @@ impl Direct {
         &mut self,
         request: InferenceInput<'_>,
         fingerprint_inputs: bool,
+    ) -> Result<Scan, InferenceError> {
+        self.scan_window_input(
+            request,
+            fingerprint_inputs,
+            #[cfg(feature = "identity-diagnostics")]
+            0,
+        )
+    }
+
+    fn scan_window_input(
+        &mut self,
+        request: InferenceInput<'_>,
+        fingerprint_inputs: bool,
+        #[cfg(feature = "identity-diagnostics")] window_start: usize,
     ) -> Result<Scan, InferenceError> {
         if request.labels.is_empty() || !(0.0..=1.0).contains(&request.threshold) {
             return Err(InferenceError::InvalidInput);
@@ -182,6 +198,8 @@ impl Direct {
             return Err(InferenceError::InvalidOutput);
         }
         let mut candidates = Vec::new();
+        #[cfg(feature = "identity-diagnostics")]
+        let trace_context = diagnostics::context();
         for start in 0..count {
             for width in 0..self.width.min(count - start) {
                 for label in 0..request.labels.len() {
@@ -190,6 +208,18 @@ impl Direct {
                         return Err(InferenceError::InvalidOutput);
                     }
                     let score = 1.0 / (1.0 + (-value).exp());
+                    #[cfg(feature = "identity-diagnostics")]
+                    if let Some(context) = trace_context {
+                        diagnostics::score(
+                            context,
+                            window_start..window_start + request.text.len(),
+                            (window_start + words[start].start())
+                                ..(window_start + words[start + width].end()),
+                            &request.labels[label],
+                            score,
+                            request.threshold,
+                        );
+                    }
                     if score > request.threshold {
                         candidates.push((start, start + width, label, score));
                     }
@@ -307,34 +337,87 @@ impl ProductionModel {
         output: &mut Vec<EntitySpan>,
     ) -> Result<(), InferenceError> {
         let text = &request.text[window.clone()];
-        let scanned = self.0.scan(
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::window(
+            Stage::ModelWindow,
+            Reason::WindowOpened,
+            window.clone(),
+            None,
+            request.threshold,
+            None,
+        );
+        let scanned = self.0.scan_window_input(
             InferenceInput {
                 text,
                 labels: request.labels,
                 threshold: request.threshold,
             },
             false,
+            #[cfg(feature = "identity-diagnostics")]
+            window.start,
         );
         match scanned {
-            Ok(scan) => output.extend(scan.candidates(request.labels).map(|mut span| {
-                span.start += window.start;
-                span.end += window.start;
-                span
-            })),
+            Ok(scan) => {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::window(
+                    Stage::ModelWindow,
+                    Reason::WindowScored,
+                    window.clone(),
+                    None,
+                    request.threshold,
+                    Some((scan.word_count(), scan.subtokens, scan.candidates.len())),
+                );
+                output.extend(scan.candidates(request.labels).map(|mut span| {
+                    span.start += window.start;
+                    span.end += window.start;
+                    span
+                }));
+            }
             Err(InferenceError::InputLimit) => {
                 let words: Vec<_> = WORDS.find_iter(text).collect();
                 // A single oversized token cannot be interpreted with the pinned tokenizer.
                 if words.len() < 2 {
+                    #[cfg(feature = "identity-diagnostics")]
+                    diagnostics::window(
+                        Stage::ModelWindow,
+                        Reason::WindowFailed,
+                        window,
+                        None,
+                        request.threshold,
+                        None,
+                    );
                     return Err(InferenceError::InputLimit);
                 }
                 let mid = words.len() / 2;
                 let overlap = 11.min((words.len() - 2) / 4);
                 let left = window.start + words[mid + overlap - 1].end();
                 let right = window.start + words[mid - overlap].start();
+                #[cfg(feature = "identity-diagnostics")]
+                for child in [window.start..left, right..window.end] {
+                    diagnostics::window(
+                        Stage::ModelWindow,
+                        Reason::WindowSplitForTokenBudget,
+                        window.clone(),
+                        Some(child),
+                        request.threshold,
+                        None,
+                    );
+                }
                 self.scan_window(request, window.start..left, output)?;
                 self.scan_window(request, right..window.end, output)?;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::window(
+                    Stage::ModelWindow,
+                    Reason::WindowFailed,
+                    window,
+                    None,
+                    request.threshold,
+                    None,
+                );
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -372,6 +455,19 @@ impl InferenceEngine for ProductionModel {
                 .and_then(|i| words.get(i))
                 .or(words.last())
                 .map_or(chunk.end, |word| chunk.end.max(word.end()));
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::window(
+                Stage::Chunk,
+                if previous.as_ref() != Some(&(start..end)) {
+                    Reason::WindowOpened
+                } else {
+                    Reason::DuplicateWindow
+                },
+                chunk.clone(),
+                Some(start..end),
+                request.threshold,
+                None,
+            );
             if previous.as_ref() != Some(&(start..end)) {
                 self.scan_window(&request, start..end, &mut output)?;
                 previous = Some(start..end);

@@ -173,8 +173,30 @@ impl TxtSession {
                     for (owner, form) in claims {
                         let owner_key = (item.category, owner.clone());
                         let Some(base) = staged.names.get(&owner_key) else {
+                            #[cfg(feature = "identity-diagnostics")]
+                            crate::txt::identity_diagnostics::evidence(
+                                item.span, item.category, &owner, form,
+                                crate::txt::identity_diagnostics::EvidenceState::Review {
+                                    technical_fit: crate::txt::identity_diagnostics::TechnicalFit::NoStagedBase,
+                                },
+                            );
                             continue;
                         };
+                        #[cfg(feature = "identity-diagnostics")]
+                        {
+                            let explicit_separation = separate_owner(&owner);
+                            let assignment_conflict = conflicts.contains(&item.span);
+                            use crate::txt::identity_diagnostics::{self, EvidenceState, TechnicalFit};
+                            let technical_fit = match (explicit_separation, assignment_conflict) {
+                                (true, true) => TechnicalFit::SeparationAndConflict,
+                                (true, false) => TechnicalFit::ExplicitSeparation,
+                                (false, true) => TechnicalFit::AssignmentConflict,
+                                (false, false) => TechnicalFit::Compatible,
+                            };
+                            identity_diagnostics::evidence(
+                                item.span, item.category, &owner, form, EvidenceState::Review { technical_fit },
+                            );
+                        }
                         candidates.push(IdentityCandidate {
                             id: id(owner_key.clone()),
                             original: labels

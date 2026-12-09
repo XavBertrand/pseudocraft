@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "counts": {
+    "cases": 16,
+    "mentions": 63,
+    "indeterminable": 8,
+    "critical_negative_pairs": 35
+  },
+  "totals": {
+    "cases": {
+      "count": 16
+    },
+    "mentions": {
+      "reference": 63,
+      "indeterminable": 8
+    },
+    "automatic_status": {
+      "automatic_group": 44,
+      "identity_conflict": 7,
+      "missing": 11,
+      "ambiguous_identity": 1
+    },
+    "oracle_status": {
+      "automatic_group": 52,
+      "identity_conflict": 9,
+      "ambiguous_identity": 2
+    },
+    "mention_transitions": {
+      "automatic_group->automatic_group": 43,
+      "identity_conflict->identity_conflict": 6,
+      "missing->automatic_group": 8,
+      "automatic_group->ambiguous_identity": 1,
+      "ambiguous_identity->ambiguous_identity": 1,
+      "identity_conflict->automatic_group": 1,
+      "missing->identity_conflict": 3
+    },
+    "unknown_owner_automatically_grouped": {
+      "automatic": 0,
+      "oracle": 4
+    },
+    "all_document_mandatory_decisions": {
+      "automatic": 8,
+      "oracle": 11
+    },
+    "same_owner": {
+      "same->same": 5,
+      "not_comparable->not_comparable": 7,
+      "not_comparable->different": 8,
+      "different->different": 4,
+      "same->not_comparable": 1
+    },
+    "different_owners": {
+      "same->same": 6,
+      "different->different": 27,
+      "not_comparable->not_comparable": 9,
+      "not_comparable->different": 6,
+      "different->not_comparable": 1
+    },
+    "critical_different_owner_pairs": {
+      "same->same": 4,
+      "not_comparable->not_comparable": 7,
+      "different->different": 19,
+      "not_comparable->different": 5
+    }
+  }
+}

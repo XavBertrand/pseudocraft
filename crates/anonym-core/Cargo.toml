@@ -19,6 +19,7 @@ tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"
 
 [features]
 native = ["dep:ort", "dep:tokenizers"]
+identity-diagnostics = []
 
 [[example]]
 name = "m3a_synthetic"
