@@ -1,0 +1,94 @@
+name: M7.3 · Ablation lexicale publique
+
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        type: boolean
+        description: Exécuter aussi les variantes V1 à V3
+        default: false
+      v4_mask:
+        type: string
+        description: "V4 : avec full, variantes à combiner (exemple : v1,v3), vide pour désactiver V4"
+        default: ""
+  # Bootstrap on the opt-in PR introducing the workflow, since a workflow
+  # declared only on the PR branch cannot be manually dispatched yet.
+  pull_request:
+    paths:
+      - ".github/workflows/m73-lexical-ablation.yml"
+      - "benchmarks/m7/identity-diagnostic/run_ablation_campaign.py"
+      - "crates/gliner-bench/src/bin/m73_identity_diagnostic/**"
+      - "crates/gliner-bench/src/bin/m73_identity_diagnostic.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m73-lexical-ablation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lexical-ablation:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.number == 37 &&
+       github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      ABLATION_FULL: ${{ (inputs.full || github.event_name == 'pull_request') && '1' || '0' }}
+      ABLATION_V4_MASK: ${{ github.event_name == 'pull_request' && 'v2,v3' || inputs.v4_mask || '' }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/m7-campaign-cache
+          key: m7-campaign-public-v1-${{ hashFiles('benchmarks/m7/external-corpora.json', 'tools/m3b/model-release.json', 'tools/m2/local-model.sha256') }}
+      - name: Prepare the pinned public corpus and local model assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-lexical-ablation"
+          cache="$RUNNER_TEMP/m7-campaign-cache"
+          mkdir -p "$work/runtime" "$work/raw" "$cache"
+          chmod 700 "$work/raw"
+          python -m pip install --disable-pip-version-check 'pyarrow==26.0.1'
+          python -m pip download --only-binary=:all: --no-deps --dest "$work/runtime" 'onnxruntime==1.24.3'
+          python benchmarks/m7/identity-diagnostic/run_ablation_campaign.py prepare-ort "$work/runtime"
+          if ! test -f "$cache/gliner-model/model.onnx"; then
+            python tools/m3b/prepare-offline-models.py "$work/models" gliner
+            asset=$(python -c 'import json; print(json.load(open("tools/m3b/model-release.json"))["file"])')
+            mkdir -p "$cache/gliner-model"
+            unzip -q "$work/models/gliner/$asset" -d "$cache/gliner-model"
+            rm -f -- "$work/models/gliner/$asset"
+          fi
+          python benchmarks/m7/external_corpora.py --fetch --datasets gretel-fr-finance fr-pii-bench openpii-fr \
+            --profile baseline --cache "$cache/public" --output "$work/public.json" --stats "$work/corpus-stats.json"
+      - name: Build the diagnostic executable, not the exporter
+        run: cargo build --release --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic
+      - name: Run matched lexical modes and validate the shareable aggregate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/m73-lexical-ablation"
+          python benchmarks/m7/identity-diagnostic/run_ablation_campaign.py run \
+            --binary target/release/m73-identity-diagnostic \
+            --corpus "$work/public.json" \
+            --models "$RUNNER_TEMP/m7-campaign-cache/gliner-model" \
+            --ort "$work/runtime/libonnxruntime.so" \
+            --work "$work/raw" \
+            --artifact "$work/verified/lexical-campaign.json"
+      - name: Archive the verified aggregate only
+        uses: actions/upload-artifact@v7
+        with:
+          name: m73-lexical-ablation-public
+          retention-days: 30
+          if-no-files-found: error
+          path: ${{ runner.temp }}/m73-lexical-ablation/verified/lexical-campaign.json

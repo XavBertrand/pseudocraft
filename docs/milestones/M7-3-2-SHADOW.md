@@ -373,3 +373,67 @@ aucun intervalle global, n'en introduit aucun nouveau et que les tests
 d'homographes gardent leur portée : fusionner les marqueurs n'est pas
 corriger les faux positifs de la propagation. Les nouvelles substitutions
 exactes sont comptées séparément des marqueurs coalescés.
+
+### Campagne d'ablation du dictionnaire unique
+
+Révision de V0 : `f6d1f18f4666dd84a9ea3483d9fce2bbb21b7dc5`.
+La référence historique est le chemin effectif de cette même révision ;
+l'exhaustif à deux espaces d'alias et V0 relisent la même détection. Le
+binaire est indépendant de l'application. Aucun plan lexical n'est exporté.
+
+- V1 : une plage d'apprentissage doit être couverte par **un** candidat
+  Personne admis de source modèle ou règle. Ni la réunion de plusieurs plages
+  adjacentes, ni le rattachement/propagation déjà effectué ne constituent
+  une source indépendante.
+- V2 : une plage que le parseur décompose doit garder une structure de nom
+  plausible, même si sa plage entière a été admise. Cette ablation
+  n'applique pas le filtre de provenance de V1.
+- V3 : une proposition lexicale tardive ne peut pas écraser, ni scinder,
+  une plage non-Personne présente dans le plan de référence. Les clés
+  apprises ne sont pas modifiées par ce contrôle.
+- V4 : combinaison **explicite** des garde-fous qualifiés, pas d'activation
+  implicite des trois. Les emplacements exacts restants sont évalués
+  sur le même lot avant de choisir la combinaison.
+
+```bash
+# Même commande locale avec les actifs épinglés ; --out doit être neuf.
+./scripts/run-m73-identity-diagnostic.sh --txt "$TXT" --models "$MODELS" \
+  --ort "$ORT" --shadow --lexical --ablation-full --gold "$GOLD" --out "$OUT"
+python3 benchmarks/m7/identity-diagnostic/shadow_public.py "$DIAGNOSTIC" \
+  --models "$MODELS" --ort "$ORT" --lexical --ablation-full
+# Grand lot exactement épinglé, première passe avec seulement historique/exhaustif/V0.
+"$DIAGNOSTIC" --ablation-corpus "$M7_PUBLIC_3143" --models "$MODELS" \
+  --ort "$ORT" --out "$PUBLIC_OUT"
+# Les ablations sont disponibles après qualification locale, et V4 si justifiée :
+# ajouter --ablation-full [--v4-mask v2,v3] à la commande du corpus.
+```
+
+Le corpus est exact si son SHA-256 est `b39943b9630b5c0518bfbfa2076959809cd293c671bf6ddfa33f858617dd966f`
+et l'ensemble de ses identifiants est vérifié. Le lot contient 443 textes
+Gretel, 300 FR-PII-Bench et 2 400 OpenPII-FR. Les ressources et versions de
+GLiNER et ONNX Runtime sont celles de la campagne M7 existante.
+
+Le rapport compare en mémoire chaque intervalle annoté, puis ne sort que
+les compteurs appariés par catégorie et corpus. La précision exacte est
+celle des **intervalles** émis par rapport aux annotations ; découper un
+nom en composants peut perdre des correspondances exactes sans diminuer le
+masquage des lettres. Une prédiction sans équivalent exact n'est pas
+nécessairement un faux positif sémantique. Les plages explicitement
+protégées sont comptées séparément. Les résidus critiques **de projection**
+ne constituent pas des fuites dans un export. Les restaurations lexicales
+sont vérifiées sur le texte en mémoire ; l'historique ne restaure que les
+vrais exports produits après ses gardes. La revue de production n'est pas
+court-circuitée. Le pic mémoire est commun au processus ; les coûts de
+projection par mode excluent la détection ONNX partagée. Les plans et
+références d'un document réel restent dans un dossier privé hors dépôt.
+
+Pour le premier rejeu complet de la PR #37, V4 combine V2 et V3 : la
+première réduit des faux positifs de propagation dans la qualification
+locale, la seconde protège les catégories déjà présentes. V1 n'ajoute pas
+de gain mesuré à ce stade. Ce choix est comparatif, pas une recommandation
+d'activation. Sur les huit cas publics avec ONNX, V0 à V4 couvrent 31/31
+mentions annotées ; sur trois témoins synthétiques complémentaires,
+V3 et V4 couvrent 6/9 plages typées Personne, contre 9/9 pour V0 à V2.
+Cela ne démontre pas une fuite en sortie, mais constitue une régression
+de couverture typée à surveiller. Les trois faux positifs annotés des
+témoins sont inchangés.

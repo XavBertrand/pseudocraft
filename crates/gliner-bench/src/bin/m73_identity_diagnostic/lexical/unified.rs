@@ -36,6 +36,15 @@ pub(crate) fn evaluate_unified(
     people: &[ByteSpan],
     exhaustive: &Exhaustive,
 ) -> Unified {
+    evaluate_unified_with(text, people, exhaustive, &[])
+}
+
+pub(super) fn evaluate_unified_with(
+    text: &str,
+    people: &[ByteSpan],
+    exhaustive: &Exhaustive,
+    protects: &[ByteSpan],
+) -> Unified {
     if exhaustive.counts["status"] != "ok" {
         return Unified {
             edits: vec![],
@@ -76,6 +85,7 @@ pub(crate) fn evaluate_unified(
     }
     let mut singleton_covered = 0;
     let mut singleton_overlaps = 0;
+    let mut protected_singletons = 0;
     let mut global_roles = BTreeMap::<&str, u8>::new();
     for (key, family) in &exhaustive.discovered {
         *global_roles.entry(key).or_default() |= if *family { 2 } else { 1 };
@@ -85,6 +95,10 @@ pub(crate) fn evaluate_unified(
     let mut ordered: Vec<_> = candidates.into_iter().collect();
     ordered.sort_unstable_by_key(|b| (std::cmp::Reverse(b.end - b.start), *b));
     for part in ordered {
+        if super::touches(protects, part) {
+            protected_singletons += 1;
+            continue;
+        }
         if let Some((_, before)) = planned.range(..part.end).next_back()
             && before.end > part.start
         {
@@ -116,26 +130,30 @@ pub(crate) fn evaluate_unified(
             evidence_counts[usize::from(*global_roles.get(name.as_str()).unwrap_or(&0))] += 1;
         }
     }
+    let mut counts = json!({
+        "status": if ok { "ok" } else { "ledger_verification_failed" },
+        "unified_keys": unified_keys,
+        "unified_keys_by_role_evidence": {
+            "unknown": evidence_counts[0], "given_only": evidence_counts[1],
+            "family_only": evidence_counts[2], "both": evidence_counts[3]
+        },
+        "existing_role_keys_coalesced": coalesced,
+        "existing_edits_on_coalesced_keys": alias_edits,
+        "existing_exhaustive_edits_retained": if ok { original_count } else { 0 },
+        "additional_exact_local_singletons": if ok { added_spans } else { 0 },
+        "additional_local_only_keys": if ok { local_only.len() } else { 0 },
+        "additional_global_matches": 0,
+        "singleton_proposals_already_covered": singleton_covered,
+        "singleton_proposals_partially_overlapping": singleton_overlaps,
+        "component_edits": if ok { edits.len() } else { 0 },
+        "marker_namespace_disjoint": disjoint,
+        "exact_roundtrip": restores
+    });
+    if !protects.is_empty() {
+        counts["protected_other_category_singletons_rejected"] = json!(protected_singletons);
+    }
     Unified {
-        counts: json!({
-            "status": if ok { "ok" } else { "ledger_verification_failed" },
-            "unified_keys": unified_keys,
-            "unified_keys_by_role_evidence": {
-                "unknown": evidence_counts[0], "given_only": evidence_counts[1],
-                "family_only": evidence_counts[2], "both": evidence_counts[3]
-            },
-            "existing_role_keys_coalesced": coalesced,
-            "existing_edits_on_coalesced_keys": alias_edits,
-            "existing_exhaustive_edits_retained": if ok { original_count } else { 0 },
-            "additional_exact_local_singletons": if ok { added_spans } else { 0 },
-            "additional_local_only_keys": if ok { local_only.len() } else { 0 },
-            "additional_global_matches": 0,
-            "singleton_proposals_already_covered": singleton_covered,
-            "singleton_proposals_partially_overlapping": singleton_overlaps,
-            "component_edits": if ok { edits.len() } else { 0 },
-            "marker_namespace_disjoint": disjoint,
-            "exact_roundtrip": restores
-        }),
+        counts,
         edits: if ok { edits } else { vec![] },
     }
 }

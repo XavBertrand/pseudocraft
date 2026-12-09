@@ -69,7 +69,11 @@ def main():
     parser.add_argument("--models", type=Path)
     parser.add_argument("--ort", type=Path)
     parser.add_argument("--lexical", action="store_true")
+    parser.add_argument("--ablation-full", action="store_true")
+    parser.add_argument("--v4-mask")
     args = parser.parse_args()
+    if (args.ablation_full and (not args.lexical or args.models is None)) or (args.v4_mask and not args.ablation_full):
+        parser.error("ablations require --lexical and verified --models/--ort")
     if (args.models is None) != (args.ort is None):
         parser.error("--models and --ort must be supplied together")
     binary = args.binary.resolve(strict=True)
@@ -105,9 +109,13 @@ def main():
                 target.mkdir(mode=0o700)
                 if fingerprint() != binary_hash:
                     raise RuntimeError("diagnostic executable changed during the campaign")
+                enabled_ablation = mode == "onnx" and args.ablation_full
                 call_binary([str(binary), "--txt", str(source), "--gold", str(gold),
                              "--out", str(target), "--shadow",
-                             *(["--lexical"] if args.lexical else []), *flags])
+                             *(["--lexical"] if args.lexical else []),
+                             *(["--ablation-full"] if enabled_ablation else []),
+                             *(["--v4-mask", args.v4_mask] if enabled_ablation and args.v4_mask else []),
+                             *flags])
                 if fingerprint() != binary_hash:
                     raise RuntimeError("diagnostic executable changed during the campaign")
                 result = json.loads((target / "identity-aggregate.json").read_bytes())
@@ -115,6 +123,18 @@ def main():
                 if shadow["status"] != "observed":
                     raise RuntimeError("public comparison has incomplete evidence")
                 results[mode] = {"counts": result["counts"], **shadow}
+                if enabled_ablation:
+                    variants = result["lexical_ablations"]
+                    expected = {"v1", "v2", "v3"} | ({"v4"} if args.v4_mask else set())
+                    if set(variants) != expected:
+                        raise RuntimeError("an expected lexical mode is missing")
+                    for v in variants.values():
+                        if v["counts"]["status"] != "ok" or not v["counts"]["native_execution"] or not v["counts"]["exact_roundtrip"]:
+                            raise RuntimeError("native ablation did not execute and restore")
+                        rc = v["reference_coverage"]
+                        if sum(rc["lexical"][k] for k in ("full", "partial", "uncovered")) != rc["reference_person_mentions"]:
+                            raise RuntimeError("ablation denominator differs")
+                    results[mode]["lexical_ablations"] = variants
                 if args.lexical:
                     for key in ("lexical_experiment", "lexical_exhaustive_experiment"):
                         lex = result[key]

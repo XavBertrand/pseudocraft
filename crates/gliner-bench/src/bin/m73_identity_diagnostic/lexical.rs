@@ -5,6 +5,9 @@ pub(super) use exhaustive::{Exhaustive, evaluate_exhaustive, exhaustive_key};
 #[path = "lexical/unified.rs"]
 mod unified;
 pub(super) use unified::{Unified, evaluate_unified};
+#[path = "lexical/ablation.rs"]
+mod ablation;
+pub(super) use ablation::{AblationPolicy, LexicalEvidence, evaluate_ablation};
 
 use anonym_core::txt::ByteSpan;
 use regex::Regex;

@@ -19,6 +19,10 @@ use std::{
     time::Instant,
 };
 
+#[path = "m73_identity_diagnostic/ablation_cli.rs"]
+mod ablation_cli;
+#[path = "m73_identity_diagnostic/campaign.rs"]
+mod campaign;
 #[path = "m73_identity_diagnostic/lexical.rs"]
 mod lexical;
 
@@ -792,7 +796,12 @@ fn run() -> Outcome<()> {
     let mut private = false;
     let mut run_shadow = false;
     let mut run_lexical = false;
+    let mut ablation_full = false;
     while let Some(flag) = input.next() {
+        if flag == "--ablation-full" && !ablation_full {
+            ablation_full = true;
+            continue;
+        }
         if flag == "--lexical" && !run_lexical {
             run_lexical = true;
             continue;
@@ -808,7 +817,15 @@ fn run() -> Outcome<()> {
         let flag = flag.to_str().ok_or("invalid flag")?;
         if !matches!(
             flag,
-            "--txt" | "--out" | "--models" | "--ort" | "--gold" | "--oracle" | "--focus"
+            "--txt"
+                | "--out"
+                | "--models"
+                | "--ort"
+                | "--gold"
+                | "--oracle"
+                | "--focus"
+                | "--ablation-corpus"
+                | "--v4-mask"
         ) {
             return Err("unknown flag");
         }
@@ -827,6 +844,35 @@ fn run() -> Outcome<()> {
             .map(PathBuf::as_path)
             .ok_or("required argument missing")
     };
+    let combined = args
+        .get("--v4-mask")
+        .map(|p| ablation_cli::Selection::parse(p.to_str().ok_or("invalid V4 mask")?))
+        .transpose()?;
+    if combined.is_some() && !ablation_full {
+        return Err("V4 selection requires --ablation-full");
+    }
+    if let Some(corpus) = args.get("--ablation-corpus") {
+        if private
+            || run_shadow
+            || run_lexical
+            || ["--oracle", "--txt", "--gold", "--focus"]
+                .iter()
+                .any(|k| args.contains_key(*k))
+        {
+            return Err("public corpus mode does not accept private report or local inputs");
+        }
+        return campaign::run(
+            corpus,
+            path("--models")?,
+            path("--ort")?,
+            path("--out")?,
+            ablation_full,
+            combined,
+        );
+    }
+    if ablation_full && !run_lexical {
+        return Err("local ablations require --lexical");
+    }
     let output = output_directory(path("--out")?)?;
     let input = read_local(path("--txt")?, MAX_TEXT)?;
     let raw = std::str::from_utf8(&input).map_err(|_| "TXT must be UTF-8")?;
@@ -1008,6 +1054,7 @@ fn run() -> Outcome<()> {
                 body, g, &observed, shadow.as_ref(), incremental.as_ref(), &evaluation.edits)),
         })
     });
+    let mut lexical_reference = None;
     let exhaustive_summary = run_lexical.then(|| {
         let (people, blocked) = lexical_inputs();
         let start = Instant::now();
@@ -1020,6 +1067,13 @@ fn run() -> Outcome<()> {
         let unified: lexical::Unified = lexical::evaluate_unified(body, &people, &evaluation);
         let unified_after = process_usage().0;
         let unified_wall_us = unified_start.elapsed().as_micros() as u64;
+        if private {
+            lexical_reference = Some(json!({
+                "choices": evaluation.edits.iter().map(|b|json!({"span":b})).collect::<Vec<_>>(),
+                "roots": evaluation.accepted_root_components.iter().map(|(b,family)|json!({"span":b,"family":family})).collect::<Vec<_>>(),
+                "unified_edits": unified.edits,
+            }));
+        }
         json!({
             "unified": {
                 "counts": unified.counts,
@@ -1038,6 +1092,18 @@ fn run() -> Outcome<()> {
                 body, g, &trace, &people, &evaluation)),
         })
     });
+    let ablations = ablation_full.then(|| {
+        let (people, blocked) = lexical_inputs();
+        let evidence = ablation_cli::Evidence::from(&trace, &report, oracle.is_some());
+        ablation_cli::run(body, &people, &blocked, &evidence, combined)
+    });
+    let ablation_summary = ablations.as_ref().map(|plans| plans.iter().map(|(&mode, m)| {
+        let reference_coverage = (m.value.counts["status"]=="ok").then(|| gold.as_ref().map(|g|
+            score_lexical_projections(body,g,&observed,shadow.as_ref(),incremental.as_ref(),&m.value.edits)
+        )).flatten();
+        (mode,json!({"counts":m.value.counts,"projection_wall_us":m.wall_us,"projection_cpu_us":m.cpu_us,
+            "reference_coverage":reference_coverage}))
+    }).collect::<BTreeMap<_,_>>());
     let summary = json!({
         "schema_version": 1,
         "mode": if oracle.is_some() { "oracle" } else { "automatic" },
@@ -1056,6 +1122,8 @@ fn run() -> Outcome<()> {
         "shadow": shadow_summary,
         "lexical_experiment": lexical_summary,
         "lexical_exhaustive_experiment": exhaustive_summary,
+        "lexical_ablations": ablation_summary,
+        "v4_mask": combined.map(ablation_cli::Selection::names).unwrap_or_default(),
         "reference_scores": gold.as_ref().map(|g|score(g,&observed)),
         "strict_rewrite": result,
         "model_load_wall_ms": if oracle.is_some() { None } else { Some(load_ms) },
@@ -1086,6 +1154,9 @@ fn run() -> Outcome<()> {
                     "pseudonym":output.get(d.output.start..d.output.end),
                 })).collect::<Vec<_>>()
             }),
+            "lexical_reference": lexical_reference,
+            "ablation_edits": ablations.as_ref().map(|plans| plans.iter().filter(|(_,m)|m.value.counts["status"]=="ok")
+                .map(|(&k,m)|(k,&m.value.edits)).collect::<BTreeMap<_,_>>()),
             "summary": summary,
         });
         write_json(&output, "identity-private.json", &private_value)?;
@@ -1096,6 +1167,12 @@ fn main() -> std::process::ExitCode {
     if std::env::args_os().any(|arg| arg == "--help") {
         println!(
             "m73-identity-diagnostic --txt FILE --out PRIVATE_DIR [--private-report] [--shadow] [--lexical] [--gold JSON] [--focus JSON] (--models DIR --ort FILE | --oracle JSON)"
+        );
+        println!(
+            "m73-identity-diagnostic --ablation-corpus PINNED_JSON --models DIR --ort FILE --out DIR [--ablation-full] [--v4-mask v1,v3]"
+        );
+        println!(
+            "For a local TXT use --lexical --ablation-full to evaluate V1/V2/V3 independently."
         );
         return std::process::ExitCode::SUCCESS;
     }

@@ -17,6 +17,8 @@ pub(crate) struct Exhaustive {
     pub(crate) edits: Vec<ByteSpan>,
     pub(crate) counts: Value,
     pub(crate) discovered: BTreeSet<(String, bool)>,
+    /// Local retained seed offsets only. Never serialize into an aggregate.
+    pub(crate) accepted_root_components: Vec<(ByteSpan, bool)>,
     pub(super) selected: Vec<Component>,
 }
 
@@ -110,6 +112,18 @@ pub(crate) fn evaluate_exhaustive(
     people: &[ByteSpan],
     blocked: &[ByteSpan],
 ) -> Exhaustive {
+    evaluate_exhaustive_with(text, people, blocked, &[], &mut |_, _, _| true)
+}
+
+pub(super) type RootFilters<'a> = &'a mut dyn FnMut(ByteSpan, ByteSpan, &[ByteSpan]) -> bool;
+
+pub(super) fn evaluate_exhaustive_with(
+    text: &str,
+    people: &[ByteSpan],
+    blocked: &[ByteSpan],
+    protects: &[ByteSpan],
+    allow_root: RootFilters<'_>,
+) -> Exhaustive {
     let words: Vec<_> = token_re()
         .find_iter(text)
         .map(|w| ByteSpan {
@@ -132,6 +146,9 @@ pub(crate) fn evaluate_exhaustive(
             } else if b.end - b.start <= 2 * MAX_COMPONENT_BYTES
                 && let Some(parts) = parsed(surface(text, b), b.start)
             {
+                if !allow_root(range, b, p) {
+                    continue;
+                }
                 if let Some((r, _)) = reverse(text, p).filter(|(_, n)| *n == p.len()) {
                     ambiguous_order.push((
                         parts,
@@ -170,8 +187,10 @@ pub(crate) fn evaluate_exhaustive(
     let mut dictionaries = BTreeMap::<String, u8>::new();
     let mut exact_roles = BTreeMap::<ByteSpan, u8>::new();
     let mut limited_keys = 0;
+    let mut accepted_root_components = BTreeSet::new();
     for (b, role) in anchors.iter().flatten().copied() {
         if let Some(k) = useful_key(text, b) {
+            accepted_root_components.insert((b, role == Role::Family));
             *dictionaries.entry(k).or_default() |= bit(role);
             *exact_roles.entry(b).or_default() |= bit(role);
         } else {
@@ -243,7 +262,12 @@ pub(crate) fn evaluate_exhaustive(
     let mut selected = BTreeMap::<usize, Component>::new();
     let mut overlap_rejected = 0;
     let mut selected_unresolved = 0;
+    let mut protected_rejected = 0;
     for (b, role, _, unresolved) in candidates {
+        if touches(protects, b) {
+            protected_rejected += 1;
+            continue;
+        }
         let occupied = selected
             .range(..b.end)
             .next_back()
@@ -280,32 +304,37 @@ pub(crate) fn evaluate_exhaustive(
         vec![]
     };
     let edits = selected.iter().map(|&(b, _)| b).collect::<Vec<_>>();
+    let mut counts = json!({
+        "status": if restores && collision_free { "ok" } else { "ledger_verification_failed" },
+        "parsed_person_anchors": anchors.len(),
+        "confirmed_reverse_anchors": confirmed_reverse,
+        "unconfirmed_order_anchors": unconfirmed_order,
+        "unsupported_or_partial_anchors": unsupported,
+        "untyped_single_component_anchors": untyped_anchors,
+        "keys_excluded_by_component_budget": limited_keys,
+        "discovered_given_keys": dictionaries.values().filter(|&&bits| bits & 1 != 0).count(),
+        "discovered_family_keys": dictionaries.values().filter(|&&bits| bits & 2 != 0).count(),
+        "discovered_dual_role_keys": dictionaries.values().filter(|&&bits| bits == 3).count(),
+        "candidates_with_dual_role": dual,
+        "candidates_with_unresolved_role": unresolved_role,
+        "edits_with_unresolved_role": if restores && collision_free { selected_unresolved } else { 0 },
+        "overlap_candidates_not_applied": overlap_rejected,
+        "given_keys": given_keys,
+        "family_keys": family_keys,
+        "component_edits": edits.len(),
+        "components_outside_person_ranges": edits.iter().filter(|&&b| !touches(&known_people, b)).count(),
+        "components_overlapping_other_category": edits.iter().filter(|&&b| touches(&known_other, b)).count(),
+        "marker_namespace_disjoint": collision_free,
+        "exact_roundtrip": restores
+    });
+    if !protects.is_empty() {
+        counts["protected_other_category_candidates_rejected"] = json!(protected_rejected);
+    }
     Exhaustive {
-        counts: json!({
-            "status": if restores && collision_free { "ok" } else { "ledger_verification_failed" },
-            "parsed_person_anchors": anchors.len(),
-            "confirmed_reverse_anchors": confirmed_reverse,
-            "unconfirmed_order_anchors": unconfirmed_order,
-            "unsupported_or_partial_anchors": unsupported,
-            "untyped_single_component_anchors": untyped_anchors,
-            "keys_excluded_by_component_budget": limited_keys,
-            "discovered_given_keys": dictionaries.values().filter(|&&bits| bits & 1 != 0).count(),
-            "discovered_family_keys": dictionaries.values().filter(|&&bits| bits & 2 != 0).count(),
-            "discovered_dual_role_keys": dictionaries.values().filter(|&&bits| bits == 3).count(),
-            "candidates_with_dual_role": dual,
-            "candidates_with_unresolved_role": unresolved_role,
-            "edits_with_unresolved_role": if restores && collision_free { selected_unresolved } else { 0 },
-            "overlap_candidates_not_applied": overlap_rejected,
-            "given_keys": given_keys,
-            "family_keys": family_keys,
-            "component_edits": edits.len(),
-            "components_outside_person_ranges": edits.iter().filter(|&&b| !touches(&known_people, b)).count(),
-            "components_overlapping_other_category": edits.iter().filter(|&&b| touches(&known_other, b)).count(),
-            "marker_namespace_disjoint": collision_free,
-            "exact_roundtrip": restores
-        }),
+        counts,
         edits,
         discovered,
+        accepted_root_components: accepted_root_components.into_iter().collect(),
         selected,
     }
 }
