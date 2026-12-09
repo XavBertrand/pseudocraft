@@ -2,6 +2,19 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
+// Synthetic WebView2 qualification hook. It only observes; it cannot change the
+// native command, arguments, or return value and is unset during normal use.
+function observedReviewInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  const result = invoke<T>(command, args);
+  try {
+    (window as Window & { __syntheticObserveReview?: (name: string, args: Record<string, unknown>,
+      result: Promise<unknown>) => void }).__syntheticObserveReview?.(command, args, result);
+  } catch {
+    // Recorder failures must not affect the native service call.
+  }
+  return result;
+}
+
 const messages: Record<ServiceError, string> = {
   unsupported_file: "Format non pris en charge. Choisissez un fichier DOCX, XLSX, PPTX ou TXT.",
   pdf_image_content: "Ce PDF contient une image ou une page sans texte vérifiable. Ouvrez un PDF entièrement textuel ou un TXT UTF-8.",
@@ -130,14 +143,14 @@ export async function connectBackend(): Promise<BackendConnection> {
           ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
             { selection, page, rotation, sessionId, resetRotation }),
           closeOcrPreview: (selection, sessionId) => invoke("close_ocr_preview", { selection, sessionId }),
-          approveOcrReview: (selection, sessionId, pages) => invoke("approve_ocr_review", { selection, sessionId, pages }),
+          approveOcrReview: (selection, sessionId, pages) => observedReviewInvoke("approve_ocr_review", { selection, sessionId, pages }),
           pickDocument: (selection) => invoke("pick_document", { selection }),
           cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
           onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),
-          review: (selection, token) => invoke("get_txt_review", { selection, token }),
+          review: (selection, token) => observedReviewInvoke("get_txt_review", { selection, token }),
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
-          prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
+          prepareReview: (selection, token, edits) => observedReviewInvoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
           approve: (selection, token, edits, expectedStamp) =>
             invoke("approve_txt_review", { selection, token, edits, expectedStamp }),
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),

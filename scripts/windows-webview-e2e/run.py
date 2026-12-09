@@ -291,6 +291,8 @@ def run(args, driver):
 
     driver.step("opening staged production release executable")
     driver.start(exe)
+    if args.identity_study == "direct":
+        driver.script(NEUTRAL_TRACE_INSTALL)
     # Strictly distinguish app WebView2 from regular Edge/demo/mocked backend.
     driver.locate("//button[normalize-space(.)='Créer un dossier']")
     url = driver.cmd(driver.session + "/url")
@@ -471,9 +473,97 @@ def run(args, driver):
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
 
 
+# A read-through recorder around the actual native bridge. It never replaces
+# a native result, and only the closed diagnostic fields below leave the page.
+NEUTRAL_TRACE_INSTALL = r"""
+const trace = {calls: [], review: null, keys: new Map()};
+const key = row => row.start + ':' + row.end;
+trace.id = range => {
+  if (!trace.keys.has(range)) trace.keys.set(range, trace.keys.size + 1);
+  return trace.keys.get(range);
+};
+const marker = /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i;
+const errors = new Set(['busy', 'invalid_review', 'review_expired', 'integrity',
+  'identity_conflict', 'pseudonym_collision', 'unmasked_critical',
+  'unmasked_sensitive', 'identifier_review_required', 'processing_failed',
+  'stale_revision', 'source_changed']);
+const actions = new Set(['automatic', 'mask_ambiguous_person', 'exclude_false_positive',
+  'link', 'separate', 'keep', 'substitute', 'reclassify_identity']);
+window.__syntheticObserveReview = function(command, args, result) {
+  if (command === 'get_txt_review' || command === 'approve_ocr_review') {
+    Promise.resolve(result).then(value => {
+      if (value?.identifierReviews) trace.review = value.identifierReviews;
+    }, () => {});
+  }
+  if (command !== 'approve_txt_review' || args?.prepareOnly !== true) return;
+  const entry = {
+    order: trace.calls.length + 1,
+    decisions: (args.edits?.decisions ?? []).map(action =>
+      actions.has(action?.action) ? action.action : 'other'),
+    status: 'pending', markers: [],
+  };
+  trace.calls.push(entry);
+  Promise.resolve(result).then(value => {
+    entry.status = value?.prepared ? 'prepared' : value?.conflict ? 'conflict' : 'other';
+    entry.markers = (value?.prepared?.replacements ?? []).flatMap(row => {
+      const match = row.replacement?.match(marker);
+      return match ? [{range: key(row), marker: match[0]}] : [];
+    });
+  }, error => {
+    entry.status = errors.has(error) ? error : 'unclassified_error';
+  });
+};
+window.__syntheticNeutralTrace = trace;
+return true;
+"""
+
+NEUTRAL_TRACE_STATE = r"""
+const trace = window.__syntheticNeutralTrace;
+const marker = /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i;
+const groups = [...document.querySelectorAll('.identity-map-group')];
+const rows = groups.flatMap(group => [...group.querySelectorAll('[data-mention-key]')].map(row => {
+  const ref = document.getElementById(row.getAttribute('aria-describedby'));
+  return {range: row.dataset.mentionKey, state: group.dataset.exportState,
+    marker: ref?.textContent?.match(marker)?.[0] ?? null};
+}));
+const lookup = new Map(rows.map(row => [row.range, row]));
+const accepted = new Set(['active', 'pending', 'excluded', 'unavailable']);
+const filterNames = new Set(['all', 'manual', 'suggested', 'pending', 'person', 'organization', 'location']);
+const filters = [...document.querySelectorAll('.identity-map select')].map(select =>
+  filterNames.has(select.value) ? select.value : 'other');
+const summarize = call => ({
+  order: call.order, status: call.status,
+  masks: call.decisions.flatMap((action, index) => action === 'mask_ambiguous_person' ? [index] : []),
+  states: call.decisions.reduce((counts, action) => {
+    counts[action] = (counts[action] ?? 0) + 1; return counts;
+  }, {}),
+  prepared: call.markers.map(item => {
+    const row = lookup.get(item.range);
+    return {id: trace.id(item.range), present: Boolean(row),
+      state: accepted.has(row?.state) ? row.state : null,
+      exact: row?.marker === item.marker,
+      marker_ordinal: call.markers.findIndex(other => other.marker === item.marker) + 1};
+  }),
+});
+return {
+  filters,
+  active: document.querySelectorAll('.identity-map-group[data-export-state="active"]').length,
+  pending: document.querySelectorAll('.identity-map-group[data-export-state="pending"]').length,
+  dom_markers: [...document.querySelectorAll('[data-export-state=active] [id^=identity-replacement-]')]
+    .filter(node => marker.test(node.textContent)).length,
+  review_loaded: Boolean(trace?.review),
+  eligible: trace?.review?.flatMap((row, index) => row.canMaskAmbiguousPerson === true ?
+    [{index, id: trace.id(row.start + ':' + row.end),
+      previous: trace.calls.at(-1)?.decisions[index] ?? null}] : []) ?? [],
+  calls: trace?.calls?.slice(-5).map(summarize) ?? [],
+  alert: Boolean(document.querySelector('.review-action-bar [role=alert]')?.getClientRects().length),
+};
+"""
+
 def study_direct(driver, study, fixture_text, exe, export, case_name, screenshots=None):
     from identity_study import MEASURE, totals
 
+    traced = driver.script("return Boolean(window.__syntheticNeutralTrace);")
     before = driver.actions
     driver.step("creating two synthetic homonymous occurrences")
     source_mention(driver, "gabarit")
@@ -666,12 +756,18 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
     check("the synthetic study did not exercise an eligible unresolved person", neutral_label)
     neutral_count = int(neutral_label.group(1))
+    if traced:
+        print("Neutral group before: " + json.dumps(driver.script(NEUTRAL_TRACE_STATE), sort_keys=True), flush=True)
     driver.click(batch)
-    replacements = driver.wait_for(r"""
+    try:
+        replacements = driver.wait_for(r"""
         const matches = [...document.querySelectorAll('[data-export-state=active] [id^=identity-replacement-]')]
           .map(node => node.textContent.trim()).filter(text => /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i.test(text));
         return matches.length === arguments[0] ? matches : null;
-    """, "one prepared neutral marker per eligible occurrence", neutral_count)
+        """, "one prepared neutral marker per eligible occurrence", neutral_count)
+    finally:
+        if traced:
+            print("Neutral group after: " + json.dumps(driver.script(NEUTRAL_TRACE_STATE), sort_keys=True), flush=True)
     check("neutral masking reused an alias across independent ambiguous occurrences",
           len(set(replacements)) == neutral_count and not driver.optional(batch))
     # Keep one verified multi-drop in the producing revision. Use a fresh
