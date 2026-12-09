@@ -11,7 +11,15 @@ $stage = 'initialization'
 trap {
     # Never print the exception message or invocation: either can contain paths.
     $kind = $_.Exception.GetType().Name
-    Write-Output "Native picker: unexpected error stage=$stage type=$kind"
+    $command = 'not-applicable'
+    if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) {
+        $command = 'unlisted'
+        $name = $_.Exception.CommandName
+        if ($name -cin @('Join-Path', 'Test-Path', 'Get-FileHash')) {
+            $command = $name
+        }
+    }
+    [Console]::WriteLine("Native picker: unexpected error stage=$stage type=$kind command=$command")
     exit 5
 }
 if ($saveDialog) {
@@ -24,11 +32,28 @@ if ($saveDialog) {
         Write-Output 'Native picker: rejected non-synthetic or existing Save destination'
         exit 4
     }
-    $stage = 'save_fixture'
+    $stage = 'save_fixture_join'
     $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
     $fixtureSha = 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33'
-    if (!(Test-Path -LiteralPath $fixture -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine $fixtureSha) {
+    $stage = 'save_fixture_exists'
+    $fixtureExists = Test-Path -LiteralPath $fixture -PathType Leaf
+    $actualSha = $null
+    if ($fixtureExists) {
+        # The Windows PowerShell child need not have the Get-FileHash cmdlet.
+        $stage = 'save_fixture_hash'
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $inputStream = [IO.File]::OpenRead($fixture)
+            try {
+                $actualSha = [BitConverter]::ToString($sha256.ComputeHash($inputStream)).Replace('-', '')
+            } finally {
+                $inputStream.Dispose()
+            }
+        } finally {
+            $sha256.Dispose()
+        }
+    }
+    if ($actualSha -ine $fixtureSha) {
         Write-Output 'Native picker: rejected missing or unverified synthetic PDF'
         exit 4
     }
