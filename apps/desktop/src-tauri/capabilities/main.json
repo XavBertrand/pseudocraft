@@ -23,6 +23,7 @@
     "allow-approve-ocr-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",
+    "allow-suggest-mapping-alias",
     "allow-resume-txt-review",
     "allow-cancel-txt-review",
     "allow-export-txt",
@@ -32,6 +33,8 @@
     "allow-rename-case",
     "allow-delete-case",
     "allow-case-history",
-    "allow-verify-case-export"
+    "allow-reopen-case-mappings",
+    "allow-verify-case-export",
+    "allow-set-experimental-export-history-hidden"
   ]
 }

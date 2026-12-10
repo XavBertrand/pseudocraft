@@ -93,6 +93,7 @@ impl TxtSession {
             review_prepared: false,
             export_guard: Vec::new(),
             source_digest: Sha256::digest(input).into(),
+            historical_occurrence_scope: None,
             dictionary_digest: Some(self.dictionary_digest()?),
         })
     }

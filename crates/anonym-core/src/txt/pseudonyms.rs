@@ -5,7 +5,7 @@ use super::{
     decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
-    review::{masked_owner_id, separate_owner},
+    review::{IdentityChoice, masked_owner_id, separate_owner},
     rules::{MONTHS, iso_date_fields, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -22,6 +22,7 @@ use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_
 
 #[cfg(feature = "identity-diagnostics")]
 mod identity_oracle;
+mod review_alias;
 mod review_assignments;
 mod snapshot;
 #[cfg(feature = "identity-diagnostics")]
@@ -53,6 +54,14 @@ pub(super) struct Revision {
 }
 
 impl Dictionary {
+    fn organization_roots_in_use(&self) -> BTreeSet<String> {
+        self.names
+            .iter()
+            .filter(|((category, _), _)| *category == Category::Organization)
+            .filter_map(|(_, base)| base.split_whitespace().next().map(canonical))
+            .collect()
+    }
+
     pub(super) fn identity_surfaces(
         &self,
     ) -> impl Iterator<Item = (Category, &str, &str, Option<Form>)> {
@@ -560,19 +569,56 @@ fn assign_report(
         .keys()
         .map(|key| canonical(key))
         .collect();
+    // A previous occurrence moved onto an explicitly named identity must
+    // not consume its destination's already prepared reversible spelling.
+    // Allocate that anchor just before its first member, and only if the
+    // anchor is later in the source. Keep all other assignment order and
+    // the exact reverse-key collision checks.
+    let anchors: BTreeMap<_, _> = report
+        .entities
+        .iter()
+        .filter_map(|item| match report.review_choices.get(&item.span) {
+            Some(choice @ IdentityChoice::Custom { anchor: true, .. }) => {
+                Some((choice.owner_and_form().0, (item, choice)))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut prepared_anchors = BTreeMap::new();
     report
         .entities
         .iter()
         .map(|item| match report.review_choices.get(&item.span) {
-            Some(choice) => assign_reviewed(
-                seed,
-                dictionary,
-                text,
-                original,
-                item,
-                choice,
-                &mut reserved,
-            ),
+            Some(choice) => {
+                if let Some(emitted) = prepared_anchors.remove(&item.span) {
+                    return Ok(emitted);
+                }
+                if let IdentityChoice::Custom { anchor: false, .. } = choice
+                    && let Some(&(anchor, anchor_choice)) = anchors.get(choice.owner_and_form().0)
+                    && anchor.span > item.span
+                    && let std::collections::btree_map::Entry::Vacant(slot) =
+                        prepared_anchors.entry(anchor.span)
+                {
+                    slot.insert(assign_reviewed(
+                        seed,
+                        dictionary,
+                        text,
+                        original,
+                        anchor,
+                        anchor_choice,
+                        &mut reserved,
+                    )?);
+                }
+                assign_reviewed(
+                    seed,
+                    dictionary,
+                    text,
+                    original,
+                    item,
+                    choice,
+                    &mut reserved,
+                )
+            }
             None => Ok(automatic.next().expect("assigned automatic occurrence")),
         })
         .collect()
@@ -734,6 +780,12 @@ fn assign(
             .then(|| french_phone_key(surface))
             .flatten();
         let assignment_key = phone.as_deref().unwrap_or(&identity_key.1);
+        let organization_roots = (detection.category == Category::Organization
+            && !dictionary.names.contains_key(&identity_key))
+        .then(|| dictionary.organization_roots_in_use());
+        let root_start = organization_roots
+            .as_ref()
+            .map(|_| random(seed, detection.category, assignment_key, 0));
         let mut accepted = None;
         for attempt in 0..512 {
             let number = random(seed, detection.category, assignment_key, attempt);
@@ -741,9 +793,18 @@ fn assign(
             let candidate = match detection.category {
                 Category::Person | Category::Organization | Category::Location => {
                     let existing = dictionary.names.get(&identity_key);
-                    let base = existing
-                        .cloned()
-                        .unwrap_or_else(|| name(detection.category, number, gender));
+                    let base = match (existing, &organization_roots, root_start) {
+                        (Some(base), _, _) => base.clone(),
+                        (None, Some(roots), Some(start)) => {
+                            let Some(base) =
+                                organization_name_candidate(number, start, attempt, roots)
+                            else {
+                                continue;
+                            };
+                            base
+                        }
+                        (None, _, _) => name(detection.category, number, gender),
+                    };
                     if existing.is_none() {
                         let folded = canonical(&base);
                         if original.contains(&folded) || dictionary.reserved_names.contains(&folded)
@@ -1014,38 +1075,6 @@ fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> Str
         "Moreau", "Morin", "Perrin", "Petit", "Renard", "Roux", "Simon", "Vasseur", "Mercier",
         "Rivière", "Lacroix", "Bérard", "Vallin", "Delmas", "Caron", "Leroux",
     ];
-    const ROOT: &[&str] = &[
-        "Aurore",
-        "Brunelle",
-        "Cime",
-        "Équinoxe",
-        "Galène",
-        "Iris",
-        "Montfleury",
-        "Nacrelle",
-        "Odyssée",
-        "Orion",
-        "Prisme",
-        "Rive",
-        "Soline",
-        "Valrose",
-        "Véga",
-        "Violette",
-    ];
-    const ORG: &[&str] = &[
-        "Conseil",
-        "Services",
-        "Industries",
-        "Groupe",
-        "Solutions",
-        "Collectif",
-        "Studio",
-        "Expertise",
-        "Partenaires",
-        "Ateliers",
-        "Distribution",
-        "Ingénierie",
-    ];
     const PLACE: &[&str] = &[
         "Aubeterre",
         "Bellecombe",
@@ -1094,15 +1123,92 @@ fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> Str
             format!("{first} {last}-{second}")
         };
     }
-    let (left, right, separator) = match category {
-        Category::Organization => (ROOT, ORG, " "),
-        _ => (PLACE, QUALIFIER, "-"),
-    };
-    format!(
-        "{}{separator}{}",
-        pick(left, number),
-        pick(right, number >> 24)
-    )
+    format!("{}-{}", pick(PLACE, number), pick(QUALIFIER, number >> 24))
+}
+
+// Only unsaved organizations draw from these lists. Loaded bases and their
+// reverse keys are used verbatim, including older vocabularies.
+const ORGANIZATION_ROOTS: &[&str] = &[
+    "Aurore",
+    "Brunelle",
+    "Cime",
+    "Équinoxe",
+    "Galène",
+    "Iris",
+    "Montfleury",
+    "Nacrelle",
+    "Odyssée",
+    "Orion",
+    "Prisme",
+    "Rive",
+    "Soline",
+    "Valrose",
+    "Véga",
+    "Violette",
+    "Alizé",
+    "Alvéole",
+    "Arpège",
+    "Aubier",
+    "Azuline",
+    "Bellune",
+    "Briseline",
+    "Carmin",
+    "Clairière",
+    "Cléonie",
+    "Cobalt",
+    "Coraline",
+    "Delphea",
+    "Écume",
+    "Églantine",
+    "Estuaire",
+    "Fougère",
+    "Granite",
+    "Hélianthe",
+    "Laurine",
+    "Limonelle",
+    "Lumine",
+    "Méridienne",
+    "Myrtale",
+    "Nériade",
+    "Ollivine",
+    "Ondeline",
+    "Opaline",
+    "Pétrel",
+    "Santal",
+    "Silvane",
+    "Vermeil",
+];
+const ORGANIZATION_QUALIFIERS: &[&str] = &[
+    "Conseil",
+    "Services",
+    "Industries",
+    "Groupe",
+    "Solutions",
+    "Collectif",
+    "Studio",
+    "Expertise",
+    "Partenaires",
+    "Ateliers",
+    "Distribution",
+    "Ingénierie",
+];
+
+fn organization_name_candidate(
+    number: u64,
+    root_start: u64,
+    attempt: u32,
+    roots_in_use: &BTreeSet<String>,
+) -> Option<String> {
+    let count = ORGANIZATION_ROOTS.len() as u64;
+    let root = ORGANIZATION_ROOTS[((root_start % count + u64::from(attempt)) % count) as usize];
+    // Walk every root deterministically, trying different qualifiers on each pass.
+    // Once half the usual attempt budget is spent, prefer a repeat over rejecting.
+    if attempt < 256 && roots_in_use.contains(&canonical(root)) {
+        return None;
+    }
+    let qualifier =
+        ORGANIZATION_QUALIFIERS[((number >> 24) % ORGANIZATION_QUALIFIERS.len() as u64) as usize];
+    Some(format!("{root} {qualifier}"))
 }
 
 fn surname(full_name: &str) -> &str {

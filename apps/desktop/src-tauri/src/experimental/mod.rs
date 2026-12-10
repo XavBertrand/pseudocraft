@@ -76,6 +76,8 @@ enum Error {
     Busy,
     ReviewPending,
     ReviewExpired,
+    HistoricalReviewConflict,
+    HistoricalReviewUnavailable,
     InvalidReview,
     IdentifierReviewRequired,
     UnmaskedSensitive,
@@ -435,6 +437,49 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
 }
 
 #[tauri::command]
+async fn suggest_mapping_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    span: anonym_core::txt::ByteSpan,
+    category: anonym_core::txt::Category,
+    current_aliases: Vec<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_mapping_alias(
+            &selection,
+            &token,
+            span,
+            category,
+            &current_aliases,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reopen_case_mappings(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+) -> Result<workspace::Review, Error> {
+    exclusive(app, move |state| {
+        if state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .is_some()
+        {
+            return Err(Error::ReviewPending);
+        }
+        state
+            .workspace()?
+            .reopen_mappings(&selection, &operation_id)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn case_history(app: AppHandle, selection: Selection) -> Result<CaseView, Error> {
     worker(app, move |state| state.workspace()?.snapshot(&selection)).await
 }
@@ -500,9 +545,25 @@ async fn approve_txt_review(
     selection: Selection,
     token: String,
     edits: ReviewEdits,
+    prepare_only: Option<bool>,
+    expected_stamp: Option<String>,
 ) -> Result<Approval, Error> {
+    let prepare_only = prepare_only.unwrap_or(false);
+    if !prepare_only
+        && expected_stamp
+            .as_ref()
+            .is_none_or(|stamp| stamp.len() != 64)
+    {
+        return Err(Error::InvalidReview);
+    }
     exclusive(app, move |state| {
-        state.workspace()?.approve_review(&selection, &token, edits)
+        state.workspace()?.approve_review(
+            &selection,
+            &token,
+            edits,
+            prepare_only,
+            expected_stamp.as_deref(),
+        )
     })
     .await
 }
@@ -590,6 +651,21 @@ async fn export_txt(
             .workspace()?
             .export(&selection, &token, directory, filename)
             .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_experimental_export_history_hidden(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+    hidden: bool,
+) -> Result<CaseView, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .set_export_history_hidden(&selection, &operation_id, hidden)
     })
     .await
 }
@@ -776,6 +852,8 @@ pub fn run() {
             rename_case,
             delete_case,
             case_history,
+            reopen_case_mappings,
+            suggest_mapping_alias,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,
@@ -787,6 +865,7 @@ pub fn run() {
             cancel_txt_review,
             export_txt,
             verify_case_export,
+            set_experimental_export_history_hidden,
             deanonymize_text,
             reveal_in_folder,
             copy_file_to_clipboard,
