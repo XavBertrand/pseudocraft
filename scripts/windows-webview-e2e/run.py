@@ -119,8 +119,6 @@ class Driver:
               unresolved_groups: document.querySelectorAll('.identity-map-group[data-export-state="pending"]').length,
             };
         """)
-        if getattr(self, "mask_trace", False):
-            mask_evidence(self, "locate-failed: " + xpath)
         raise Failure("visible enabled control unavailable; " + json.dumps(state, sort_keys=True))
 
 
@@ -294,6 +292,7 @@ def run(args, driver):
     doc.write_bytes(fixture.read_bytes())
     export = work / "synthetic-new.anon.md"
     case_name = "Windows identité synthétique" if args.identity_study else "Windows WebView2 synthetic"
+    # Isolate cases when the same hosted runner qualifies the direct study repeatedly.
     trial = os.environ.get("PSEUDOCRAFT_SYNTHETIC_TRIAL")
     if args.identity_study == "direct" and trial in {"1", "2", "3"}:
         case_name += " " + trial
@@ -474,59 +473,6 @@ def run(args, driver):
         restored_operations.add(operation)
     check("historical exports did not use distinct operations", len(restored_operations) == 2)
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
-
-
-def arm_mask_evidence(driver):
-    driver.mask_trace = True
-    driver.script("""
-        const map = document.querySelector('.identity-map');
-        const trace = {clicks: [], changes: [], last: null};
-        function describe(target) {
-            const node = target?.closest?.('button');
-            if (!node) return null;
-            return {kind: node.classList.contains('identity-neutral-batch') ? 'batch'
-                : node.dataset.decisionKey ? 'decision'
-                : node.id === 'review-inline-decision' || node.closest('#review-inline-decision') ? 'inline-action'
-                : node.hasAttribute('aria-expanded') ? 'expandable' : 'other',
-                decision: node.dataset.decisionKey ?? null,
-                row: node.closest('[data-mention-key]')?.dataset.mentionKey ?? null};
-        }
-        window.__maskEvidence = trace;
-        trace.snapshot = () => {
-            const batch = map.querySelector('.identity-neutral-batch');
-            const groups = state => map.querySelectorAll('.identity-map-group[data-export-state="' + state + '"]').length;
-            return {batch: batch ? {count: Number(batch.textContent.match(/[(]([0-9]+)[)]/)?.[1]),
-                        disabled: batch.disabled, visible: Boolean(batch.getClientRects().length)} : null,
-                    pending: [...map.querySelectorAll('button[data-decision-key]')].map(n => n.dataset.decisionKey),
-                    opened: map.querySelector('button[data-decision-key][aria-expanded=true]')?.dataset.decisionKey ?? null,
-                    inline: Boolean(map.querySelector('#review-inline-decision')),
-                    folded: map.querySelectorAll('.identity-map-graph button[aria-expanded=false][aria-label*="occurrences"]').length,
-                    rows: map.querySelectorAll('.identity-map-mention').length,
-                    activeGroups: groups('active'), pendingGroups: groups('pending'),
-                    rejected: Boolean(document.querySelector('.review-action-bar [role=alert]'))};
-        };
-        function changed() {
-            const snapshot = trace.snapshot();
-            const id = JSON.stringify(snapshot);
-            if (id !== trace.last) {
-                trace.changes.push({ms: Math.round(performance.now()), ...snapshot});
-                trace.last = id;
-            }
-        }
-        new MutationObserver(changed).observe(map, {subtree: true, childList: true, attributes: true});
-        document.addEventListener('click', event => {
-            trace.clicks.push({ms: Math.round(performance.now()), trusted: event.isTrusted, ...describe(event.target)});
-        }, true);
-        changed();
-    """)
-
-
-def mask_evidence(driver, label):
-    state = driver.script("""
-        const trace = window.__maskEvidence;
-        return {now: trace.snapshot(), clicks: trace.clicks.splice(0), changes: trace.changes.splice(0)};
-    """)
-    print("Native masking trace: " + json.dumps({"step": label, **state}, sort_keys=True), flush=True)
 
 
 def study_direct(driver, study, fixture_text, exe, export, case_name, screenshots=None):
@@ -712,44 +658,30 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     fused_replacement = emitted_alias(driver, mention_row("motif central"))
     check("merged span has no exact replacement", fused_replacement != "motif central")
 
-    arm_mask_evidence(driver)
     driver.step("opening a pending identity decision directly from its status on the map")
     pending = "//button[@data-decision-key and normalize-space(.)='À décider']"
     pending_camille = mention_group("Camille") + pending
-    mask_evidence(driver, "before opening initial decision")
     driver.click(pending_camille if driver.optional(pending_camille) else pending)
-    mask_evidence(driver, "after opening initial decision")
     inline = "//*[@id='review-inline-decision']"
     driver.locate(inline + "//button[starts-with(normalize-space(.),'Associer à une identité existante')]")
     driver.locate(inline + "//button[starts-with(normalize-space(.),'Créer une nouvelle identité')]")
     driver.step("masking only the eligible unresolved person mentions")
     batch = "//button[contains(@class,'identity-neutral-batch')]"
-    mask_evidence(driver, "before reading batch button")
     neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
-    mask_evidence(driver, "after reading batch button")
     check("the synthetic study did not exercise an eligible unresolved person", neutral_label)
     neutral_count = int(neutral_label.group(1))
-    mask_evidence(driver, "before deselection")
     clear_map_selection(driver)
-    mask_evidence(driver, "after deselection")
-    mask_evidence(driver, "before expanding initial occurrences")
     expand_map_occurrences(driver)
-    mask_evidence(driver, "after expanding initial occurrences")
     before_mask = driver.script(MAP_OCCURRENCE_STATE + "return result;")
     eligible = set()
     for key in before_mask["pending"]:
-        mask_evidence(driver, "before opening individual decision " + key)
         driver.click(f"//button[@data-decision-key={literal(key)}]")
-        available = driver.optional(inline + "//button[normalize-space(.)='Masquer sans attribuer d’identité']")
-        mask_evidence(driver, "after opening individual decision " + key + "; neutral action: " + str(available))
-        if available:
+        if driver.optional(inline + "//button[normalize-space(.)='Masquer sans attribuer d’identité']"):
             eligible.add(key)
     check("visible per-occurrence neutral actions disagree with the batch count",
           len(eligible) == neutral_count and len(before_mask["pending"]) == len(set(before_mask["pending"])))
 
-    mask_evidence(driver, "before clicking batch")
     driver.click(batch)
-    mask_evidence(driver, "after clicking batch")
     def read_neutral_mask():
         after = driver.wait_for(MAP_OCCURRENCE_STATE + """
             return result && arguments[0].every(key => result.active[key]) ? result : null;
@@ -769,12 +701,14 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         check("batch masking changed pre-existing neutral markers", existing == baseline)
         return baseline | added
 
-    mask_evidence(driver, "before expanding post-mask occurrences")
+    # The batch updates decision state before Rust returns prepared replacements.
+    # Do not locate expansion controls from that intermediate graph: React can
+    # remove them between the visibility probe and the actual click.
+    driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result && arguments[0].every(key => result.active[key]) ? result : null;
+    """, "prepared neutral replacements before expanding the updated map", sorted(eligible))
     expand_map_occurrences(driver)
-    mask_evidence(driver, "after expanding post-mask occurrences")
     expected_neutral = read_neutral_mask()
-    mask_evidence(driver, "after checking all prepared markers")
-    driver.mask_trace = False
     synthetic_source = driver.script(
         """return document.querySelector('pre[aria-label="Texte original du document"]').textContent;"""
     ).encode("utf-8")
@@ -1118,17 +1052,9 @@ def expand_map_occurrences(driver):
     folded = map_graph + "//button[@aria-expanded='false' and contains(@aria-label,'occurrences')]"
     for _ in range(60):
         if driver.optional(more):
-            if getattr(driver, "mask_trace", False):
-                mask_evidence(driver, "expand: before clicking show more")
             driver.click(more)
-            if getattr(driver, "mask_trace", False):
-                mask_evidence(driver, "expand: after clicking show more")
         elif driver.optional(folded):
-            if getattr(driver, "mask_trace", False):
-                mask_evidence(driver, "expand: before clicking collapsed group")
             driver.click(folded)
-            if getattr(driver, "mask_trace", False):
-                mask_evidence(driver, "expand: after clicking collapsed group")
         else:
             return
     raise Failure("could not expand the synthetic occurrence map")
