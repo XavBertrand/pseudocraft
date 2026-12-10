@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/nemo-windows.yml'
       - 'scripts/windows-nemo-e2e/**'
+      - 'apps/desktop/src-tauri/src/experimental/nemo_engine.rs'
   workflow_dispatch:
 
 permissions:

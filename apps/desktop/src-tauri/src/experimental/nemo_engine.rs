@@ -115,10 +115,14 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             self.cancel,
             &mut self.progress,
         )
-        .map_err(|error| match error {
-            NemoRuntimeError::Cancelled => InferenceError::Cancelled,
-            NemoRuntimeError::ModelUnavailable => InferenceError::MissingAsset,
-            _ => InferenceError::IncompleteAnalysis,
+        .map_err(|error| {
+            #[cfg(test)]
+            eprintln!("Windows NeMo synthetic qualification: runtime_error={error:?}");
+            match error {
+                NemoRuntimeError::Cancelled => InferenceError::Cancelled,
+                NemoRuntimeError::ModelUnavailable => InferenceError::MissingAsset,
+                _ => InferenceError::IncompleteAnalysis,
+            }
         })?;
         Ok(Some(NemoOutput {
             profile: self.profile,
@@ -174,7 +178,13 @@ mod tests {
                     profile: NemoProfile::LegalFr,
                     llm: NemoLlmProfile::default(),
                     cancel: &cancel,
-                    progress: |p: NemoProgress| stages.push(p.stage),
+                    progress: |p: NemoProgress| {
+                        eprintln!(
+                            "Windows NeMo synthetic qualification: stage={:?} completed={} total={:?}",
+                            p.stage, p.completed, p.total
+                        );
+                        stages.push(p.stage);
+                    },
                 },
             )
             .unwrap();
