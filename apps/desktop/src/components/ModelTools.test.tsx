@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ModelTools } from "./ModelTools";
+import { ModelPreparation, ModelTools } from "./ModelTools";
 import type { ModelStatus } from "../types/workspace";
 
 afterEach(cleanup);
@@ -66,10 +66,24 @@ it("keeps local GLiNER available when optional assistance has no cached model", 
   fireEvent.click(contextual.getByRole("button", { name: "Importer le modèle contextuel" }));
   expect(onImport).toHaveBeenCalledExactlyOnceWith("contextual");
   expect(onDownload).not.toHaveBeenCalled();
-  fireEvent.click(contextual.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
   expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
     contextual_enabled: true,
     augmentation_enabled: false,
     automatic_downloads: false,
   });
+});
+
+it("summarizes background preparation without calling unavailable models ready", () => {
+  const { rerender } = render(<ModelPreparation model={{
+    state: "ready",
+    ocr: { state: "downloading", received: 10, total: 40 },
+    slanet: { state: "failed", error: "model_missing" },
+  }} />);
+  expect(screen.getByRole("status").textContent).toContain("1 en cours");
+  const bar = screen.getByRole("progressbar", { name: "Préparation des modèles locaux" }) as HTMLProgressElement;
+  expect(bar.value).toBe(2);
+  expect(bar.max).toBe(3);
+  rerender(<ModelPreparation model={{ state: "ready", ocr: { state: "ready" } }} />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });

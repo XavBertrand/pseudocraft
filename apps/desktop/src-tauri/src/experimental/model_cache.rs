@@ -38,7 +38,10 @@ pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
     Ok(cache)
 }
 
-pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+pub(super) fn prepare(
+    active: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
     let cache = directory("gliner")?;
     let _lock = lock(&cache)?;
     let release = pinned_release();
@@ -46,21 +49,18 @@ pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> 
         &cache,
         &pinned_files(),
         &release,
-        || download(&release),
+        || {
+            if active() {
+                download(&release).map(|reader| CancelledRead {
+                    reader,
+                    active: &active,
+                })
+            } else {
+                Err(Error::ModelMissing)
+            }
+        },
         progress,
     )?;
-    Ok(cache)
-}
-
-/// Check the pinned filenames locally; no installer lock or network operation.
-pub(super) fn verified_cache() -> Result<PathBuf, Error> {
-    let cache = directory("gliner")?;
-    let release = pinned_release();
-    for (name, hash) in pinned_files() {
-        if needs_repair(&cache.join(name), hash, release.bytes)? {
-            return Err(Error::ModelMissing);
-        }
-    }
     Ok(cache)
 }
 
@@ -84,7 +84,11 @@ pub(super) fn import_pack(path: &Path) -> Result<PathBuf, Error> {
 
 // A second PseudoCraft instance must check the cache after the first installer finishes.
 pub(super) fn lock(cache: &Path) -> Result<File, Error> {
-    let path = cache.join(".install.lock");
+    lock_named(cache, ".install.lock")
+}
+
+pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
+    let path = cache.join(filename);
     validate_local(&path, true).map_err(|_| Error::ModelCache)?;
     let file = File::options()
         .write(true)

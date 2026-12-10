@@ -4,6 +4,7 @@ use import_document::file_drop;
 mod model_cache;
 mod model_commands;
 mod model_preferences;
+mod model_registry;
 mod ocr_review;
 use ocr_review::OcrSession;
 mod workspace;
@@ -927,11 +928,7 @@ pub fn run() {
             state.set_slanet_status(ModelStatus::Loading);
             let handle = app.handle().clone();
             let _models = async_runtime::spawn_blocking(move || {
-                model_commands::initialize_offline(&handle.state::<State>());
-            });
-            let handle = app.handle().clone();
-            let _contextual = async_runtime::spawn_blocking(move || {
-                model_commands::initialize_contextual(&handle.state::<State>());
+                model_commands::initialize_models(handle);
             });
             Ok(())
         })
@@ -1015,7 +1012,7 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

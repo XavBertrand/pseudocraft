@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
-import { ModelTools } from "./components/ModelTools";
+import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
@@ -251,7 +251,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading" || status.orientation?.state === "loading" || (status.contextual?.runtime_available !== false && (status.contextual?.cache.state === "loading" || status.contextual?.cache.state === "downloading"))) {
+        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache]
+          .some((pack) => pack?.state === "loading" || pack?.state === "downloading")) {
           timer = setTimeout(readModel, 200);
         }
       } catch {
@@ -263,7 +264,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled]);
+  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.augmentation_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
@@ -665,6 +666,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </details>
         </div>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
+        {storageReady && <ModelPreparation model={model} />}
         {storageReady && model.state === "failed" && <p className="feedback">
           Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
           <button type="button" className="text-button" onClick={() => {

@@ -12,6 +12,10 @@ pub(super) struct ModelPreferences {
     #[serde(default)]
     pub augmentation_enabled: bool,
     pub automatic_downloads: bool,
+    #[serde(default)]
+    pub provision_orientation: bool,
+    #[serde(default)]
+    pub provision_tables: bool,
 }
 
 impl Default for ModelPreferences {
@@ -20,6 +24,8 @@ impl Default for ModelPreferences {
             contextual_enabled: false,
             augmentation_enabled: false,
             automatic_downloads: true,
+            provision_orientation: false,
+            provision_tables: false,
         }
     }
 }
@@ -87,12 +93,16 @@ mod tests {
             contextual_enabled: true,
             augmentation_enabled: false,
             automatic_downloads: false,
+            provision_orientation: true,
+            provision_tables: false,
         }
         .write_at(dir.path())
         .unwrap();
         let reopened = ModelPreferences::read_at(dir.path()).unwrap();
         assert!(reopened.contextual_enabled);
         assert!(!reopened.automatic_downloads);
+        assert!(reopened.provision_orientation);
+        assert!(!reopened.provision_tables);
         std::fs::write(dir.path().join("models.json"), b"broken").unwrap();
         assert!(matches!(
             ModelPreferences::read_at(dir.path()),

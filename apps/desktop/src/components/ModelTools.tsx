@@ -27,9 +27,20 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
     kind: "slanet",
     name: "SLANet+",
     note: "Facultatif, pour proposer la structure des tableaux. Import hors ligne : fichier ONNX officiel. Son empreinte SHA-256 est vérifiée.",
-    source: "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
+    source: "https://github.com/XavBertrand/pseudocraft/releases/tag/models-slanet-plus-v1",
   },
 ];
+
+export function ModelPreparation({ model }: { model: ModelStatus }) {
+  const all = [model, model.ocr, model.orientation, model.slanet, model.contextual?.cache]
+    .filter((pack) => pack !== undefined);
+  const pending = all.filter((pack) => pack.state === "loading" || pack.state === "downloading");
+  if (pending.length === 0) return null;
+  return <div className="feedback">
+    <p role="status">Préparation des modèles locaux ({pending.length} en cours). Les fonctions prêtes restent utilisables.</p>
+    <progress aria-label="Préparation des modèles locaux" max={all.length} value={all.length - pending.length} />
+  </div>;
+}
 
 export function ModelTools({ model, disabled, onDownload, onImport, onPreferences }: {
   model: ModelStatus;
@@ -48,6 +59,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         contextual_enabled: contextual.contextual_enabled,
         augmentation_enabled: contextual.augmentation_enabled ?? false,
         automatic_downloads: contextual.automatic_downloads,
+        ...(contextual.provision_orientation !== undefined && { provision_orientation: contextual.provision_orientation }),
+        ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
         ...patch,
       });
     } finally {
@@ -57,6 +70,21 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
+      <legend>Téléchargements de modèles</legend>
+      <label><input type="checkbox" checked={contextual.automatic_downloads}
+        onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
+        Autoriser les téléchargements automatiques de modèles
+      </label>
+      <label><input type="checkbox" checked={contextual.provision_orientation ?? false}
+        onChange={event => void changePreferences({ provision_orientation: event.currentTarget.checked })} />
+        Préparer automatiquement l’orientation des pages numérisées
+      </label>
+      <label><input type="checkbox" checked={contextual.provision_tables ?? false}
+        onChange={event => void changePreferences({ provision_tables: event.currentTarget.checked })} />
+        Préparer automatiquement l’aide à la lecture des tableaux
+      </label>
+    </fieldset>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
       <legend>Assistance contextuelle facultative</legend>
       <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
@@ -67,10 +95,6 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         checked={contextual.augmentation_enabled ?? false}
         onChange={event => void changePreferences({ augmentation_enabled: event.currentTarget.checked })} />
         Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
-      </label>
-      <label><input type="checkbox" checked={contextual.automatic_downloads}
-        onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
-        Autoriser les téléchargements automatiques de modèles
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
         : !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
@@ -95,11 +119,15 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         <h3>{name}</h3>
         <p>{note}</p>
         <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : invalid ? "Fichier non conforme" : "Non installé ou à vérifier"}</p>
+        {!ready && !pending && <p>{kind === "gliner" ? "Pseudonymisation indisponible sans ce modèle."
+          : kind === "ocr" ? "La lecture des PDF numérisés est indisponible ; les PDF textuels restent pris en charge."
+          : kind === "orientation" ? "La rotation manuelle reste disponible."
+          : "L’aide automatique à la lecture des tableaux du modèle SLANet+ est indisponible."}</p>}
         {status.state === "failed" && !["model_missing", "ocr_model_missing"].includes(status.error) && status.error !== "ocr_model_missing" &&
           <p className="feedback error" role="alert">{messageFor(status.error, "Impossible de préparer ce modèle.", true)}</p>}
         {status.state === "downloading" &&
           <progress aria-label={`Téléchargement de ${name}`} max={status.total} value={status.received} />}
-        {kind !== "slanet" && !ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
+        {(kind !== "slanet" || contextual?.provision_tables) && !ready && <button type="button" className="button" aria-label={`Télécharger ${name}`} disabled={disabled || pending}
           onClick={() => onDownload(kind)}>Télécharger</button>}
         <button type="button" className="button" aria-label={`Importer ${name}`} disabled={disabled || pending}
           onClick={() => onImport(kind)}>{kind === "slanet" ? "Importer un fichier ONNX" : "Importer un pack local"}</button>

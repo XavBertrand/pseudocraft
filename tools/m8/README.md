@@ -28,8 +28,31 @@ La release d’actifs devra conserver ce fichier et la provenance du GGUF sans
 modification. La licence du runtime llama.cpp est séparée ; elle doit
 figurer dans les notices du paquet qui l’embarque.
 
-Une compilation optionnelle de l’application avec la fonctionnalité Cargo
-`local-llm` embarque le runtime CPU, pas les poids. Le modèle n’est téléchargé
+La compilation Windows `experimental` de PseudoCraft embarque le runtime CPU
+via la fonctionnalité Cargo `local-llm`, pas les poids. L’assistance et
+la recherche à l’import restent désactivées par défaut. Le modèle n’est téléchargé
 que si la compilation, le CPU, l’option d’assistance et la politique réseau le
 permettent. L’avis, demandé depuis une décision de la revue courante, n’applique
 aucune action et ne modifie ni les seuils, ni les gardes, ni l’export.
+
+## Registre commun (M8.9)
+
+`model-registry.json` rassemble les rôles et les références aux manifestes de
+distribution existants de GLiNER et de l’OCR. Sans opt-out, ces deux lots de base
+sont réparés automatiquement. L’orientation, SLANet+ et le LLM sont facultatifs :
+aucun téléchargement automatique sans activation de la fonction de
+provisionnement correspondante. Un modèle optionnel déjà importé et valide
+reste utilisable hors ligne, même si sa réparation automatique est désactivée.
+
+La distribution de SLANet+ vise exclusivement le tag dédié du projet indiqué
+dans le registre. Aucun poids ni notice n’est publié par ce changement.
+Le fichier actuellement épinglé conserve exactement la provenance et le SHA-256
+du cache existant. Avant de mettre en ligne le fichier, joindre Apache-2.0 et
+les notices applicables et contrôler les droits de cet export officiel.
+
+Les lots utilisent des verrous interprocessus. Le téléchargement est borné et
+haché avant publication atomique de chaque fichier. Tous les fichiers d’un lot
+OCR de base sont préparés avant la première publication ; l’état utilisable
+requiert la validation de l’ensemble. Un échec de renommage sur un fichier
+ne retire aucun fichier précédemment valide, et le lancement suivant vérifie et
+répare ce qui manque. Les noms et les emplacements historiques sont conservés.

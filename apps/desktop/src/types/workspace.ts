@@ -69,6 +69,8 @@ export interface ModelPreferences {
   contextual_enabled: boolean;
   augmentation_enabled?: boolean;
   automatic_downloads: boolean;
+  provision_orientation?: boolean;
+  provision_tables?: boolean;
 }
 export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
 
