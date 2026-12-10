@@ -2,6 +2,7 @@
 """N2 A/B only: exact GLiNER2 checkpoint, official Python prep/decode, FP32 CPU."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import hashlib
 from importlib import import_module
 from importlib.metadata import version
@@ -94,6 +95,37 @@ def compare_entities(a, b):
     return discrepancies
 
 
+@contextmanager
+def export_span_unfold(torch):
+    """Lower only the pinned head's dynamic-width view during legacy ONNX export."""
+    from torch.onnx.symbolic_helper import _get_const, _get_tensor_rank
+
+    def unfold(g, value, dim, size, step):
+        args = tuple(_get_const(v, "i", name) for v, name in
+                     ((dim, "dimension"), (size, "size"), (step, "step")))
+        if _get_tensor_rank(value) != 3 or args != (1, 8, 1):
+            raise RuntimeError("expected rank-3 aten::unfold(dim=1, size=8, step=1) in GLiNER2 head")
+
+        def const(v):
+            return g.op("Constant", value_t=torch.tensor(v, dtype=torch.int64))
+
+        # L is the padded length, so there are L-7 windows. Indices [L-7, 8]
+        # gather to [B, L-7, 8, H], then transpose to torch.unfold's [B, L-7, H, 8].
+        length = g.op("Gather", g.op("Shape", value), const(1), axis_i=0)
+        end = g.op("Sub", length, const(7))
+        starts = g.op("Range", const(0), end, const(1))
+        offsets = const([list(range(8))])
+        indices = g.op("Add", g.op("Unsqueeze", starts, const([1])), offsets)
+        windows = g.op("Gather", value, indices, axis_i=1)
+        return g.op("Transpose", windows, perm_i=[0, 1, 3, 2])
+
+    torch.onnx.register_custom_op_symbolic("aten::unfold", unfold, 17)
+    try:
+        yield
+    finally:
+        torch.onnx.unregister_custom_op_symbolic("aten::unfold", 17)
+
+
 def run(args, report):
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                       HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
@@ -175,9 +207,11 @@ def run(args, report):
             report["stage"] = "export_" + name
             save_report(args.output, report)
             path = args.output / f"{name}.onnx"
-            torch.onnx.export(wrapper.eval(), inputs, str(path), opset_version=17,
-                              dynamo=False, input_names=input_names, output_names=output_names,
-                              dynamic_axes=axes, external_data=False)
+            lowering = export_span_unfold(torch) if name == "head" else nullcontext()
+            with lowering:
+                torch.onnx.export(wrapper.eval(), inputs, str(path), opset_version=17,
+                                  dynamo=False, input_names=input_names, output_names=output_names,
+                                  dynamic_axes=axes, external_data=False)
             report["stage"] = "validate_" + name
             save_report(args.output, report)
             onnx.checker.check_model(str(path))

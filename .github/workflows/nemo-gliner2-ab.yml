@@ -41,6 +41,7 @@ jobs:
             'sympy==1.14.0' 'mpmath==1.3.0' 'huggingface-hub==1.33.0' \
             'onnx==1.20.1' 'onnxruntime==1.24.3' 'protobuf==6.33.5' 'ml_dtypes==0.5.4' 'flatbuffers==25.12.19'
           uv pip check --python "$upstream/.venv/bin/python"
+          (cd tools/nemo-compatible && "$upstream/.venv/bin/python" -B -m unittest -v test_gliner2_ab.UnfoldLoweringTests)
           python -B tools/nemo-compatible/provision_assets.py "$RUNNER_TEMP/nemo-assets" --only gliner2 --fetch
       - name: Compare official PyTorch with Python ONNX Runtime offline
         shell: bash
