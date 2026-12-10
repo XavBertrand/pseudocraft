@@ -21,7 +21,9 @@ macro_rules! trace_related {
 use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, OcrNirField,
-    TxtError, decode,
+    TxtError,
+    arbitration::{Reconciliation, reconcile, structured},
+    decode,
     identity::{
         AliasLists, PersonCues, following_legal_form, organization_name, organization_owners,
         organization_seed, organization_spelling, person_name, person_owners, person_spelling,
@@ -485,7 +487,13 @@ pub(super) fn detect_with_history(
             trace_detection!(item, SeedInput, Proposed);
         }
     }
-    let seeds = resolve_seeds(text, candidates);
+    let (mut seeds, seed_conflicts) = resolve_seeds(text, candidates);
+    if !seed_conflicts.is_empty() {
+        identifier_reviews.extend(seed_conflicts);
+        identifier_reviews.sort_by_key(|item| (item.span, item.category));
+        identifier_reviews.dedup_by_key(|item| (item.span, item.category));
+        without_review_overlaps(&mut seeds, &identifier_reviews);
+    }
     observations.mark_seeds(&seeds);
     #[cfg(feature = "identity-diagnostics")]
     for item in &seeds {
@@ -692,68 +700,17 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
 }
 
 fn resolve(
-    mut candidates: Vec<Detection>,
+    candidates: Vec<Detection>,
     #[cfg(feature = "identity-diagnostics")] stage: Stage,
-) -> Vec<Detection> {
-    candidates.sort_by(|a, b| {
-        // A contextual, seed-backed alias beats a model category disagreement.
-        let priority = |item: &Detection| match (item.source, &item.identity) {
-            (DetectionSource::Manual, _) => 5,
-            (DetectionSource::Rule, _) => 4,
-            (DetectionSource::Model, _) if structured(item.category) => 3,
-            (DetectionSource::Propagation, Some(identity)) if identity.form != Form::Full => 2,
-            (DetectionSource::Model, _) => 1,
-            _ => 0,
-        };
-        priority(b)
-            .cmp(&priority(a))
-            .then_with(|| b.confidence.0.total_cmp(&a.confidence.0))
-            .then_with(|| {
-                let width = |item: &Detection| {
-                    let bytes = (item.span.end - item.span.start) as isize;
-                    if matches!(item.category, Category::Person | Category::Organization)
-                        && item.source != DetectionSource::Propagation
-                    {
-                        bytes
-                    } else {
-                        -bytes
-                    }
-                };
-                (width(a), a.span, a.category).cmp(&(width(b), b.span, b.category))
-            })
-    });
-    let mut accepted = BTreeMap::<usize, Detection>::new();
-    for candidate in candidates {
-        if let Some((_, _winner)) = accepted
-            .range(..candidate.span.end)
-            .next_back()
-            .filter(|(_, item)| item.span.end > candidate.span.start)
-        {
-            trace_related!(&candidate, stage, OverlappingWinner, _winner.span);
-            continue;
-        }
+) -> Reconciliation {
+    reconcile(candidates, |_candidate, _winner| {
         #[cfg(feature = "identity-diagnostics")]
-        diagnostics::emit_identity(&candidate, stage, Reason::Accepted, None);
-        accepted.insert(candidate.span.start, candidate);
-    }
-    accepted.into_values().collect()
-}
-
-fn structured(category: Category) -> bool {
-    matches!(
-        category,
-        Category::Email
-            | Category::PhoneNumber
-            | Category::Iban
-            | Category::CreditCard
-            | Category::BankAccount
-            | Category::Passport
-            | Category::LicensePlate
-            | Category::EmployeeId
-            | Category::StudentId
-            | Category::DrivingLicence
-            | Category::IdentityCard
-    )
+        if let Some(winner) = _winner {
+            trace_related!(_candidate, stage, OverlappingWinner, winner.span);
+        } else {
+            diagnostics::emit_identity(_candidate, stage, Reason::Accepted, None);
+        }
+    })
 }
 
 fn person_coordination(surface: &str) -> bool {
@@ -768,7 +725,7 @@ fn person_coordination(surface: &str) -> bool {
 
 /// Keep the ordinary resolver for crossing spans. Reconsider containment only
 /// when the complete candidate has evidence beyond its own model score.
-fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
+fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> (Vec<Detection>, Vec<Detection>) {
     let named = |item: &Detection| {
         item.source == DetectionSource::Model
             && matches!(item.category, Category::Person | Category::Organization)
@@ -820,14 +777,15 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
         .collect();
     complete.sort_by_key(|item| (Reverse(item.span.end - item.span.start), item.span));
 
-    let mut accepted: BTreeMap<_, _> = resolve(
+    let Reconciliation { automatic, review } = resolve(
         candidates,
         #[cfg(feature = "identity-diagnostics")]
         Stage::SeedResolve,
-    )
-    .into_iter()
-    .map(|item| (item.span.start, item))
-    .collect();
+    );
+    let mut accepted: BTreeMap<_, _> = automatic
+        .into_iter()
+        .map(|item| (item.span.start, item))
+        .collect();
     for item in complete {
         let ByteSpan { start, end } = item.span;
         if let Some((_, _winner)) = accepted
@@ -861,7 +819,7 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
             trace_detection!(&item, SeedContainment, NoSingleContainedModelFragment);
         }
     }
-    accepted.into_values().collect()
+    (accepted.into_values().collect(), review)
 }
 
 fn bounded_end(text: &str, end: usize) -> bool {
@@ -2154,11 +2112,15 @@ pub(super) fn propagate(
         keep
     });
     seeds.extend(additions);
-    let entities = resolve(
+    let Reconciliation {
+        automatic: entities,
+        review: conflicts_for_review,
+    } = resolve(
         seeds,
         #[cfg(feature = "identity-diagnostics")]
         Stage::Consolidation,
     );
+    reviews.extend(conflicts_for_review);
     // A longer, corroborated identity may already cover a possible short form.
     reviews.retain(|review| {
         let i = entities.partition_point(|item| item.span.end <= review.span.start);
@@ -2185,11 +2147,16 @@ pub(super) fn propagate(
             }
         }
     }
-    let reviews = resolve(
+    let Reconciliation {
+        automatic: mut reviews,
+        review: unresolved,
+    } = resolve(
         reviews,
         #[cfg(feature = "identity-diagnostics")]
         Stage::IdentifierReview,
     );
+    reviews.extend(unresolved);
+    reviews.sort_by_key(|item| (item.span, item.category));
     for item in &reviews {
         let candidates = conflicts.entry(item.span).or_default();
         candidates.extend(item.identity.clone());
