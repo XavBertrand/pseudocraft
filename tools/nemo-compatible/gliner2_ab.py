@@ -245,6 +245,19 @@ def run(args, report):
         if not torch.allclose(a[finite], b[finite], atol=LOGIT_ATOL, rtol=LOGIT_RTOL):
             report["tensor_diffs"].append({"stage": label, "error": "numeric", "max_abs": (a[finite] - b[finite]).abs().max().item()})
 
+    def tensor_measure(a, b):
+        if a.shape != b.shape or a.dtype != b.dtype:
+            raise RuntimeError("operator contrast changed shape or dtype")
+        finite = torch.isfinite(a)
+        if not (torch.equal(finite, torch.isfinite(b)) and torch.equal(a[~finite], b[~finite])):
+            raise RuntimeError("operator contrast changed nonfinite mask")
+        av, bv = a[finite], b[finite]
+        delta = (av - bv).abs()
+        return {
+            "max_abs": float(delta.max().item()) if delta.numel() else 0.0,
+            "outside_tolerance": int((~torch.isclose(av, bv, atol=LOGIT_ATOL, rtol=LOGIT_RTOL)).sum().item()),
+        }
+
     def batch_trace(batch):
         return {
             "ids": batch.input_ids.tolist(),
@@ -268,7 +281,11 @@ def run(args, report):
 
     def head_a(_self, batch, tokens, schemas):
         value = original_head(batch, tokens, schemas)
-        official_heads.append(value)
+        direct_inputs = [
+            (t, torch.stack(s[0])) if t.numel() else None
+            for t, s in zip(tokens, schemas, strict=True)
+        ]
+        official_heads.append((value, direct_inputs))
         return value
 
     enc_index = head_index = 0
@@ -293,6 +310,23 @@ def run(args, report):
                 shape=list(reference.shape),
                 profile=encoder_error_profile(torch, reference, value, batch.attention_mask),
             )
+            finite = torch.isfinite(reference) & torch.isfinite(value)
+            mismatches = finite & ~torch.isclose(reference, value, atol=LOGIT_ATOL, rtol=LOGIT_RTOL)
+            word_positions = [
+                set(indices[valid].tolist())
+                for indices, valid in zip(batch.text_word_indices, batch.text_word_mask, strict=True)
+            ]
+            schema_positions = [
+                {index for group in groups for index in group} for groups in batch.schema_special_indices
+            ]
+            diff["violating_coordinates"] = [
+                {"batch": i, "token": j, "feature": k,
+                 "word_gather": j in word_positions[i], "schema_gather": j in schema_positions[i]}
+                for i, j, k in mismatches.nonzero()[:128].tolist()
+            ]
+            diff["violating_count"] = int(mismatches.sum().item())
+            if model.processor.token_pooling != "first":
+                raise RuntimeError("gather diagnostic requires first-subtoken pooling")
             if "first_encoder_wrapper_check" not in report:
                 # The exact inputs and the same weights, before any ONNX conversion.
                 eager = Encoder().eval()(batch.input_ids, batch.attention_mask)
@@ -305,7 +339,7 @@ def run(args, report):
 
     def head_b(_self, batch, tokens, schemas):
         nonlocal head_index
-        ref_logits, ref_counts = official_heads[head_index]
+        (ref_logits, ref_counts), ref_inputs = official_heads[head_index]
         head_index += 1
         logits, counts = [], []
         for i in range(len(batch)):
@@ -316,6 +350,14 @@ def run(args, report):
                 logits.append([None])
                 continue
             schema = torch.stack(schemas[i][0])
+            ref_tokens, ref_schemas = ref_inputs[i]
+            for label, a, b in (("word_embeddings", ref_tokens, tokens[i]), ("schema_embeddings", ref_schemas, schema)):
+                check = tensor_measure(a, b)
+                group = report.setdefault("head_input_checks", {}).setdefault(
+                    label, {"tensors": 0, "outside_tolerance": 0, "max_abs": 0.0})
+                group["tensors"] += 1
+                group["outside_tolerance"] += check["outside_tolerance"]
+                group["max_abs"] = max(group["max_abs"], check["max_abs"])
             count_logits, raw = session(
                 "head", Head(), (tokens[i], schema), ["tokens", "schema"], ["count_logits", "span_logits"],
                 {"tokens": {0: "W"}, "schema": {0: "schema_tokens"}, "span_logits": {0: "labels", 1: "W"}},
@@ -325,6 +367,25 @@ def run(args, report):
             value = raw.unsqueeze(0) if count > 0 else None
             logits.append([value])
             reference = ref_logits[i][0]
+            is_first_failure_sample = "first_head_operator_contrast" not in report and any(
+                entry.get("stage") == "encoder" and entry.get("case_index") == len(report["cases"]) - 1
+                and entry.get("batch_index") == head_index - 1
+                and any(position["batch"] == i for position in entry.get("violating_coordinates", []))
+                for entry in report["tensor_diffs"]
+            )
+            if is_first_failure_sample and reference is not None:
+                # Fix both inputs to A for the official -> eager wrapper -> ORT contrast.
+                original_inputs = (ref_tokens, ref_schemas)
+                wrapped_count, wrapped_logits = Head().eval()(*original_inputs)
+                ort_count, ort_logits = session("head", Head(), original_inputs,
+                                               ["tokens", "schema"], ["count_logits", "span_logits"], {})
+                report["first_head_operator_contrast"] = {
+                    "case_index": len(report["cases"]) - 1, "batch_index": head_index - 1, "sample_index": i,
+                    "official_to_eager_wrapper": tensor_measure(reference, wrapped_logits.unsqueeze(0)),
+                    "eager_wrapper_to_ort": tensor_measure(wrapped_logits, ort_logits),
+                    "eager_count_to_ort": tensor_measure(wrapped_count, ort_count),
+                    "count_argmax": [ref_counts[i][0], int(wrapped_count.argmax().item()), int(ort_count.argmax().item())],
+                }
             if reference is not None and value is not None:
                 tensor_diff("span_logits", reference, value)
                 mask = torch.isfinite(reference) & torch.isfinite(value)
