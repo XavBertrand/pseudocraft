@@ -48,6 +48,7 @@ class PackTests(unittest.TestCase):
         }))
         licenses = self.root / "licenses"
         licenses.mkdir()
+        licenses.joinpath("Microsoft-DeBERTa-MIT.txt").write_text("test MIT license")
         licenses.joinpath("Apache-2.0.txt").write_text("test license")
         licenses.joinpath("GLiNER2-conversion-NOTICE.txt").write_text("test notice")
 
@@ -67,7 +68,7 @@ class PackTests(unittest.TestCase):
             self.assertEqual(
                 set(pack.namelist()),
                 {"encoder.onnx", "head.onnx", "tokenizer.json", "UPSTREAM-MODEL-CARD.md",
-                 "LICENSE-Apache-2.0.txt", "NOTICE.txt"},
+                 "LICENSE-Apache-2.0.txt", "LICENSE-DeBERTa-MIT.txt", "NOTICE.txt"},
             )
         with self.assertRaises(FileExistsError):
             self.build("first.zip")

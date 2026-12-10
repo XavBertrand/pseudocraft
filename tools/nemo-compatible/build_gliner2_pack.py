@@ -56,6 +56,7 @@ def package_files(graphs: Path, checkpoint: Path, staged: Path) -> dict:
     shutil.copyfile(
         HERE / "licenses/Apache-2.0.txt", staged / "LICENSE-Apache-2.0.txt"
     )
+    shutil.copyfile(HERE / "licenses/Microsoft-DeBERTa-MIT.txt", staged / "LICENSE-DeBERTa-MIT.txt")
     shutil.copyfile(HERE / "licenses/GLiNER2-conversion-NOTICE.txt", staged / "NOTICE.txt")
     return inventory
 

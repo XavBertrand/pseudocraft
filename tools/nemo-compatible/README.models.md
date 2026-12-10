@@ -16,10 +16,12 @@ analyse NeMo partielle ni un repli vers M8.
 - Le texte Apache-2.0, l'attribution Fastino, la carte amont inchangée et
   la description des modifications de conversion accompagnent le pack
   préparé (redistribution de l'œuvre modifiée : section 4). La configuration
-  amont indique une architecture DeBERTa v2 ; cela ne suffit pas à identifier
-  une révision distincte de poids Microsoft. L'archive ne contient pas de
-  téléchargement de poids Microsoft séparé. Ce contrôle ne tranche pas
-  la question d'une attribution supplémentaire non déclarée en amont.
+  amont nomme `microsoft/mdeberta-v3-base` ; sa
+  [fiche modèle Microsoft](https://huggingface.co/microsoft/mdeberta-v3-base)
+  déclare MIT. La notice Microsoft et le texte MIT sont inclus. Fastino
+  ne précise pas la révision historique de ce pré-entraînement ; les graphes
+  convertissent uniquement son checkpoint combiné épinglé, sans charger
+  de poids Microsoft distincts.
 - Les graphes encoder/head reproduisent les SHA-256 du rapport A/B du
   run N4–N6 `48628931183` sur `af748e9` ; le tokenizer est copié sans
   modification du snapshot Fastino. ONNX opset 17, FP32 CPU, source

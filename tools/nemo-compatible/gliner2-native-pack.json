@@ -36,5 +36,11 @@
       "sha256": "f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5"
     }
   ],
-  "release": null
+  "release": null,
+  "encoder_lineage": {
+    "source": "microsoft/mdeberta-v3-base",
+    "reference_revision_in_fastino_config": null,
+    "license": "MIT",
+    "license_source": "https://github.com/microsoft/DeBERTa/blob/4d7fe0bd4fb3c7d4f4005a7cafabde9800372098/LICENSE"
+  }
 }
