@@ -173,12 +173,15 @@ def run(args, report):
     def session(name, wrapper, inputs, input_names, output_names, axes):
         if name not in sessions:
             report["stage"] = "export_" + name
+            save_report(args.output, report)
             path = args.output / f"{name}.onnx"
             torch.onnx.export(wrapper.eval(), inputs, str(path), opset_version=17,
                               dynamo=False, input_names=input_names, output_names=output_names,
                               dynamic_axes=axes, external_data=False)
+            report["stage"] = "validate_" + name
+            save_report(args.output, report)
+            onnx.checker.check_model(str(path))
             graph = onnx.load(path, load_external_data=False)
-            onnx.checker.check_model(graph)
             for weight in graph.graph.initializer:
                 if weight.data_type in (onnx.TensorProto.FLOAT16, onnx.TensorProto.BFLOAT16):
                     raise RuntimeError(f"non-FP32 weight in {name}")
@@ -189,6 +192,7 @@ def run(args, report):
             }
             del graph
             report["stage"] = "load_" + name
+            save_report(args.output, report)
             sessions[name] = ort.InferenceSession(str(path), sess_options=options,
                                                   providers=["CPUExecutionProvider"])
         report["stage"] = "run_" + name
@@ -309,6 +313,7 @@ def run(args, report):
             kwargs = dict(labels=labels, threshold=THRESHOLD, chunk_length=128,
                           overlap=32, flat_ner=False, inference_batch_size=size)
             report["stage"] = "reference_A"
+            save_report(args.output, report)
             model.encode_tokens = types.MethodType(encode_a, model)
             model._compute_direct_span_logits_batched = types.MethodType(head_a, model)
             a = record_entities(backend.detect_entities_for_texts(model, docs, **kwargs), docs)
@@ -317,6 +322,7 @@ def run(args, report):
                     "preprocessing": [trace for trace, _ in official_batches]}
             report["cases"].append(case)
             report["stage"] = "conversion_B"
+            save_report(args.output, report)
             model.encode_tokens = types.MethodType(encode_b, model)
             model._compute_direct_span_logits_batched = types.MethodType(head_b, model)
             b = record_entities(backend.detect_entities_for_texts(model, docs, **kwargs), docs)
@@ -335,6 +341,12 @@ def run(args, report):
     report["stage"] = "completed"
 
 
+def save_report(output, report):
+    staging = output / "ab-report.json.tmp"
+    staging.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    staging.replace(output / "ab-report.json")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nemo-src", type=Path, required=True)
@@ -350,7 +362,7 @@ def main():
         report["failure"] = {"type": type(error).__name__, "detail": str(error)}
         raise
     finally:
-        (args.output / "ab-report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        save_report(args.output, report)
     return 0 if report["qualified_ab"] else 1
 
 
