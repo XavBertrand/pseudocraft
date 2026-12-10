@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "gliner2": {
+    "repo": "fastino/gliner2-privacy-filter-PII-multi",
+    "revision": "59894c087cb2923b01f337d4ee72f6ff84d5bdd6",
+    "files": {
+      "config.json": [252, "164f17362bcf9d114067d3465e7374bfdd79ce6b605acb745de5a49dabb9595c"],
+      "encoder_config/config.json": [895, "f27dd63cc43a248d2566f0b6ad7a115db353676ce0561dcbca45bac766464c1a"],
+      "tokenizer_config.json": [711, "233beed1f1095cccfc7907cde31a8d90a0c6aa4fdfaf6493f8e55fd162e81ae6"],
+      "tokenizer.json": [16020604, "f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5"],
+      "model.safetensors": [1228421964, "0280f6f39f6012da50b6640bad438d9b7e763a1b0102094115d1b710c4dd79b6"]
+    }
+  },
+  "qwen": {
+    "release": "model-contextual-qwen2.5-1.5b-instruct-q4-k-m-v1",
+    "filename": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "bytes": 1117320736,
+    "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+  }
+}
