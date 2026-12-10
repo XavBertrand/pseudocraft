@@ -46,6 +46,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
     try {
       await onPreferences({
         contextual_enabled: contextual.contextual_enabled,
+        augmentation_enabled: contextual.augmentation_enabled ?? false,
         automatic_downloads: contextual.automatic_downloads,
         ...patch,
       });
@@ -62,18 +63,23 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
         Activer l’assistance contextuelle locale
       </label>
+      <label><input type="checkbox" disabled={contextual.runtime_available === false}
+        checked={contextual.augmentation_enabled ?? false}
+        onChange={event => void changePreferences({ augmentation_enabled: event.currentTarget.checked })} />
+        Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
+      </label>
       <label><input type="checkbox" checked={contextual.automatic_downloads}
         onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
         Autoriser les téléchargements automatiques de modèles
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
-        : !contextual.contextual_enabled ? "Désactivée"
+        : !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
         <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
-      {contextual.contextual_enabled && contextual.cache.state === "failed" &&
+      {(contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
         <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
       <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
         onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>

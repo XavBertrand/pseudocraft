@@ -1861,3 +1861,26 @@ it("shows optional local advice without choosing an action or authorizing export
   expect(button("Exporter le TXT").disabled).toBe(true);
   expect(service.approve).not.toHaveBeenCalled();
 });
+
+it("reports an incomplete optional local scan without hiding the deterministic review", async () => {
+  const service = backend();
+  const candidate = "Élise Brumal";
+  const prefix = draft.text + "\n";
+  const start = new TextEncoder().encode(prefix).length;
+  const end = start + new TextEncoder().encode(candidate).length;
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: prefix + candidate,
+    augmentation: { suggestions: [{span: {start, end}, category: "person"}],
+      windowLimitReached: true, unavailable: true, withheldConflicts: 0 },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  fireEvent.click(await screen.findByText(/Pistes du modèle local à vérifier/));
+  await screen.findByText(/Recherche locale incomplète ou indisponible/);
+  expect(screen.getByText(/le document n’a pas été entièrement parcouru/)).toBeTruthy();
+  expect(screen.getByText(candidate, { selector: "bdi" })).toBeTruthy();
+  expect(screen.getByText(/Ligne 3/)).toBeTruthy();
+  expect(screen.getByText(/Aucune substitution n’a été ajoutée/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Carte des identités" })).toBeTruthy();
+  expect(service.approve).not.toHaveBeenCalled();
+});

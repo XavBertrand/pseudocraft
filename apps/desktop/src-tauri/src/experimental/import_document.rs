@@ -199,8 +199,16 @@ fn open_review(
                 let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
                 inspection.inspect_loaded(input, &mut *model)?
             };
+            #[cfg(feature = "local-llm")]
+            let augmentation = state.augment_document(&draft);
             job.finish()?;
             let review = state.workspace()?.begin(selection, revision, draft)?;
+            #[cfg(feature = "local-llm")]
+            let review = {
+                let mut review = review;
+                review.augmentation = augmentation;
+                review
+            };
             Ok(Imported::Review {
                 review: Box::new(review),
             })

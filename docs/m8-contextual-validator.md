@@ -61,3 +61,47 @@ décisions explicites. Le test a duré 43,28 s (chargement et vérification
 du modèle compris), avec environ 1,86 Gio de mémoire résidente au pic
 du processus. Ce résultat ne mesure ni la précision sur un corpus, ni
 les performances ou la compatibilité natives Windows.
+
+## M8.8 · Recherche indépendante dans la source
+
+Le même modèle et le même runtime ont un deuxième rôle et une grammaire
+distincte. Ils reçoivent uniquement des fenêtres du texte original, sans
+liste de détections, d'homonymes, d'identités ou de pseudonymes existants.
+Le budget est de quatre fenêtres de 768 octets de source (limites UTF-8)
+avec 128 octets de chevauchement, et de quatre propositions par fenêtre.
+L'interface peut signaler une recherche incomplète ; elle ne signifie
+jamais que le document a été qualifié comme exhaustivement couvert.
+
+Rust exige une graphie réellement présente aux frontières lexicales du
+texte original. Si plusieurs occurrences correspondent dans la même
+fenêtre, les extraits immédiatement avant/après doivent les départager
+exactement ; sinon, la proposition est écartée. Une proposition inventée,
+tronquée, hors catégorie ou avec des bornes invalides n'apparaît pas.
+Les doublons issus des fenêtres sont consolidés. La validation contextuelle
+et l'arbitrage partagés sont appliqués au résultat, sans comparer un score
+du LLM à celui de GLiNER. Une observation existante ne peut pas être remplacée
+par une proposition facultative. Les recouvrements partiels ou conflits de
+catégorie non tranchés sont comptés et écartés. Une indisponibilité n'altère
+pas le rapport déterministe.
+
+Les pistes localisées restent des avis en mémoire (bornes et catégorie
+uniquement), jamais des masques ni des décisions de revue ajoutées
+automatiquement. L'utilisateur garde les contrôles manuels existants. Mettre
+directement les pistes dans le plan de remplacement risquerait de faire d'un
+simple masque un ancrage du garde ou de tronquer une plage historiquement
+protégée. Ce jalon n'applique donc aucune modification au garde, à la revue,
+aux mécanismes d'export ou à l'historique.
+
+```sh
+PSEUDOCRAFT_CONTEXTUAL_GGUF=/chemin/local/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+cargo test --locked -p anonym-core --features local-llm --lib \
+  real_model_finds_a_missed_synthetic_name_without_rewriting \
+  -- --ignored --test-threads=1
+```
+
+Le premier témoin Linux a retrouvé le nom synthétique omis par le
+détecteur simulé, sans modifier l'export témoin. Une action manuelle
+distincte a ensuite protégé la graphie, conservé le montant et restauré
+exactement la source. Temps observé : 40,01 s, pic du processus ≈1,83 Gio.
+Cette preuve valide le raccord et la séparation des pouvoirs, pas un
+gain de rappel en production ni une qualification Windows.

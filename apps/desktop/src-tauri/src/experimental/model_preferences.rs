@@ -9,6 +9,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelPreferences {
     pub contextual_enabled: bool,
+    #[serde(default)]
+    pub augmentation_enabled: bool,
     pub automatic_downloads: bool,
 }
 
@@ -16,12 +18,17 @@ impl Default for ModelPreferences {
     fn default() -> Self {
         Self {
             contextual_enabled: false,
+            augmentation_enabled: false,
             automatic_downloads: true,
         }
     }
 }
 
 impl ModelPreferences {
+    pub(super) fn needs_contextual_model(self) -> bool {
+        self.contextual_enabled || self.augmentation_enabled
+    }
+
     pub(super) fn read() -> Result<Self, Error> {
         Self::read_at(&model_cache::directory("settings")?)
     }
@@ -69,6 +76,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let preferences = ModelPreferences::read_at(dir.path()).unwrap();
         assert!(!preferences.contextual_enabled);
+        assert!(!preferences.augmentation_enabled);
         assert!(preferences.automatic_downloads);
     }
 
@@ -77,6 +85,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         ModelPreferences {
             contextual_enabled: true,
+            augmentation_enabled: false,
             automatic_downloads: false,
         }
         .write_at(dir.path())

@@ -271,6 +271,46 @@ impl State {
         }
     }
 
+    #[cfg(feature = "local-llm")]
+    fn augment_document(
+        &self,
+        draft: &anonym_service::TxtDraft,
+    ) -> Option<anonym_core::txt::augmentation::AugmentationAdvice> {
+        use anonym_core::txt::{
+            augmentation::{AugmentationAdvice, augment_text},
+            contextual::LocalContextualValidator,
+        };
+
+        let path = self.augmentation_path()?;
+        let unavailable = || {
+            Some(AugmentationAdvice {
+                unavailable: true,
+                ..AugmentationAdvice::default()
+            })
+        };
+        let Some(path) = path else {
+            return unavailable();
+        };
+        let Ok(mut slot) = self.contextual_validator.try_lock() else {
+            return unavailable();
+        };
+        if slot.is_none() {
+            *slot = LocalContextualValidator::load(&path).ok();
+        }
+        let Some(model) = slot.as_ref() else {
+            return unavailable();
+        };
+        let result = augment_text(model, draft.text());
+        // A setting change during inference cannot create a proposal after opt-out.
+        if self.augmentation_path().flatten().is_none() {
+            return unavailable();
+        }
+        draft
+            .advise_local_augmentation(&result)
+            .ok()
+            .or_else(unavailable)
+    }
+
     fn workspace(&self) -> Result<MutexGuard<'_, Workspace>, Error> {
         self.workspace.lock().map_err(|_| Error::ProcessingFailed)
     }
@@ -975,7 +1015,7 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "automatic_downloads": true, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

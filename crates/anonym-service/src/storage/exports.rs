@@ -218,6 +218,15 @@ impl TxtDraft {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
     }
 
+    /// Reconcile local suggestions without editing the report or dictionary.
+    pub fn advise_local_augmentation(
+        &self,
+        proposals: &anonym_core::txt::augmentation::Augmentation,
+    ) -> Result<anonym_core::txt::augmentation::AugmentationAdvice, TxtError> {
+        self.report
+            .advise_local_augmentation(&self.input, proposals)
+    }
+
     /// Edit the detected spans during review. The report remains bound to its source bytes.
     pub fn report_mut(&mut self) -> &mut DetectionReport {
         self.preview_digest = None;

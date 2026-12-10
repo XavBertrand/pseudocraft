@@ -1041,6 +1041,25 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       </div>
     </div>}
 
+    {!approved && draft.augmentation && <details className="review-frame review-meta">
+      <summary>{tr("Pistes du modèle local à vérifier", "Local model suggestions to review")} ({draft.augmentation.suggestions.length})</summary>
+      {draft.augmentation.unavailable && <p role="status">{tr(
+        "Recherche locale incomplète ou indisponible. La revue déterministe reste disponible.",
+        "Local search was incomplete or unavailable. The deterministic review is available.")}</p>}
+      {draft.augmentation.windowLimitReached && <p role="status">{tr(
+        "Limite atteinte : le document n’a pas été entièrement parcouru.",
+        "Limit reached: the entire document was not scanned.")}</p>}
+      {draft.augmentation.withheldConflicts > 0 && <p>{tr(
+        "Les pistes qui chevauchent des détections ont été écartées.",
+        "Suggestions overlapping detections were withheld.")}</p>}
+      {draft.augmentation.suggestions.length > 0 && <>
+        <p>{tr("Aucune substitution n’a été ajoutée. Utilisez l’ajout manuel si une piste s’avère sensible.",
+          "No substitutions were added. Use manual selection if a suggestion is sensitive.")}</p>
+        <ul>{draft.augmentation.suggestions.map(({span, category}) => <li key={spanKey(span)}>
+          <bdi>{textAt(span)}</bdi> · {copy.categories[category]} · {copy.line(locateLine(lines, offsets.units[span.start]))}
+        </li>)}</ul>
+      </>}
+    </details>}
     <div className="review-scroll" ref={body}>
       <div className="review-frame review-content">
         {approved ? <>

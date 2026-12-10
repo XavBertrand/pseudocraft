@@ -69,6 +69,7 @@ it("keeps local GLiNER available when optional assistance has no cached model", 
   fireEvent.click(contextual.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
   expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
     contextual_enabled: true,
+    augmentation_enabled: false,
     automatic_downloads: false,
   });
 });

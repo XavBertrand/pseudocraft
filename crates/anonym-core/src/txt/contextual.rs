@@ -131,7 +131,7 @@ pub fn advise_review(
     advisory
 }
 
-fn matches_review_source(source: &str, digest: [u8; 32]) -> bool {
+pub(super) fn matches_review_source(source: &str, digest: [u8; 32]) -> bool {
     if <[u8; 32]>::from(Sha256::digest(source.as_bytes())) == digest {
         return true;
     }

@@ -32,6 +32,14 @@ decision ::= "," ws "\"decision\"" ws ":" ws
 ws ::= " "?
 "#;
 
+const AUGMENT_GRAMMAR: &str = r#"
+root ::= "{" ws "\"candidates\"" ws ":" ws "[" ws ( item (ws "," ws item){0,3} )? ws "]" ws "}"
+item ::= "{" ws "\"text\"" ws ":" ws string ws "," ws "\"category\"" ws ":" ws category ws "," ws "\"before\"" ws ":" ws string ws "," ws "\"after\"" ws ":" ws string ws "}"
+category ::= "\"person\"" | "\"organization\"" | "\"location\""
+string ::= "\"" ([^"\\\x00-\x1f] | "\\" ["\\/bfnrt])* "\""
+ws ::= " "?
+"#;
+
 static BACKEND: OnceLock<Option<LlamaBackend>> = OnceLock::new();
 static INFERENCE: Mutex<()> = Mutex::new(());
 
@@ -114,8 +122,12 @@ fn backend() -> Result<&'static LlamaBackend, Unavailable> {
         .ok_or(Unavailable)
 }
 
-impl ContextualValidator for LocalContextualValidator {
-    fn complete(&self, prompt: &str) -> Result<String, Unavailable> {
+impl LocalContextualValidator {
+    fn generate<T: serde::de::DeserializeOwned>(
+        &self,
+        prompt: &str,
+        specification: &str,
+    ) -> Result<String, Unavailable> {
         let _one_context = INFERENCE.lock().map_err(|_| Unavailable)?;
         let backend = backend()?;
         let vocab = self.model.vocab();
@@ -140,7 +152,7 @@ impl ContextualValidator for LocalContextualValidator {
         }
         context.decode(&mut batch).map_err(|_| Unavailable)?;
         let grammar =
-            LlamaSampler::grammar(&self.model, GRAMMAR, "root").map_err(|_| Unavailable)?;
+            LlamaSampler::grammar(&self.model, specification, "root").map_err(|_| Unavailable)?;
         let mut sampler = LlamaSampler::chain_simple([grammar, LlamaSampler::greedy()]);
         let mut result = Vec::new();
         for index in tokens.len()..tokens.len() + MAX_TOKENS {
@@ -152,7 +164,7 @@ impl ContextualValidator for LocalContextualValidator {
             if result.len() > MAX_ANSWER_BYTES {
                 return Err(Unavailable);
             }
-            if result.last() == Some(&b'}') && serde_json::from_slice::<Response>(&result).is_ok() {
+            if result.last() == Some(&b'}') && serde_json::from_slice::<T>(&result).is_ok() {
                 return String::from_utf8(result).map_err(|_| Unavailable);
             }
             batch.clear();
@@ -162,5 +174,17 @@ impl ContextualValidator for LocalContextualValidator {
             context.decode(&mut batch).map_err(|_| Unavailable)?;
         }
         Err(Unavailable)
+    }
+}
+
+impl ContextualValidator for LocalContextualValidator {
+    fn complete(&self, prompt: &str) -> Result<String, Unavailable> {
+        self.generate::<Response>(prompt, GRAMMAR)
+    }
+}
+
+impl crate::txt::augmentation::AugmentationValidator for LocalContextualValidator {
+    fn find_candidates(&self, prompt: &str) -> Result<String, Unavailable> {
+        self.generate::<crate::txt::augmentation::Response>(prompt, AUGMENT_GRAMMAR)
     }
 }

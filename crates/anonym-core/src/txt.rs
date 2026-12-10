@@ -1,5 +1,6 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
 mod arbitration;
+pub mod augmentation;
 pub mod contextual;
 mod critical_fields;
 mod date;
@@ -67,6 +68,10 @@ pub enum DetectionSource {
     Propagation,
     Rule,
     Manual,
+    /// Internal overlap scoring for read-only advice only. A persisted
+    /// detection or a manual review can never claim this provenance.
+    #[serde(skip)]
+    LocalAugmentation,
 }
 
 /// Half-open UTF-8 byte offsets in the decoded TXT body, after any UTF-8 BOM.

@@ -306,6 +306,18 @@ impl State {
         model.cache.clone()
     }
 
+    #[cfg(feature = "local-llm")]
+    pub(super) fn augmentation_path(&self) -> Option<Option<PathBuf>> {
+        let model = self.contextual_model.lock().ok()?;
+        model.preferences.augmentation_enabled.then(|| {
+            if contextual_runtime_available() {
+                model.cache.clone()
+            } else {
+                None
+            }
+        })
+    }
+
     fn begin_contextual(&self, preferences: Option<ModelPreferences>) -> Result<u64, Error> {
         let mut model = self
             .contextual_model
@@ -362,7 +374,7 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
             .lock()
             .expect("contextual model mutex");
         if model.generation != generation
-            || !model.preferences.contextual_enabled
+            || !model.preferences.needs_contextual_model()
             || model.cache.is_some()
         {
             return;
@@ -377,7 +389,7 @@ fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
                 .lock()
                 .expect("contextual model mutex");
             model.generation == generation
-                && model.preferences.contextual_enabled
+                && model.preferences.needs_contextual_model()
                 && model.preferences.automatic_downloads
         },
         |received, total| {

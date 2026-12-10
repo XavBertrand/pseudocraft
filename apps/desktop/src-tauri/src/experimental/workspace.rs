@@ -122,6 +122,8 @@ pub struct Review {
     identifier_reviews: Vec<ReviewItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     historical_edits: Option<HistoricalEdits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) augmentation: Option<anonym_core::txt::augmentation::AugmentationAdvice>,
 }
 
 #[derive(Serialize)]
@@ -1142,6 +1144,7 @@ fn review_view(
             .map(|((index, entity), proposal)| view(index, entity, Some(proposal.clone())))
             .collect(),
         historical_edits: None,
+        augmentation: None,
         identifier_reviews: draft
             .report()
             .identifier_reviews()

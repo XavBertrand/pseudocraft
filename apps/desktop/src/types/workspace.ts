@@ -67,6 +67,7 @@ type ModelState =
 export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual";
 export interface ModelPreferences {
   contextual_enabled: boolean;
+  augmentation_enabled?: boolean;
   automatic_downloads: boolean;
 }
 export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
@@ -107,6 +108,12 @@ export type ReviewDecision =
   | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
 export interface ReviewDraft {
+  augmentation?: {
+    suggestions: { span: { start: number; end: number }; category: "person" | "organization" | "location" }[];
+    windowLimitReached: boolean;
+    unavailable: boolean;
+    withheldConflicts: number;
+  };
   token: string;
   filename: string;
   format?: "txt" | "pdf";
