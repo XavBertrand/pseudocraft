@@ -259,11 +259,16 @@ class Driver:
     def dialog(self, exe, button_xpath, title, path, *, save=False):
         # Native Win32 dialog driver runs outside the WebView, armed before click in case
         # the WebDriver's click waits for the application's modal dialog.
+        pid_args = []
+        if save:
+            pids = process_ids(exe)
+            check("native Save requires one exact staged executable process", len(pids) == 1)
+            pid_args = ["-ExpectedPid", str(next(iter(pids)))]
         with subprocess.Popen([
             "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-File",
             str(Path(__file__).with_name("native-dialog.ps1").resolve()),
             "-Application", str(exe), "-Title", title, "-Path", str(path),
-            "-Mode", "Save" if save else "Open",
+            "-Mode", "Save" if save else "Open", *pid_args,
         ], stderr=subprocess.DEVNULL) as native:
             try:
                 self.click(button_xpath)
@@ -442,9 +447,10 @@ def run(args, driver):
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     restored = "//div[@role='region' and @aria-label='Texte restauré']"
-    for name, known_alias, projection in (
-        (export.name, first_emitted, old_projection),
-        (export_v2.name, second_emitted, new_projection),
+    restored_operations = set()
+    for name, known_alias, projection, written in (
+        (export.name, first_emitted, old_projection, old_bytes),
+        (export_v2.name, second_emitted, new_projection, new_bytes),
     ):
         driver.locate("//select[@id='restoration-export']")
         choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(name) + ")]")
@@ -457,17 +463,11 @@ def run(args, driver):
         check("historical/current alias does not restore exactly", driver.script(
             '''return document.querySelector('[aria-label="Texte restauré"]').textContent;'''
         ) == "gabarit")
-        driver.clear(text_field)
-        driver.type(text_field, projection)
-        for _ in range(80):
-            if driver.script('''
-                const element = document.querySelector('[aria-label="Texte restauré"]');
-                return element?.getAttribute('aria-busy') !== 'true' && element?.textContent === arguments[0];
-            ''', accepted):
-                break
-            time.sleep(.2)
-        else:
-            raise Failure("historical projection did not restore exactly")
+        operation = qualify_restoration(driver, text_field, name, projection, accepted)
+        check("file restoration did not use the producing projection's export",
+              qualify_restoration(driver, text_field, name, written.decode("utf-8"), accepted) == operation)
+        restored_operations.add(operation)
+    check("historical exports did not use distinct operations", len(restored_operations) == 2)
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
 
 
@@ -666,14 +666,46 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
     check("the synthetic study did not exercise an eligible unresolved person", neutral_label)
     neutral_count = int(neutral_label.group(1))
+    clear_map_selection(driver)
+    expand_map_occurrences(driver)
+    before_mask = driver.script(MAP_OCCURRENCE_STATE + "return result;")
+    eligible = set()
+    for key in before_mask["pending"]:
+        driver.click(f"//button[@data-decision-key={literal(key)}]")
+        if driver.optional(inline + "//button[normalize-space(.)='Masquer sans attribuer d’identité']"):
+            eligible.add(key)
+    check("visible per-occurrence neutral actions disagree with the batch count",
+          len(eligible) == neutral_count and len(before_mask["pending"]) == len(set(before_mask["pending"])))
+
     driver.click(batch)
-    replacements = driver.wait_for(r"""
-        const matches = [...document.querySelectorAll('[data-export-state=active] [id^=identity-replacement-]')]
-          .map(node => node.textContent.trim()).filter(text => /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i.test(text));
-        return matches.length === arguments[0] ? matches : null;
-    """, "one prepared neutral marker per eligible occurrence", neutral_count)
-    check("neutral masking reused an alias across independent ambiguous occurrences",
-          len(set(replacements)) == neutral_count and not driver.optional(batch))
+    def read_neutral_mask():
+        after = driver.wait_for(MAP_OCCURRENCE_STATE + """
+            return result && arguments[0].every(key => result.active[key]) ? result : null;
+        """, "one prepared neutral marker per eligible occurrence", sorted(eligible))
+        active = after["active"]
+        old_active = {key: value for key, value in active.items() if key not in eligible}
+        check("batch masking changed a non-eligible occurrence",
+              old_active == before_mask["active"]
+              and set(after["pending"]) == set(before_mask["pending"]) - eligible
+              and set(after["rows"]) == set(before_mask["rows"]))
+        added = {key: neutral_marker(active[key]) for key in eligible}
+        baseline = neutral_markers_by_occurrence(before_mask["active"])
+        existing = neutral_markers_by_occurrence(old_active)
+        check("neutral masking reused an alias across independent ambiguous occurrences",
+              len(added) == neutral_count and len(set(added.values())) == neutral_count
+              and not set(added.values()).intersection(baseline.values()) and not driver.optional(batch))
+        check("batch masking changed pre-existing neutral markers", existing == baseline)
+        return baseline | added
+
+    expand_map_occurrences(driver)
+    expected_neutral = read_neutral_mask()
+    synthetic_source = driver.script(
+        """return document.querySelector('pre[aria-label="Texte original du document"]').textContent;"""
+    ).encode("utf-8")
+    heading_key = "9:14"
+    check("unexpected synthetic heading or offsets", synthetic_source[:14] == b"FICHE DE SUIVI")
+    check("the synthetic heading was already masked before adding its anchor",
+          heading_key not in expected_neutral)
     # Keep one verified multi-drop in the producing revision. Use a fresh
     # synthetic control word so the earlier removal test still preserves "repère".
     driver.step("preparing a separate synthetic destination for the producing drag")
@@ -684,6 +716,19 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     producing_group = mention_group("suivi")
     producing_alias = alias_value(driver, producing_group)
     producing_rendered = emitted_alias(driver, producing_row)
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
+    expand_map_occurrences(driver)
+    post_anchor = driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result?.active[arguments[0]] ? result.active : null;
+    """, "guard preparation for synthetic heading SUIVI after the manual anchor", heading_key)
+    post_anchor_neutral = neutral_markers_by_occurrence(post_anchor)
+    heading_marker = post_anchor_neutral.get(heading_key)
+    check("adding the lowercase anchor did not introduce exactly the expected neutral heading mask",
+          heading_marker and heading_marker not in expected_neutral.values()
+          and post_anchor_neutral == expected_neutral | {heading_key: heading_marker})
+    expected_neutral = post_anchor_neutral
+    print("Native neutral causal evidence: synthetic SUIVI [9,14) first masked after adding the lowercase "
+          "Personne anchor, before drag; all 31 previous markers unchanged.", flush=True)
     check("producing drag fixture must begin with distinct aliases", alias_value(driver, group) != producing_alias)
     clear_map_selection(driver)
     driver.click(first_exact)
@@ -709,6 +754,11 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
+    expand_map_occurrences(driver)
+    producing_map_snapshot = driver.script(MAP_OCCURRENCE_STATE + "return result;")
+    check("producing identity map unavailable", producing_map_snapshot is not None)
+    producing_map_neutral = neutral_markers_by_occurrence(producing_map_snapshot["active"])
+    check("later edits changed the exact post-anchor neutral replacements", producing_map_neutral == expected_neutral)
     output, projection = save(driver, exe, export)
     output_text = output.decode("utf-8-sig")
     check("merged replacement is inconsistent between the map and export",
@@ -721,8 +771,11 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
               f"Le {producing_moved} reste à relire." in result
               and f"Relire le {producing_moved}." in result
               and f"repère de {producing_rendered}." in result)
-    check("active neutral markers differ between the map and export",
-          all(marker in projection and marker in output_text for marker in replacements))
+    expected_order = [value for _, value in sorted(expected_neutral.items(),
+                                                     key=lambda item: int(item[0].split(":")[0]))]
+    for result in (projection, output_text):
+        check("active neutral markers differ by occurrence between the map and export",
+              NEUTRAL_MARKER.findall(result) == expected_order)
     driver.step("restarting the application and reopening the direct-study mapping")
     old_pids = process_ids(exe)
     check("direct-study staged executable process was not observed", old_pids)
@@ -752,6 +805,12 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     check("historical review did not retain the producing drag and destination spelling",
           emitted_alias(driver, first_exact) == producing_moved
           and emitted_alias(driver, producing_row) == producing_rendered)
+    expand_map_occurrences(driver)
+    reopened_neutral = driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result && arguments[0].every(key => result.active[key]) ? result.active : null;
+    """, "persisted neutral markers after restart", sorted(expected_neutral))
+    check("historical review changed a neutral mask or introduced another",
+          neutral_markers_by_occurrence(reopened_neutral) == expected_neutral)
     check("direct-study reopen changed the exported Markdown file", export.read_bytes() == output)
     driver.button("Annuler la revue")
     driver.step("restoring the edited Markdown exactly after application restart")
@@ -761,17 +820,64 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         "return document.querySelector('#restoration-export').selectedOptions[0].textContent"
     ))
     text_field = "//textarea[@id='llm-response']"
-    driver.type(text_field, projection)
-    for _ in range(80):
-        if driver.script('''
-            const element = document.querySelector('[aria-label="Texte restauré"]');
-            return element?.getAttribute('aria-busy') !== 'true' && element?.textContent === arguments[0];
-        ''', accepted):
-            break
-        time.sleep(.2)
-    else:
-        raise Failure("reviewed batch projection did not restore exactly")
+    operation = qualify_restoration(driver, text_field, export.name, projection, accepted)
+    check("file restoration did not use the producing projection's export",
+          qualify_restoration(driver, text_field, export.name, output.decode("utf-8"), accepted) == operation)
     print("PASS: native single/multiple drags, direct grouping, Markdown, full process restart and exact restoration", flush=True)
+
+
+
+def qualify_restoration(driver, text_field, filename, projection, accepted):
+    read_value = "return document.querySelector('#llm-response').value;"
+    operation = driver.script("""
+        const option = document.querySelector('#restoration-export')?.selectedOptions[0];
+        return option?.value && option.textContent.includes(arguments[0]) ? option.value : null;
+    """, filename)
+    check("restoration did not bind the exact historical export", operation)
+    erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
+    if driver.script(read_value):
+        driver.click(erase)
+    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
+    paste_synthetic_restoration(driver, text_field, projection)
+    check("native paste changed the exact restoration input", driver.script(read_value) == projection)
+    driver.wait_for("""
+        const element = document.querySelector('[aria-label="Texte restauré"]');
+        return element && element.getAttribute('aria-busy') !== 'true'
+            && !element.querySelector('.placeholder, [role=alert]')
+            && element.textContent === arguments[0]
+            && document.querySelector('#restoration-export')?.value === arguments[1];
+    """, "exact historical restoration for " + filename, accepted, operation)
+    return operation
+
+
+def paste_synthetic_restoration(driver, xpath, text):
+    # The only clipboard we overwrite is the disposable hosted Windows runner.
+    check("synthetic clipboard exercise requires a hosted Windows runner",
+          os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+          and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false, $true)
+$exact = [Console]::In.ReadToEnd()
+if (!$exact) { throw 'Synthetic paste fixture is empty' }
+[System.Windows.Forms.Clipboard]::SetText($exact, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+if (![String]::Equals($exact,
+    [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::UnicodeText),
+    [StringComparison]::Ordinal)) { throw 'Synthetic clipboard readback differs' }
+"""], input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=10)
+    driver.click(xpath)
+    check("restoration textarea does not have focus", driver.script(
+        "return document.activeElement === document.querySelector('#llm-response');"))
+    driver.cmd(driver.session + "/actions", {"actions": [
+        {"type": "key", "id": "keyboard", "actions": [
+            {"type": "keyDown", "value": "\ue009"},
+            {"type": "keyDown", "value": "v"}, {"type": "keyUp", "value": "v"},
+            {"type": "keyUp", "value": "\ue009"},
+        ]},
+    ]})
+    driver.actions += 1
 
 
 FORM = "//form[contains(@class,'review-selection-action')]"
@@ -903,6 +1009,46 @@ def emitted_alias(driver, row):
     return emitted
 
 
+
+NEUTRAL_MARKER = re.compile(r"\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]", re.I)
+
+# Return only synthetic data to the test process, never to the job log.
+MAP_OCCURRENCE_STATE = """
+    const map = document.querySelector('.identity-map');
+    const result = map ? {
+        pending: [...map.querySelectorAll('button[data-decision-key]')].map(button => button.dataset.decisionKey),
+        rows: [...map.querySelectorAll('[data-mention-key]')].map(row => row.dataset.mentionKey),
+        active: Object.fromEntries([...map.querySelectorAll('[data-export-state=active] [data-mention-key]')]
+            .map(row => [row.dataset.mentionKey, row.title.split(' → ').at(-1)])),
+    } : null;
+"""
+
+
+def neutral_marker(value):
+    markers = NEUTRAL_MARKER.findall(value)
+    check("missing or multiple neutral markers for a prepared occurrence", len(markers) == 1)
+    return markers[0]
+
+
+def neutral_markers_by_occurrence(active):
+    return {key: neutral_marker(value) for key, value in active.items() if NEUTRAL_MARKER.search(value)}
+
+
+def expand_map_occurrences(driver):
+    # Use real controls, never increase the display limit through the bridge.
+    # The frozen input has fewer than 60 rows, but groups can be folded.
+    map_graph = "//*[contains(@class,'identity-map-graph')]"
+    more = "//section[contains(@class,'identity-map')]//button[starts-with(normalize-space(.),'Voir davantage')]"
+    folded = map_graph + "//button[@aria-expanded='false' and contains(@aria-label,'occurrences')]"
+    for _ in range(60):
+        if driver.optional(more):
+            driver.click(more)
+        elif driver.optional(folded):
+            driver.click(folded)
+        else:
+            return
+    raise Failure("could not expand the synthetic occurrence map")
+
 def clear_map_selection(driver):
     clear = "//button[normalize-space(.)='Désélectionner']"
     if driver.optional(clear):
@@ -1023,6 +1169,15 @@ def save(driver, exe, destination):
     check("duplicate synthetic destination", not destination.exists())
     driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
                   "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
+    driver.wait_for("""
+        const success = [...document.querySelectorAll('[role=status]')].some(
+            n => n.textContent.includes('Fichier Markdown exporté.')
+        );
+        const expected = [...document.querySelectorAll('.case-history .export-path')].some(
+            n => n.textContent.trim().split(/[\\\\/]/).at(-1) === arguments[0]
+        );
+        return success && expected && !!document.querySelector('.case-history .history-status.published');
+    """, "successful publication at the requested Markdown destination", destination.name)
     driver.locate("//button[normalize-space(.)='Nouveau document']")
     check("native Markdown export not created", destination.is_file())
     return destination.read_bytes(), projection
@@ -1037,9 +1192,31 @@ def verify_export(source, emitted):
 
 def process_ids(exe):
     env = dict(os.environ, PSEUDOCRAFT_TEST_EXACT_EXE=str(exe))
+    # No matching process is a successful empty enumeration. An inspection
+    # error must still fail; it is not evidence that the old process closed.
     out = subprocess.check_output(
-        ["powershell.exe", "-NoProfile", "-Command",
-         "Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:PSEUDOCRAFT_TEST_EXACT_EXE)) -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PSEUDOCRAFT_TEST_EXACT_EXE | Select-Object -ExpandProperty Id"],
+        ["powershell.exe", "-NoProfile", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+$target = $env:PSEUDOCRAFT_TEST_EXACT_EXE
+if ([string]::IsNullOrWhiteSpace($target) -or ![IO.Path]::IsPathRooted($target) -or
+    ![IO.File]::Exists($target)) { throw 'Exact executable is unavailable for inspection' }
+$name = [IO.Path]::GetFileNameWithoutExtension($target)
+foreach ($p in [Diagnostics.Process]::GetProcessesByName($name)) {
+    try {
+        try {
+            $actual = $p.MainModule.FileName
+        } catch {
+            if ($p.HasExited) { continue }
+            throw
+        }
+        if ([string]::IsNullOrWhiteSpace($actual)) {
+            if ($p.HasExited) { continue }
+            throw 'Live process executable path cannot be inspected'
+        }
+        if ($actual -ieq $target) { $p.Id }
+    } finally { $p.Dispose() }
+}
+"""],
         env=env, stderr=subprocess.DEVNULL, timeout=10,
     )
     return {int(line) for line in out.decode("ascii").splitlines() if line.strip()}

@@ -1,9 +1,10 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$Application,
     [Parameter(Mandatory)][string]$Title,
     [Parameter(Mandatory)][string]$Path,
     [ValidateSet('Open', 'Save')][string]$Mode = 'Open',
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [int]$ExpectedPid
 )
 $ErrorActionPreference = 'Stop'
 $saveDialog = $Mode -eq 'Save'
@@ -11,7 +12,15 @@ $stage = 'initialization'
 trap {
     # Never print the exception message or invocation: either can contain paths.
     $kind = $_.Exception.GetType().Name
-    Write-Output "Native picker: unexpected error stage=$stage type=$kind"
+    $command = 'not-applicable'
+    if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) {
+        $command = 'unlisted'
+        $name = $_.Exception.CommandName
+        if ($name -cin @('Join-Path', 'Test-Path', 'Get-FileHash')) {
+            $command = $name
+        }
+    }
+    [Console]::WriteLine("Native picker: unexpected error stage=$stage type=$kind command=$command")
     exit 5
 }
 if ($saveDialog) {
@@ -24,11 +33,28 @@ if ($saveDialog) {
         Write-Output 'Native picker: rejected non-synthetic or existing Save destination'
         exit 4
     }
-    $stage = 'save_fixture'
+    $stage = 'save_fixture_join'
     $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
     $fixtureSha = 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33'
-    if (!(Test-Path -LiteralPath $fixture -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ine $fixtureSha) {
+    $stage = 'save_fixture_exists'
+    $fixtureExists = Test-Path -LiteralPath $fixture -PathType Leaf
+    $actualSha = $null
+    if ($fixtureExists) {
+        # The Windows PowerShell child need not have the Get-FileHash cmdlet.
+        $stage = 'save_fixture_hash'
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $inputStream = [IO.File]::OpenRead($fixture)
+            try {
+                $actualSha = [BitConverter]::ToString($sha256.ComputeHash($inputStream)).Replace('-', '')
+            } finally {
+                $inputStream.Dispose()
+            }
+        } finally {
+            $sha256.Dispose()
+        }
+    }
+    if ($actualSha -ine $fixtureSha) {
         Write-Output 'Native picker: rejected missing or unverified synthetic PDF'
         exit 4
     }
@@ -38,6 +64,204 @@ if ($ValidateOnly) {
     if (!$saveDialog) { exit 4 }
     exit 0
 }
+if ($saveDialog) {
+# Native keystrokes are qualified only on an isolated GitHub Windows runner.
+if ($env:GITHUB_ACTIONS -cne 'true' -or [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { exit 4 }
+$root = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\'
+if (!$Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { exit 4 }
+
+if (!$saveDialog -or $ExpectedPid -le 0 -or
+    $Title -cne 'Enregistrer le document pseudonymisé / Save pseudonymized document') { exit 4 }
+
+$stage = 'keyboard_helper'
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PcSaveKeyboard {
+    private delegate bool Visitor(IntPtr hwnd, IntPtr param);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] private struct GuiInfo {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretRect;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Keyboard {
+        public ushort Key, Scan; public uint Flags, Time; public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Mouse {
+        public int Dx, Dy; public uint Data, Flags, Time; public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Explicit)] private struct InputUnion {
+        [FieldOffset(0)] public Keyboard Key;
+        [FieldOffset(0)] public Mouse MouseStorage;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Input {
+        public uint Type; public InputUnion Data;
+    }
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hwnd, Visitor callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsChild(IntPtr root, IntPtr child);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern uint SendInput(uint count, Input[] events, int size);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int len);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int len);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg,
+        IntPtr wp, StringBuilder text, uint flags, uint ms, out IntPtr result);
+
+    private static string Class(IntPtr hwnd) {
+        var s = new StringBuilder(128); GetClassName(hwnd, s, s.Capacity); return s.ToString();
+    }
+    private static string Caption(IntPtr hwnd) {
+        var s = new StringBuilder(256); GetWindowText(hwnd, s, s.Capacity); return s.ToString();
+    }
+    private static string Read(IntPtr hwnd) {
+        var s = new StringBuilder(32768); IntPtr result;
+        return SendMessageTimeout(hwnd, 13, (IntPtr)s.Capacity, s, 2, 600, out result) == IntPtr.Zero
+            ? null : s.ToString();
+    }
+    private static bool FixtureDefault(string value) {
+        return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
+            || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
+    }
+    private static bool Ownership(IntPtr dialog, int expectedPid, string title, out uint thread) {
+        int dialogPid, ownerPid;
+        thread = GetWindowThreadProcessId(dialog, out dialogPid);
+        if (thread == 0 || dialogPid != expectedPid || !IsWindowVisible(dialog) ||
+            Class(dialog) != "#32770" || Caption(dialog) != title) return false;
+        IntPtr owner = GetWindow(dialog, 4); // GW_OWNER, not merely a window in the same process.
+        return owner != IntPtr.Zero && GetWindowThreadProcessId(owner, out ownerPid) != 0 &&
+            ownerPid == expectedPid && Caption(owner) == "PseudoCraft";
+    }
+    public static IntPtr Find(int pid, string title) {
+        var found = new List<IntPtr>();
+        EnumWindows((hwnd, data) => {
+            uint thread;
+            if (Ownership(hwnd, pid, title, out thread)) found.Add(hwnd);
+            return true;
+        }, IntPtr.Zero);
+        return found.Count == 1 ? found[0] : IntPtr.Zero;
+    }
+    public static IntPtr FixtureEdit(IntPtr dialog, int expectedPid) {
+        var hits = new List<IntPtr>();
+        EnumChildWindows(dialog, (child, data) => {
+            int pid; GetWindowThreadProcessId(child, out pid);
+            string type = Class(child);
+            if (pid == expectedPid && IsWindowVisible(child) && IsWindowEnabled(child) &&
+                (type == "Edit" || type.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) &&
+                FixtureDefault(Read(child))) hits.Add(child);
+            return true;
+        }, IntPtr.Zero);
+        return hits.Count == 1 ? hits[0] : IntPtr.Zero;
+    }
+    public static bool Focus(IntPtr dialog, IntPtr edit, int pid, string title) {
+        uint thread; int editPid;
+        if (!Ownership(dialog, pid, title, out thread) || GetForegroundWindow() != dialog ||
+            !IsChild(dialog, edit) || !IsWindowEnabled(edit) || !IsWindowVisible(edit) ||
+            GetWindowThreadProcessId(edit, out editPid) != thread || editPid != pid) return false;
+        var gui = new GuiInfo { Size = (uint)Marshal.SizeOf(typeof(GuiInfo)) };
+        return GetGUIThreadInfo(thread, ref gui) && gui.Active == dialog && gui.Focus == edit &&
+            (gui.Flags & 0x1e) == 0 && gui.Capture == IntPtr.Zero && GetForegroundWindow() == dialog;
+    }
+    private static bool NoHeldModifiers() {
+        foreach (int key in new[] { 0x10, 0x11, 0x12, 0x5b, 0x5c })
+            if ((GetAsyncKeyState(key) & 0x8000) != 0) return false;
+        return true;
+    }
+    private static Input Key(ushort vk, ushort scan, uint flags) {
+        return new Input { Type = 1, Data = new InputUnion {
+            Key = new Keyboard { Key = vk, Scan = scan, Flags = flags }
+        } };
+    }
+    private static bool Send(List<Input> keys) {
+        return SendInput((uint)keys.Count, keys.ToArray(), Marshal.SizeOf(typeof(Input))) == (uint)keys.Count;
+    }
+    public static string Type(IntPtr dialog, IntPtr edit, int pid, string title, string path) {
+        var keys = new List<Input>();
+        // Real keystrokes: select the single filename line using Home, Shift+End.
+        keys.Add(Key(0x24, 0, 1)); keys.Add(Key(0x24, 0, 3));
+        keys.Add(Key(0x10, 0, 0)); keys.Add(Key(0x23, 0, 1));
+        keys.Add(Key(0x23, 0, 3)); keys.Add(Key(0x10, 0, 2));
+        foreach (char ch in path) { keys.Add(Key(0, ch, 4)); keys.Add(Key(0, ch, 6)); }
+        if (!FixtureDefault(Read(edit)) || !NoHeldModifiers() || !Focus(dialog, edit, pid, title))
+            return "input-precondition-lost";
+        return Send(keys) ? "typed" : "input-not-fully-queued";
+    }
+    public static bool Exact(IntPtr edit, string path) {
+        return String.Equals(Read(edit), path, StringComparison.Ordinal);
+    }
+    public static string Submit(IntPtr dialog, IntPtr edit, int pid, string title, string path) {
+        var keys = new List<Input> { Key(0x0d, 0, 0), Key(0x0d, 0, 2) };
+        if (System.IO.File.Exists(path) || !Exact(edit, path) || !NoHeldModifiers() || !Focus(dialog, edit, pid, title))
+            return "submit-precondition-lost";
+        return Send(keys) ? "enter-queued" : "enter-not-fully-queued";
+    }
+    public static bool Alive(IntPtr dialog) { return IsWindow(dialog); }
+}
+'@
+$stage = 'find_owned_and_focused_dialog'
+$p = Get-Process -Id $ExpectedPid -ErrorAction SilentlyContinue
+if ($null -eq $p -or $p.Path -ine $Application) { exit 4 }
+$deadline = [DateTime]::UtcNow.AddSeconds(12)
+$dialog = [IntPtr]::Zero
+$edit = [IntPtr]::Zero
+$reason = 'owned-window-unavailable'
+do {
+    $dialog = [PcSaveKeyboard]::Find($ExpectedPid, $Title)
+    if ($dialog -ne [IntPtr]::Zero) {
+        $reason = 'unique-synthetic-field-unavailable'
+        $edit = [PcSaveKeyboard]::FixtureEdit($dialog, $ExpectedPid)
+        if ($edit -ne [IntPtr]::Zero) {
+            $reason = 'verified-field-not-focused'
+            if ([PcSaveKeyboard]::Focus($dialog, $edit, $ExpectedPid, $Title)) { break }
+        }
+    }
+    Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($edit -eq [IntPtr]::Zero -or ![PcSaveKeyboard]::Focus($dialog, $edit, $ExpectedPid, $Title)) {
+    Write-Output "SAVE-PROBE no input: $reason"; exit 3
+}
+if (Test-Path -LiteralPath $Path) { Write-Output 'SAVE-PROBE no input: target exists'; exit 4 }
+Write-Output 'SAVE-PROBE owner, unique synthetic filename and focus verified'
+$stage = 'type_destination'
+$typed = [PcSaveKeyboard]::Type($dialog, $edit, $ExpectedPid, $Title, $Path)
+if ($typed -ne 'typed') { Write-Output "SAVE-PROBE $typed"; exit 5 }
+$deadline = [DateTime]::UtcNow.AddSeconds(4)
+do {
+    if (![PcSaveKeyboard]::Focus($dialog, $edit, $ExpectedPid, $Title)) {
+        Write-Output 'SAVE-PROBE focus lost during readback; not submitted'; exit 5
+    }
+    if ([PcSaveKeyboard]::Exact($edit, $Path)) { break }
+    Start-Sleep -Milliseconds 40
+} while ([DateTime]::UtcNow -lt $deadline)
+if (![PcSaveKeyboard]::Exact($edit, $Path)) {
+    Write-Output 'SAVE-PROBE filename readback mismatch; not submitted'; exit 5
+}
+Write-Output 'SAVE-PROBE exact typed destination verified'
+$stage = 'submit_destination'
+$submitted = [PcSaveKeyboard]::Submit($dialog, $edit, $ExpectedPid, $Title, $Path)
+if ($submitted -ne 'enter-queued') { Write-Output "SAVE-PROBE $submitted"; exit 5 }
+$deadline = [DateTime]::UtcNow.AddSeconds(6)
+do {
+    if (![PcSaveKeyboard]::Alive($dialog)) {
+        if ([PcSaveKeyboard]::Find($ExpectedPid, $Title) -ne [IntPtr]::Zero) {
+            Write-Output 'SAVE-PROBE replacement dialog still visible'; exit 5
+        }
+        Write-Output 'SAVE-PROBE original dialog closed'; exit 0
+    }
+    Start-Sleep -Milliseconds 80
+} while ([DateTime]::UtcNow -lt $deadline)
+Write-Output 'SAVE-PROBE dialog did not close after Enter'; exit 5
+}
+
 $stage = 'win32_helper'
 # Win32 common dialog controls driven under the same Windows account. Avoid
 # synchronous UIAutomation Invoke on a hosted desktop: it can block even after
@@ -111,31 +335,6 @@ public static class PcSyntheticFileDialog {
         return text.ToString();
     }
 
-    public static IntPtr SaveEditBySyntheticDefault(IntPtr dialog, out int visibleEdits) {
-        // Some themed shell Save dialogs do not put their actual Edit
-        // inside the usual 1148 HWND. Never choose an arbitrary first Edit:
-        // fingerprint the known pre-filled fixture basename as well.
-        List<IntPtr> choices = new List<IntPtr>();
-        int owner, count = 0;
-        GetWindowThreadProcessId(dialog, out owner);
-        EnumChildWindows(dialog, (child, data) => {
-            int pid; GetWindowThreadProcessId(child, out pid);
-            string type = Class(child);
-            if (pid != owner || !IsWindowVisible(child) || !IsWindowEnabled(child) ||
-                !(type == "Edit" || type.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))) return true;
-            count++;
-            if (IsSyntheticDefault(ReadEdit(child, 260))) choices.Add(child);
-            return true;
-        }, IntPtr.Zero);
-        visibleEdits = count;
-        return choices.Count == 1 ? choices[0] : IntPtr.Zero;
-    }
-
-    public static bool IsSyntheticDefault(string value) {
-        return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
-            || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
-    }
-
     public static string Submit(IntPtr dialog, IntPtr edit, string path) {
         IntPtr ok = GetDlgItem(dialog, 1);
         if (ok == IntPtr.Zero || Class(ok) != "Button" || !IsWindowEnabled(ok)) return "ok_unavailable";
@@ -150,111 +349,29 @@ public static class PcSyntheticFileDialog {
     }
 }
 '@
-function Submit-SaveViaAccessibility([IntPtr]$Dialog, [int]$OwnerPid, [string]$Filename) {
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($Dialog)
-    if ($null -eq $root -or $root.Current.ProcessId -ne $OwnerPid) { return 'accessibility_wrong_owner' }
-    $scope = [System.Windows.Automation.TreeScope]::Descendants
-    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
-    $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
-    $edit = [System.Windows.Automation.ControlType]::Edit
-    $combo = [System.Windows.Automation.ControlType]::ComboBox
-    $label = '^(File name|Nom du fichier)\s*:?$'
-    $visibleWithValue = 0
-    $fields = @(foreach ($field in $root.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition)) {
-        $current = $field.Current
-        if ($current.ProcessId -ne $OwnerPid -or !$current.IsEnabled -or $current.IsOffscreen -or
-            ($current.ControlType -ne $edit -and $current.ControlType -ne $combo)) { continue }
-        $candidate = $null
-        if (!$field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$candidate) -or
-            $candidate.Current.IsReadOnly) { continue }
-        $visibleWithValue++
-        $parent = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($field)
-        $hostId = if ($null -ne $parent) { $parent.Current.AutomationId } else { '' }
-        if ($current.AutomationId -in 'FileNameControlHost', '1148' -or
-            $hostId -in 'FileNameControlHost', '1148' -or $current.Name -match $label -or
-            ($null -ne $current.LabeledBy -and $current.LabeledBy.Current.Name -match $label) -or
-            [PcSyntheticFileDialog]::IsSyntheticDefault($candidate.Current.Value)) {
-            [PSCustomObject]@{ Type = $current.ControlType; Value = $candidate }
-        }
-    })
-    $edits = @($fields | Where-Object Type -eq $edit)
-    # Providers sometimes expose both the combo container and its own Edit.
-    # Prefer the unique actual Edit; reject ambiguity rather than guessing.
-    if ($edits.Count -gt 1 -or ($edits.Count -eq 0 -and $fields.Count -ne 1)) {
-        return "accessibility_filename_unavailable (visible_writable=${visibleWithValue}; verified=$($fields.Count))"
-    }
-    $value = if ($edits.Count -eq 1) { $edits[0].Value } else { $fields[0].Value }
-    $okType = [System.Windows.Automation.ControlType]::Button
-    $okCondition = [System.Windows.Automation.PropertyCondition]::new($type, $okType)
-    $buttons = @($root.FindAll($scope, $okCondition) | ForEach-Object { $_ } | Where-Object {
-        $it = $_.Current
-        $it.ProcessId -eq $OwnerPid -and $it.IsEnabled -and !$it.IsOffscreen -and
-            ($it.AutomationId -eq '1' -or $it.Name -match '^(Save|Enregistrer)$')
-    })
-    if ($buttons.Count -ne 1) { return 'accessibility_ok_unavailable' }
-    $value.SetValue($Filename)
-    if (![string]::Equals($value.Current.Value, $Filename, [StringComparison]::Ordinal)) {
-        return 'accessibility_filename_readback_failed'
-    }
-    Write-Output 'Native picker: accessibility filename readback exact' | Out-Host
-    $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    return 'submitted'
-}
-
 $end = [DateTime]::UtcNow.AddSeconds(24)
 $image = [IO.Path]::GetFileNameWithoutExtension($Application)
 $sawDialog = $false
-$lastStage = 'no_filename_control'
-$fallbackAfter = [DateTime]::MinValue
-$lastFallback = ''
-$loggedStage = $false
-$nativeCount = -1
+$lastStage = ''
 while ([DateTime]::UtcNow -lt $end) {
-    $stage = 'find_owned_dialog'
     $owners = @(Get-Process -Name $image -ErrorAction SilentlyContinue | Where-Object Path -eq $Application)
     if ($owners.Count -eq 1) {
         $dialog = [PcSyntheticFileDialog]::Find($owners[0].Id, $Title)
         if ($dialog -ne [IntPtr]::Zero) {
-            if (!$sawDialog) {
-                Write-Output 'Native picker: expected owned dialog visible'
-                $fallbackAfter = [DateTime]::UtcNow.AddMilliseconds(700)
-            }
+            if (!$sawDialog) { Write-Output 'Native picker: expected owned dialog visible' }
             $sawDialog = $true
             $stage = 'submit_owned_dialog'
             $file = [PcSyntheticFileDialog]::FilenameEdit($dialog)
-            if ($saveDialog -and $file -eq [IntPtr]::Zero) {
-                $visibleEdits = 0
-                $file = [PcSyntheticFileDialog]::SaveEditBySyntheticDefault($dialog, [ref]$visibleEdits)
-                if ($file -eq [IntPtr]::Zero -and $visibleEdits -ne $nativeCount) {
-                    Write-Output "Native picker: visible editable Save HWNDs $visibleEdits"
-                    $nativeCount = $visibleEdits
-                }
-            }
-            $stage = if ($file -eq [IntPtr]::Zero) { 'no_filename_control' } else {
+            $result = if ($file -eq [IntPtr]::Zero) { 'no_filename_control' } else {
                 [PcSyntheticFileDialog]::Submit($dialog, $file, $Path)
             }
-            if ($stage -eq 'submitted') {
+            if ($result -eq 'submitted') {
                 Write-Output 'Native picker: submitted exact filename control'
                 exit 0
             }
-            if ($stage -ne $lastStage -or !$loggedStage) {
-                Write-Output "Native picker: Win32 step $stage"
-                $lastStage = $stage
-                $loggedStage = $true
-            }
-            if ($saveDialog -and [DateTime]::UtcNow -ge $fallbackAfter) {
-                # Wait for the shell provider to materialize its Save controls
-                # and retry within the existing deadline. Driver.dialog also
-                # kills this helper if a cross-process provider stalls.
-                $fallbackAfter = [DateTime]::UtcNow.AddMilliseconds(800)
-                $probe = try { Submit-SaveViaAccessibility $dialog $owners[0].Id $Path }
-                         catch { 'accessibility_provider_failed' }
-                if ($probe -ne $lastFallback) {
-                    Write-Output "Native picker: save fallback $probe"
-                    $lastFallback = $probe
-                }
-                if ($probe -eq 'submitted') { exit 0 }
+            if ($result -ne $lastStage) {
+                Write-Output "Native picker: Win32 step $result"
+                $lastStage = $result
             }
         }
     }
