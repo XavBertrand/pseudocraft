@@ -159,11 +159,10 @@ mod tests {
     use nemo_gliner2_qualification::nemo_pipeline::{Dataset, run_document};
 
     #[test]
+    #[ignore = "requires the archived synthetic N1 tape"]
     fn embedded_template_matches_all_recorded_n1_prompts() {
-        let Ok(tape) = std::env::var("PSEUDOCRAFT_NEMO_N1_TAPE") else {
-            // Generated from the committed exact replay, not an app input.
-            return;
-        };
+        let tape = std::env::var("PSEUDOCRAFT_NEMO_N1_TAPE")
+            .expect("prepare the committed synthetic tape with n46_fixture.py");
         let suite = Dataset::from_bytes(&std::fs::read(tape).unwrap()).unwrap();
         for doc in &suite.documents {
             let mut cursor = 0;
@@ -192,6 +191,30 @@ mod tests {
             .unwrap();
             assert_eq!(cursor, doc.llm_responses.len());
         }
+    }
+
+    #[test]
+    #[ignore = "requires the SHA-256 verified official Qwen asset"]
+    fn embedded_qwen_local_cpu_smoke() {
+        let path = std::env::var_os("PSEUDOCRAFT_NEMO_TEST_QWEN")
+            .expect("provision the pinned Qwen asset");
+        let model = NemoQwen::load(Path::new(&path)).unwrap();
+        let reply = model
+            .complete(
+                "Return a tiny JSON object with the key \"status\" and the string \"synthetic\".",
+                &NemoLlmProfile::default(),
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(reply.finish_reason, "stop");
+        assert!(reply.reply.contains("synthetic"));
+        assert!(reply.prompt_tokens.is_some_and(|tokens| tokens > 0));
+        assert_eq!(
+            model
+                .complete("test", &NemoLlmProfile::default(), &|| true)
+                .err(),
+            Some(NemoRuntimeError::Cancelled)
+        );
     }
 
     #[test]

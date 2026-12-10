@@ -12,7 +12,8 @@ $upstream = Join-Path $root 'nemo-upstream'
 $assets = Join-Path $root 'assets'
 $venv = Join-Path $root 'converter'
 python -m pip install uv==0.13.13
-python -m uv venv --python 3.12.16 $venv
+$bootstrapPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+python -m uv venv --python $bootstrapPython $venv
 $converter = Join-Path $venv 'Scripts/python.exe'
 $packages = @(
     'torch==2.14.1+cpu', 'gliner2==2.1.0', 'transformers==5.8.0', 'tokenizers==0.22.2',
@@ -52,6 +53,7 @@ $report = Get-Content -LiteralPath (Join-Path $graphs 'ab-report.json') -Raw | C
 $evidence = New-Item -ItemType Directory -Force -Path 'target/nemo-windows-evidence'
 [ordered]@{
     candidate = $env:GITHUB_SHA
+    preparation_python = (& $converter --version)
     upstream = $env:PINNED_NEMO
     checkpoint = $env:PINNED_CHECKPOINT
     qualified_ab_functional = $report.qualified_ab_functional

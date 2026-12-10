@@ -44,6 +44,9 @@ analyser des documents.
 - Build Tauri MSVC avec dépendances verrouillées et moteur M8 par défaut.
 - Provisionnement préalable uniquement : convertisseur Python/PyTorch avec le
   checkpoint exact, comparaison A/B et empreintes des trois fichiers installés.
+  Windows utilise CPython x64 3.12.10 pour cette préparation uniquement,
+  dernière version 3.12 proposée par le runner. Les octets de modèle exigés
+  restent les mêmes que ceux qualifiés sous Linux avec Python 3.12.16.
   Si l'exporteur Windows produit des octets différents, arrêt sans modifier les
   pins ; il faut alors préparer les mêmes octets sur un hôte d'export qualifié.
 - Exécutable Windows lancé dans WebView2 et piloté par EdgeDriver signé : revue

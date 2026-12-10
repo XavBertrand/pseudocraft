@@ -27,9 +27,6 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12.16'
       - name: Check and build the native Windows application
         shell: pwsh
         run: |
@@ -44,6 +41,9 @@ jobs:
             npm run test
             npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
           } finally { Pop-Location }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
       - name: Prepare unpublished GLiNER2 graphs in this runner only
         shell: pwsh
         run: ./scripts/windows-nemo-e2e/prepare.ps1
