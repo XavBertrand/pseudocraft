@@ -1,19 +1,14 @@
 //! Model provisioning isolated from document import and analysis.
-use super::{Error, ModelStatus, State, binary_assets, exclusive, model_cache};
+use super::{
+    Error, ModelStatus, State, binary_assets, exclusive, model_cache,
+    model_preferences::ModelPreferences,
+    model_registry::{self, ModelKind},
+};
 use anonym_service::ocr_preview::cache;
-use serde::Deserialize;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow, async_runtime};
 use tauri_plugin_dialog::DialogExt;
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum ModelKind {
-    Gliner,
-    Ocr,
-    Orientation,
-    Slanet,
-}
 
 impl State {
     pub(super) fn orientation_status(&self) -> ModelStatus {
@@ -37,6 +32,7 @@ impl State {
             ModelKind::Ocr => self.ocr_status(),
             ModelKind::Orientation => self.orientation_status(),
             ModelKind::Slanet => self.slanet_status(),
+            ModelKind::Contextual => self.contextual_status().cache,
         }
     }
 
@@ -51,6 +47,7 @@ impl State {
                     .expect("orientation status mutex") = status;
             }
             ModelKind::Slanet => self.set_slanet_status(status),
+            ModelKind::Contextual => unreachable!("contextual provisioning is independent"),
         }
     }
 
@@ -90,49 +87,72 @@ fn ocr_cache() -> Result<PathBuf, Error> {
     model_cache::directory("ocr").map_err(|_| Error::OcrModelCache)
 }
 
+fn ocr_lock(path: &Path, kind: ModelKind) -> Result<std::fs::File, Error> {
+    let name = match kind {
+        ModelKind::Ocr => ".install.lock",
+        ModelKind::Orientation => ".install-orientation.lock",
+        ModelKind::Slanet => ".install-slanet.lock",
+        _ => return Err(Error::OperationUnavailable),
+    };
+    model_cache::lock_named(path, name).map_err(|_| Error::OcrModelCache)
+}
+
 fn cache_error(error: cache::Error) -> Error {
     match error {
         cache::Error::Download => Error::OcrModelDownload,
         cache::Error::Integrity => Error::OcrModelInvalid,
         cache::Error::Local => Error::OcrModelCache,
+        cache::Error::Missing => Error::ModelMissing,
     }
 }
 
-/// Startup may inspect and hash local assets; only explicit commands can fetch.
-pub(super) fn initialize_offline(state: &State) {
-    for kind in [
-        ModelKind::Ocr,
-        ModelKind::Orientation,
-        ModelKind::Slanet,
-        ModelKind::Gliner,
-    ] {
-        let result = match kind {
-            ModelKind::Gliner => model_cache::verified_cache().map(Some),
-            ModelKind::Slanet => ocr_cache().and_then(|path| {
-                cache::slanet_ready(&path)
-                    .map_err(cache_error)?
-                    .then_some(None)
-                    .ok_or(Error::ModelMissing)
-            }),
-            ModelKind::Ocr | ModelKind::Orientation => ocr_cache().and_then(|path| {
-                let ready = if matches!(kind, ModelKind::Ocr) {
-                    cache::base_ready(&path)
-                } else {
-                    cache::orientation_ready(&path)
+/// Read preferences once, then verify or provision each model independently.
+pub(super) fn initialize_models(app: AppHandle) {
+    let generation = {
+        let state = app.state::<State>();
+        let mut model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        match ModelPreferences::read() {
+            Ok(preferences) => model.preferences = preferences,
+            Err(error) => {
+                // A broken local policy must never become permission to fetch.
+                model.preferences.automatic_downloads = false;
+                model.status = ModelStatus::Failed { error };
+            }
+        }
+        reset_generation(&mut model)
+    };
+    start_provisioning(&app, generation);
+}
+
+fn start_provisioning(app: &AppHandle, generation: u64) {
+    for entry in model_registry::entries() {
+        let handle = app.clone();
+        let kind = entry.kind;
+        let _task = async_runtime::spawn_blocking(move || {
+            let state = handle.state::<State>();
+            if kind == ModelKind::Contextual {
+                refresh_contextual(&state, generation, true);
+            } else {
+                let previous = state.package_status(kind);
+                if matches!(previous, ModelStatus::Ready)
+                    || (kind == ModelKind::Gliner && matches!(previous, ModelStatus::Idle))
+                {
+                    return;
                 }
-                .map_err(cache_error)?;
-                if ready {
-                    Ok(None)
-                } else {
-                    Err(if matches!(kind, ModelKind::Ocr) {
-                        Error::OcrModelMissing
-                    } else {
-                        Error::ModelMissing
-                    })
-                }
-            }),
-        };
-        let _ = state.finish_package(kind, result, None);
+                state.set_package_status(kind, ModelStatus::Loading);
+                let result = fetch_selected(&state, kind, || {
+                    let settings = state
+                        .contextual_model
+                        .lock()
+                        .expect("contextual model mutex");
+                    model_registry::automatic(kind, settings.preferences)
+                });
+                let _ = state.finish_package(kind, result, Some(previous));
+            }
+        });
     }
 }
 
@@ -142,30 +162,46 @@ fn install_local(kind: ModelKind, source: &Path) -> Result<Option<PathBuf>, Erro
         ModelKind::Ocr => cache::import_base,
         ModelKind::Orientation => cache::import_orientation,
         ModelKind::Slanet => cache::import_slanet,
+        ModelKind::Contextual => unreachable!("contextual provisioning is independent"),
     };
     let path = ocr_cache()?;
-    let _lock = model_cache::lock(&path).map_err(|_| Error::OcrModelCache)?;
+    let _lock = ocr_lock(&path, kind)?;
     install(&path, source).map_err(cache_error)?;
     Ok(None)
 }
 
-fn fetch_selected(state: &State, kind: ModelKind) -> Result<Option<PathBuf>, Error> {
+fn fetch_selected(
+    state: &State,
+    kind: ModelKind,
+    allow_fetch: impl Fn() -> bool,
+) -> Result<Option<PathBuf>, Error> {
+    let progress = |received, total| {
+        state.set_package_status(kind, ModelStatus::Downloading { received, total });
+    };
     match kind {
-        ModelKind::Gliner => model_cache::prepare(|received, total| {
-            state.set_model_status(ModelStatus::Downloading { received, total });
-        })
-        .map(Some),
-        ModelKind::Slanet => Err(Error::OperationUnavailable),
-        ModelKind::Ocr | ModelKind::Orientation => {
+        ModelKind::Gliner => model_cache::prepare(allow_fetch, progress).map(Some),
+        ModelKind::Contextual => Err(Error::OperationUnavailable),
+        ModelKind::Ocr | ModelKind::Orientation | ModelKind::Slanet => {
             let path = ocr_cache()?;
-            let _lock = model_cache::lock(&path).map_err(|_| Error::OcrModelCache)?;
-            if matches!(kind, ModelKind::Ocr) {
-                let legacy = binary_assets().ok().map(|assets| assets.join("ocr"));
-                cache::prepare(&path, legacy.as_deref())
-            } else {
-                cache::prepare_orientation(&path)
-            }
-            .map_err(cache_error)?;
+            let _lock = ocr_lock(&path, kind)?;
+            let (pack, legacy) = match kind {
+                ModelKind::Ocr => (
+                    cache::Pack::Base,
+                    binary_assets().ok().map(|assets| assets.join("ocr")),
+                ),
+                ModelKind::Orientation => (cache::Pack::Orientation, None),
+                ModelKind::Slanet => (cache::Pack::Slanet, None),
+                _ => unreachable!("not an OCR pack"),
+            };
+            cache::prepare_pack(&path, legacy.as_deref(), pack, allow_fetch, progress).map_err(
+                |error| {
+                    if error == cache::Error::Missing && kind == ModelKind::Ocr {
+                        Error::OcrModelMissing
+                    } else {
+                        cache_error(error)
+                    }
+                },
+            )?;
             Ok(None)
         }
     }
@@ -173,13 +209,13 @@ fn fetch_selected(state: &State, kind: ModelKind) -> Result<Option<PathBuf>, Err
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
-    if matches!(kind, ModelKind::Slanet) {
+    if kind == ModelKind::Contextual {
         return Err(Error::OperationUnavailable);
     }
     exclusive(app, move |state| {
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
-        let result = fetch_selected(state, kind);
+        let result = fetch_selected(state, kind, || true);
         state.finish_package(kind, result, Some(previous))
     })
     .await
@@ -192,6 +228,9 @@ pub(super) async fn import_model_pack(
     kind: ModelKind,
 ) -> Result<bool, Error> {
     exclusive(app, move |state| {
+        if matches!(kind, ModelKind::Contextual) && !contextual_runtime_available() {
+            return Err(Error::OperationUnavailable);
+        }
         let dialog = window.dialog().file().set_parent(&window);
         let source = match kind {
             ModelKind::Gliner => dialog
@@ -205,6 +244,10 @@ pub(super) async fn import_model_pack(
                 .set_title("Choisir le modèle officiel d’orientation")
                 .add_filter("Modèle ONNX", &["onnx"])
                 .blocking_pick_file(),
+            ModelKind::Contextual => dialog
+                .set_title("Choisir le modèle contextuel officiel")
+                .add_filter("Modèle GGUF", &["gguf"])
+                .blocking_pick_file(),
             ModelKind::Slanet => dialog
                 .set_title("Choisir le fichier ONNX officiel SLANet+")
                 .add_filter("Modèle ONNX", &["onnx"])
@@ -214,6 +257,12 @@ pub(super) async fn import_model_pack(
             return Ok(false);
         };
         let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
+        if matches!(kind, ModelKind::Contextual) {
+            model_cache::import_contextual(&source)?;
+            let generation = state.begin_contextual(None)?;
+            refresh_contextual(state, generation, false);
+            return Ok(true);
+        }
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
         let result = install_local(kind, &source);
@@ -221,4 +270,165 @@ pub(super) async fn import_model_pack(
         Ok(true)
     })
     .await
+}
+
+pub(super) struct ContextualModel {
+    preferences: ModelPreferences,
+    generation: u64,
+    status: ModelStatus,
+    cache: Option<PathBuf>,
+}
+
+impl Default for ContextualModel {
+    fn default() -> Self {
+        Self {
+            preferences: ModelPreferences::default(),
+            generation: 0,
+            status: ModelStatus::Loading,
+            cache: None,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct ContextualStatus {
+    #[serde(flatten)]
+    preferences: ModelPreferences,
+    runtime_available: bool,
+    cache: ModelStatus,
+}
+
+fn contextual_runtime_available() -> bool {
+    #[cfg(feature = "local-llm")]
+    {
+        anonym_core::txt::contextual::LocalContextualValidator::supported()
+    }
+    #[cfg(not(feature = "local-llm"))]
+    {
+        false
+    }
+}
+
+impl State {
+    pub(super) fn contextual_status(&self) -> ContextualStatus {
+        let model = self
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        ContextualStatus {
+            preferences: model.preferences,
+            runtime_available: contextual_runtime_available(),
+            cache: model.status,
+        }
+    }
+
+    #[cfg(feature = "local-llm")]
+    pub(super) fn assistance_model(&self, augmentation: bool) -> Option<(u64, PathBuf)> {
+        let model = self.contextual_model.lock().ok()?;
+        let enabled = if augmentation {
+            model.preferences.augmentation_enabled
+        } else {
+            model.preferences.contextual_enabled
+        };
+        if !enabled || !contextual_runtime_available() {
+            return None;
+        }
+        Some((model.generation, model.cache.clone()?))
+    }
+
+    fn begin_contextual(&self, preferences: Option<ModelPreferences>) -> Result<u64, Error> {
+        let mut model = self
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if let Some(preferences) = preferences {
+            preferences.write()?;
+            model.preferences = preferences;
+        }
+        Ok(reset_generation(&mut model))
+    }
+}
+
+fn reset_generation(model: &mut ContextualModel) -> u64 {
+    model.generation += 1;
+    model.status = if !model.preferences.needs_contextual_model() || !contextual_runtime_available()
+    {
+        model.cache = None;
+        ModelStatus::Idle
+    } else if model.cache.is_some() {
+        ModelStatus::Ready
+    } else {
+        ModelStatus::Loading
+    };
+    model.generation
+}
+
+fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {
+    // A package built without the optional runtime must not download its model.
+    if !contextual_runtime_available() {
+        return;
+    }
+    let automatic = {
+        let model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation != generation
+            || !model.preferences.needs_contextual_model()
+            || model.cache.is_some()
+        {
+            return;
+        }
+        allow_network && model_registry::automatic(ModelKind::Contextual, model.preferences)
+    };
+    let result = model_cache::contextual(
+        automatic,
+        || {
+            let model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            model.generation == generation
+                && model_registry::automatic(ModelKind::Contextual, model.preferences)
+        },
+        |received, total| {
+            let mut model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            if model.generation == generation {
+                model.status = ModelStatus::Downloading { received, total };
+            }
+        },
+    );
+    let mut model = state
+        .contextual_model
+        .lock()
+        .expect("contextual model mutex");
+    if model.generation == generation {
+        match result {
+            Ok(path) => {
+                model.cache = Some(path);
+                model.status = ModelStatus::Ready;
+            }
+            Err(error) => {
+                model.status = ModelStatus::Failed { error };
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) async fn set_model_preferences(
+    app: AppHandle,
+    preferences: ModelPreferences,
+) -> Result<(), Error> {
+    let worker = app.clone();
+    let generation = async_runtime::spawn_blocking(move || {
+        worker.state::<State>().begin_contextual(Some(preferences))
+    })
+    .await
+    .map_err(|_| Error::ModelCache)??;
+    start_provisioning(&app, generation);
+    Ok(())
 }

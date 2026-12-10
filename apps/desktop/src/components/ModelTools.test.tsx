@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { ModelTools } from "./ModelTools";
+import { ModelPreparation, ModelTools } from "./ModelTools";
 import type { ModelStatus } from "../types/workspace";
 
 afterEach(cleanup);
@@ -39,4 +39,51 @@ it("imports SLANet+ offline without requesting a download or changing the base O
     disabled={false} onDownload={onDownload} onImport={onImport} />);
   expect(slanet.getByRole("status").textContent).toBe("Installé");
   expect(slanet.queryByRole("alert")).toBeNull();
+});
+
+it("keeps local GLiNER available when optional assistance has no cached model", () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const onImport = vi.fn();
+  const onDownload = vi.fn();
+  render(<ModelTools
+    model={{
+      state: "ready",
+      ocr: { state: "ready" },
+      contextual: {
+        cache: { state: "failed", error: "model_missing" },
+        contextual_enabled: true,
+        automatic_downloads: true,
+      },
+    }}
+    disabled={false}
+    onDownload={onDownload}
+    onImport={onImport}
+    onPreferences={onPreferences}
+  />);
+  expect(within(screen.getByLabelText("GLiNER")).getByRole("status").textContent).toBe("Installé");
+  const contextual = within(screen.getByRole("group", { name: "Assistance contextuelle" }));
+  expect(contextual.getByRole("status").textContent).toContain("revue déterministe reste disponible");
+  fireEvent.click(contextual.getByRole("button", { name: "Importer le modèle contextuel" }));
+  expect(onImport).toHaveBeenCalledExactlyOnceWith("contextual");
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
+  expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
+    contextual_enabled: true,
+    augmentation_enabled: false,
+    automatic_downloads: false,
+  });
+});
+
+it("summarizes background preparation without calling unavailable models ready", () => {
+  const { rerender } = render(<ModelPreparation model={{
+    state: "ready",
+    ocr: { state: "downloading", received: 10, total: 40 },
+    slanet: { state: "failed", error: "model_missing" },
+  }} />);
+  expect(screen.getByRole("status").textContent).toContain("1 en cours");
+  const bar = screen.getByRole("progressbar", { name: "Préparation des modèles locaux" }) as HTMLProgressElement;
+  expect(bar.value).toBe(2);
+  expect(bar.max).toBe(3);
+  rerender(<ModelPreparation model={{ state: "ready", ocr: { state: "ready" } }} />);
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });

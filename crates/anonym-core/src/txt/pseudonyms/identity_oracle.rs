@@ -68,8 +68,13 @@ impl TxtSession {
         for seed in &seeds {
             emit(|| Event::detection(seed, Stage::SeedInput, Reason::Proposed));
         }
-        let (mut entities, mut identifier_reviews, identity_claims) =
-            propagate(text, seeds, &protected, Some(&self.revision.dictionary))?;
+        let (mut entities, mut identifier_reviews, identity_claims) = propagate(
+            text,
+            seeds,
+            &protected,
+            Some(&self.revision.dictionary),
+            None,
+        )?;
         identifier_reviews.sort_by_key(|item| (item.span, item.category));
         identifier_reviews.dedup_by_key(|item| (item.span, item.category));
         without_review_overlaps(&mut entities, &identifier_reviews);
@@ -84,14 +89,20 @@ impl TxtSession {
                 identity_claims.get(&item.span).map(Vec::len),
             );
         }
+        let homonym_reviews =
+            crate::txt::identity::incompatible_full_names(text, &identifier_reviews);
         Ok(DetectionReport {
             entities,
+            homonym_reviews,
+            observations: Default::default(),
+            recovery_budget: Default::default(),
             identifier_reviews,
             reviewed_aliases: Vec::new(),
             identity_claims,
             review_choices: BTreeMap::new(),
             review_prepared: false,
             export_guard: Vec::new(),
+            guard_context_conflicts: Vec::new(),
             source_digest: Sha256::digest(input).into(),
             historical_occurrence_scope: None,
             dictionary_digest: Some(self.dictionary_digest()?),

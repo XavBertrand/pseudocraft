@@ -40,7 +40,7 @@ pub(super) const ORIENTATION: Asset = Asset {
     url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-ocr-v1/PP-LCNet_x1_0_doc_ori.onnx",
 };
 
-/// Optional table-structure model. Provisioning is offline-only.
+/// Optional table-structure model. The distribution tag is pinned by M8.9.
 pub const SLANET_NAME: &str = "slanet-plus.onnx";
 pub const SLANET_BYTES: u64 = 7_782_138;
 pub const SLANET_SHA256: &str = "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da";
@@ -49,7 +49,7 @@ const SLANET: Asset = Asset {
     name: SLANET_NAME,
     bytes: SLANET_BYTES,
     sha256: SLANET_SHA256,
-    url: "",
+    url: "https://github.com/XavBertrand/pseudocraft/releases/download/models-slanet-plus-v1/slanet-plus.onnx",
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,40 +57,128 @@ pub enum Error {
     Local,
     Download,
     Integrity,
+    Missing,
 }
 
-/// The caller creates the per-user directory. Copy prior manual assets only
-/// if valid, otherwise obtain the pinned bytes with a bounded HTTPS download.
+#[derive(Clone, Copy)]
+pub enum Pack {
+    Base,
+    Orientation,
+    Slanet,
+}
+
+impl Pack {
+    fn assets(self) -> &'static [Asset] {
+        match self {
+            Self::Base => &[DETECTOR, LATIN],
+            Self::Orientation => &[ORIENTATION],
+            Self::Slanet => &[SLANET],
+        }
+    }
+}
+
+/// The caller creates and locks the per-user directory. Verify existing files
+/// first; only missing assets without a verified local source can use the network.
 pub fn prepare(dir: &Path, previous: Option<&Path>) -> Result<(), Error> {
-    files::validate_local(dir, false).map_err(|_| Error::Local)?;
-    let previous = previous.filter(|path| files::validate_local(path, false).is_ok());
+    prepare_pack(dir, previous, Pack::Base, || true, |_, _| {})
+}
+
+pub fn prepare_orientation(dir: &Path) -> Result<(), Error> {
+    prepare_pack(dir, None, Pack::Orientation, || true, |_, _| {})
+}
+
+pub fn prepare_pack(
+    dir: &Path,
+    previous: Option<&Path>,
+    pack: Pack,
+    allow_fetch: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
     let agent = OnceCell::new();
-    for spec in [DETECTOR, LATIN] {
-        install(dir, previous, spec, || {
-            agent
+    stage_pack(
+        dir,
+        previous,
+        pack.assets(),
+        |spec| {
+            if !allow_fetch() {
+                return Err(Error::Missing);
+            }
+            let response = agent
                 .get_or_init(https_agent)
                 .get(spec.url)
                 .set("Accept-Encoding", "identity")
                 .call()
-                .map(ureq::Response::into_reader)
-                .map_err(|_| Error::Download)
-        })?;
+                .map_err(|_| Error::Download)?;
+            Ok(CancelledRead {
+                reader: response.into_reader(),
+                active: &allow_fetch,
+            })
+        },
+        progress,
+    )
+}
+
+fn stage_pack<R: Read>(
+    dir: &Path,
+    previous: Option<&Path>,
+    assets: &[Asset],
+    mut fetch: impl FnMut(Asset) -> Result<R, Error>,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    files::validate_local(dir, false).map_err(|_| Error::Local)?;
+    let previous = previous.filter(|path| files::validate_local(path, false).is_ok());
+    let mut missing = Vec::new();
+    for &spec in assets {
+        let path = dir.join(spec.name);
+        if !valid(&path, spec)? {
+            missing.push((path, spec));
+        }
+    }
+    let mut staged = Vec::new();
+    let mut downloads = Vec::new();
+    for (path, spec) in missing {
+        if let Some(local) = previous.map(|d| d.join(spec.name))
+            && valid(&local, spec).unwrap_or(false)
+            && let Ok(reader) = files::open_read(&local)
+        {
+            staged.push((path, spec, stage_bytes(dir, spec, reader, |_| {})?));
+        } else {
+            downloads.push((path, spec));
+        }
+    }
+
+    let total = downloads.iter().map(|(_, asset)| asset.bytes).sum();
+    let mut verified = 0;
+    for (path, spec) in downloads {
+        let reader = fetch(spec)?;
+        progress(verified, total);
+        let temporary = stage_bytes(dir, spec, reader, |n| progress(verified + n, total))?;
+        verified += spec.bytes;
+        staged.push((path, spec, temporary));
+    }
+
+    // No installation is reported ready until the whole pinned pack verifies.
+    // Stage both base files before first publication (even on legacy import).
+    // If a publish fails, previously valid files are untouched; callers must
+    // use base_ready to distinguish an incomplete set from a usable pack.
+    for (path, spec, temporary) in staged {
+        publish(&path, spec, temporary)?;
     }
     Ok(())
 }
 
-/// Optional: an offline installation with the two verified recognition models
-/// remains usable even if orientation cannot be provisioned.
-pub fn prepare_orientation(dir: &Path) -> Result<(), Error> {
-    files::validate_local(dir, false).map_err(|_| Error::Local)?;
-    install(dir, None, ORIENTATION, || {
-        https_agent()
-            .get(ORIENTATION.url)
-            .set("Accept-Encoding", "identity")
-            .call()
-            .map(ureq::Response::into_reader)
-            .map_err(|_| Error::Download)
-    })
+struct CancelledRead<R, F> {
+    reader: R,
+    active: F,
+}
+
+impl<R: Read, F: Fn() -> bool> Read for CancelledRead<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !(self.active)() {
+            return Err(io::Error::other("model provisioning was disabled"));
+        }
+        self.reader.read(buf)
+    }
 }
 
 /// Read-only cache checks. These never download, mutate, or need a model runtime.
@@ -158,7 +246,7 @@ fn import_files(dir: &Path, files: &[(Asset, std::path::PathBuf)]) -> Result<(),
         let path = dir.join(spec.name);
         // Reject links/reparse points before publishing anything.
         files::validate_local(&path, true).map_err(|_| Error::Local)?;
-        staged.push((path, *spec, stage_bytes(dir, *spec, reader)?));
+        staged.push((path, *spec, stage_bytes(dir, *spec, reader, |_| {})?));
     }
     for (path, spec, temporary) in staged {
         publish(&path, spec, temporary)?;
@@ -205,6 +293,7 @@ fn valid(path: &Path, spec: Asset) -> Result<bool, Error> {
     }
 }
 
+#[cfg(test)]
 fn install<R: Read>(
     dir: &Path,
     previous: Option<&Path>,
@@ -225,12 +314,18 @@ fn install<R: Read>(
     stage(dir, &path, spec, fetch()?)
 }
 
+#[cfg(test)]
 fn stage(dir: &Path, path: &Path, spec: Asset, reader: impl Read) -> Result<(), Error> {
-    let temporary = stage_bytes(dir, spec, reader)?;
+    let temporary = stage_bytes(dir, spec, reader, |_| {})?;
     publish(path, spec, temporary)
 }
 
-fn stage_bytes(dir: &Path, spec: Asset, reader: impl Read) -> Result<NamedTempFile, Error> {
+fn stage_bytes(
+    dir: &Path,
+    spec: Asset,
+    reader: impl Read,
+    mut progress: impl FnMut(u64),
+) -> Result<NamedTempFile, Error> {
     let mut temporary = NamedTempFile::new_in(dir).map_err(|_| Error::Local)?;
     let mut input = reader.take(spec.bytes + 1);
     let mut hash = Sha256::new();
@@ -249,6 +344,7 @@ fn stage_bytes(dir: &Path, spec: Asset, reader: impl Read) -> Result<NamedTempFi
             .write_all(&buffer[..n])
             .map_err(|_| Error::Local)?;
         hash.update(&buffer[..n]);
+        progress(count);
     }
     if count != spec.bytes || format!("{:x}", hash.finalize()) != spec.sha256 {
         return Err(Error::Integrity);
@@ -276,6 +372,103 @@ mod tests {
         sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         url: "",
     };
+
+    #[test]
+    fn download_stages_every_file_before_publishing_the_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = Asset {
+            name: "other.onnx",
+            ..FIXTURE
+        };
+        let specs = [FIXTURE, other];
+        let fetches = Cell::new(0);
+        let mut progress = Vec::new();
+        assert_eq!(
+            stage_pack(
+                dir.path(),
+                None,
+                &specs,
+                |spec| {
+                    fetches.set(fetches.get() + 1);
+                    if spec.name == other.name {
+                        return Err(Error::Download);
+                    }
+                    Ok(Cursor::new(b"abc"))
+                },
+                |n, total| progress.push((n, total))
+            ),
+            Err(Error::Download)
+        );
+        assert_eq!(fetches.get(), 2);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert_eq!(progress, vec![(0, 6), (3, 6)]);
+
+        stage_pack(
+            dir.path(),
+            None,
+            &specs,
+            |_| Ok(Cursor::new(b"abc")),
+            |_, _| {},
+        )
+        .unwrap();
+        stage_pack::<Cursor<&[u8]>>(
+            dir.path(),
+            None,
+            &specs,
+            |_| panic!("no fetch on a verified complete pack"),
+            |_, _| {},
+        )
+        .unwrap();
+
+        // A repair failure cannot alter any still-valid file.
+        fs::write(dir.path().join(other.name), b"xyz").unwrap();
+        assert_eq!(
+            stage_pack::<Cursor<&[u8]>>(
+                dir.path(),
+                None,
+                &specs,
+                |_| Err(Error::Missing),
+                |_, _| {}
+            ),
+            Err(Error::Missing)
+        );
+        assert_eq!(fs::read(dir.path().join(FIXTURE.name)).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn release_registry_uses_existing_ocr_pins_and_exact_slanet_pin() {
+        let release: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tools/m3b/ocr-model-release.json"))
+                .unwrap();
+        let assets = release["assets"].as_array().unwrap();
+        for pin in [DETECTOR, LATIN, ORIENTATION] {
+            let item = assets
+                .iter()
+                .find(|asset| asset["file"] == pin.name)
+                .unwrap();
+            assert_eq!(item["bytes"], pin.bytes);
+            assert_eq!(item["sha256"], pin.sha256);
+        }
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../tools/m8/model-registry.json")).unwrap();
+        let table = registry["packs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pin| pin["kind"] == "slanet")
+            .unwrap();
+        assert_eq!(table["bytes"], SLANET.bytes);
+        assert_eq!(table["sha256"], SLANET.sha256);
+        assert_eq!(table["required_files"][0], SLANET.name);
+        let tag = table["tag"].as_str().unwrap();
+        assert_eq!(
+            SLANET.url,
+            format!(
+                "https://github.com/XavBertrand/pseudocraft/releases/download/{tag}/{}",
+                SLANET.name
+            )
+        );
+    }
 
     #[test]
     fn caches_and_repairs_only_when_needed() {

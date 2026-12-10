@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
-import { ModelTools } from "./components/ModelTools";
+import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
 import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
@@ -13,7 +13,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -251,7 +251,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading" || status.orientation?.state === "loading") {
+        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache]
+          .some((pack) => pack?.state === "loading" || pack?.state === "downloading")) {
           timer = setTimeout(readModel, 200);
         }
       } catch {
@@ -263,7 +264,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady]);
+  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.augmentation_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
@@ -604,6 +605,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function saveModelPreferences(preferences: ModelPreferences) {
+    if (!backend.setModelPreferences) return;
+    try {
+      await backend.setModelPreferences(preferences);
+      setModel(await backend.modelStatus());
+    } catch (error) {
+      failure(error, "Impossible d’enregistrer les préférences de modèles.");
+    }
+  }
+
   const importInProgress = dropping || work === "import";
   const stageLabel = cancellingImport ? "Annulation en cours…"
     : importStage?.stage === "ocr" ? "Lecture du document…"
@@ -628,6 +639,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
+    assistance={model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
+    assistanceSelection={draft.selection}
+    augmentationEnabled={model.contextual?.augmentation_enabled === true}
+    validatorEnabled={model.contextual?.contextual_enabled === true}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
@@ -643,7 +658,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 </select>
               </label>
               <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
-              {storageReady && <ModelTools model={model} disabled={blocked}
+              {storageReady && <ModelTools model={model} disabled={blocked} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined}
                 onDownload={(kind) => void provision(kind, "download")}
                 onImport={(kind) => void provision(kind, "local")} />}
               <button className="button" disabled={caseNavigationBlocked}
@@ -652,6 +667,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </details>
         </div>
         <p className="demo-warning" role="status"><AlertTriangle size={15} aria-hidden="true" /> Import expérimental TXT et PDF — utilisez uniquement des documents synthétiques, sans données client.</p>
+        {storageReady && <ModelPreparation model={model} />}
         {storageReady && model.state === "failed" && <p className="feedback">
           Le modèle de pseudonymisation GLiNER n’est pas disponible.{" "}
           <button type="button" className="text-button" onClick={() => {

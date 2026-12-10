@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage, ReviewEdits,
+  AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -1828,5 +1828,100 @@ it("opens a decision from its status and excludes only a Rust-qualified false po
   expect(next.queryByRole("button", { name: "Écarter le faux positif" })).toBeNull();
   expect(next.getByRole("button", { name: "Masquer sans attribuer d’identité" })).toBeTruthy();
   expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("shows optional local advice without choosing an action or authorizing export", async () => {
+  const service = backend();
+  const surface = "Juge aux affaires familiales";
+  const span = { start: 0, end: surface.length };
+  vi.mocked(service.modelStatus).mockResolvedValue({
+    state: "ready", ocr: { state: "ready" },
+    contextual: { contextual_enabled: true, automatic_downloads: false, runtime_available: true, cache: { state: "ready" } },
+  });
+  service.assistance = {
+    start: vi.fn(async () => 55),
+    poll: vi.fn(async (): Promise<AssistanceUpdate> => ({ status: "complete", progress: {
+      eligible: 37, examined: 31, abstentions: 2, invalid: 1, unexamined: 6, cancelled: false,
+    }, suggestions: [{ span, sensitivity: "not_sensitive", category: null, suggestion: "keep" }] })),
+    cancel: vi.fn(async () => {}),
+  };
+  service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "review", replacements: [] } }));
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: surface, entities: [],
+    identifierReviews: [
+      { ...span, category: "person", reason: "ambiguous_identity", candidates: [], canExcludeAsFalsePositive: true },
+    ],
+  }));
+
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  fireEvent.click(map.getByRole("button", { name: "À décider" }));
+  fireEvent.change(await map.findByRole("spinbutton", { name: /Lots maximum/ }), { target: { value: "35" } });
+  fireEvent.click(await map.findByRole("button", { name: "Solliciter l’avis local" }));
+  expect(await map.findByText(/Avis local, à vérifier : conserver/)).toBeTruthy();
+  expect(service.assistance.start).toHaveBeenCalledWith(selection, draft.token, "validator", 35);
+  expect(map.getByText(/31 \/ 37 occurrences.*6 non examinées/)).toBeTruthy();
+  expect(map.getByRole("button", { name: "À décider" })).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+});
+
+it("runs augmentation after the deterministic review opens and lets a reviewer add only an exact acknowledged span", async () => {
+  const service = backend();
+  const candidate = "Élise Brumal";
+  const prefix = draft.text + "\n";
+  const start = new TextEncoder().encode(prefix).length;
+  const end = start + new TextEncoder().encode(candidate).length;
+  let finish!: (value: AssistanceUpdate) => void;
+  vi.mocked(service.modelStatus).mockResolvedValue({
+    state: "ready", ocr: { state: "ready" },
+    contextual: { contextual_enabled: false, augmentation_enabled: true, automatic_downloads: false, runtime_available: true, cache: { state: "ready" } },
+  });
+  const held = new Promise<AssistanceUpdate>(resolve => { finish = resolve; });
+  service.assistance = {
+    start: vi.fn(async () => 12),
+    poll: vi.fn<NonNullable<CaseBackend["assistance"]>["poll"]>()
+      .mockResolvedValueOnce({ status: "running", progress: { totalWindows: 50, examinedWindows: 27,
+        failedWindows: 1, unexaminedWindows: 23, coveredBytes: start, sourceBytes: end, cancelled: false } })
+      .mockImplementation(() => held),
+    cancel: vi.fn(async () => {}),
+  };
+  service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "review", replacements: [] } }));
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({ ...draft, text: prefix + candidate }));
+
+  await openFirst(service);
+  expect(service.assistance.start).not.toHaveBeenCalled();
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  await screen.findByRole("region", { name: "Carte des identités" });
+  fireEvent.click(await screen.findByText(/Pistes du modèle local à vérifier/));
+  expect(await screen.findByText(/27 \/ 50 examinées/)).toBeTruthy();
+  expect(service.assistance.start).toHaveBeenCalledWith(selection, draft.token, "augmentation");
+  expect(screen.queryByRole("button", { name: "Voir et vérifier" })).toBeNull();
+  expect(service.approve).not.toHaveBeenCalled();
+
+  await act(async () => finish({ status: "complete", progress: { totalWindows: 50, examinedWindows: 48, failedWindows: 1,
+    unexaminedWindows: 2, coveredBytes: start, sourceBytes: end, cancelled: false },
+    augmentation: { suggestions: [
+      { span: { start, end }, category: "person" },
+      { span: { start: 5, end: 13 }, category: "person" },
+      { span: { start: start + 1, end }, category: "person" },
+    ], windowLimitReached: true, unavailable: true, withheldConflicts: 0 },
+  }));
+  expect(await screen.findByText(/couverture partielle/)).toBeTruthy();
+  expect(screen.getByText(/le document n’a pas été entièrement parcouru/)).toBeTruthy();
+  expect(screen.getByText(candidate, { selector: "bdi" })).toBeTruthy();
+  expect(screen.getByText(/Ligne 3/)).toBeTruthy();
+  expect(screen.getByText(/Aucune substitution n’a été ajoutée/)).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Voir et vérifier" })).toHaveLength(1);
+  fireEvent.click(button("Voir et vérifier"));
+  const choice = within(await screen.findByRole("form", { name: "Ajouter cette mention" }));
+  expect(choice.getByText(candidate)).toBeTruthy();
+  expect(screen.getByText(candidate, { selector: "mark[data-local-suggestion]" })).toBeTruthy();
+  expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].added ?? []).toEqual([]);
+  fireEvent.click(choice.getByRole("button", { name: "Ajouter cette mention" }));
+  await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].added).toEqual([{ start, end, category: "person" }]));
+  expect(screen.getByRole("region", { name: "Carte des identités" })).toBeTruthy();
   expect(service.approve).not.toHaveBeenCalled();
 });

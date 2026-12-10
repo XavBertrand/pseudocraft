@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "repository": "XavBertrand/pseudocraft",
+  "packs": [
+    {
+      "kind": "gliner",
+      "policy": "default",
+      "role": "local_text_detection",
+      "release_manifest": "tools/m3b/model-release.json",
+      "installed_hashes": "tools/m2/local-model.sha256",
+      "required_files": ["model.onnx", "tokenizer.json"],
+      "sources_and_licenses": "tools/m2/source-assets.json"
+    },
+    {
+      "kind": "ocr",
+      "policy": "default",
+      "role": "scanned_document_ocr",
+      "release_manifest": "tools/m3b/ocr-model-release.json",
+      "asset_pack": "ocr",
+      "required_files": ["text-detection.onnx", "latin_PP-OCRv5_rec_mobile.onnx"]
+    },
+    {
+      "kind": "orientation",
+      "policy": "optional",
+      "role": "document_orientation",
+      "release_manifest": "tools/m3b/ocr-model-release.json",
+      "asset_pack": "orientation",
+      "required_files": ["PP-LCNet_x1_0_doc_ori.onnx"]
+    },
+    {
+      "kind": "slanet",
+      "policy": "optional",
+      "role": "table_structure",
+      "version": "7dbe640e127602bf506815e822c09758de73c482",
+      "tag": "models-slanet-plus-v1",
+      "required_files": ["slanet-plus.onnx"],
+      "bytes": 7782138,
+      "sha256": "7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da",
+      "license": "Apache-2.0",
+      "license_evidence": "https://huggingface.co/PaddlePaddle/SLANet_plus",
+      "source": "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
+      "attribution": "PaddlePaddle / PaddleOCR; existing official ONNX export",
+      "release_status": "published"
+    },
+    {
+      "kind": "contextual",
+      "policy": "optional",
+      "role": "contextual_review_and_augmentation",
+      "release_manifest": "tools/m8/contextual-model.json",
+      "required_files": ["qwen2.5-1.5b-instruct-q4_k_m.gguf"]
+    }
+  ]
+}

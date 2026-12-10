@@ -122,6 +122,8 @@ pub struct Review {
     identifier_reviews: Vec<ReviewItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     historical_edits: Option<HistoricalEdits>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) augmentation: Option<anonym_core::txt::augmentation::AugmentationAdvice>,
 }
 
 #[derive(Serialize)]
@@ -262,11 +264,38 @@ pub enum ReviewIssue {
     Reversal,
 }
 
+#[cfg(feature = "local-llm")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AssistanceStamp {
+    revision_id: String,
+    epoch: u64,
+}
+
+#[cfg(all(test, feature = "local-llm"))]
+impl AssistanceStamp {
+    pub(super) fn synthetic(epoch: u64) -> Self {
+        Self {
+            revision_id: "revision-fictive".into(),
+            epoch,
+        }
+    }
+}
+
+#[cfg(feature = "local-llm")]
+pub(super) struct AssistanceRequest {
+    pub(super) stamp: AssistanceStamp,
+    pub(super) source: zeroize::Zeroizing<String>,
+    pub(super) report: anonym_core::txt::DetectionReport,
+    pub(super) plan: ReviewPlan,
+}
+
 struct ReviewOperation {
     revision_id: String,
     draft: TxtDraft,
     plan: ReviewPlan,
     approved: Option<TxtDraft>,
+    #[cfg(feature = "local-llm")]
+    assistance_epoch: u64,
     basis: ReviewBasis,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
@@ -509,6 +538,8 @@ impl Workspace {
             draft,
             plan,
             approved: None,
+            #[cfg(feature = "local-llm")]
+            assistance_epoch: 0,
             basis,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
@@ -636,6 +667,8 @@ impl Workspace {
             plan,
             basis,
             approved: None,
+            #[cfg(feature = "local-llm")]
+            assistance_epoch: 0,
             historical_edits: Some(historical_edits),
             suggested_spellings: BTreeMap::new(),
         });
@@ -670,6 +703,38 @@ impl Workspace {
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),
         }
+    }
+
+    #[cfg(feature = "local-llm")]
+    pub(super) fn assistance_stamp(
+        &self,
+        selection: &Selection,
+        token: &str,
+    ) -> Result<AssistanceStamp, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() {
+            return Err(Error::ReviewExpired);
+        }
+        Ok(AssistanceStamp {
+            revision_id: operation.revision_id.clone(),
+            epoch: operation.assistance_epoch,
+        })
+    }
+
+    #[cfg(feature = "local-llm")]
+    pub(super) fn assistance_request(
+        &self,
+        selection: &Selection,
+        token: &str,
+    ) -> Result<AssistanceRequest, Error> {
+        let stamp = self.assistance_stamp(selection, token)?;
+        let operation = self.operation(selection, token)?;
+        Ok(AssistanceRequest {
+            stamp,
+            source: zeroize::Zeroizing::new(operation.draft.text().to_owned()),
+            report: operation.draft.report().clone(),
+            plan: operation.plan.clone(),
+        })
     }
 
     pub fn cancel(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
@@ -724,6 +789,13 @@ impl Workspace {
     pub fn resume_review(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
         self.operation(selection, token)?;
         let operation = self.operation.as_mut().expect("checked operation");
+        #[cfg(feature = "local-llm")]
+        {
+            operation.assistance_epoch = operation
+                .assistance_epoch
+                .checked_add(1)
+                .ok_or(Error::ReviewExpired)?;
+        }
         operation.approved = None;
         Ok(())
     }
@@ -1126,6 +1198,7 @@ fn review_view(
             .map(|((index, entity), proposal)| view(index, entity, Some(proposal.clone())))
             .collect(),
         historical_edits: None,
+        augmentation: None,
         identifier_reviews: draft
             .report()
             .identifier_reviews()

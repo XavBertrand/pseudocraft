@@ -64,8 +64,15 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet";
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual";
+export interface ModelPreferences {
+  contextual_enabled: boolean;
+  augmentation_enabled?: boolean;
+  automatic_downloads: boolean;
+  provision_orientation?: boolean;
+  provision_tables?: boolean;
+}
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
@@ -102,7 +109,45 @@ export type ReviewDecision =
   | { action: "link"; candidate: number }
   | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
+export interface AugmentationAdvice {
+  suggestions: { span: { start: number; end: number }; category: "person" | "organization" | "location" }[];
+  windowLimitReached: boolean;
+  unavailable: boolean;
+  withheldConflicts: number;
+}
+
+export type AssistanceKind = "augmentation" | "validator";
+export interface AugmentationProgress {
+  totalWindows: number;
+  examinedWindows: number;
+  failedWindows: number;
+  unexaminedWindows: number;
+  coveredBytes: number;
+  sourceBytes: number;
+  cancelled: boolean;
+}
+export interface ContextualProgress {
+  eligible: number;
+  examined: number;
+  abstentions: number;
+  invalid: number;
+  unexamined: number;
+  cancelled: boolean;
+}
+export interface AssistanceUpdate {
+  status: "running" | "complete" | "cancelled" | "failed";
+  waitingForModel?: boolean;
+  progress?: AugmentationProgress | ContextualProgress;
+  augmentation?: AugmentationAdvice;
+  suggestions?: ReviewAdvisory[];
+}
+export interface ReviewAssistance {
+  start(selection: CaseSelection, token: string, kind: AssistanceKind, budget?: number): Promise<number>;
+  poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
+  cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
+}
 export interface ReviewDraft {
+  augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
   format?: "txt" | "pdf";
@@ -168,6 +213,13 @@ export interface WorkspaceBackend {
   reveal(sessionId: string): Promise<void>;
   copyFile(sessionId: string): Promise<void>;
   copyText(sessionId: string, input: string): Promise<void>;
+}
+
+export interface ReviewAdvisory {
+  span: { start: number; end: number };
+  sensitivity: "sensitive" | "not_sensitive" | "uncertain";
+  category: "person" | "organization" | "location" | null;
+  suggestion: "protect" | "keep" | "review" | "abstain";
 }
 
 export interface CaseSelection {
@@ -326,6 +378,7 @@ export interface CaseBackend {
   history(selection: CaseSelection): Promise<CaseView>;
   reopenMappings?(selection: CaseSelection, operationId: string): Promise<CaseReview>;
   modelStatus(): Promise<ModelStatus>;
+  setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
@@ -335,6 +388,7 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
+  assistance?: ReviewAssistance;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;

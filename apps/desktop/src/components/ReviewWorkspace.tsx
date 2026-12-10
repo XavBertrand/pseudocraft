@@ -4,8 +4,9 @@ import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./revie
 import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
+import { useReviewAssistance } from "../hooks/useReviewAssistance";
 import type {
-  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias,
+  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias, CaseSelection, ReviewAssistance,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -40,6 +41,19 @@ function mapReanchor(edits: MappingEdit[]) {
 }
 
 const priority = { identity_conflict: 0, ambiguous_identity: 1, identifier: 2 };
+
+function parseAssistanceBudget(input: string) {
+  if (!input) return undefined;
+  const budget = Number(input);
+  return Number.isInteger(budget) && budget >= 1 && budget <= 4096 ? budget : null;
+}
+
+function AssistanceBudget({ label, all, value, onChange }: {
+  label: string; all: string; value: string; onChange(value: string): void;
+}) {
+  return <label>{label} <input type="number" min={1} max={4096} step={1} value={value}
+    placeholder={all} onChange={event => onChange(event.currentTarget.value)} /></label>;
+}
 
 function positions(text: string) {
   const bytes = new Uint32Array(text.length + 1);
@@ -183,7 +197,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -201,6 +215,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   onClose(): void;
   onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
   onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
+  assistance?: ReviewAssistance;
+  assistanceSelection?: CaseSelection;
+  augmentationEnabled?: boolean;
+  validatorEnabled?: boolean;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -217,6 +235,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const busy = workBusy || suggesting;
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
+  const augmentation = useReviewAssistance(assistance, assistanceSelection, draft.token, "augmentation",
+    !approved && Boolean(augmentationEnabled), true);
+  const localAdvice = useReviewAssistance(assistance, assistanceSelection, draft.token, "validator",
+    !approved && Boolean(validatorEnabled));
+  const [focusedSuggestion, setFocusedSuggestion] = useState<ManualSpan>();
+  const [previewedSuggestion, setPreviewedSuggestion] = useState<ManualSpan>();
+  const [scanBudget, setScanBudget] = useState("");
+  const [validatorBudget, setValidatorBudget] = useState("");
+  const savedSuggestion = useRef<Range | null>(null);
+  const suggestionForm = useRef<HTMLFormElement>(null);
   const source = useRef<HTMLPreElement>(null);
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [expandedPane, setExpandedPane] = useState<"source" | "map" | null>(null);
@@ -752,6 +780,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
 
   function clearSelection() {
     savedSelection.current = null;
+    savedSuggestion.current = null;
+    setPreviewedSuggestion(undefined);
     setSourceChoice(null);
     setAliasError(null);
     window.getSelection()?.removeAllRanges();
@@ -762,11 +792,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const selection = source.current && selectedUnits(source.current);
     if (!selection || !documentScroll.current) return;
     if (savedSelection.current?.[0] === selection[0] && savedSelection.current[1] === selection[1]) return;
+    savedSuggestion.current = null;
+    setPreviewedSuggestion(undefined);
+    openSourceChoice(selection, window.getSelection()?.getRangeAt(0)?.getBoundingClientRect?.());
+  }
+
+  function openSourceChoice(selection: readonly [number, number], anchor?: DOMRect) {
+    if (!documentScroll.current) return;
     savedSelection.current = selection;
     setLocalError(null);
     setAliasError(null);
-    const range = window.getSelection()?.getRangeAt(0);
-    const anchor = range?.getBoundingClientRect?.();
     const box = documentScroll.current.getBoundingClientRect();
     const left = anchor ? Math.min(Math.max(8, anchor.left - box.left), Math.max(8, box.width - 292)) : 8;
     const above = Boolean(anchor && box.bottom - anchor.bottom < 175 && anchor.top - box.top > box.bottom - anchor.bottom);
@@ -779,6 +814,48 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setSourceChoice({ left, top, above });
   }
 
+  function availableSuggestion(span: Range) {
+    if (!Number.isSafeInteger(span.start) || !Number.isSafeInteger(span.end) || span.start < 0 || span.end <= span.start) return false;
+    const start = offsets.units[span.start];
+    const end = offsets.units[span.end];
+    if (offsets.bytes[start] !== span.start + 1 || offsets.bytes[end] !== span.end + 1) return false;
+    const text = draft.text.slice(start, end);
+    return Boolean(text) && text.trim() === text && ![...draft.entities, ...added, ...merged, ...pending, ...mapRows.map(row => row.span)]
+      .some(item => item.start < span.end && span.start < item.end);
+  }
+
+  function inspectSuggestion(span: ManualSpan) {
+    if (busy || !availableSuggestion(span)) return;
+    clearSelection();
+    setExpandedPane(null);
+    setShowRaster(false);
+    setPreviewedSuggestion(span);
+    setFocusedSuggestion(span);
+  }
+
+  useLayoutEffect(() => {
+    if (!focusedSuggestion || !source.current || !documentScroll.current) return;
+    const pre = source.current;
+    const span = focusedSuggestion;
+    setFocusedSuggestion(undefined);
+    if (!availableSuggestion(span) || pre.textContent !== draft.text) return;
+    const start = offsets.units[span.start];
+    const end = offsets.units[span.end];
+    const mark = pre.querySelector<HTMLElement>("[data-local-suggestion]");
+    if (!mark || mark.textContent !== draft.text.slice(start, end)) return;
+    const pane = documentScroll.current;
+    const box = pane.getBoundingClientRect();
+    const rect = mark.getBoundingClientRect();
+    if (rect.top < box.top || rect.bottom > box.bottom) pane.scrollTop += rect.top - box.top - Math.min(42, box.height / 3);
+    savedSuggestion.current = span;
+    setCategory(span.category);
+    openSourceChoice([start, end], mark.getBoundingClientRect());
+  }, [focusedSuggestion]);
+
+  useLayoutEffect(() => {
+    if (sourceChoice && savedSuggestion.current) suggestionForm.current?.querySelector("select")?.focus({ preventScroll: true });
+  }, [sourceChoice]);
+
   async function addSelection(useTarget: boolean) {
     if (busy) return;
     const range = savedSelection.current ?? (source.current && selectedUnits(source.current));
@@ -787,6 +864,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const first = range[0] + selected.length - selected.trimStart().length;
     const last = range[0] + selected.trimEnd().length;
     const span = { start: offsets.bytes[first] - 1, end: offsets.bytes[last] - 1 };
+    if (savedSuggestion.current && (spanKey(savedSuggestion.current) !== spanKey(span) || !availableSuggestion(span))) {
+      setLocalError("invalidSelection");
+      return;
+    }
     const covered = mapRows.filter(row => row.span.start < span.end && span.start < row.span.end);
     if (category === "person" && covered.length > 1 && covered.every(row => row.canMergeFragments)
       && covered[0].span.start === span.start && covered.at(-1)?.span.end === span.end) {
@@ -877,6 +958,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   function renderSource() {
     let cursor = 0;
     const spans = mapRows.filter(row => row.status !== "excluded").map(row => ({ ...row.span, category: row.category, exportState: row.exportState }));
+    const previewKey = previewedSuggestion && availableSuggestion(previewedSuggestion) ? spanKey(previewedSuggestion) : null;
+    if (previewKey && previewedSuggestion) {
+      spans.push({ ...previewedSuggestion, exportState: undefined });
+      spans.sort((a, b) => a.start - b.start);
+    }
     const targets = new Map(mapRows.map(row => [row.key, row.target]));
     const highlights = spans.map((item) => {
       const start = offsets.units[item.start];
@@ -884,6 +970,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       const before = draft.text.slice(cursor, start);
       cursor = end;
       const key = spanKey(item);
+      if (key === previewKey) return <Fragment key={item.start}>{before}<mark data-local-suggestion=""
+        className="source-mention-active">{draft.text.slice(start, end)}</mark></Fragment>;
       const target = targets.get(key);
       const alias = target && mapAliases.get(targetKey(target));
       function selectMention(multi: boolean) {
@@ -923,6 +1011,51 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
 
   const ocrGaps = draft.ocrReviewed
     ? [...draft.text.matchAll(/\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE(?: \/ PAGE NOT TRANSCRIBED)?)\]/g)].length : 0;
+
+  const validatorProgress = localAdvice.progress && "eligible" in localAdvice.progress ? localAdvice.progress : undefined;
+  const scanProgress = augmentation.progress && "totalWindows" in augmentation.progress ? augmentation.progress : undefined;
+  const scanActive = augmentation.status === "starting" || augmentation.status === "running";
+  const scanComplete = augmentation.status === "complete" && Boolean(scanProgress
+    && scanProgress.coveredBytes === scanProgress.sourceBytes && scanProgress.failedWindows === 0
+    && scanProgress.unexaminedWindows === 0 && scanProgress.examinedWindows === scanProgress.totalWindows
+    && !scanProgress.cancelled && !augmentation.augmentation?.unavailable && !augmentation.augmentation?.windowLimitReached);
+  const localSuggestions = (augmentation.augmentation?.suggestions ?? []).filter(({ span }) => availableSuggestion(span));
+  const readScanBudget = parseAssistanceBudget(scanBudget);
+  const readValidatorBudget = parseAssistanceBudget(validatorBudget);
+
+  const contextualAdvice = current && current.reason !== "identifier" && validatorEnabled && !decisions[current.index] && <Fragment>
+    {assistance && ["idle", "failed", "cancelled", "complete"].includes(localAdvice.status) && <>
+      <AssistanceBudget label={tr("Lots maximum (facultatif)", "Maximum batches (optional)")}
+        all={tr("Tous les lots", "All batches")} value={validatorBudget} onChange={setValidatorBudget} />
+      <button type="button" className="text-button" disabled={busy || readValidatorBudget === null}
+        onClick={() => localAdvice.start(readValidatorBudget ?? undefined)}>
+        {localAdvice.status === "complete" ? tr("Relancer l’avis local", "Restart local advice")
+          : tr("Solliciter l’avis local", "Request local advice")}
+      </button>
+    </>}
+    {(localAdvice.status === "starting" || localAdvice.status === "running") && <>
+      <span role="status">{localAdvice.waitingForModel ? tr("Avis en attente du modèle local…", "Waiting for the local model…") : tr("Avis local en cours…", "Local advice running…")}</span>
+      <button type="button" className="text-button" onClick={localAdvice.cancel}>{tr("Arrêter l’avis local", "Stop local advice")}</button>
+    </>}
+    {localAdvice.status === "cancelling" && <small role="status">{tr("Arrêt de l’avis local…", "Stopping local advice…")}</small>}
+    {(!assistance || localAdvice.status === "failed") && <small role="status">{tr("Avis local indisponible. La revue reste inchangée.", "Local advice unavailable. Review is unchanged.")}</small>}
+    {localAdvice.status === "cancelled" && <small role="status">{tr("Avis local arrêté.", "Local advice stopped.")}</small>}
+    {validatorProgress && <small role="status" className="review-validator-progress"
+      data-examined={validatorProgress.examined} data-eligible={validatorProgress.eligible}
+      data-abstentions={validatorProgress.abstentions} data-invalid={validatorProgress.invalid} data-unexamined={validatorProgress.unexamined}>
+      {tr(`Avis pour ${validatorProgress.examined} / ${validatorProgress.eligible} occurrences ; ${validatorProgress.abstentions} abstentions, ${validatorProgress.invalid} invalides, ${validatorProgress.unexamined} non examinées.`,
+        `Advice for ${validatorProgress.examined} / ${validatorProgress.eligible} occurrences; ${validatorProgress.abstentions} abstained, ${validatorProgress.invalid} invalid, ${validatorProgress.unexamined} not examined.`)}
+    </small>}
+    {localAdvice.status === "complete" && (() => {
+      const hint = localAdvice.suggestions?.find(item => spanKey(item.span) === spanKey(current));
+      const suggestion = hint?.suggestion;
+      return <small role="status">{tr("Avis local, à vérifier : ", "Local advice, verify it: ")}
+        {suggestion === "protect" ? tr("masquer", "protect") + (hint?.category ? " · " + copy.categories[hint.category] : "")
+          : suggestion === "keep" ? tr("conserver", "keep")
+          : tr("pas de recommandation", "no recommendation")}.
+        {" "}{tr("Aucune décision n’a été appliquée.", "No decision was applied.")}</small>;
+    })()}
+  </Fragment>;
 
   return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby={approved ? "review-title" : "review-workspace-label"} lang={language}
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
@@ -1009,6 +1142,49 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       </div>
     </div>}
 
+    {!approved && augmentationEnabled && <details className="review-frame review-meta review-augmentation"
+      data-state={!assistance ? "failed" : augmentation.status}
+      data-source-bytes={scanProgress?.sourceBytes} data-covered-bytes={scanProgress?.coveredBytes}
+      data-total-windows={scanProgress?.totalWindows} data-examined-windows={scanProgress?.examinedWindows}
+      data-failed-windows={scanProgress?.failedWindows} data-unexamined-windows={scanProgress?.unexaminedWindows}>
+      <summary>{tr("Pistes du modèle local à vérifier", "Local model suggestions to review")} ({localSuggestions.length})
+        {scanActive && tr(" · En cours", " · Running")}
+      </summary>
+      <p role="status">{!assistance || augmentation.status === "failed"
+        ? tr("Recherche locale indisponible. La revue déterministe reste disponible.", "Local search unavailable. The deterministic review is available.")
+        : augmentation.status === "cancelling" ? tr("Arrêt de la recherche locale…", "Stopping local search…")
+          : augmentation.status === "cancelled" ? tr("Recherche locale arrêtée. Aucune modification appliquée.", "Local search stopped. No changes were applied.")
+          : augmentation.status === "complete" ? scanComplete
+            ? tr("Recherche locale terminée : document parcouru.", "Local search finished: document scanned.")
+            : tr("Recherche locale terminée avec couverture partielle.", "Local search finished with partial coverage.")
+          : augmentation.waitingForModel ? tr("Recherche en attente du modèle local. Vous pouvez continuer la revue.", "Search waiting for the local model. You can continue reviewing.")
+            : tr("Recherche locale en cours. Vous pouvez continuer la revue.", "Local search running. You can continue reviewing.")}</p>
+      {scanProgress && <p>{tr(
+        `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} octets couverts ; fenêtres : ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examinées, ${scanProgress.failedWindows} en échec, ${scanProgress.unexaminedWindows} non examinées.`,
+        `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} bytes covered; windows: ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examined, ${scanProgress.failedWindows} failed, ${scanProgress.unexaminedWindows} not examined.`)}</p>}
+      {scanActive && <button type="button" className="text-button" onClick={augmentation.cancel}>{tr("Arrêter la recherche locale", "Stop local search")}</button>}
+      {assistance && ["failed", "cancelled", "complete"].includes(augmentation.status) && <>
+        <AssistanceBudget label={tr("Fenêtres maximum (facultatif)", "Maximum windows (optional)")}
+          all={tr("Toutes les fenêtres", "All windows")} value={scanBudget} onChange={setScanBudget} />
+        <button type="button" className="text-button" disabled={readScanBudget === null}
+          onClick={() => augmentation.start(readScanBudget ?? undefined)}>{tr("Relancer la recherche locale", "Restart local search")}</button>
+      </>}
+      {augmentation.augmentation?.windowLimitReached && <p>{tr(
+        "Limite atteinte : le document n’a pas été entièrement parcouru.",
+        "Limit reached: the entire document was not scanned.")}</p>}
+      {Boolean(augmentation.augmentation?.withheldConflicts) && <p>{tr(
+        "Les pistes qui chevauchent des détections ont été écartées.",
+        "Suggestions overlapping detections were withheld.")}</p>}
+      {localSuggestions.length > 0 && <>
+        <p>{tr("Aucune substitution n’a été ajoutée. Vérifiez la piste dans le texte avant de l’ajouter.",
+          "No substitutions were added. Check the suggestion in the source before adding it.")}</p>
+        <ul>{localSuggestions.map(({ span, category }) => <li key={spanKey(span)}>
+          <bdi>{textAt(span)}</bdi> · {copy.categories[category]} · {copy.line(locateLine(lines, offsets.units[span.start]))}
+          {" "}<button type="button" className="text-button" disabled={busy}
+            onClick={() => inspectSuggestion({ ...span, category })}>{tr("Voir et vérifier", "Locate and verify")}</button>
+        </li>)}</ul>
+      </>}
+    </details>}
     <div className="review-scroll" ref={body}>
       <div className="review-frame review-content">
         {approved ? <>
@@ -1051,7 +1227,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 ? <img className="review-source-raster" src={`data:image/png;base64,${sourceRaster.image}`}
                   alt={language === "fr" ? `Vue d’origine de la page ${sourceRaster.page + 1}` : `Original view of page ${sourceRaster.page + 1}`} />
                 : renderSource()}
-              {sourceChoice && <form className="review-selection-action" aria-label={language === "fr" ? "Ajouter cette mention" : "Add this mention"}
+              {sourceChoice && <form ref={suggestionForm} className="review-selection-action" aria-label={language === "fr" ? "Ajouter cette mention" : "Add this mention"}
                 style={{ left: sourceChoice.left, top: sourceChoice.top, transform: sourceChoice.above ? "translateY(-100%)" : undefined }} onSubmit={event => { event.preventDefault(); void addSelection(true); }}>
                 {savedSelection.current && <strong className="review-selected-text">
                   {draft.text.slice(savedSelection.current[0], savedSelection.current[1])}</strong>}
@@ -1143,6 +1319,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }
               }}
               decisionKey={current && spanKey(current)}
+              decisionAdvice={contextualAdvice}
               decisionCard={current && <>
                 {onPrepare && current.reason !== "identifier" && <div className="review-controls">
                   <button type="button" className="text-button" aria-expanded={showSuggestions}

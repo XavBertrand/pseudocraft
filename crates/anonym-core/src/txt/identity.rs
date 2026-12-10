@@ -1,5 +1,5 @@
 use super::{
-    Category, Detection,
+    ByteSpan, Category, Detection,
     pseudonyms::{GivenNameGender, explicit_person_gender},
     surface::{canonical, name_hyphen},
 };
@@ -80,6 +80,33 @@ pub(super) fn surname_particle(part: &str) -> bool {
         folded.as_str(),
         "de" | "du" | "des" | "le" | "la" | "les" | "ben" | "el" | "van" | "von"
     ) || folded.starts_with("d'")
+}
+
+/// Complete names with an identical assignment key can still denote
+/// different people. Distinct explicit adjacent civil titles are a reason
+/// to abstain, not to manufacture one new owner per title.
+pub(super) fn incompatible_full_names(text: &str, items: &[Detection]) -> BTreeSet<ByteSpan> {
+    let mut groups = BTreeMap::<_, (BTreeSet<GivenNameGender>, Vec<ByteSpan>)>::new();
+    for item in items
+        .iter()
+        .filter(|item| item.category == Category::Person)
+    {
+        let Ok(value) = item.span.slice(text) else {
+            continue;
+        };
+        if person_name(value).is_some() {
+            let group = groups.entry(canonical(value)).or_default();
+            group
+                .0
+                .extend(explicit_person_gender(text, item.span.start, value));
+            group.1.push(item.span);
+        }
+    }
+    groups
+        .into_values()
+        .filter(|(titles, _)| titles.len() > 1)
+        .flat_map(|(_, spans)| spans)
+        .collect()
 }
 
 pub(super) fn person_owners(

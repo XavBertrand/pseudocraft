@@ -1,8 +1,11 @@
 mod files;
 mod import_document;
+mod llm_assistance;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
+mod model_preferences;
+mod model_registry;
 mod ocr_review;
 use ocr_review::OcrSession;
 mod workspace;
@@ -142,6 +145,7 @@ struct ModelsStatus {
     ocr: ModelStatus,
     orientation: ModelStatus,
     slanet: ModelStatus,
+    contextual: model_commands::ContextualStatus,
 }
 
 #[derive(Default)]
@@ -157,6 +161,11 @@ struct State {
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
+    contextual_model: Mutex<model_commands::ContextualModel>,
+    #[cfg(feature = "local-llm")]
+    assistance: llm_assistance::Assistance,
+    #[cfg(feature = "local-llm")]
+    contextual_validator: Mutex<Option<anonym_core::txt::contextual::LocalContextualValidator>>,
 }
 
 impl From<ocr_preview::Error> for Error {
@@ -340,6 +349,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
+        contextual: state.contextual_status(),
     }
 }
 
@@ -537,6 +547,59 @@ async fn get_txt_review(
         state.workspace()?.review(&selection, token.as_deref())
     })
     .await
+}
+
+#[tauri::command]
+async fn advise_txt_review(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+) -> Result<Vec<anonym_core::txt::contextual::ReviewAdvisory>, Error> {
+    #[cfg(feature = "local-llm")]
+    {
+        worker(app, move |state| {
+            use anonym_core::txt::contextual::{LocalContextualValidator, advise_review};
+
+            let (generation, path) = state
+                .assistance_model(false)
+                .ok_or(Error::OperationUnavailable)?;
+            let request = state.workspace()?.assistance_request(&selection, &token)?;
+            // Keep inference outside the Workspace lock. Review/edit/export
+            // remain available while this optional advisory is computed.
+            let mut slot = state
+                .contextual_validator
+                .try_lock()
+                .map_err(|_| Error::Busy)?;
+            if slot.is_none() {
+                *slot = Some(
+                    LocalContextualValidator::load(&path)
+                        .map_err(|_| Error::OperationUnavailable)?,
+                );
+            }
+            let hints = advise_review(
+                slot.as_ref().expect("local model loaded"),
+                &request.source,
+                &request.plan,
+            );
+            // Do not return old suggestions to a closed or approved review.
+            if state.workspace()?.assistance_stamp(&selection, &token)? != request.stamp {
+                return Err(Error::ReviewExpired);
+            }
+            if state
+                .assistance_model(false)
+                .is_none_or(|(current, _)| current != generation)
+            {
+                return Err(Error::OperationUnavailable);
+            }
+            Ok(hints)
+        })
+        .await
+    }
+    #[cfg(not(feature = "local-llm"))]
+    {
+        let _ = (app, selection, token);
+        Err(Error::OperationUnavailable)
+    }
 }
 
 #[tauri::command]
@@ -837,7 +900,7 @@ pub fn run() {
             state.set_slanet_status(ModelStatus::Loading);
             let handle = app.handle().clone();
             let _models = async_runtime::spawn_blocking(move || {
-                model_commands::initialize_offline(&handle.state::<State>());
+                model_commands::initialize_models(handle);
             });
             Ok(())
         })
@@ -845,6 +908,7 @@ pub fn run() {
             get_backend_info,
             get_model_status,
             model_commands::download_models,
+            model_commands::set_model_preferences,
             model_commands::import_model_pack,
             initialize_cases,
             create_case,
@@ -861,6 +925,10 @@ pub fn run() {
             ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
+            advise_txt_review,
+            llm_assistance::start_txt_assistance,
+            llm_assistance::poll_txt_assistance,
+            llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
             export_txt,
@@ -908,6 +976,7 @@ mod tests {
             slanet: ModelStatus::Failed {
                 error: Error::ModelMissing,
             },
+            contextual: State::default().contextual_status(),
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -917,7 +986,8 @@ mod tests {
                 "total": 40,
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
-                "slanet": { "state": "failed", "error": "model_missing" }
+                "slanet": { "state": "failed", "error": "model_missing" },
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

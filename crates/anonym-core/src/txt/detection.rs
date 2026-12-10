@@ -21,17 +21,23 @@ macro_rules! trace_related {
 use super::protected::ProtectedRanges;
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, OcrNirField,
-    TxtError, decode,
+    TxtError,
+    arbitration::{Reconciliation, reconcile, structured},
+    decode,
     identity::{
-        AliasLists, PersonCues, following_legal_form, organization_name, organization_owners,
-        organization_seed, organization_spelling, person_name, person_owners, person_spelling,
-        preceding_legal_form, remove_accents, same_person_spelling, spelled_medical_title,
-        surname_particle,
+        AliasLists, PersonCues, following_legal_form, incompatible_full_names, organization_name,
+        organization_owners, organization_seed, organization_spelling, person_name, person_owners,
+        person_spelling, preceding_legal_form, remove_accents, same_person_spelling,
+        spelled_medical_title, surname_particle,
     },
     name_recovery,
+    observations::{
+        Admission, Evidence as ObservationEvidence, ObservationOrigin, ObservationRegistry,
+    },
     pseudonyms::Dictionary,
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen, restoration_boundary, word},
+    validation::{CandidateContext, ContextualDecision},
 };
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
@@ -109,8 +115,22 @@ pub(super) fn detect_with_history(
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
     let protected = ProtectedRanges::find(text);
-    let mut candidates = rules::detections(text);
+    let mut observations = ObservationRegistry::default();
+    let mut candidates = rules::detections_observed(text, Some(&mut observations));
     let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
+    for (items, admission) in [
+        (&verified_identifiers, Admission::Accepted),
+        (&identifier_reviews, Admission::ReviewRequired),
+    ] {
+        for item in items {
+            let observation = observations.rule(item);
+            observation.admission = admission;
+            if protected.overlaps(item.span) {
+                observation.reject(ObservationEvidence::ProtectedRange);
+            }
+        }
+    }
+    observations.reject_protected_rules(|span| protected.overlaps(span));
     #[cfg(feature = "identity-diagnostics")]
     for item in candidates
         .iter()
@@ -172,6 +192,18 @@ pub(super) fn detect_with_history(
                 // Even an ambiguous pair must not manufacture an association.
                 continue;
             }
+            let observation = observations.add(
+                detection.span,
+                detection.category,
+                ObservationOrigin::OcrGeometry,
+                None,
+                vec![ObservationEvidence::Geometry],
+            );
+            observation.admission = if *automatic {
+                Admission::Accepted
+            } else {
+                Admission::ReviewRequired
+            };
             if *automatic {
                 verified_identifiers.push(detection.clone());
             } else {
@@ -208,6 +240,20 @@ pub(super) fn detect_with_history(
     account_reserved.sort_by_key(Detection::span);
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
+    let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
+    for item in candidates
+        .iter()
+        .filter(|item| item.category.requires_masking())
+    {
+        deterministic_categories
+            .entry(item.span)
+            .and_modify(|previous| {
+                if *previous != Some(item.category) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(item.category));
+    }
     let reserved_ends: Vec<_> = reserved
         .iter()
         .scan(0, |end, item| {
@@ -230,11 +276,21 @@ pub(super) fn detect_with_history(
         .collect();
     rule_phones.sort_unstable();
     rule_phones.dedup();
-    for span in model.infer(InferenceInput {
+    let output = model.infer_for_detection(InferenceInput {
         text,
         labels: &labels,
         threshold: 0.55,
-    })? {
+    })?;
+    let mut recovery_budget = super::RecoveryBudget {
+        model_pool_limited: output.recovery_observations_limited,
+        ..super::RecoveryBudget::default()
+    };
+    for (span, recovery_only) in output.spans.into_iter().map(|span| (span, false)).chain(
+        output
+            .recovery_observations
+            .into_iter()
+            .map(|span| (span, true)),
+    ) {
         span.surface(text).inspect_err(|_error| {
             #[cfg(feature = "identity-diagnostics")]
             diagnostics::emit(|| Event {
@@ -277,8 +333,16 @@ pub(super) fn detect_with_history(
             source: DetectionSource::Model,
             identity: None,
         };
+        let observation = observations.add(
+            detection.span,
+            category,
+            ObservationOrigin::PrimaryModel,
+            Some(detection.confidence),
+            vec![ObservationEvidence::ModelPrediction],
+        );
         trace_detection!(&detection, ModelAdmission, Proposed);
-        if span.score <= 0.55 {
+        if recovery_only || span.score <= 0.55 {
+            observation.reject(ObservationEvidence::BelowThreshold);
             trace_detection!(&detection, ModelAdmission, BelowOrEqualThreshold);
             continue;
         }
@@ -291,6 +355,7 @@ pub(super) fn detect_with_history(
         {
             detection.span.start += prefix;
         }
+        observation.evaluated = (detection.span, category);
         if category == Category::PhoneNumber {
             let at = rule_phones.partition_point(|phone| phone.start < detection.span.start);
             if let Some(prefix) = rule_phones.get(at).copied()
@@ -300,6 +365,7 @@ pub(super) fn detect_with_history(
                     .is_none_or(|next| next.start != prefix.start)
                 && rules::separate_phone_tail(text, prefix, detection.span.end)
             {
+                observation.reject(ObservationEvidence::SeparatePhoneField);
                 trace_related!(
                     &detection,
                     Stage::ModelAdmission,
@@ -316,31 +382,34 @@ pub(super) fn detect_with_history(
         if let Some(completed) = completed_organization {
             detection.span = completed;
         }
+        observation.evaluated = (detection.span, category);
         #[cfg(feature = "identity-diagnostics")]
         if initial_span != detection.span {
             trace_related!(&detection, Stage::ModelAdmission, Refined, initial_span);
         }
         let Ok(surface) = detection.span.slice(text) else {
+            observation.reject(ObservationEvidence::InvalidRefinement);
             trace_detection!(&detection, ModelAdmission, InvalidByteSpan);
             continue;
         };
         if protected.overlaps(detection.span) {
+            observation.reject(ObservationEvidence::ProtectedRange);
             trace_detection!(&detection, ModelAdmission, ProtectedRange);
             continue;
         }
-        if reserved_overlaps(detection.span) {
-            trace_detection!(&detection, ModelAdmission, ReservedRange);
-            continue;
-        }
-        if !surface.chars().any(char::is_alphanumeric) {
+        let already_reserved = reserved_overlaps(detection.span);
+        if !already_reserved && !surface.chars().any(char::is_alphanumeric) {
+            observation.reject(ObservationEvidence::NotAlphanumeric);
             trace_detection!(&detection, ModelAdmission, NotAlphanumeric);
             continue;
         }
-        if category == Category::Person && person_coordination(surface) {
+        if !already_reserved && category == Category::Person && person_coordination(surface) {
+            observation.reject(ObservationEvidence::CoordinatedNames);
             trace_detection!(&detection, ModelAdmission, CoordinatedNames);
             continue;
         }
-        if category == Category::Person
+        if !already_reserved
+            && category == Category::Person
             && matches!(
                 canonical(surface).as_str(),
                 "les parties"
@@ -352,26 +421,55 @@ pub(super) fn detect_with_history(
                     | "monsieur"
             )
         {
+            observation.reject(ObservationEvidence::NotAName);
             trace_detection!(&detection, ModelAdmission, NotAName);
             continue;
         }
-        let ByteSpan { start, end } = detection.span;
-        let validation = if completed_organization.is_some() {
-            rules::ModelValidation::Review
-        } else {
-            rules::validate_model(category, surface, &text[..start], &text[end..])
-        };
-        match validation {
-            rules::ModelValidation::Accept => {
+        match (CandidateContext {
+            source: text,
+            span: detection.span,
+            surface,
+            category,
+            reserved: already_reserved,
+            deterministic_category: deterministic_categories
+                .get(&detection.span)
+                .copied()
+                .flatten(),
+            completed_organization: completed_organization.is_some(),
+            nominative_cue: category == Category::Person
+                && titled_name(text, detection.span.start, detection.span.end),
+        })
+        .decide()
+        {
+            ContextualDecision::Accept => {
+                observation.admission = Admission::Accepted;
                 trace_detection!(&detection, ModelAdmission, Accepted);
                 candidates.push(detection);
             }
-            rules::ModelValidation::Review => {
+            ContextualDecision::Review(reason) => {
+                observation.against.extend(reason);
+                observation.admission = Admission::ReviewRequired;
                 trace_detection!(&detection, ModelAdmission, ReviewRequired);
                 identifier_reviews.push(detection);
             }
-            rules::ModelValidation::Reject => {
-                trace_detection!(&detection, ModelAdmission, ModelValidationReject);
+            ContextualDecision::Reject(reason) => {
+                observation.reject(reason);
+                if reason == ObservationEvidence::ReservedRange {
+                    trace_detection!(&detection, ModelAdmission, ReservedRange);
+                } else {
+                    trace_detection!(&detection, ModelAdmission, ModelValidationReject);
+                }
+            }
+            ContextualDecision::Reclassify(authoritative) => {
+                // A separate accepted deterministic detection already owns
+                // this exact range. Keep model provenance, not a second mask.
+                observation.evaluated.1 = authoritative;
+                observation
+                    .favorable
+                    .push(ObservationEvidence::DeterministicCategory);
+                observation.admission =
+                    Admission::Reclassified(ObservationEvidence::DeterministicCategory);
+                trace_detection!(&detection, ModelAdmission, ReservedRange);
             }
         }
     }
@@ -389,21 +487,36 @@ pub(super) fn detect_with_history(
             trace_detection!(item, SeedInput, Proposed);
         }
     }
-    let seeds = resolve_seeds(text, candidates);
+    let (mut seeds, seed_conflicts) = resolve_seeds(text, candidates);
+    if !seed_conflicts.is_empty() {
+        identifier_reviews.extend(seed_conflicts);
+        identifier_reviews.sort_by_key(|item| (item.span, item.category));
+        identifier_reviews.dedup_by_key(|item| (item.span, item.category));
+        without_review_overlaps(&mut seeds, &identifier_reviews);
+    }
+    observations.mark_seeds(&seeds);
     #[cfg(feature = "identity-diagnostics")]
     for item in &seeds {
         trace_detection!(item, SeedOutput, Accepted);
     }
     let (mut entities, mut alias_reviews, mut identity_claims) =
-        propagate(text, seeds, &protected, history)?;
+        propagate(text, seeds, &protected, history, Some(&mut observations))?;
     without_review_overlaps(&mut alias_reviews, &reserved);
     without_review_overlaps(&mut alias_reviews, &identifier_reviews);
     identifier_reviews.extend(alias_reviews);
     identifier_reviews.sort_by_key(|item| (item.span, item.category));
     identifier_reviews.dedup_by_key(|item| (item.span, item.category));
     without_review_overlaps(&mut entities, &identifier_reviews);
-    let additional =
-        name_recovery::recover(text, &entities, &identifier_reviews, &protected, model)?;
+    observations.mark_propagation(&entities, &identifier_reviews);
+    let additional = name_recovery::recover(
+        text,
+        &entities,
+        &identifier_reviews,
+        &protected,
+        model,
+        &mut observations,
+        &mut recovery_budget,
+    )?;
     for item in additional {
         if !item.owners.is_empty() {
             identity_claims.insert(item.detection.span, item.owners);
@@ -425,14 +538,19 @@ pub(super) fn detect_with_history(
             );
         }
     }
+    let homonym_reviews = incompatible_full_names(text, &identifier_reviews);
     Ok(DetectionReport {
         entities,
+        observations: observations.into_observations(),
+        recovery_budget,
         identifier_reviews,
+        homonym_reviews,
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),
         review_prepared: false,
         export_guard: Vec::new(),
+        guard_context_conflicts: Vec::new(),
         source_digest: Sha256::digest(input).into(),
         historical_occurrence_scope: None,
         dictionary_digest: None,
@@ -585,68 +703,17 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
 }
 
 fn resolve(
-    mut candidates: Vec<Detection>,
+    candidates: Vec<Detection>,
     #[cfg(feature = "identity-diagnostics")] stage: Stage,
-) -> Vec<Detection> {
-    candidates.sort_by(|a, b| {
-        // A contextual, seed-backed alias beats a model category disagreement.
-        let priority = |item: &Detection| match (item.source, &item.identity) {
-            (DetectionSource::Manual, _) => 5,
-            (DetectionSource::Rule, _) => 4,
-            (DetectionSource::Model, _) if structured(item.category) => 3,
-            (DetectionSource::Propagation, Some(identity)) if identity.form != Form::Full => 2,
-            (DetectionSource::Model, _) => 1,
-            _ => 0,
-        };
-        priority(b)
-            .cmp(&priority(a))
-            .then_with(|| b.confidence.0.total_cmp(&a.confidence.0))
-            .then_with(|| {
-                let width = |item: &Detection| {
-                    let bytes = (item.span.end - item.span.start) as isize;
-                    if matches!(item.category, Category::Person | Category::Organization)
-                        && item.source != DetectionSource::Propagation
-                    {
-                        bytes
-                    } else {
-                        -bytes
-                    }
-                };
-                (width(a), a.span, a.category).cmp(&(width(b), b.span, b.category))
-            })
-    });
-    let mut accepted = BTreeMap::<usize, Detection>::new();
-    for candidate in candidates {
-        if let Some((_, _winner)) = accepted
-            .range(..candidate.span.end)
-            .next_back()
-            .filter(|(_, item)| item.span.end > candidate.span.start)
-        {
-            trace_related!(&candidate, stage, OverlappingWinner, _winner.span);
-            continue;
-        }
+) -> Reconciliation {
+    reconcile(candidates, |_candidate, _winner| {
         #[cfg(feature = "identity-diagnostics")]
-        diagnostics::emit_identity(&candidate, stage, Reason::Accepted, None);
-        accepted.insert(candidate.span.start, candidate);
-    }
-    accepted.into_values().collect()
-}
-
-fn structured(category: Category) -> bool {
-    matches!(
-        category,
-        Category::Email
-            | Category::PhoneNumber
-            | Category::Iban
-            | Category::CreditCard
-            | Category::BankAccount
-            | Category::Passport
-            | Category::LicensePlate
-            | Category::EmployeeId
-            | Category::StudentId
-            | Category::DrivingLicence
-            | Category::IdentityCard
-    )
+        if let Some(winner) = _winner {
+            trace_related!(_candidate, stage, OverlappingWinner, winner.span);
+        } else {
+            diagnostics::emit_identity(_candidate, stage, Reason::Accepted, None);
+        }
+    })
 }
 
 fn person_coordination(surface: &str) -> bool {
@@ -661,7 +728,7 @@ fn person_coordination(surface: &str) -> bool {
 
 /// Keep the ordinary resolver for crossing spans. Reconsider containment only
 /// when the complete candidate has evidence beyond its own model score.
-fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
+fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> (Vec<Detection>, Vec<Detection>) {
     let named = |item: &Detection| {
         item.source == DetectionSource::Model
             && matches!(item.category, Category::Person | Category::Organization)
@@ -713,14 +780,15 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
         .collect();
     complete.sort_by_key(|item| (Reverse(item.span.end - item.span.start), item.span));
 
-    let mut accepted: BTreeMap<_, _> = resolve(
+    let Reconciliation { automatic, review } = resolve(
         candidates,
         #[cfg(feature = "identity-diagnostics")]
         Stage::SeedResolve,
-    )
-    .into_iter()
-    .map(|item| (item.span.start, item))
-    .collect();
+    );
+    let mut accepted: BTreeMap<_, _> = automatic
+        .into_iter()
+        .map(|item| (item.span.start, item))
+        .collect();
     for item in complete {
         let ByteSpan { start, end } = item.span;
         if let Some((_, _winner)) = accepted
@@ -754,7 +822,7 @@ fn resolve_seeds(text: &str, candidates: Vec<Detection>) -> Vec<Detection> {
             trace_detection!(&item, SeedContainment, NoSingleContainedModelFragment);
         }
     }
-    accepted.into_values().collect()
+    (accepted.into_values().collect(), review)
 }
 
 fn bounded_end(text: &str, end: usize) -> bool {
@@ -764,7 +832,7 @@ fn bounded_end(text: &str, end: usize) -> bool {
         || text[end..].trim().is_empty()
 }
 
-fn titled_name(text: &str, start: usize, end: usize) -> bool {
+pub(super) fn titled_name(text: &str, start: usize, end: usize) -> bool {
     bounded_end(text, end) && surname_context(text, start)
 }
 
@@ -1277,6 +1345,7 @@ pub(super) fn propagate(
     mut seeds: Vec<Detection>,
     protected: &ProtectedRanges,
     history: Option<&Dictionary>,
+    mut observations: Option<&mut ObservationRegistry>,
 ) -> Result<Propagated, TxtError> {
     let lists = AliasLists::find(text);
     let mut people = person_owners(text, &seeds, &lists);
@@ -1301,6 +1370,23 @@ pub(super) fn propagate(
     let mut conflicts = history.map_or_else(BTreeMap::new, |history| {
         reconcile_history(text, &seeds, history, &mut people, &mut organizations)
     });
+    let homonyms = incompatible_full_names(text, &seeds);
+    for &span in &homonyms {
+        conflicts.entry(span).or_default();
+        if let Some(registry) = observations.as_deref_mut() {
+            let observation = registry.add(
+                span,
+                Category::Person,
+                ObservationOrigin::IdentityReconciliation,
+                None,
+                vec![ObservationEvidence::ModelOrRuleProtection],
+            );
+            observation
+                .against
+                .push(ObservationEvidence::ContradictoryFullName);
+            observation.admission = Admission::ReviewRequired;
+        }
+    }
     let mut reviews: Vec<_> = seeds
         .iter()
         .filter(|seed| conflicts.contains_key(&seed.span))
@@ -1316,6 +1402,12 @@ pub(super) fn propagate(
                 .entry(key.clone())
                 .or_default()
                 .insert(seed.category);
+        }
+        if homonyms.contains(&seed.span) {
+            // Keep an exact-spelling lead for sensitivity, but never let the
+            // automatic owner of a conflicting homonym generate shorter names.
+            claims.repeat_person(surface, &key, RepeatPerson::Review);
+            continue;
         }
         // A weaker plausible full person can block an alias. It cannot establish one.
         if seed.category == Category::Person
@@ -1541,6 +1633,21 @@ pub(super) fn propagate(
                 })
                 && overlaps().all(|s| s.category == Category::Person && s.span == span);
             if scoped {
+                if let Some(registry) = observations.as_deref_mut() {
+                    let observation = registry.add(
+                        span,
+                        Category::Person,
+                        ObservationOrigin::Propagation,
+                        None,
+                        vec![ObservationEvidence::LocalIdentity],
+                    );
+                    let identity = Identity {
+                        canonical: owner.clone(),
+                        form: Form::Given,
+                    };
+                    observation.identities.push(identity.clone());
+                    observation.locally_supported.push(identity);
+                }
                 #[cfg(feature = "identity-diagnostics")]
                 diagnostics::emit(|| {
                     Event::span(Stage::Propagation, Reason::ScopedGivenName, span)
@@ -1678,6 +1785,60 @@ pub(super) fn propagate(
         let matching_title = applicable
             .clone()
             .any(|((category, identity), _)| civil_title(*category, identity) == Some(true));
+        let mut observed_categories = BTreeMap::new();
+        if let Some(registry) = observations.as_deref_mut() {
+            // Keep local applicability separate from an explicit contradiction.
+            // Neither invalidates an independently observed source span.
+            for ((category, identity), witness) in entries {
+                let id = *observed_categories.entry(*category).or_insert_with(|| {
+                    let id = registry.len();
+                    registry.add(
+                        span,
+                        *category,
+                        ObservationOrigin::Propagation,
+                        None,
+                        Vec::new(),
+                    );
+                    id
+                });
+                let observation = registry.at(id);
+                observation.identities.push(identity.clone());
+                let local = locally_applicable(category, identity, witness);
+                let contradictory = civil_title(*category, identity) == Some(false);
+                if !local {
+                    observation.unqualified.push(identity.clone());
+                    if !observation
+                        .against
+                        .contains(&ObservationEvidence::MissingLocalSupport)
+                    {
+                        observation
+                            .against
+                            .push(ObservationEvidence::MissingLocalSupport);
+                    }
+                }
+                if contradictory {
+                    observation.incompatible.push(identity.clone());
+                    if !observation
+                        .against
+                        .contains(&ObservationEvidence::ContradictoryTitle)
+                    {
+                        observation
+                            .against
+                            .push(ObservationEvidence::ContradictoryTitle);
+                    }
+                } else if local {
+                    observation.locally_supported.push(identity.clone());
+                    if !observation
+                        .favorable
+                        .contains(&ObservationEvidence::LocalIdentity)
+                    {
+                        observation
+                            .favorable
+                            .push(ObservationEvidence::LocalIdentity);
+                    }
+                }
+            }
+        }
         #[cfg(feature = "identity-diagnostics")]
         for ((category, identity), witness) in entries {
             use diagnostics::{EvidenceState, LocalFilter};
@@ -1754,6 +1915,16 @@ pub(super) fn propagate(
             let contradicted = repeat_cues
                 .get(&identity.canonical)
                 .is_some_and(|cues| cues.contradicts(text, start, surface));
+            if contradicted
+                && let Some(registry) = observations.as_deref_mut()
+                && let Some(&id) = observed_categories.get(category)
+            {
+                let observation = registry.at(id);
+                observation.incompatible.push(identity.clone());
+                observation
+                    .against
+                    .push(ObservationEvidence::ContradictoryTitle);
+            }
             let exact = regular_boundary
                 && evidence.repeat == Some(RepeatPerson::Exact)
                 && name_parts(&surface.split_whitespace().collect::<Vec<_>>())
@@ -1967,11 +2138,15 @@ pub(super) fn propagate(
         keep
     });
     seeds.extend(additions);
-    let entities = resolve(
+    let Reconciliation {
+        automatic: entities,
+        review: conflicts_for_review,
+    } = resolve(
         seeds,
         #[cfg(feature = "identity-diagnostics")]
         Stage::Consolidation,
     );
+    reviews.extend(conflicts_for_review);
     // A longer, corroborated identity may already cover a possible short form.
     reviews.retain(|review| {
         let i = entities.partition_point(|item| item.span.end <= review.span.start);
@@ -1998,11 +2173,16 @@ pub(super) fn propagate(
             }
         }
     }
-    let reviews = resolve(
+    let Reconciliation {
+        automatic: mut reviews,
+        review: unresolved,
+    } = resolve(
         reviews,
         #[cfg(feature = "identity-diagnostics")]
         Stage::IdentifierReview,
     );
+    reviews.extend(unresolved);
+    reviews.sort_by_key(|item| (item.span, item.category));
     for item in &reviews {
         let candidates = conflicts.entry(item.span).or_default();
         candidates.extend(item.identity.clone());

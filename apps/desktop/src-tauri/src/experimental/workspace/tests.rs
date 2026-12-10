@@ -1817,3 +1817,99 @@ fn original_name_metadata_is_scope_validated_and_reopens_without_changing_the_al
         .unwrap();
     assert_eq!(restored.plain_text, original);
 }
+
+#[cfg(feature = "local-llm")]
+#[test]
+fn advisory_scope_expires_on_approval_resume_and_cancel() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.txt");
+    fs::write(&source, FIRST).unwrap();
+    let mut workspace = open(&root.path().join("cases.db"));
+    let case = workspace.create("Dossier fictif").unwrap();
+    assert!(matches!(
+        workspace.assistance_request(&case.selection, "absent"),
+        Err(Error::ReviewExpired)
+    ));
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let request = workspace
+        .assistance_request(&case.selection, &review.token)
+        .unwrap();
+    assert_eq!(request.source.as_str(), FIRST);
+    assert_eq!(request.plan.pending.len(), 0);
+
+    workspace
+        .approve(&case.selection, &review.token, ReviewEdits::default())
+        .unwrap();
+    assert!(matches!(
+        workspace.assistance_stamp(&case.selection, &review.token),
+        Err(Error::ReviewExpired)
+    ));
+    workspace
+        .resume_review(&case.selection, &review.token)
+        .unwrap();
+    assert_ne!(
+        workspace
+            .assistance_stamp(&case.selection, &review.token)
+            .unwrap(),
+        request.stamp
+    );
+    workspace.cancel(&case.selection, &review.token).unwrap();
+    assert!(matches!(
+        workspace.assistance_stamp(&case.selection, &review.token),
+        Err(Error::ReviewExpired)
+    ));
+    let later = analyze(&mut workspace, &case.selection, &source);
+    assert_ne!(later.token, review.token);
+    assert!(matches!(
+        workspace.assistance_stamp(&case.selection, &review.token),
+        Err(Error::ReviewExpired)
+    ));
+}
+
+#[cfg(feature = "local-llm")]
+#[test]
+fn advisory_snapshot_does_not_add_a_span_then_explicit_manual_add_restores() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.txt");
+    let original = "📎 GABARIT";
+    fs::write(&source, original).unwrap();
+    let mut workspace = open(&root.path().join("cases.db"));
+    let case = workspace.create("Dossier fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let request = workspace
+        .assistance_request(&case.selection, &review.token)
+        .unwrap();
+    assert!(request.report.entities.is_empty());
+    assert!(matches!(
+        workspace.export(&case.selection, &review.token, root.path(), "export.txt"),
+        Err(Error::ReviewPending)
+    ));
+    workspace
+        .approve(
+            &case.selection,
+            &review.token,
+            ReviewEdits {
+                added: vec![ManualSpan {
+                    start: original.find("GABARIT").unwrap(),
+                    end: original.len(),
+                    category: Category::Person,
+                    separate: false,
+                }],
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    let exported = workspace
+        .export(&case.selection, &review.token, root.path(), "export.txt")
+        .unwrap();
+    let written = fs::read_to_string(root.path().join("export.txt")).unwrap();
+    assert!(!written.contains("GABARIT"));
+    let restored = workspace
+        .restore(
+            &case.selection,
+            &active_target(&exported.details.unwrap().revision_id),
+            &written,
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text, original);
+}

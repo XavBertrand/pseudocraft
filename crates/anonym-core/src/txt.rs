@@ -1,4 +1,7 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+mod arbitration;
+pub mod augmentation;
+pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
@@ -7,6 +10,7 @@ mod identity;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
 mod name_recovery;
+pub mod observations;
 mod protected;
 mod pseudonyms;
 mod review;
@@ -14,6 +18,7 @@ mod review_snapshot;
 pub use review_snapshot::ReviewBasis;
 mod rules;
 mod surface;
+mod validation;
 
 pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
@@ -63,6 +68,10 @@ pub enum DetectionSource {
     Propagation,
     Rule,
     Manual,
+    /// Internal overlap scoring for read-only advice only. A persisted
+    /// detection or a manual review can never claim this provenance.
+    #[serde(skip)]
+    LocalAugmentation,
 }
 
 /// Half-open UTF-8 byte offsets in the decoded TXT body, after any UTF-8 BOM.
@@ -142,10 +151,25 @@ impl Detection {
     }
 }
 
+/// Aggregate limits from the document-local recovery stage. No text is retained.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct RecoveryBudget {
+    pub model_pool_limited: bool,
+    pub hint_pool_limited: bool,
+    pub reread_limited: bool,
+    pub reread_windows: usize,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
+    #[serde(skip)]
+    observations: std::sync::Arc<[observations::Observation]>,
+    #[serde(skip)]
+    recovery_budget: RecoveryBudget,
     identifier_reviews: Vec<Detection>,
+    #[serde(skip)]
+    homonym_reviews: std::collections::BTreeSet<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
@@ -157,6 +181,8 @@ pub struct DetectionReport {
     #[serde(skip)]
     export_guard: Vec<ByteSpan>,
     #[serde(skip)]
+    guard_context_conflicts: Vec<ByteSpan>,
+    #[serde(skip)]
     source_digest: [u8; 32],
     // Restored reviews keep their own occurrence namespace while their
     // analysis and publication are checked against the current dictionary.
@@ -167,6 +193,22 @@ pub struct DetectionReport {
 }
 
 impl DetectionReport {
+    /// Original analysis evidence stays available for local, in-memory review.
+    /// Historical snapshots created without the register do not recreate it.
+    pub fn observations(&self) -> &[observations::Observation] {
+        &self.observations
+    }
+
+    /// Guard masks also applied over an explicitly rejected contextual role.
+    /// These are diagnostic source spans; they never waive a protection.
+    pub fn guard_context_conflicts(&self) -> &[ByteSpan] {
+        &self.guard_context_conflicts
+    }
+
+    pub fn recovery_budget(&self) -> RecoveryBudget {
+        self.recovery_budget
+    }
+
     pub fn identifier_reviews(&self) -> &[Detection] {
         &self.identifier_reviews
     }

@@ -38,7 +38,10 @@ pub(super) fn directory(model: &str) -> Result<PathBuf, Error> {
     Ok(cache)
 }
 
-pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> {
+pub(super) fn prepare(
+    active: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
     let cache = directory("gliner")?;
     let _lock = lock(&cache)?;
     let release = pinned_release();
@@ -46,21 +49,18 @@ pub(super) fn prepare(progress: impl FnMut(u64, u64)) -> Result<PathBuf, Error> 
         &cache,
         &pinned_files(),
         &release,
-        || download(&release),
+        || {
+            if active() {
+                download(&release).map(|reader| CancelledRead {
+                    reader,
+                    active: &active,
+                })
+            } else {
+                Err(Error::ModelMissing)
+            }
+        },
         progress,
     )?;
-    Ok(cache)
-}
-
-/// Check the pinned filenames locally; no installer lock or network operation.
-pub(super) fn verified_cache() -> Result<PathBuf, Error> {
-    let cache = directory("gliner")?;
-    let release = pinned_release();
-    for (name, hash) in pinned_files() {
-        if needs_repair(&cache.join(name), hash, release.bytes)? {
-            return Err(Error::ModelMissing);
-        }
-    }
     Ok(cache)
 }
 
@@ -84,7 +84,11 @@ pub(super) fn import_pack(path: &Path) -> Result<PathBuf, Error> {
 
 // A second PseudoCraft instance must check the cache after the first installer finishes.
 pub(super) fn lock(cache: &Path) -> Result<File, Error> {
-    let path = cache.join(".install.lock");
+    lock_named(cache, ".install.lock")
+}
+
+pub(super) fn lock_named(cache: &Path, filename: &str) -> Result<File, Error> {
+    let path = cache.join(filename);
     validate_local(&path, true).map_err(|_| Error::ModelCache)?;
     let file = File::options()
         .write(true)
@@ -234,11 +238,239 @@ fn install_archive<R: Read>(
     Ok(())
 }
 
+// Separate immutable version namespaces preserve a known-good older pack after
+// a failed upgrade. M8.9 will migrate the existing GLiNER/OCR pins separately.
+#[derive(Deserialize)]
+struct ContextualPin<'a> {
+    version: &'a str,
+    #[serde(flatten, borrow)]
+    release: Release<'a>,
+}
+
+fn contextual_pin() -> ContextualPin<'static> {
+    serde_json::from_str(include_str!(
+        "../../../../../tools/m8/contextual-model.json"
+    ))
+    .expect("embedded contextual model release manifest")
+}
+
+pub(super) fn contextual(
+    automatic: bool,
+    active: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let pin = contextual_pin();
+    let dir = directory(pin.version)?;
+    let _lock = lock(&dir)?;
+    provision_raw(
+        &dir,
+        &pin.release,
+        || {
+            if automatic && active() {
+                download(&pin.release).map(|reader| CancelledRead {
+                    reader,
+                    active: &active,
+                })
+            } else {
+                Err(Error::ModelMissing)
+            }
+        },
+        progress,
+    )
+}
+
+struct CancelledRead<R, F> {
+    reader: R,
+    active: F,
+}
+
+impl<R: Read, F: Fn() -> bool> Read for CancelledRead<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !(self.active)() {
+            return Err(io::Error::other("model provisioning was disabled"));
+        }
+        self.reader.read(buf)
+    }
+}
+
+pub(super) fn import_contextual(path: &Path) -> Result<(), Error> {
+    validate_local(path, false).map_err(|_| Error::ModelCache)?;
+    let source = File::open(path).map_err(|_| Error::ModelCache)?;
+    let pin = contextual_pin();
+    if !source
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == pin.release.bytes)
+    {
+        return Err(Error::ModelInvalid);
+    }
+    let dir = directory(pin.version)?;
+    let _lock = lock(&dir)?;
+    stage_raw(&dir, &pin.release, source, |_, _| {}).map(drop)
+}
+
+fn provision_raw<R: Read>(
+    dir: &Path,
+    release: &Release<'_>,
+    fetch: impl FnOnce() -> Result<R, Error>,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let path = dir.join(release.file);
+    if !needs_repair(&path, release.sha256, release.bytes)?
+        && fs::metadata(&path).is_ok_and(|m| m.len() == release.bytes)
+    {
+        return Ok(path);
+    }
+    stage_raw(dir, release, fetch()?, progress)
+}
+
+fn stage_raw<R: Read>(
+    dir: &Path,
+    release: &Release<'_>,
+    source: R,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let mut staged = NamedTempFile::new_in(dir).map_err(|_| Error::ModelCache)?;
+    let mut source = source.take(release.bytes + 1);
+    let mut digest = Sha256::new();
+    let mut received = 0;
+    let mut buffer = vec![0; 128 * 1024];
+    progress(0, release.bytes);
+    loop {
+        let n = source.read(&mut buffer).map_err(|_| Error::ModelDownload)?;
+        if n == 0 {
+            break;
+        }
+        received += n as u64;
+        if received > release.bytes {
+            return Err(Error::ModelInvalid);
+        }
+        staged
+            .write_all(&buffer[..n])
+            .map_err(|_| Error::ModelCache)?;
+        digest.update(&buffer[..n]);
+        progress(received, release.bytes);
+    }
+    if received != release.bytes || format!("{:x}", digest.finalize()) != release.sha256 {
+        return Err(Error::ModelInvalid);
+    }
+    staged.as_file().sync_all().map_err(|_| Error::ModelCache)?;
+    let path = dir.join(release.file);
+    validate_local(&path, true).map_err(|_| Error::ModelCache)?;
+    // Even manual import cannot replace a matching, potentially in-use file.
+    if needs_repair(&path, release.sha256, release.bytes)? {
+        staged.persist(&path).map_err(|_| Error::ModelCache)?;
+    }
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{cell::Cell, io::Cursor};
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn exact_pin_resolves_the_dedicated_version_without_external_host() {
+        let pin = contextual_pin();
+        assert_eq!(pin.release.repository, "XavBertrand/pseudocraft");
+        assert_eq!(pin.release.bytes, 1_117_320_736);
+        assert_eq!(pin.release.tag.strip_prefix("model-"), Some(pin.version));
+        assert_eq!(pin.release.sha256.len(), 64);
+    }
+
+    #[test]
+    fn raw_cache_hits_never_fetch_and_repair_requires_exact_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let data = b"tiny pinned model";
+        let digest = hash(data);
+        let pin = Release {
+            file: "test.gguf",
+            ..release(data, &digest)
+        };
+        let observed = root.path().join(pin.file);
+        assert_eq!(
+            provision_raw::<Cursor<&[u8]>>(
+                root.path(),
+                &pin,
+                || Err(Error::ModelMissing),
+                |_, _| {}
+            ),
+            Err(Error::ModelMissing)
+        );
+        assert!(!observed.exists());
+        let mut progress = Vec::new();
+        assert_eq!(
+            provision_raw(
+                root.path(),
+                &pin,
+                || Ok(Cursor::new(data)),
+                |current, total| {
+                    assert!(!observed.exists());
+                    progress.push((current, total));
+                }
+            )
+            .unwrap(),
+            observed
+        );
+        assert_eq!(progress.first(), Some(&(0, pin.bytes)));
+        assert_eq!(progress.last(), Some(&(pin.bytes, pin.bytes)));
+        provision_raw::<Cursor<&[u8]>>(
+            root.path(),
+            &pin,
+            || panic!("verified cache must not fetch"),
+            |_, _| {},
+        )
+        .unwrap();
+        fs::write(&observed, b"wrong").unwrap();
+        assert_eq!(
+            provision_raw(root.path(), &pin, || Ok(Cursor::new(b"short")), |_, _| {}),
+            Err(Error::ModelInvalid)
+        );
+        assert_eq!(fs::read(&observed).unwrap(), b"wrong");
+        provision_raw(root.path(), &pin, || Ok(Cursor::new(data)), |_, _| {}).unwrap();
+        assert_eq!(fs::read(&observed).unwrap(), data);
+    }
+
+    #[test]
+    fn interrupted_raw_install_keeps_old_version_and_discards_temporary_file() {
+        let root = tempfile::tempdir().unwrap();
+        let older = root.path().join("v1");
+        let later = root.path().join("v2");
+        fs::create_dir(&older).unwrap();
+        fs::create_dir(&later).unwrap();
+        let bytes = b"old version";
+        let expected = hash(bytes);
+        let old_pin = Release {
+            file: "test.gguf",
+            ..release(bytes, &expected)
+        };
+        stage_raw(&older, &old_pin, Cursor::new(bytes), |_, _| {}).unwrap();
+        let bytes = b"new version";
+        let expected = hash(bytes);
+        let new_pin = Release {
+            file: "test.gguf",
+            ..release(bytes, &expected)
+        };
+        let active = Cell::new(true);
+        assert_eq!(
+            stage_raw(
+                &later,
+                &new_pin,
+                CancelledRead {
+                    reader: Cursor::new(bytes),
+                    active: || active.get()
+                },
+                |received, _| if received != 0 {
+                    active.set(false);
+                }
+            ),
+            Err(Error::ModelDownload)
+        );
+        assert_eq!(fs::read_dir(&later).unwrap().count(), 0);
+        assert_eq!(fs::read(older.join(old_pin.file)).unwrap(), b"old version");
+        stage_raw(&later, &new_pin, Cursor::new(bytes), |_, _| {}).unwrap();
+        assert_eq!(fs::read(later.join(new_pin.file)).unwrap(), bytes);
+    }
 
     #[test]
     fn installation_lock_is_exclusive_until_the_handle_closes() {

@@ -1,11 +1,11 @@
 //! Persistence DTO for pre-review detections; not a public review/report DTO.
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
-    TxtSession, decode, detection::Identity,
+    TxtSession, decode, detection::Identity, identity::incompatible_full_names,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +16,10 @@ pub struct ReviewBasis {
     entities: Vec<Item>,
     pending: Vec<Item>,
     claims: Vec<(ByteSpan, Vec<Identity>)>,
+    // Optional on older saved reviews: don't retroactively change an
+    // existing human choice just because the engine can now flag the name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    homonym_reviews: Vec<ByteSpan>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -58,6 +62,7 @@ impl ReviewBasis {
                 .ok_or(TxtError::StaleReport)?,
             entities: report.entities.iter().map(Item::from).collect(),
             pending: report.identifier_reviews.iter().map(Item::from).collect(),
+            homonym_reviews: report.homonym_reviews.iter().copied().collect(),
             claims: report
                 .identity_claims
                 .iter()
@@ -80,6 +85,7 @@ impl ReviewBasis {
             || historical.dictionary_digest()? != self.dictionary_digest
             || self.entities.len().saturating_add(self.pending.len()) > body.len()
             || self.claims.len() > body.len()
+            || self.homonym_reviews.len() > self.pending.len()
         {
             return Err(TxtError::StaleReport);
         }
@@ -116,6 +122,13 @@ impl ReviewBasis {
         };
         let entities = restore_items(&self.entities, true)?;
         let identifier_reviews = restore_items(&self.pending, false)?;
+        let homonym_reviews: BTreeSet<_> = self.homonym_reviews.iter().copied().collect();
+        if homonym_reviews.len() != self.homonym_reviews.len()
+            || (!homonym_reviews.is_empty()
+                && !homonym_reviews.is_subset(&incompatible_full_names(body, &identifier_reviews)))
+        {
+            return Err(TxtError::Integrity);
+        }
         let mut identity_claims = BTreeMap::new();
         for (span, ids) in &self.claims {
             span.slice(body)?;
@@ -127,12 +140,16 @@ impl ReviewBasis {
         }
         Ok(DetectionReport {
             entities,
+            observations: Default::default(),
+            recovery_budget: Default::default(),
             identifier_reviews,
+            homonym_reviews,
             identity_claims,
             reviewed_aliases: Vec::new(),
             review_choices: BTreeMap::new(),
             review_prepared: false,
             export_guard: Vec::new(),
+            guard_context_conflicts: Vec::new(),
             source_digest: self.source_digest,
             historical_occurrence_scope: Some(self.occurrence_scope),
             dictionary_digest: Some(current.dictionary_digest()?),

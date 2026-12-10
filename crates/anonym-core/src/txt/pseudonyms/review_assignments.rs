@@ -131,6 +131,32 @@ impl TxtSession {
                 })
             })
             .collect::<Result<_, TxtError>>()?;
+        let mut locally_incompatible: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        let mut locally_supported: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        for observation in report.observations() {
+            if !observation.incompatible.is_empty() {
+                locally_incompatible
+                    .entry(observation.evaluated)
+                    .or_default()
+                    .extend(
+                        observation
+                            .incompatible
+                            .iter()
+                            .map(|identity| identity.canonical.as_str()),
+                    );
+            }
+            if !observation.locally_supported.is_empty() {
+                locally_supported
+                    .entry(observation.evaluated)
+                    .or_default()
+                    .extend(
+                        observation
+                            .locally_supported
+                            .iter()
+                            .map(|identity| identity.canonical.as_str()),
+                    );
+            }
+        }
         let pending = report
             .identifier_reviews
             .iter()
@@ -138,6 +164,10 @@ impl TxtSession {
                 let surface = item.span.slice(text)?;
                 let key = (item.category, surface.to_owned());
                 let mut candidates = Vec::new();
+                // Do not turn an explicitly contradictory owner into a new
+                // suggestion merely by looking up the graphie in a dictionary.
+                // Keep the pre-filter count for the unchanged protection policy.
+                let mut protection_candidate_count = 0;
                 if identity_category(item.category) {
                     let mut claims = BTreeMap::new();
                     for identity in report
@@ -182,6 +212,19 @@ impl TxtSession {
                             );
                             continue;
                         };
+                        protection_candidate_count += 1;
+                        let location = (item.span, item.category);
+                        if report.homonym_reviews.contains(&item.span) {
+                            continue;
+                        }
+                        if locally_incompatible.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
+                            && !locally_supported.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
+                            && !report.review_choices.get(&item.span).is_some_and(
+                                |choice| matches!(choice, IdentityChoice::Link(choice) if choice.canonical == owner)
+                            )
+                        {
+                            continue;
+                        }
                         #[cfg(feature = "identity-diagnostics")]
                         {
                             let explicit_separation = separate_owner(&owner);
@@ -214,8 +257,10 @@ impl TxtSession {
                         });
                     }
                 }
+                let ambiguity = report.homonym_reviews.contains(&item.span);
                 let conflict = conflicts.contains(&item.span)
-                    || candidates.len() > 1
+                    || ambiguity
+                    || protection_candidate_count > 1
                     || prior.has_alias_owner(key.0, &key.1)
                     || report
                         .identity_claims
@@ -234,7 +279,7 @@ impl TxtSession {
                     ReviewReason::AmbiguousIdentity
                 };
                 let can_mask_ambiguous_person = item.category == Category::Person
-                    && (candidates.len() > 1
+                    && (ambiguity || protection_candidate_count > 1
                         || report
                             .identity_claims
                             .get(&item.span)
@@ -249,11 +294,11 @@ impl TxtSession {
                 let can_exclude_as_false_positive = identity_category(item.category)
                     && !item.category.requires_masking()
                     && !conflict
-                    && candidates.is_empty()
+                    && protection_candidate_count == 0
                     && item.identity.is_none()
                     && !report.identity_claims.contains_key(&item.span)
                     && complete_person_surface(text, item.span, surface)
-                    && generic_professional_role(surface, &text[..item.span.start])
+                    && rules::generic_professional_role(surface, &text[..item.span.start])
                     && preceding_legal_form(&text[..item.span.start]).is_none()
                     && following_legal_form(&text[item.span.end..]).is_none();
                 Ok(PendingReview {
@@ -295,44 +340,6 @@ fn complete_person_surface(text: &str, span: crate::txt::ByteSpan, surface: &str
         && restoration_boundary(text, span.start, span.end)
 }
 
-// Exact role phrases only. A title followed by a proper name, an expanded
-// organization name or location, or part of such a span must not qualify.
-fn generic_professional_role(surface: &str, before: &str) -> bool {
-    let folded = canonical(surface);
-    let normalized = folded.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (title, qualifier) = normalized.split_once(' ').unwrap_or((&normalized, ""));
-    match (title, qualifier) {
-        ("juge", jurisdiction) if !jurisdiction.is_empty() => matches!(
-            jurisdiction,
-            "aux affaires familiales"
-                | "des enfants"
-                | "de l'application des peines"
-                | "des libertés et de la détention"
-        ),
-        ("conseiller" | "conseillère", specialty) => {
-            specialty == "prud'homal" || specialty == "prud'homale"
-        }
-        (
-            "maire" | "préfet" | "préfète" | "greffier" | "greffière" | "salarié" | "salariée"
-            | "gérant" | "gérante" | "juge",
-            "",
-        ) => {
-            let line = before
-                .rsplit(['\n', '\r', '\t'])
-                .next()
-                .unwrap_or("")
-                .trim_end();
-            line.strip_suffix(':').is_some_and(|label| {
-                matches!(
-                    canonical(label.trim()).as_str(),
-                    "fonction" | "rôle" | "profession" | "poste"
-                )
-            })
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
@@ -348,9 +355,9 @@ fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
         }
     }
 
-    assert!(generic_professional_role("Maire", "Fonction : "));
-    assert!(!generic_professional_role("Maire", "Monsieur "));
-    assert!(!generic_professional_role("Juge aux affaires", ""));
+    assert!(rules::generic_professional_role("Maire", "Fonction : "));
+    assert!(!rules::generic_professional_role("Maire", "Monsieur "));
+    assert!(!rules::generic_professional_role("Juge aux affaires", ""));
 
     for (role, category, permitted) in [
         ("Juge aux affaires familiales", Category::Person, true),

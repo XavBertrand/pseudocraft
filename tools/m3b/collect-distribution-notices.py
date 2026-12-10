@@ -119,6 +119,7 @@ def rust_notices(package, dest):
         "hayro-interpret": ["assets/LICENSE_FOXIT", "assets/CGATS_LICENSE.txt", "assets/README.md"],
         "hayro-cmap": ["assets/LICENSE.txt"],
         "onig_sys": ["oniguruma/COPYING"],
+        "llama-cpp-sys-2": ["llama.cpp/LICENSE"],
     }.get(name, [])
     for rel in extra:
         if not (root / rel).is_file():
