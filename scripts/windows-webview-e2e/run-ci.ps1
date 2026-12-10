@@ -50,11 +50,16 @@ try {
     $fixture = Join-Path $root 'crates/anonym-service/tests/fixtures/ocr-review/printed.pdf'
     py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $work --fixture $fixture
     $durableSmoke = $LASTEXITCODE
-    $studyWork = Join-Path $work 'identity-study'
-    New-Item -ItemType Directory -Path $studyWork | Out-Null
-    py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $studyWork --fixture $fixture --identity-study direct
-    $directStudy = $LASTEXITCODE
-    if ($durableSmoke -ne 0 -or $directStudy -ne 0) {
+    $directStudy = @()
+    foreach ($trial in 1..3) {
+        Write-Host "Direct grouping native qualification trial $trial/3"
+        $studyWork = Join-Path $work "identity-study-$trial"
+        New-Item -ItemType Directory -Path $studyWork | Out-Null
+        $env:PSEUDOCRAFT_SYNTHETIC_TRIAL = "$trial"
+        py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $studyWork --fixture $fixture --identity-study direct
+        $directStudy += $LASTEXITCODE
+    }
+    if ($durableSmoke -ne 0 -or @($directStudy | Where-Object { $_ -ne 0 }).Count -ne 0) {
         throw "Real Windows WebView2 qualification did not pass (durable smoke: $durableSmoke, direct identities: $directStudy)."
     }
 } finally {
