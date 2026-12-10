@@ -1,0 +1,246 @@
+[
+  {
+    "id": "DEV-01",
+    "family": "dev-contrat-maintenance",
+    "kind": "contrat de travail",
+    "tags": [
+      "person",
+      "name-variant",
+      "business"
+    ],
+    "text": "CONTRAT DE TRAVAIL À DURÉE INDÉTERMINÉE\nEmploi : technicienne de maintenance itinérante\n\nEntre la société [[O:employeur|Ateliers du Serein Bleu]], représentée par Mme [[P:rh|Iris Noélie Faure]], responsable des ressources humaines, et Mme [[P:salariee|Élise Maud Tissot-Lerme]], il est convenu ce qui suit.\n\n1. Prise de poste. Mme [[P:salariee|Tissot-Lerme]] rejoint l’équipe d’intervention le [[B:_|3 février 2025]]. Le premier inventaire de l’outillage est réalisé avec M. [[P:chef|Maël Sornel]], responsable d’atelier. L’absence de toute affectation un jour donné ne dispense pas de renseigner la feuille d’intervention.\n\n2. Organisation. La durée du travail est fixée à [[B:_|35 heures hebdomadaires]]. Les heures supplémentaires demandées sont déclarées séparément des temps de déplacement, sans que la feuille de route vaille autorisation de dépasser les plafonds applicables.\n\n3. Rémunération. La rémunération mensuelle brute est de [[B:_|2 460,00 €]], hors remboursements de frais. La remise d’un badge ne vaut ni délégation de signature ni habilitation à commander des pièces.\n\n4. Astreinte. Toute période d’astreinte fait l’objet d’un avis distinct. Le téléphone de service ne doit pas être utilisé pour transmettre des relevés médicaux.\n\nSignatures\nPour [[O:employeur|Ateliers du Serein Bleu]] : [[P:rh|I. N. Faure]]\nLa salariée : [[P:salariee|Élise TISSOT-LERME]]"
+  },
+  {
+    "id": "DEV-02",
+    "family": "dev-avenant-temps-partiel",
+    "kind": "avenant au contrat",
+    "tags": [
+      "exact-homonym",
+      "birth-name",
+      "ambiguous"
+    ],
+    "text": "AVENANT N° 2 — RÉPARTITION TEMPORAIRE DU TEMPS DE TRAVAIL\n\nLe présent avenant entre la coopérative [[O:employeur|Les Serres de la Nacre]] et Mme [[P:sal|Camille Dorval]], née [[P:sal|Frêne]], fait suite à la demande écrite de la salariée. Il ne modifie ni sa qualification de régisseuse ni son ancienneté.\n\nDu [[B:_|1er avril au 30 juin 2025]], l’horaire est fixé à [[B:_|28 heures par semaine]], réparties sur les lundi, mardi, jeudi et vendredi. Le mercredi reste non travaillé. Sauf accord exprès, une opération de maintenance décalée le mercredi ne conduit pas à déplacer les heures prévues au présent avenant.\n\nPour éviter une confusion à la réception des justificatifs, la personne qui signe pour [[O:employeur|Les Serres de la Nacre]], Mme [[P:rh|Camille Dorval]], est la directrice d’exploitation et non la salariée. Les courriers signés Mme [[P:sal|Camille Frêne-Dorval]] sont classés dans le dossier de la salariée.\n\nNote de classement : le paraphe « [[A:sal,rh|C. Dorval]] » sur le feuillet de transmission ne permet pas de reconnaître le signataire. Le feuillet n’est pas constitutif d’un accord supplémentaire.\n\nFait en deux exemplaires. Pour la coopérative, [[P:rh|C. DORVAL]], directrice ; pour la salariée, [[P:sal|Camille DORVAL]]."
+  },
+  {
+    "id": "DEV-03",
+    "family": "dev-licenciement-inventaire",
+    "kind": "lettre de licenciement",
+    "tags": [
+      "legal-role",
+      "shared-surname",
+      "business"
+    ],
+    "text": "LETTRE RECOMMANDÉE — NOTIFICATION DE LICENCIEMENT\nDestinataire : M. [[P:sal|Noé Varlan]]\n\nMonsieur,\n\nNous faisons suite à l’entretien préalable auquel vous vous êtes présenté le [[B:_|12 septembre 2025]], assisté de Mme [[P:conseil|Léonie Varlan]], conseillère du salarié. Pour [[O:employeur|Verrerie du Lentisque]], étaient présents Mme [[P:dir|Anaïs Bellécorce]], directrice du site, et M. [[P:log|Nils Fondevire]], responsable logistique.\n\nLa tournée du 28 août prévoyait la reprise de [[B:_|six bacs sous consignation]]. Le registre a été clôturé avec la mention « enlevés » alors que quatre bacs se trouvaient encore chez le dépositaire. Vous nous avez expliqué avoir confondu le relevé de préparation et le relevé d’enlèvement. Nous avons tenu compte de cette explication et des échanges concernant le changement de formulaire.\n\nLa décision ne se fonde pas sur l’écart d’inventaire lui-même, mais sur la seconde validation du registre après le signalement écrit du dépositaire. Nous vous notifions en conséquence votre licenciement. La durée et le point de départ du [[B:_|préavis]] vous seront confirmés dans la fiche de départ.\n\nL’attestation destinée à [[B:_|France Travail]] sera adressée par le canal habituel. Pour la restitution du badge, vous pourrez convenir d’une date avec [[P:log|N. Fondevire]].\n\nVeuillez agréer, Monsieur, nos salutations distinguées.\n[[P:dir|Anaïs Bellécorce]], pour [[O:employeur|Verrerie du Lentisque]]"
+  },
+  {
+    "id": "DEV-04",
+    "family": "dev-remise-documents-sortie",
+    "kind": "protocole de remise de documents",
+    "tags": [
+      "contact",
+      "role-not-name",
+      "business"
+    ],
+    "text": "REMISE DES DOCUMENTS DE FIN DE CONTRAT\nBordereau contradictoire du [[B:_|18 novembre 2025]], 16 h 10\n\nMme [[P:sal|Nora Ysèle Casten]] est reçue par M. [[P:paie|Erwan Filambre]] pour la société [[O:soc|Papeterie du Briseur de Houle]]. Le représentant de la société remet le certificat de travail, le dernier bulletin de salaire et le relevé du matériel restitué. Le reçu pour solde de tout compte est présenté séparément. La salariée indique qu’elle entend le relire avant de décider si elle le signe.\n\nMme [[P:sal|Casten]] fait remarquer que la date d’entrée à la ligne 4 du certificat est différente de celle figurant au contrat initial. M. [[P:paie|Filambre]] convient de demander une vérification au service paie. Il n’est procédé à aucune correction manuscrite sur l’exemplaire remis.\n\nSont également restitués : [[B:_|un ordinateur et deux clés numérotées]]. Le bordereau ne vaut pas constat de leur état technique. Le [[N:_|titulaire]] du casier suivant signera un autre registre. Le [[N:_|père]] mentionné dans la note de livraison n’est pas destinataire de ces pièces.\n\nPour l’envoi de l’exemplaire corrigé, Mme [[P:sal|Nora Casten]] indique l’adresse [[C:_|nora.casten@courrier.example]]. La mention de cet envoi ne vaut [[B:_|ni quittance, ni renonciation]]."
+  },
+  {
+    "id": "DEV-05",
+    "family": "dev-delegation-achats",
+    "kind": "délégation de pouvoirs",
+    "tags": [
+      "person-organisation",
+      "hyphens",
+      "business"
+    ],
+    "text": "NOTE INTERNE — DÉLÉGATION LIMITÉE POUR ACHATS URGENTS\nDestinataires : équipe achats, atelier, comptabilité\n\nÀ compter du [[B:_|6 janvier 2025]], Mme [[P:dir|Nadine de Bellifont]], directrice de [[O:soc|Bellifont Procédés]], délègue à M. [[P:adj|Jules Anselme Corvail]] la validation des commandes de sécurité nécessaires au maintien des équipements. Le plafond est de [[B:_|1 800 € HT par commande]] ; il est interdit de fractionner une commande pour rester sous le plafond.\n\nIl n’est pas demandé à M. [[P:adj|Corvail]] de conclure les contrats annuels de maintenance ni de modifier les délais convenus avec les fournisseurs. Les achats réalisés auprès de [[O:tiers|Corvail Contrôles]] doivent être soumis à la directrice, même en dessous du plafond. La graphie commune ne signifie pas que le fournisseur et le délégataire se confondent.\n\nDans les tableaux, la colonne « [[N:_|maître d’ouvrage]] » désigne la fonction du donneur d’ordre. Elle n’est pas une liste de personnes habilitées. La colonne « visa » indique la référence interne de la demande, sans remplacer la signature.\n\nL’original est conservé par le service achats. Une photographie du badge de M. [[P:adj|J. A. Corvail]] ne constitue pas un justificatif de délégation. Toute extension nécessite un document signé par Mme [[P:dir|de Bellifont]]."
+  },
+  {
+    "id": "DEV-06",
+    "family": "dev-accord-teletravail-indiv",
+    "kind": "accord individuel de télétravail",
+    "tags": [
+      "ocr-accent",
+      "role-context",
+      "business"
+    ],
+    "text": "ACCORD INDIVIDUEL DE TÉLÉTRAVAIL — EXTRAIT DU DOSSIER SIGNÉ\n\nLa société [[O:soc|Épure des Falaises]], représentée par [[P:resp|Salomé Victoire Orynel]], et Mme [[P:sal|Zoé Maïwenn Garrel]] conviennent que le mardi et le jeudi peuvent être travaillés à distance, hors nécessité de présence lors d’une formation programmée. L’accord ne modifie ni le rattachement au service études ni la charge de travail contractuelle.\n\nLa salariée informe l’équipe de toute panne durable ; l’interruption technique n’autorise pas le report automatique de la journée à distance. Le matériel reste propriété de [[O:soc|Épure des Falaises]]. La liste de restitution distingue l’ordinateur, son bloc d’alimentation et le câble de sécurité.\n\nUn point est prévu après [[B:_|huit semaines]]. Il porte notamment sur les réunions imposées à 8 h 30 et la possibilité de les regrouper. La plage de contact habituelle s’achève à [[B:_|17 h 30]]. Aucune réponse immédiate n’est attendue au-delà de cette plage.\n\nMention manuscrite numérisée au bas du document :\n« [[P:sal|zoe maiwenn garrel]] : créneau retenu ; badge à conserver le jeudi. »\nLe texte du rabat « [[N:_|son]] exemplaire » désigne l’exemplaire de remise et non une signature. Visa hiérarchique : [[P:resp|S. V. Orynel]]."
+  },
+  {
+    "id": "DEV-07",
+    "family": "dev-retenue-caisses",
+    "kind": "réponse du salarié à une demande d’explications",
+    "tags": [
+      "contextual-homograph",
+      "long-distance-reference",
+      "business"
+    ],
+    "text": "OBSERVATIONS SUR LE RELEVÉ DE CLÔTURE DU 24 JUIN\nÀ Mme [[P:resp|Aude Chavrel]], responsable de secteur chez [[O:soc|Marché des Quatre Passages]]\nDe M. [[P:sal|Robin Le Brun]], agent de caisse\n\nMadame,\n\nVous me demandez de confirmer la remise de la pochette C-14 contenant [[B:_|184,50 €]]. La feuille de caisse distingue les espèces et les bons, mais la copie jointe à votre courrier a perdu les titres de colonnes.\n\nÀ 19 h 12, Mme [[P:col|Mina Courtil]] et moi avons recompté les pièces. J’ai placé le ticket [[N:_|brun]] dans la pochette de la caisse 4, puis le ticket bleu dans le bac des anomalies. « [[N:_|Le brun]] » dans la note d’atelier désigne le ticket, comme le confirme le libellé de la procédure imprimée. En revanche, la ligne signée « [[P:sal|LE BRUN]] » en fin de relevé est bien mon visa.\n\nJe ne conteste pas l’écart de [[B:_|6,50 €]] observé le lendemain. Je conteste qu’il puisse être attribué au dernier visa sans vérifier le retour du tiroir de secours, qui a été partagé après ma prise de poste. Mme [[P:col|Courtil]] était présente lors du changement de tiroir ; je n’ai pas vérifié ce qui s’est passé après sa fermeture.\n\nJe joins mon exemplaire du relevé. Je ne demande pas que le montant soit corrigé avant vérification.\n[[P:sal|R. Le Brun]]"
+  },
+  {
+    "id": "DEV-08",
+    "family": "dev-protocole-preavis",
+    "kind": "protocole d’organisation du préavis",
+    "tags": [
+      "many-actors",
+      "shared-given-name",
+      "context"
+    ],
+    "text": "PROTOCOLE D’ORGANISATION DE LA FIN DU PRÉAVIS\n\nLa société [[O:ancien|Cartonnerie des Anses]] et M. [[P:sal|Sacha Méricel]], chargé de clientèle, conviennent d’organiser le transfert des dossiers au sein du service. Le présent écrit ne vaut ni transaction ni approbation des comptes à la date de départ.\n\nLe [[B:_|15 mai 2025 à 14 h]], M. [[P:sal|Méricel]] remettra à Mme [[P:interne|Sacha Berraline]], responsable commerciale, la liste des devis encore ouverts. Les échéances ne sont pas modifiées par ce transfert. Mme [[P:interne|Berraline]] vérifiera avec M. [[P:compta|Dorian Kervelle]] les dossiers où un acompte est déjà enregistré.\n\nUne copie des seuls dossiers actifs sera transmise depuis l’espace sécurisé de [[O:ancien|Cartonnerie des Anses]]. Le prestataire [[O:tiers|Transit Papier des Lagunes]] ne reçoit que les bordereaux de livraison nécessaires au transport. Son chef de mission, M. [[P:presta|Dorian Verdorel]], ne reçoit ni les pièces de paie ni les dossiers des salariés. Les courriels transverses préciseront le patronyme ou la fonction des destinataires.\n\nLa restitution des clés intervient au dernier jour travaillé. Le portable ne doit être ni réinitialisé ni emporté après la remise prévue à [[B:_|16 h 30]].\n\nPour la société : [[P:interne|Sacha Berraline]].\nLe salarié : [[P:sal|S. Méricel]]."
+  },
+  {
+    "id": "DEV-09",
+    "family": "dev-certificat-formation",
+    "kind": "engagement de prise en charge d’une formation",
+    "tags": [
+      "compound-name",
+      "birth-name",
+      "quoted-label",
+      "business"
+    ],
+    "text": "PRISE EN CHARGE D’UNE FORMATION TECHNIQUE\n\n[[O:emp|Laboratoire du Fil d’Argile]] confirme l’inscription de Mme [[P:sal|Lina Anne-Sophie d’Orvène]], née [[P:sal|Séral]], à la formation « Contrôle d’humidité sur matériaux poreux », assurée par [[O:prest|Institut des Matériaux du Ponant]] les [[B:_|8 et 9 octobre 2025]]. Mme [[P:sal|L. A.-S. Séral]] figure sous son patronyme de naissance sur le certificat antérieur ; aucune seconde inscription n’est nécessaire.\n\nLe coût pris en charge est de [[B:_|620 € HT]], support de cours compris. Le repas du second jour, non compris au devis, est remboursé sur justificatif dans la limite prévue par la note de frais. La confirmation ne couvre pas les dépenses engagées après une annulation notifiée par écrit.\n\nM. [[P:formateur|Damien Fleuréan]] est le correspondant de l’organisme de formation pour l’accès aux locaux. Le justificatif de présence sera adressé uniquement au service formation, à [[C:_|formation@fil-argile.example]], sans mention de la date de naissance.\n\nLes pièces conservées portent les titres « Inscription initiale » et « Inscription modifiée ». Le libellé [[N:_|nom d’usage]] du formulaire ne constitue pas lui-même une donnée nominative. Les documents doivent être rapprochés par le numéro de dossier [[B:_|FORM-SYN-009]] et non par leur seule date d’établissement."
+  },
+  {
+    "id": "DEV-10",
+    "family": "dev-rapport-enquete-interne",
+    "kind": "synthèse d’enquête interne",
+    "tags": [
+      "long",
+      "exact-homonym",
+      "multi-organisation",
+      "business"
+    ],
+    "text": "SYNTHÈSE D’ENQUÊTE INTERNE — RESTITUTION AU COMITÉ DE SUIVI\nDiffusion limitée aux personnes chargées du suivi et aux personnes entendues pour la vérification de leurs propres déclarations.\n\nMandat et périmètre. La société [[O:soc|Forges de la Clairière Sèche]] a demandé d’établir les circonstances de trois modifications de planning signalées en octobre. La demande vise la transmission des consignes, et non l’appréciation de l’état de santé des personnes. L’équipe chargée du recueil est composée de Mme [[P:aud|Diane Floriane Savelon]], du service conformité, et de M. [[P:elu|Hugo Kerfleur]], membre élu. La prise de notes est distincte du relevé des heures saisi au logiciel. Pour le [[B:_|14 octobre 2025]], deux versions du planning existent ; l’export le plus récent ne porte pas la date de première diffusion.\n\nEntretien d’ouverture. Mme [[P:sal|Ariane Dervat]], agente de liaison du matin, déclare que l’information lui a été donnée après sa prise de poste. Elle a conservé la photographie d’un tableau à trois colonnes ; elle ne sait pas si le tableau a ensuite été remplacé. L’horaire du prestataire [[O:log|Messagerie du Grand Aulne]] y figure dans la colonne latérale. Le texte « [[N:_|son remplaçant]] » n’est pas signé. Il serait imprudent d’attribuer cette mention à la première personne nommée dans le courriel qui accompagne la photographie.\n\nEntretien de la direction. Le [[B:_|17 octobre 2025]], Mme [[P:dir|Ariane Dervat]], directrice de production, a déclaré avoir autorisé une permutation, mais n’avoir indiqué aucun horaire de rattrapage. Elle précise que sa signature est habituellement suivie de la mention « production ». L’agente de liaison, elle, signe parfois [[P:sal|A. DERVAT]] sous la mention « départs ». Le paraphe « [[A:sal,dir|A. Dervat]] » du bordereau d’ajustement est dépourvu de fonction et de date ; il ne peut être attribué à l’une plutôt qu’à l’autre.\n\nÉléments contradictoires. Le registre de [[O:log|Messagerie du Grand Aulne]] donne une arrivée à [[B:_|06 h 42]]. M. [[P:prest|Célian Forgesol]], le conducteur, explique avoir scanné le portail avant de stationner. Mme [[P:sal|Dervat]], entendue ici comme agente de liaison, se souvient d’un appel plus tardif. Le décalage n’est pas résolu : un scan d’accès ne mesure pas l’arrivée au poste. Aucun extrait de vidéosurveillance n’a été demandé. Les heures de consultation d’un courriel ne sont pas utilisées pour reconstituer le début de service.\n\nConstat. Les feuilles présentées attestent deux consignes divergentes entre [[B:_|06 h 30 et 07 h 00]], mais pas l’auteur de la correction. La version diffusée au prestataire contient une information qu’on ne retrouve pas dans l’exemplaire du vestiaire. Ni l’écart d’horaire ni la simple présence d’une signature parmi les pièces ne permettent de retenir un manquement individuel. La formule [[B:_|« non établi à ce stade »]] ne peut être remplacée par « inexact » dans les comptes rendus qui en reprendront la teneur.\n\nSuites proposées. Demander à [[O:soc|Forges de la Clairière Sèche]] un canal unique de publication des changements et consigner l’heure réelle de mise à disposition. Revoir la procédure avec le comité après [[B:_|quatre semaines]]. Les impressions de travail contenant des corrections manuscrites seront détruites après validation du procès-verbal de restitution.\n\nSignatures pour vérification de la synthèse : [[P:aud|Diane F. Savelon]] et [[P:elu|H. Kerfleur]]."
+  },
+  {
+    "id": "DEV-11",
+    "family": "dev-audition-securite-atelier",
+    "kind": "compte rendu d’audition après incident de sécurité",
+    "tags": [
+      "long",
+      "ocr",
+      "multi-organisation",
+      "critical-context"
+    ],
+    "text": "INCIDENT DU QUAI BAS — COMPTE RENDU D’AUDITION ET LISTE DES POINTS À VÉRIFIER\n\nÀ l’ouverture de la réunion, Mme [[P:hse|Eulalie Nérée Briscane]], animatrice de prévention de [[O:site|Scierie du Marais Cendré]], rappelle que le document a pour objet de préciser la chronologie d’un incident, sans se prononcer sur une responsabilité ou sur des droits à indemnisation. L’évènement est daté du [[B:_|23 janvier 2025]]. Le créneau retenu pour le relevé des opérations est [[B:_|14 h 05 à 14 h 45]]. Les questions de diagnostic médical sont exclues de la réunion.\n\nM. [[P:car|Nolan Vey-Lorac]], conducteur du chariot, déclare avoir stoppé à l’emplacement marqué au sol avant la dépose. Le feu du quai était vert ; il ne sait pas si le bouton de demande est revenu en position. Selon lui, la palette était déjà immobilisée lorsque la sangle a glissé. Il ne voit pas sur la photographie le défaut dont il a parlé oralement ; il demande que la légende soit conservée comme hypothèse et non transformée en constat. La consigne citée dans le registre est [[B:_|« ne pas franchir le marquage avant l’arrêt complet »]].\n\nMme [[P:tem|Sixtine Alaïs Mercierel]], affectée à l’étiquetage, précise qu’elle se trouvait derrière la barrière fermée. Elle a entendu un choc et n’a observé la palette qu’après coup. Le registre papier reproduit sa signature sous la graphie [[P:tem|SIXTINE A. MERCIEREL]]. Elle a demandé au [[N:_|chef d’équipe]] de conserver l’étiquette détachée, mais ne se souvient pas de l’heure de remise. Le rédacteur ne déduit pas de cette déclaration que l’étiquette appartenait à la palette tombée.\n\nLe prestataire [[O:tech|Treuils de l’Estuaire Gris]] était représenté par M. [[P:mainteneur|Isaac Lornac]]. Le bulletin de visite produit mentionne un contrôle deux jours plus tôt. M. [[P:mainteneur|Lornac]] précise que ce contrôle portait sur le bouton d’arrêt du quai et non sur les accessoires transportés, et qu’il n’a pas repris la rédaction de la consigne de circulation. Le bon de commande attribue à [[O:tech|Treuils de l’Estuaire Gris]] le remplacement du capteur A7 ; la réception de cette pièce n’est pas tracée sur le bon joint.\n\nMme [[P:rh|Isalie Vertamp]], responsable du site, indique que la barrière sera maintenue fermée jusqu’au contrôle. L’accès à l’autre quai reste possible dans les limites du plan de circulation. L’annotation « [[N:_|à sa demande]] » visible sur le double du registre ne dit pas qui a demandé cet aménagement. Elle ne modifie pas le circuit de décision de [[O:site|Scierie du Marais Cendré]].\n\nPièce numérisée au bas du registre, ponctuation d’origine conservée :\n« Conducteur — [[P:car|nolan vey ‑ lorac]] ; arrêt 14 h ; heure exacte à vérifier. »\nL’écart entre « 14 h » et la plage de relevé est constaté, pas corrigé sur la copie.\n\nMesures immédiates. Identifier séparément le feu, la barrière et le capteur avant toute reprise. Identifier la charge sur le bordereau [[B:_|Q-BAS-127]] en comparant la référence et le nombre de colis. Aucun équipement ne doit être écarté de l’inventaire au seul motif que la photographie ne le montre pas.\n\nRelecture du compte rendu : [[P:hse|Eulalie Briscane]]. Réserves sur le chapitre chronologie : [[P:car|N. Vey-Lorac]]. Signature de diffusion : [[P:rh|I. Vertamp]]."
+  },
+  {
+    "id": "DEV-12",
+    "family": "dev-contestation-annualisation",
+    "kind": "courrier de contestation d’horaire",
+    "tags": [
+      "homograph",
+      "business"
+    ],
+    "text": "DEMANDE DE VÉRIFICATION DU COMPTEUR ANNUEL\nÀ l’attention de Mme [[P:rh|Héloïse Nivaret]], gestionnaire chez [[O:soc|Reliure des Dunes Rouges]]\n\nMadame,\n\nMon relevé de novembre indique [[B:_|12 h 45]] de régularisation en faveur de l’établissement. J’observe néanmoins que deux demi-journées de formation sont saisies avec le même code que l’absence autorisée. Les convocations que m’a transmises Mme [[P:formation|Valéria Dumorel]] recouvrent précisément ces deux créneaux.\n\nLe désaccord ne porte pas sur le principe du compteur, mais sur la manière dont ces créneaux y sont reportés. J’aimerais disposer des mouvements détaillés et connaître la date du calcul. Je demande que le relevé ne soit pas utilisé en paie avant vérification de la ligne « [[N:_|absence à confirmer]] ». Le compte provisoire qui m’a été remis par Mme [[P:rh|Nivaret]] n’était pas signé.\n\nDans l’intervalle, je suivrai le planning diffusé mardi, sans que cela emporte approbation du solde. Merci de distinguer dans votre réponse [[B:_|heures effectivement travaillées, absences et régularisations]].\n\nCordialement,\n[[P:sal|Nadège Astrée Lacorbe]]"
+  },
+  {
+    "id": "DEV-13",
+    "family": "dev-avis-deplacement-elu",
+    "kind": "avis de déplacement d’un représentant élu",
+    "tags": [
+      "shared-surname",
+      "role-not-name",
+      "contact"
+    ],
+    "text": "INFORMATION DE DÉPLACEMENT — SUPPLÉANCE AU COMITÉ\n\nMme [[P:elu|Léa Darnose]], suppléante, informe [[O:soc|Faïencerie des Rives Blanches]] qu’elle remplace M. [[P:tit|Simon Darnose]], titulaire, pour la visite des zones de stockage du [[B:_|9 décembre 2025]]. Les deux personnes sont distinctes et interviennent ici dans des fonctions distinctes. Les consignes à transmettre à l’accueil doivent donc mentionner les prénoms entiers.\n\nLa visite commence à [[B:_|13 h 10]] à l’entrée des fournisseurs. Mme [[P:elu|Darnose]] rejoindra sur place Mme [[P:secu|Amandine Rénal]], référente de circulation. Le créneau indiqué est celui de la visite, et non celui d’un changement de poste de travail.\n\nLe terme [[N:_|titulaire]] reporté sur le formulaire désigne la fonction au comité. Le service d’accueil ne doit pas inscrire de motif de l’absence de M. [[P:tit|Simon Darnose]] sur le panneau de présence. Pour corriger une erreur de créneau, l’adresse de retour est [[C:_|visites@rives-blanches.example]] ; le numéro de suivi est [[B:_|VIS-SYN-013]].\n\nCopie au secrétariat du comité. Signature : [[P:elu|Léa DARN OSE]]"
+  },
+  {
+    "id": "DEV-14",
+    "family": "dev-attestation-echeance-nuit",
+    "kind": "attestation d’écart entre pointage et intervention",
+    "tags": [
+      "usage-name",
+      "person-organisation",
+      "business"
+    ],
+    "text": "ATTESTATION DE RELEVÉ D’HEURES — INTERVENTION DE NUIT\n\nJe soussignée [[P:att|Roxane Arvelet]], responsable de l’unité de nuit de [[O:soc|Fonderie de l’Orbe Froide]], atteste avoir demandé à M. [[P:sal|Émeric Gaël Guittonel]], inscrit sur le planning usuel sous [[P:sal|Émeric Sornat]], de rester jusqu’à la remise en marche de la chambre de séchage.\n\nLe relevé consulté ne montre pas de nouveau pointage après [[B:_|21 h 56]]. Le cahier de surveillance donne un retour à l’état stable à [[B:_|22 h 24]]. Je ne peux pas établir l’heure de sortie du salarié à partir de ces seules pièces. Je confirme en revanche avoir reçu son compte rendu de fin d’intervention avant l’appel à [[O:prest|Thermique Guittonel Services]].\n\nM. [[P:tech|Florian Nérivel]], correspondant du prestataire, est intervenu le lendemain. Dans le cahier, le terme [[N:_|sous-traitant]] ne désigne pas le salarié en question. Je n’ai pas vérifié si la chambre était déjà en service lorsqu’il a reçu la demande.\n\nAttestation établie sur les seuls éléments ci-dessus et délivrée pour être jointe au relevé de l’unité.\n[[P:att|R. Arvelet]]"
+  },
+  {
+    "id": "DEV-15",
+    "family": "dev-note-remboursement-transport",
+    "kind": "réclamation relative au remboursement de transport",
+    "tags": [
+      "name-variant",
+      "same-surface-different-sensitivity",
+      "business"
+    ],
+    "text": "OBJET : REJET DE LA DEMANDE DE REMBOURSEMENT — VÉRIFICATION DES PIÈCES\n\nÀ M. [[P:paie|Gaspard Valorch]], service paie de [[O:soc|Assemblage de la Croix d’Écume]]\n\nMonsieur,\n\nJe reviens sur le refus inscrit au relevé du [[B:_|31 mars 2025]]. Le titre du mois précédent a été émis par [[O:trans|Navettes du Clos Pinson]] au nom abrégé de [[P:sal|É. Pinsonel]]. La capture du compte voyageur joint au formulaire porte, elle, mon nom complet : [[P:sal|Éden Paul Pinsonel]]. Les deux documents reprennent la même référence [[B:_|MOB-SYN-015]].\n\nLa zone dessinée en vert dans le plan concerne le trajet du domicile au terminus ; elle ne délimite pas le nombre de trajets pouvant être pris en charge. La mention [[N:_|éden]] accolée au mot « jardin » dans la publicité au verso n’est pas une indication du nom du voyageur. Merci de conserver le numéro de justificatif dans votre réponse plutôt que de joindre cette publicité.\n\nJe demande la vérification de la ligne de [[B:_|32,40 €]], sans modification des autres lignes. L’original a été remis à Mme [[P:acc|Fanny Échavelle]] vendredi ; je conserve une copie.\n\n[[P:sal|Éden Pinsonel]]"
+  },
+  {
+    "id": "DEV-16",
+    "family": "dev-classement-conventionnel",
+    "kind": "réponse à une demande de reclassement du poste",
+    "tags": [
+      "person",
+      "name-variant",
+      "business"
+    ],
+    "text": "RÉPONSE À LA DEMANDE DE RÉEXAMEN DU CLASSEMENT PROFESSIONNEL\nÀ Mme [[P:sal|Ambre Ludivine Ressal]], pour remise contre émargement\n\nMadame,\n\nVous avez demandé le réexamen du classement de votre poste d’assistante d’ordonnancement chez [[O:soc|Bobinage des Roches Brunes]]. À votre demande, nous avons revu avec M. [[P:resp|Loïc Montereau]], responsable du service, les bons de lancement et les comptes rendus établis pendant le trimestre.\n\nLe relevé montre que vous avez validé les quantités d’emballage et transmis les dates aux ateliers. La validation des changements de cadence est restée attribuée au responsable du service. Les journées où vous avez relayé ses consignes n’ont pas été traitées comme des journées sans responsabilité : elles figurent à l’annexe, séparément des tâches habituelles.\n\nEn l’état des éléments transmis, nous ne modifions pas le [[B:_|coefficient 230]]. Nous vous proposons en revanche de reprendre avec vous la fiche de poste avant le [[B:_|20 juin 2025]]. Vous pourrez nous signaler des activités absentes de la liste jointe. Ceci ne préjuge pas du réexamen qui serait alors nécessaire.\n\nMme [[P:rh|Isabeau Dryal]], pour [[O:soc|Bobinage des Roches Brunes]]\nReçu par [[P:sal|A. L. Ressal]]"
+  },
+  {
+    "id": "DEV-17",
+    "family": "dev-acces-dossier-personnel",
+    "kind": "réponse à une demande d’accès au dossier personnel",
+    "tags": [
+      "contact",
+      "category-conflict",
+      "business"
+    ],
+    "text": "OBJET : MODALITÉS DE CONSULTATION DES PIÈCES DU DOSSIER PERSONNEL\n\nMme [[P:sal|Silvia Lenoirmont]] a demandé la copie de ses évaluations annuelles et la vérification de la liste des destinataires de son dernier entretien. La société [[O:soc|Fibre de Melunelle]] a retrouvé les formulaires signés pour 2023 et 2024. Le formulaire de 2022 est conservé sur papier ; le scan reçu cette semaine ne contient pas la page de signature.\n\nM. [[P:rh|Gaëtan Mélivare]], au service des ressources humaines, mettra les pièces consultables à disposition le [[B:_|19 août 2025]]. Dans une note annexée au formulaire figure le nom de Mme [[P:tiers|Armelle Lenoirmont]], membre d’un autre service : la note doit être traitée comme contenant aussi des données relatives à une tierce personne. Les deux personnes ne devront pas être regroupées dans le dossier sur la seule finale du nom.\n\nSi Mme [[P:sal|Lenoirmont]] conteste le périmètre remis, elle peut préciser la pièce concernée en écrivant à [[C:_|acces-dossier@fibre-melunelle.example]]. Le [[N:_|dossier personnel]] ne désigne pas le répertoire partagé des formulaires vierges ; son intitulé ne suffit pas à autoriser la copie d’un document.\n\nPour [[O:soc|Fibre de Melunelle]] : [[P:rh|Gaëtan Mélivare]]."
+  },
+  {
+    "id": "DEV-18",
+    "family": "dev-position-mediation-prime",
+    "kind": "note de position pour une médiation",
+    "tags": [
+      "multi-organisation",
+      "name-variant",
+      "legal-role"
+    ],
+    "text": "MÉDIATION — NOTE DE POSITION DE LA SALARIÉE\nRemise à Mme [[P:med|Clarisse de Frouvelle]], médiatrice\n\nL’objet de la réunion n’est pas de reprendre l’ensemble des échanges avec [[O:soc|Halles des Écluses]] mais de déterminer si une solution peut être trouvée concernant la commission du dernier trimestre. Mme [[P:sal|Annaëlle Ysée Villorac]] conteste l’usage de la date d’expédition plutôt que celui de la date de commande pour rattacher une vente à la période de calcul.\n\nLe contrat établi avec [[O:cl|Manufacture des Landes Pâles]] a été signé par M. [[P:acheteur|Yoan Marviel]] le [[B:_|28 septembre 2025]]. Le départ du stock n’a été enregistré que le 2 octobre. La salariée ne demande pas que le total des deux trimestres soit modifié ; elle demande une réaffectation de la ligne à la période qui sert au calcul de la commission.\n\nEn cas d’accord, il conviendra de préciser si le versement de [[B:_|420 € brut]] solde uniquement cette ligne. La mention [[N:_|accord sans reconnaissance]] ne doit pas être résumée par « abandon de la demande ».\n\nRédigé par Me [[P:av|Frédéric Nolvan]], pour Mme [[P:sal|A. Y. Villorac]]."
+  },
+  {
+    "id": "DEV-19",
+    "family": "dev-preconisation-medecine-travail",
+    "kind": "note de mise en œuvre d’une préconisation de poste",
+    "tags": [
+      "strict-nonmedical",
+      "person",
+      "business"
+    ],
+    "text": "AMÉNAGEMENT TEMPORAIRE DU POSTE — TRANSMISSION À L’ENCADREMENT\n\nLe service de prévention [[O:prev|Prévention des Ateliers du Vair]] a transmis une recommandation relative au poste de M. [[P:sal|Yan Perceval Delverne]]. La présente note reprend uniquement les modalités d’organisation utiles à l’atelier. Elle ne contient ni diagnostic, ni motif médical, ni commentaire sur la situation personnelle de l’intéressé.\n\nMme [[P:rh|Thaïs Vermor]], pour [[O:soc|Mécanique de la Combe Claire]], programme les tâches de contrôle d’établi à partir du [[B:_|10 mars 2025]]. Les manutentions impliquant une prise au-dessus de l’épaule seront confiées à un autre poste pendant la période indiquée. Avant toute modification, le chef d’équipe vérifie que la répartition des opérations permet de respecter cette consigne. Il ne demande pas au salarié de justifier la recommandation.\n\nLe point de suivi est fixé à [[B:_|trois semaines]], sans automaticité de prolongation ni reprise des gestes écartés. Le descriptif technique reste classé au dossier du poste. La copie envoyée à l’ordonnancement ne reprend pas les coordonnées de M. [[P:sal|Delverne]].\n\nService ressources humaines : [[P:rh|T. Vermor]]."
+  },
+  {
+    "id": "DEV-20",
+    "family": "dev-mutation-ligne-conditionnelle",
+    "kind": "notification de changement temporaire de site",
+    "tags": [
+      "many-actors",
+      "name-variant",
+      "business"
+    ],
+    "text": "PROPOSITION D’AFFECTATION TEMPORAIRE — LIGNE DE CONDITIONNEMENT\n\nLa société [[O:soc|Conserverie du Cap Mûrier]] ouvre une ligne de conditionnement de remplacement dans l’atelier des Granges-Basses. Mme [[P:sal|Julie-Anne Kermézin]] est sollicitée pour rejoindre l’équipe du [[B:_|12 mai au 6 juin 2025]]. Il s’agit d’une proposition d’organisation à durée limitée, soumise à sa réponse, et non d’une modification définitive du lieu de travail.\n\nMme [[P:sal|Kermézin]] conserverait son horaire du matin et son coefficient. Les relevés d’accès seraient vérifiés par M. [[P:site|Matias Vercail]], responsable de l’atelier d’accueil ; l’ancien atelier continuerait de valider les heures. Un oubli de badge ne pourrait donc pas être traité comme une absence sur le seul relevé d’accès. Les questions relatives au trajet restent à adresser à Mme [[P:rh|Daphné Vasilor]].\n\nLa proposition est distincte du marché de nettoyage confié à [[O:tech|Entretien des Vergers Salés]], lequel ne donne à son personnel aucune délégation en matière de planning.\n\nLa réponse est souhaitée avant le [[B:_|30 avril à midi]]. Un refus ou l’absence de signature ne vaut pas départ volontaire. Si l’affectation est acceptée, un calendrier de retour sera remis à Mme [[P:sal|Julie-Anne KERMÉZIN]] avant le premier jour."
+  },
+  {
+    "id": "DEV-21",
+    "family": "dev-note-effectif-antenne",
+    "kind": "note de répartition de l’effectif entre antennes",
+    "tags": [
+      "organisation-variant",
+      "contextual-homograph",
+      "business"
+    ],
+    "text": "NOTE DE SERVICE — REPRISE DES PERMANENCES DU SAMEDI\n\nLes permanences du secteur Nord rouvrent après les travaux de ventilation. Pour les deux premières semaines, [[O:soc|Coopérative des Prés-Limons]] prévoit [[B:_|deux personnes à l’ouverture et une personne à la fermeture]]. Le site de repli n’est pas fermé et reste joignable si la caisse du secteur Nord ne peut pas être ouverte.\n\nMme [[P:enc|Éva Manosque]], coordinatrice, recueille les confirmations. M. [[P:sal|Félix Émoi Selgrave]] assure le contrôle de caisse mais ne signe pas le relevé de fermeture lorsqu’il termine avant midi. Mme [[P:rem|Brune Lestade]] a confirmé la seconde fermeture sans s’engager sur les semaines suivantes. Le mot [[N:_|brune]] figurant dans la colonne « enveloppe brune » désigne la couleur du matériel de remise, pas la personne chargée de le remettre.\n\nLe tableau d’octobre intitulé « [[O:soc|Prés-Limons]] / permanences » est le seul tableau à utiliser. Conserver les horaires déjà pointés si le tableau est remplacé. Toute diminution de l’effectif prévu est signalée à Mme [[P:enc|Manosque]] avant la prise de service."
+  },
+  {
+    "id": "DEV-22",
+    "family": "dev-projet-reglement-limite",
+    "kind": "projet de règlement amiable limité",
+    "tags": [
+      "multiple-parties",
+      "legal-preservation",
+      "business"
+    ],
+    "text": "PROJET DE PROTOCOLE — VERSION DE DISCUSSION, NON SIGNÉE\n\nEntre [[O:soc|Éditions des Sources Pendues]], représentées par Mme [[P:dir|Margaux Pollenac]], et M. [[P:sal|Thibault Éloi Serverne]], assisté de Me [[P:av|Coralie Vervigne]], le présent projet porte uniquement sur le remboursement des frais de déplacement engagés en novembre 2025.\n\nLa somme proposée est de [[B:_|238,70 €]], payable dans les trente jours de la signature si le projet est accepté. Le paiement serait justifié par une confirmation distincte du bulletin de paie. Les pièces listées à l’annexe doivent être rapprochées par numéro de trajet. Le terme [[N:_|les parties]] désigne les signataires du projet dans l’ensemble du document et ne constitue pas un intitulé de compte bancaire.\n\nL’échange de propositions ne dispense pas de répondre à la demande relative aux heures de formation, laquelle ne relève pas de ce projet. Toute reprise de ce texte dans le courrier de transmission devra conserver la mention [[B:_|« sans renonciation aux autres demandes »]]. Mme [[P:dir|Pollenac]] et M. [[P:sal|Serverne]] reliront séparément l’annexe avant toute signature.\n\nDernière circulation de la version : cabinet de Me [[P:av|C. Vervigne]]."
+  }
+]
