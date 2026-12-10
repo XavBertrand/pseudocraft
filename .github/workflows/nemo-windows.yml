@@ -3,7 +3,9 @@ name: NeMo N7–N8 · Windows native and offline
 on:
   push:
     branches: [feat/nemo-compatible-engine]
-    paths: ['.github/workflows/nemo-windows.yml']
+    paths:
+      - '.github/workflows/nemo-windows.yml'
+      - 'scripts/windows-nemo-e2e/**'
   workflow_dispatch:
 
 permissions:

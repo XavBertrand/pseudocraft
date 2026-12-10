@@ -48,7 +48,20 @@ $testBinaries = @($build | ForEach-Object {
         $record.profile.test -and $record.executable) { $record.executable }
 })
 if ($testBinaries.Count -ne 1) { throw 'Expected exactly one native test executable.' }
-$testExe = $testBinaries[0]
+# The firewall requires a native fully qualified executable path. Cargo emits
+# its target path as JSON and can retain forward slashes from CARGO_TARGET_DIR.
+# Stage the identical test image under a short path, just like the app.
+$builtTest = Get-Item -LiteralPath ([IO.Path]::GetFullPath([string]$testBinaries[0]))
+$testExe = Join-Path $program.FullName 'nemo-test.exe'
+Copy-Item -LiteralPath $builtTest.FullName -Destination $testExe
+$testExe = (Get-Item -LiteralPath $testExe).FullName
+$testHash = (Get-FileHash -LiteralPath $testExe -Algorithm SHA256).Hash
+if ($testHash -ine (Get-FileHash -LiteralPath $builtTest.FullName -Algorithm SHA256).Hash) {
+    throw 'The staged test executable differs from the native Cargo test binary.'
+}
+if ($testExe -notmatch '^[A-Za-z]:\\' -or $testExe.Contains('/')) {
+    throw 'The staged test executable is not at an absolute native Windows path.'
+}
 $evidence = (Resolve-Path -LiteralPath 'target/nemo-windows-evidence').Path
 $backup = $models + '.before-' + [Guid]::NewGuid().ToString('N')
 $networkRule = 'PseudoCraft-N78-' + [Guid]::NewGuid().ToString('N')
@@ -113,7 +126,7 @@ try {
         exact_test = $testName
         native_export_and_restoration = $true
         offline_outbound_test_rule = $true
-        test_sha256 = (Get-FileHash -LiteralPath $testExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        test_sha256 = $testHash.ToLowerInvariant()
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'native-round-trip.json') -Encoding utf8NoBOM
     foreach ($profile in 'reference', 'legal_fr') {
         @{
