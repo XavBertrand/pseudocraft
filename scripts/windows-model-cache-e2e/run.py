@@ -102,8 +102,12 @@ def qualify_offline_ui(args, driver):
     panel = "//details[contains(concat(' ',normalize-space(@class),' '),' review-augmentation ')]"
     if args.all_models:
         driver.step("waiting for real offline augmentation to complete")
-        driver.click(panel + "/summary")
-        driver.locate(panel + "[@data-state='complete' or @data-state='failed' or @data-state='cancelled']")
+        # The scan starts with the review, not when this native disclosure
+        # opens. Use its keyboard interaction rather than an intercepted
+        # WebDriver pointer click; require the disclosure to actually open.
+        driver.type(panel + "/summary", "\ue007")
+        driver.locate(panel + "[@open]")
+        driver.locate(panel + "[@open and (@data-state='complete' or @data-state='failed' or @data-state='cancelled')]")
         progress = driver.script("""
             const panel = document.querySelector('.review-augmentation');
             const fields = ['sourceBytes', 'coveredBytes', 'totalWindows',
