@@ -118,6 +118,7 @@ try {
     foreach ($profile in 'reference', 'legal_fr') {
         @{
             automatic_downloads = $false
+            contextual_enabled = $false
             detection_engine = 'nemo'
             nemo_profile = $profile
             nemo_llm = 'qwen_2_5_1_5b'

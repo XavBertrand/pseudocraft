@@ -1,6 +1,6 @@
 import { messageFor } from "../lib/backend";
 import { useState } from "react";
-import type { ModelKind, ModelPreferences, ModelStatus } from "../types/workspace";
+import type { DetectionEngine, ModelKind, ModelPreferences, ModelStatus, NemoLlm, NemoProfile } from "../types/workspace";
 
 type Status = ModelStatus["ocr"];
 
@@ -32,7 +32,7 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
 ];
 
 export function ModelPreparation({ model }: { model: ModelStatus }) {
-  const all = [model, model.ocr, model.orientation, model.slanet, model.contextual?.cache]
+  const all = [model, model.ocr, model.orientation, model.slanet, model.contextual?.cache, model.nemo]
     .filter((pack) => pack !== undefined);
   const pending = all.filter((pack) => pack.state === "loading" || pack.state === "downloading");
   if (pending.length === 0) return null;
@@ -51,6 +51,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
 }) {
   const [saving, setSaving] = useState(false);
   const contextual = model.contextual;
+  const nemoSelected = contextual?.detection_engine === "nemo";
   async function changePreferences(patch: Partial<ModelPreferences>) {
     if (!contextual || !onPreferences) return;
     setSaving(true);
@@ -61,6 +62,9 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         automatic_downloads: contextual.automatic_downloads,
         ...(contextual.provision_orientation !== undefined && { provision_orientation: contextual.provision_orientation }),
         ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
+        ...(contextual.detection_engine !== undefined && { detection_engine: contextual.detection_engine }),
+        ...(contextual.nemo_profile !== undefined && { nemo_profile: contextual.nemo_profile }),
+        ...(contextual.nemo_llm !== undefined && { nemo_llm: contextual.nemo_llm }),
         ...patch,
       });
     } finally {
@@ -70,6 +74,39 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual && onPreferences && contextual.detection_engine !== undefined && <fieldset disabled={disabled || saving} aria-label="Moteur de détection">
+      <legend>Moteur de détection</legend>
+      <label>Moteur utilisé pour les prochains documents
+        <select value={contextual.detection_engine} onChange={(event) =>
+          void changePreferences({ detection_engine: event.currentTarget.value as DetectionEngine })}>
+          <option value="m8">PseudoCraft M8 (par défaut)</option>
+          <option value="nemo">NeMo-compatible (expérimental)</option>
+        </select>
+      </label>
+      {nemoSelected && <>
+        <label>Profil NeMo
+          <select value={contextual.nemo_profile ?? "reference"} onChange={(event) =>
+            void changePreferences({ nemo_profile: event.currentTarget.value as NemoProfile })}>
+            <option value="reference">NeMo de référence</option>
+            <option value="legal_fr">Juridique français</option>
+          </select>
+        </label>
+        <label>Modèle de langue NeMo
+          <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
+            void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>
+            <option value="qwen_2_5_1_5b">Qwen2.5 1.5B Instruct</option>
+          </select>
+        </label>
+        <p>NeMo nécessite GLiNER2 et le modèle de langue local. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
+      </>}
+    </fieldset>}
+    {model.nemo && <div aria-label="GLiNER2 pour NeMo">
+      <h3>GLiNER2 pour NeMo</h3>
+      <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
+      {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
+      <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>
+    </div>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>
       <label><input type="checkbox" checked={contextual.automatic_downloads}
@@ -86,7 +123,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
       </label>
     </fieldset>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
-      <legend>Assistance contextuelle facultative</legend>
+      <legend>{nemoSelected ? "Assistance contextuelle de M8" : "Assistance contextuelle facultative"}</legend>
       <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
         onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
         Activer l’assistance contextuelle locale
@@ -97,13 +134,14 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
-        : !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
+        : !nemoSelected && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
+        : nemoSelected ? "Modèle de langue NeMo indisponible. Pour continuer sans lui, choisissez M8."
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
         <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
-      {(contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
+      {(nemoSelected || contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
         <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
       <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
         onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>

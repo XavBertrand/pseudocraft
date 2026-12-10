@@ -11,7 +11,7 @@ path = "src/main.rs"
 [features]
 experimental = ["dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 
-local-llm = ["anonym-core/local-llm"]
+local-llm = ["anonym-core/local-llm", "anonym-core/nemo-runtime"]
 
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }

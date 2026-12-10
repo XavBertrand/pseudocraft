@@ -6,6 +6,7 @@ mod model_cache;
 mod model_commands;
 mod model_preferences;
 mod model_registry;
+mod nemo_engine;
 mod ocr_review;
 use ocr_review::OcrSession;
 mod workspace;
@@ -75,6 +76,8 @@ enum Error {
     ModelDownload,
     ModelCache,
     InferenceFailed,
+    NemoAnalysisIncomplete,
+    NemoModelMissing,
     InputLimit,
     Busy,
     ReviewPending,
@@ -116,6 +119,8 @@ impl From<TxtError> for Error {
             TxtError::PseudonymCollision => Self::PseudonymCollision,
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
+            TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
+            TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
             TxtError::Inference(_) => Self::InferenceFailed,
             _ => Self::ProcessingFailed,
         }
@@ -146,6 +151,7 @@ struct ModelsStatus {
     orientation: ModelStatus,
     slanet: ModelStatus,
     contextual: model_commands::ContextualStatus,
+    nemo: ModelStatus,
 }
 
 #[derive(Default)]
@@ -350,6 +356,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
         contextual: state.contextual_status(),
+        nemo: state.nemo_status(),
     }
 }
 
@@ -977,6 +984,7 @@ mod tests {
                 error: Error::ModelMissing,
             },
             contextual: State::default().contextual_status(),
+            nemo: ModelStatus::Idle,
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -987,7 +995,8 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "nemo": { "state": "idle" },
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }
