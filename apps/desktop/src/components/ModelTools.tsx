@@ -61,6 +61,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         automatic_downloads: contextual.automatic_downloads,
         ...(contextual.provision_orientation !== undefined && { provision_orientation: contextual.provision_orientation }),
         ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
+        ...(contextual.inference_device !== undefined && { inference_device: contextual.inference_device }),
         ...patch,
       });
     } finally {
@@ -70,6 +71,18 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual?.inference_device !== undefined && onPreferences && <fieldset disabled={disabled || saving} aria-label="Périphérique d’inférence">
+      <legend>Périphérique d’inférence</legend>
+      <label>Périphérique demandé
+        <select value={contextual.inference_device}
+          onChange={event => void changePreferences({ inference_device: event.currentTarget.value === "cpu" ? "cpu" : "auto" })}>
+          <option value="auto">Automatique</option><option value="cpu">CPU uniquement</option>
+        </select>
+      </label>
+      <p>Les changements de périphérique s’appliquent après redémarrage.</p>
+      {model.accelerator_probe?.state === "available" && <p>Pilote CUDA détecté. Cela ne confirme pas son utilisation par les modèles.</p>}
+      {model.accelerator_probe?.state === "unavailable" && <p>Accélération CUDA indisponible sur ce démarrage.</p>}
+    </fieldset>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>
       <label><input type="checkbox" checked={contextual.automatic_downloads}

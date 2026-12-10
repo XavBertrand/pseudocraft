@@ -1,4 +1,5 @@
 use super::{Error, files::validate_local, model_cache};
+use anonym_core::inference::device::DevicePreference;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read},
@@ -16,6 +17,8 @@ pub(super) struct ModelPreferences {
     pub provision_orientation: bool,
     #[serde(default)]
     pub provision_tables: bool,
+    #[serde(default)]
+    pub inference_device: DevicePreference,
 }
 
 impl Default for ModelPreferences {
@@ -26,6 +29,7 @@ impl Default for ModelPreferences {
             automatic_downloads: true,
             provision_orientation: false,
             provision_tables: false,
+            inference_device: DevicePreference::Auto,
         }
     }
 }
@@ -95,6 +99,7 @@ mod tests {
             automatic_downloads: false,
             provision_orientation: true,
             provision_tables: false,
+            inference_device: DevicePreference::Cpu,
         }
         .write_at(dir.path())
         .unwrap();
@@ -103,6 +108,7 @@ mod tests {
         assert!(!reopened.automatic_downloads);
         assert!(reopened.provision_orientation);
         assert!(!reopened.provision_tables);
+        assert_eq!(reopened.inference_device, DevicePreference::Cpu);
         std::fs::write(dir.path().join("models.json"), b"broken").unwrap();
         assert!(matches!(
             ModelPreferences::read_at(dir.path()),

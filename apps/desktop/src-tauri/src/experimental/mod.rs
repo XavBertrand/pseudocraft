@@ -1,3 +1,4 @@
+mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
@@ -146,6 +147,7 @@ struct ModelsStatus {
     orientation: ModelStatus,
     slanet: ModelStatus,
     contextual: model_commands::ContextualStatus,
+    accelerator_probe: cuda_driver::ProbeStatus,
 }
 
 #[derive(Default)]
@@ -162,6 +164,7 @@ struct State {
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
     contextual_model: Mutex<model_commands::ContextualModel>,
+    accelerator_probe: OnceLock<cuda_driver::ProbeStatus>,
     #[cfg(feature = "local-llm")]
     assistance: llm_assistance::Assistance,
     #[cfg(feature = "local-llm")]
@@ -350,6 +353,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
         contextual: state.contextual_status(),
+        accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
     }
 }
 
@@ -977,6 +981,7 @@ mod tests {
                 error: Error::ModelMissing,
             },
             contextual: State::default().contextual_status(),
+            accelerator_probe: cuda_driver::ProbeStatus::Checking,
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -987,7 +992,8 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "accelerator_probe": { "state": "checking" },
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

@@ -108,7 +108,7 @@ fn cache_error(error: cache::Error) -> Error {
 
 /// Read preferences once, then verify or provision each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
-    let generation = {
+    let (generation, device) = {
         let state = app.state::<State>();
         let mut model = state
             .contextual_model
@@ -119,11 +119,20 @@ pub(super) fn initialize_models(app: AppHandle) {
             Err(error) => {
                 // A broken local policy must never become permission to fetch.
                 model.preferences.automatic_downloads = false;
+                model.preferences.inference_device =
+                    anonym_core::inference::device::DevicePreference::Cpu;
                 model.status = ModelStatus::Failed { error };
             }
         }
-        reset_generation(&mut model)
+        (
+            reset_generation(&mut model),
+            model.preferences.inference_device,
+        )
     };
+    let state = app.state::<State>();
+    let _ = state
+        .accelerator_probe
+        .set(super::cuda_driver::probe(device));
     start_provisioning(&app, generation);
 }
 
