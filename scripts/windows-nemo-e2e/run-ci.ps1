@@ -116,9 +116,17 @@ try {
     $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $qwen.FullName $qwenPin.file
     $env:PSEUDOCRAFT_NEMO_TEST_ORT_DLL = Join-Path $appAssets.FullName 'onnxruntime.dll'
     $testName = 'experimental::nemo_engine::tests::native_nemo_export_restores_exactly'
-    $result = & $testExe $testName --exact --ignored --nocapture
-    $result | ForEach-Object { Write-Host $_ }
-    if (($result | Out-String) -notmatch 'test result: ok\. 1 passed; 0 failed') {
+    # Keep libtest's streams open until the native process has really exited.
+    $stdout = Join-Path $root 'nemo-test.stdout'
+    $stderr = Join-Path $root 'nemo-test.stderr'
+    $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
+        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+    $result = Get-Content -LiteralPath $stdout -Raw
+    Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
+    Write-Host $result
+    if ($process.ExitCode -ne 0 -or
+        $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
+        $result -notmatch 'native_nemo_export_restores_exactly: preview, write, reopen and restore checked') {
         throw 'The exact native Windows round-trip test did not pass.'
     }
     [ordered]@{
