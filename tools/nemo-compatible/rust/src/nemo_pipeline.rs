@@ -65,6 +65,28 @@ fn five_hundred() -> usize {
     500
 }
 
+impl Document {
+    /// Build the complete N1 policy for the product detector, without oracle data.
+    pub(crate) fn native(text: &str, labels: Vec<String>) -> Self {
+        Self {
+            id: "document".to_owned(),
+            text: text.to_owned(),
+            detector: Detector { labels },
+            llm_responses: Vec::new(),
+            seed_detection_result: Value::Null,
+            expected: Value::Null,
+            allowed_labels: None,
+            excluded_labels: Vec::new(),
+            regex_overrides: BTreeMap::new(),
+            builtin_regexes: true,
+            max_entities_per_call: 100,
+            excerpt_window_chars: 500,
+            single_chunk_full_text: true,
+            validator_restarts: 5,
+        }
+    }
+}
+
 impl Dataset {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         let suite: Self = serde_json::from_slice(bytes)?;

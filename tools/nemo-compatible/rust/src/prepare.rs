@@ -111,7 +111,7 @@ pub struct Processor {
 }
 
 impl Processor {
-    pub fn from_path(path: &str) -> Result<Self> {
+    pub fn from_path(path: impl AsRef<std::path::Path>) -> Result<Self> {
         let mut tok = Tokenizer::from_file(path)?;
         if tok.get_truncation().is_some() || tok.get_padding().is_some() {
             return Err("unanticipated tokenizer padding or truncation".into());

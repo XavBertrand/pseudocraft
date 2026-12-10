@@ -63,14 +63,20 @@ impl Runtime {
     pub fn from_paths(dir: &str, library: &str) -> Result<Self> {
         ort::init_from(library)
             .with_name("nemo-qualification-cpu")
+            .with_telemetry(false)
             .commit()?;
+        Self::from_initialized_path(Path::new(dir))
+    }
+
+    /// Reuse the application's verified, process-global ORT runtime.
+    pub fn from_initialized_path(dir: &Path) -> Result<Self> {
         let open = |name| -> Result<_> {
             Ok(Session::builder()?
                 .with_execution_providers([CPUExecutionProvider::default().build()])?
                 .with_intra_threads(1)?
                 .with_inter_threads(1)?
                 .with_optimization_level(GraphOptimizationLevel::Disable)?
-                .commit_from_file(Path::new(dir).join(name))?)
+                .commit_from_file(dir.join(name))?)
         };
         Ok(Self {
             encoder: open("encoder.onnx")?,

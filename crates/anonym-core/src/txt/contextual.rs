@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod local;
 #[cfg(feature = "local-llm")]
 pub use local::LocalContextualValidator;
+#[cfg(feature = "nemo-runtime")]
+pub(crate) use local::nemo_qwen;
 
 /// All model failures are intentionally opaque: prompts and generated strings
 /// must not leave the local validation process, including through error logs.

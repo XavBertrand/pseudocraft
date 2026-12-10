@@ -1,5 +1,4 @@
-mod infer;
-mod prepare;
+use nemo_gliner2_qualification::{infer, prepare};
 
 use prepare::{Processor, Result, batch, labels, windows};
 use serde::Deserialize;

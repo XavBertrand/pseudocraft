@@ -1,3 +1,6 @@
+#[cfg(feature = "nemo-runtime")]
+pub(crate) mod nemo_qwen;
+
 use super::{ContextualValidator, MAX_ANSWER_BYTES, Response, Unavailable};
 use llama_cpp_2::{
     context::params::LlamaContextParams,

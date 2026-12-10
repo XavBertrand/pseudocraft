@@ -1,0 +1,325 @@
+//! CPU-only local NeMo detector. Raw NeMo admission and reconciliation end
+//! here; nothing in this layer maps business labels, assigns aliases, or edits
+//! a document. The application must supply locally verified model paths.
+use crate::{inference::direct::initialize_pinned_runtime, txt::contextual::nemo_qwen::NemoQwen};
+use nemo_gliner2_qualification::{n6, native};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use nemo_gliner2_qualification::native::{NemoProgress, NemoStage};
+
+#[derive(Clone, Debug)]
+pub struct NemoModelPaths {
+    /// Contains the verified encoder.onnx and head.onnx from the same FP32 pack.
+    pub graph_dir: PathBuf,
+    pub tokenizer: PathBuf,
+    /// Reuse PseudoCraft's version- and digest-checked ONNX runtime.
+    pub ort_library: PathBuf,
+    pub qwen: PathBuf,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoLlmModel {
+    #[default]
+    Qwen25_15b,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoChatTemplate {
+    #[default]
+    Qwen25ChatMl,
+}
+
+/// A local profile only; it cannot select a server, accept arbitrary prompts,
+/// or change the GLiNER2 model, score threshold, or algorithm.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct NemoLlmProfile {
+    pub model: NemoLlmModel,
+    pub template: NemoChatTemplate,
+    pub context_tokens: u32,
+    pub max_output_tokens: u32,
+    pub timeout_seconds: u16,
+    pub seed: u32,
+    pub top_k: i32,
+    pub top_p: f32,
+    pub min_p: f32,
+    pub temperature: f32,
+}
+
+impl Default for NemoLlmProfile {
+    fn default() -> Self {
+        Self {
+            model: NemoLlmModel::Qwen25_15b,
+            template: NemoChatTemplate::Qwen25ChatMl,
+            context_tokens: 16384,
+            max_output_tokens: 2048,
+            timeout_seconds: 300,
+            seed: 42,
+            top_k: 40,
+            top_p: 0.95,
+            min_p: 0.05,
+            temperature: 0.3,
+        }
+    }
+}
+
+impl NemoLlmProfile {
+    pub fn validate(self) -> Result<(), NemoRuntimeError> {
+        match (self.model, self.template) {
+            (NemoLlmModel::Qwen25_15b, NemoChatTemplate::Qwen25ChatMl) => {}
+        }
+        if !matches!(self.context_tokens, 4096 | 8192 | 16384)
+            || !(1..=self.context_tokens - 33).contains(&self.max_output_tokens)
+            || !(1..=600).contains(&self.timeout_seconds)
+            || !(1..=128).contains(&self.top_k)
+            || !(f32::MIN_POSITIVE..=1.0).contains(&self.top_p)
+            || !(0.0..=1.0).contains(&self.min_p)
+            || !(0.0..=2.0).contains(&self.temperature)
+        {
+            Err(NemoRuntimeError::InvalidInput)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoRuntimeError {
+    Cancelled,
+    InvalidInput,
+    ModelUnavailable,
+    ContextLimit,
+    TimedOut,
+    InvalidOutput,
+    Inference,
+}
+
+impl std::fmt::Display for NemoRuntimeError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(match self {
+            Self::Cancelled => "NeMo analysis cancelled",
+            Self::InvalidInput => "NeMo input or local profile is invalid",
+            Self::ModelUnavailable => "NeMo local assets are unavailable or invalid",
+            Self::ContextLimit => "NeMo request exceeds the configured model context",
+            Self::TimedOut => "NeMo local inference timed out",
+            Self::InvalidOutput => "NeMo returned an incomplete or invalid result",
+            Self::Inference => "NeMo local inference failed",
+        })
+    }
+}
+impl std::error::Error for NemoRuntimeError {}
+
+#[derive(Clone, PartialEq)]
+pub struct NemoEntity {
+    /// Half-open UTF-8 byte positions in the canonical source.
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+    pub score: Option<f64>,
+    pub source: String,
+}
+
+pub type NemoFinalEntities = n6::FinalEntities;
+
+pub struct NemoAnalysis {
+    /// Untouched exact vendor output, including Python-character offsets.
+    /// Contains private values; never include this in logs or network requests.
+    pub raw_final_entities: NemoFinalEntities,
+    /// Original observations, admission/rationale and conflicts for local
+    /// diagnostics. May include private data; do not persist or send.
+    pub evidence: serde_json::Value,
+    /// Independently checked UTF-8 view. No classification or remapping here.
+    pub entities: Vec<NemoEntity>,
+    pub windows_examined: usize,
+    pub validation_calls: usize,
+    pub augmentation_calls: usize,
+    /// Unanchored items rejected by the last NeMo repair attempt are not
+    /// valid spans and are never silently turned into masks.
+    pub grounding_rejections: usize,
+}
+
+/// Run on a blocking worker, with the exact source revision retained by the
+/// caller. Only a complete, validated result can cross the product boundary.
+pub fn analyze(
+    source: &str,
+    models: &NemoModelPaths,
+    profile: &NemoLlmProfile,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(NemoProgress),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    let cancelled = || cancel.load(Ordering::Acquire);
+    if cancelled() {
+        return Err(NemoRuntimeError::Cancelled);
+    }
+    profile.validate()?;
+    if source.is_empty() || source.contains('\0') {
+        return Err(NemoRuntimeError::InvalidInput);
+    }
+    progress(NemoProgress {
+        stage: NemoStage::Preparing,
+        completed: 0,
+        total: None,
+    });
+    initialize_pinned_runtime(&models.ort_library)
+        .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
+    let mut model = None;
+    let mut failure = None;
+    let result = native::analyze(
+        source,
+        &models.graph_dir,
+        &models.tokenizer,
+        "French legal documents",
+        &cancelled,
+        &mut progress,
+        |_, prompt| {
+            let completion = (|| {
+                if model.is_none() {
+                    model = Some(NemoQwen::load(&models.qwen)?);
+                }
+                model
+                    .as_ref()
+                    .ok_or(NemoRuntimeError::Inference)?
+                    .complete(prompt, profile, &cancelled)
+            })();
+            if let Err(error) = completion.as_ref() {
+                failure = Some(*error);
+            }
+            completion.map_err(Into::into)
+        },
+    )
+    .map_err(|_| {
+        if cancelled() {
+            NemoRuntimeError::Cancelled
+        } else {
+            // Do not leak detailed errors from native libraries, prompts,
+            // validator aliases or source data across the product boundary.
+            failure.unwrap_or(NemoRuntimeError::InvalidOutput)
+        }
+    })?;
+    if cancelled() {
+        return Err(NemoRuntimeError::Cancelled);
+    }
+    if result.validation_truncated || result.augmentation_truncated {
+        return Err(NemoRuntimeError::InvalidOutput);
+    }
+    let entities = map_offsets(source, &result.final_entities)?;
+    progress(NemoProgress {
+        stage: NemoStage::Complete,
+        completed: 1,
+        total: Some(1),
+    });
+    Ok(NemoAnalysis {
+        raw_final_entities: result.final_entities,
+        evidence: result.evidence,
+        entities,
+        windows_examined: result.windows_examined,
+        validation_calls: result.validation_calls,
+        augmentation_calls: result.augmentation_calls,
+        grounding_rejections: result.grounding_rejections,
+    })
+}
+
+fn map_offsets(
+    source: &str,
+    final_entities: &NemoFinalEntities,
+) -> Result<Vec<NemoEntity>, NemoRuntimeError> {
+    let offsets: Vec<_> = source
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain(std::iter::once(source.len()))
+        .collect();
+    final_entities
+        .entities
+        .iter()
+        .map(|entity| {
+            let start = *offsets
+                .get(entity.start_position)
+                .ok_or(NemoRuntimeError::InvalidOutput)?;
+            let end = *offsets
+                .get(entity.end_position)
+                .ok_or(NemoRuntimeError::InvalidOutput)?;
+            if start >= end
+                || source.get(start..end) != Some(entity.value.as_str())
+                || entity.label.is_empty()
+                || !(0.0..=1.0).contains(&entity.score)
+            {
+                return Err(NemoRuntimeError::InvalidOutput);
+            }
+            Ok(NemoEntity {
+                start,
+                end,
+                label: entity.label.clone(),
+                score: Some(entity.score),
+                source: entity.source.clone(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_bad_budgets_and_nonfinite_sampling() {
+        let expected = NemoLlmProfile::default();
+        assert_eq!(expected.validate(), Ok(()));
+        assert_eq!(
+            NemoLlmProfile {
+                max_output_tokens: 16384,
+                ..expected
+            }
+            .validate(),
+            Err(NemoRuntimeError::InvalidInput)
+        );
+        assert_eq!(
+            NemoLlmProfile {
+                temperature: f32::NAN,
+                ..expected
+            }
+            .validate(),
+            Err(NemoRuntimeError::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn maps_unicode_offsets_only_if_the_exact_text_matches() {
+        let text = "🙂 Éme\u{301}line.";
+        let mut final_entities: NemoFinalEntities = serde_json::from_value(serde_json::json!({
+            "entities": [{ "id":"ref", "value":"Éme\u{301}line", "label":"first_name",
+                "start_position":2, "end_position":10, "score":0.8, "source":"detector" }]
+        }))
+        .unwrap();
+        let entities = map_offsets(text, &final_entities).unwrap();
+        assert_eq!(&text[entities[0].start..entities[0].end], "Éme\u{301}line");
+        final_entities.entities[0].value = "Éméline".into();
+        assert!(matches!(
+            map_offsets(text, &final_entities),
+            Err(NemoRuntimeError::InvalidOutput)
+        ));
+    }
+
+    #[test]
+    fn cancellation_does_not_attempt_to_open_models() {
+        let missing = PathBuf::from("nonexistent");
+        let models = NemoModelPaths {
+            graph_dir: missing.clone(),
+            tokenizer: missing.clone(),
+            ort_library: missing.clone(),
+            qwen: missing,
+        };
+        let result = analyze(
+            "synthetic",
+            &models,
+            &NemoLlmProfile::default(),
+            &AtomicBool::new(true),
+            |_| panic!("cancelled job issued progress"),
+        );
+        assert!(matches!(result, Err(NemoRuntimeError::Cancelled)));
+    }
+}

@@ -18,10 +18,13 @@ ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dyn
 tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"], optional = true }
 llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true }
 
+nemo-gliner2-qualification = { path = "../../tools/nemo-compatible/rust", default-features = false, optional = true }
+
 [features]
 native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []
 local-llm = ["dep:llama-cpp-2"]
+nemo-runtime = ["native", "local-llm", "dep:nemo-gliner2-qualification"]
 
 [[example]]
 name = "m3a_synthetic"
