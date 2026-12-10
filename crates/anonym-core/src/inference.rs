@@ -48,8 +48,27 @@ impl std::fmt::Display for InferenceError {
 
 impl std::error::Error for InferenceError {}
 
+/// Primary detections and optional lower-scoring observations, from the same
+/// inference pass. Recovery observations are not admitted detections.
+#[derive(Default)]
+pub struct DetectionInference {
+    pub spans: Vec<EntitySpan>,
+    pub recovery_observations: Vec<EntitySpan>,
+    pub recovery_observations_limited: bool,
+}
+
 pub trait InferenceEngine {
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError>;
+
+    fn infer_for_detection(
+        &mut self,
+        request: InferenceInput<'_>,
+    ) -> Result<DetectionInference, InferenceError> {
+        Ok(DetectionInference {
+            spans: self.infer(request)?,
+            ..DetectionInference::default()
+        })
+    }
 
     /// Optional, bounded person-only second pass. This does not change the
     /// contract of engines that only support the first document-wide pass.

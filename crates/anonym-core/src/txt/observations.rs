@@ -19,6 +19,8 @@ pub enum Evidence {
     DeterministicRule,
     Geometry,
     ModelPrediction,
+    ModelBelowThreshold,
+    NominativeContext,
     Formatting,
     ExplicitField,
     NamePair,
@@ -236,6 +238,21 @@ impl ObservationRegistry {
                 Admission::Rejected(Evidence::NoPropagationOutcome)
             };
         }
+    }
+
+    pub(super) fn weaker_people(&self) -> BTreeSet<ByteSpan> {
+        self.0
+            .iter()
+            .filter(|item| {
+                item.category == Category::Person
+                    && item.origin == ObservationOrigin::PrimaryModel
+                    && item.admission == Admission::Rejected(Evidence::BelowThreshold)
+                    && item
+                        .native_confidence
+                        .is_some_and(|score| (0.45..=0.55).contains(&score.get()))
+            })
+            .map(|item| item.span)
+            .collect()
     }
 
     pub(super) fn independent_anchors(&self) -> BTreeSet<(ByteSpan, Category)> {

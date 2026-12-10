@@ -144,11 +144,22 @@ impl Detection {
     }
 }
 
+/// Aggregate limits from the document-local recovery stage. No text is retained.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct RecoveryBudget {
+    pub model_pool_limited: bool,
+    pub hint_pool_limited: bool,
+    pub reread_limited: bool,
+    pub reread_windows: usize,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
     #[serde(skip)]
     observations: std::sync::Arc<[observations::Observation]>,
+    #[serde(skip)]
+    recovery_budget: RecoveryBudget,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
@@ -175,6 +186,10 @@ impl DetectionReport {
     /// Historical snapshots created without the register do not recreate it.
     pub fn observations(&self) -> &[observations::Observation] {
         &self.observations
+    }
+
+    pub fn recovery_budget(&self) -> RecoveryBudget {
+        self.recovery_budget
     }
 
     pub fn identifier_reviews(&self) -> &[Detection] {

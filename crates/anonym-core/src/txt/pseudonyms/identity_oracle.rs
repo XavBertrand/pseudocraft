@@ -92,6 +92,7 @@ impl TxtSession {
         Ok(DetectionReport {
             entities,
             observations: Default::default(),
+            recovery_budget: Default::default(),
             identifier_reviews,
             reviewed_aliases: Vec::new(),
             identity_claims,

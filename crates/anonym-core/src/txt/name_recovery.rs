@@ -1,8 +1,8 @@
 #[cfg(feature = "identity-diagnostics")]
 use super::identity_diagnostics::{self as diagnostics, Event, Reason, Stage};
 use super::{
-    ByteSpan, Category, Confidence, Detection, DetectionSource, TxtError,
-    detection::{Form, Identity},
+    ByteSpan, Category, Confidence, Detection, DetectionSource, RecoveryBudget, TxtError,
+    detection::{Form, Identity, titled_name},
     identity::{person_name, remove_accents, surname_particle},
     observations::{Admission, Evidence, ObservationOrigin, ObservationRegistry},
     protected::ProtectedRanges,
@@ -34,6 +34,7 @@ const MAX_WINDOWS: usize = 8;
 const MAX_WINDOW_BYTES: usize = 256;
 const MAX_HINTS: usize = 4_096;
 const MAX_PAIR_SIDE: usize = 4;
+const RECOVERY_REGIONS: usize = 4;
 
 pub(super) struct Recovery {
     pub detection: Detection,
@@ -46,6 +47,7 @@ struct Hint {
     complete: bool,
     formatting: bool,
     field: bool,
+    weak_with_context: bool,
 }
 
 type Owners = BTreeSet<Identity>;
@@ -270,6 +272,7 @@ pub(super) fn recover(
     protected: &ProtectedRanges,
     engine: &mut dyn InferenceEngine,
     registry: &mut ObservationRegistry,
+    budget: &mut RecoveryBudget,
 ) -> Result<Vec<Recovery>, TxtError> {
     let index = Index::new(text, entities, &registry.independent_anchors());
     let mut occupied: Vec<_> = entities
@@ -289,11 +292,55 @@ pub(super) fn recover(
             && restoration_boundary(text, span.start, span.end)
     };
     let mut hints = BTreeMap::<ByteSpan, Hint>::new();
+    // Explicit fields and weak model observations with an independent local
+    // nominative cue do not require any previously established person.
+    for capture in FIELD.captures_iter(text) {
+        let m = capture.name("value").unwrap();
+        let value = m.as_str().trim_end();
+        let span = ByteSpan {
+            start: m.start(),
+            end: m.start() + value.len(),
+        };
+        if available(span)
+            && person_name(value).is_some()
+            && !super::rules::generic_professional_role(value, &text[..span.start])
+        {
+            if hints.len() == MAX_HINTS {
+                budget.hint_pool_limited = true;
+                break;
+            }
+            hints.entry(span).or_default().field = true;
+        }
+    }
+    for span in registry.weaker_people() {
+        let Ok(value) = span.slice(text) else {
+            continue;
+        };
+        if value.len() > MAX_WINDOW_BYTES
+            || !available(span)
+            || super::rules::generic_professional_role(value, &text[..span.start])
+        {
+            continue;
+        }
+        let explicit = hints.get(&span).is_some_and(|hint| hint.field);
+        let titled = titled_name(text, span.start, span.end)
+            && (person_name(value).is_some()
+                || value.starts_with(char::is_uppercase)
+                    && WORD.find(value).is_some_and(|m| m.as_str() == value));
+        if explicit || titled {
+            if !hints.contains_key(&span) && hints.len() == MAX_HINTS {
+                budget.hint_pool_limited = true;
+                continue;
+            }
+            hints.entry(span).or_default().weak_with_context = true;
+        }
+    }
     if !index.single.is_empty() || !index.given.is_empty() {
         let words: Vec<_> = WORD.find_iter(text).collect();
         let normalized_words: Vec<_> = words.iter().map(|m| normalized(m.as_str())).collect();
         for (i, token) in words.iter().enumerate() {
             if hints.len() >= MAX_HINTS {
+                budget.hint_pool_limited = true;
                 break;
             }
             let word_span = ByteSpan {
@@ -356,6 +403,10 @@ pub(super) fn recover(
                     }
                     let hint = pair_hint(&index, &left, &right);
                     if hint.complete {
+                        if !hints.contains_key(&span) && hints.len() == MAX_HINTS {
+                            budget.hint_pool_limited = true;
+                            break;
+                        }
                         let found = hints.entry(span).or_default();
                         found.owners.extend(hint.owners);
                         found.complete = true;
@@ -365,39 +416,52 @@ pub(super) fn recover(
             }
         }
     }
-    for capture in FIELD
-        .captures_iter(text)
-        .take(MAX_HINTS.saturating_sub(hints.len()))
-    {
-        let m = capture.name("value").unwrap();
-        let value = m.as_str().trim_end();
-        let span = ByteSpan {
-            start: m.start(),
-            end: m.start() + value.len(),
-        };
-        if available(span) && person_name(value).is_some() {
-            hints.entry(span).or_default().field = true;
-        }
-    }
-
-    let mut ranked: Vec<_> = hints.into_iter().collect();
-    ranked.sort_unstable_by_key(|(span, hint)| {
-        (
+    // Alternate regions, and the first and last occurrence within each
+    // region/tier, so the fixed reread budget also reaches document endings.
+    let width = text.len().div_ceil(RECOVERY_REGIONS).max(1);
+    let group = |span: ByteSpan, hint: &Hint| {
+        let tier = (
             !hint.formatting,
             !hint.complete,
             !hint.field,
-            span.start,
-            std::cmp::Reverse(span.end),
-        )
-    });
+            !hint.weak_with_context,
+        );
+        let region = (span.start / width).min(RECOVERY_REGIONS - 1);
+        (tier, region)
+    };
+    let mut counts = BTreeMap::new();
+    for (&span, hint) in &hints {
+        *counts.entry(group(span, hint)).or_insert(0_u32) += 1;
+    }
+    let mut turns = BTreeMap::new();
+    let mut balanced: Vec<_> = hints
+        .into_iter()
+        .map(|(span, hint)| {
+            let (tier, region) = group(span, &hint);
+            let count = turns.entry((tier, region)).or_insert(0_u32);
+            let ends_first = (*count * 2).min((counts[&(tier, region)] - *count - 1) * 2 + 1);
+            let rank = (
+                tier,
+                ends_first,
+                region,
+                span.start,
+                std::cmp::Reverse(span.end),
+            );
+            *count += 1;
+            (rank, span, hint)
+        })
+        .collect();
+    balanced.sort_unstable_by_key(|(rank, _, _)| *rank);
     let mut selected = BTreeMap::<usize, Recovery>::new();
     let mut reads = BTreeMap::new();
     let mut enabled = true;
-    for (span, hint) in ranked {
+    for (_, span, hint) in balanced {
         let evidence = [
             (hint.formatting, Evidence::Formatting),
             (hint.field, Evidence::ExplicitField),
             (hint.complete, Evidence::NamePair),
+            (hint.weak_with_context, Evidence::ModelBelowThreshold),
+            (hint.weak_with_context, Evidence::NominativeContext),
         ]
         .into_iter()
         .filter_map(|(present, evidence)| present.then_some(evidence))
@@ -440,6 +504,7 @@ pub(super) fn recover(
         if enabled && (reads.len() < MAX_WINDOWS || reads.contains_key(&context)) {
             if let std::collections::btree_map::Entry::Vacant(slot) = reads.entry(context) {
                 let excerpt = &text[context.start..context.end];
+                budget.reread_windows += 1;
                 #[cfg(feature = "identity-diagnostics")]
                 let output = diagnostics::model_reread(context.start, || {
                     engine.reread_people(excerpt, FLOOR)
@@ -479,13 +544,15 @@ pub(super) fn recover(
                     prediction.start + context.start == span.start
                         && prediction.end + context.start == span.end
                         && prediction.score
-                            >= if hint.complete || hint.field {
+                            >= if hint.complete || hint.field || hint.weak_with_context {
                                 FLOOR
                             } else {
                                 SINGLE_FLOOR
                             }
                 })
             });
+        } else if enabled {
+            budget.reread_limited = true;
         }
         // Literal formatting equivalence has two matching name components.
         // Glyph confusions or isolated tokens need additional contextual

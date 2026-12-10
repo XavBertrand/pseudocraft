@@ -274,11 +274,21 @@ pub(super) fn detect_with_history(
         .collect();
     rule_phones.sort_unstable();
     rule_phones.dedup();
-    for span in model.infer(InferenceInput {
+    let output = model.infer_for_detection(InferenceInput {
         text,
         labels: &labels,
         threshold: 0.55,
-    })? {
+    })?;
+    let mut recovery_budget = super::RecoveryBudget {
+        model_pool_limited: output.recovery_observations_limited,
+        ..super::RecoveryBudget::default()
+    };
+    for (span, recovery_only) in output.spans.into_iter().map(|span| (span, false)).chain(
+        output
+            .recovery_observations
+            .into_iter()
+            .map(|span| (span, true)),
+    ) {
         span.surface(text).inspect_err(|_error| {
             #[cfg(feature = "identity-diagnostics")]
             diagnostics::emit(|| Event {
@@ -329,7 +339,7 @@ pub(super) fn detect_with_history(
             vec![ObservationEvidence::ModelPrediction],
         );
         trace_detection!(&detection, ModelAdmission, Proposed);
-        if span.score <= 0.55 {
+        if recovery_only || span.score <= 0.55 {
             observation.reject(ObservationEvidence::BelowThreshold);
             trace_detection!(&detection, ModelAdmission, BelowOrEqualThreshold);
             continue;
@@ -497,6 +507,7 @@ pub(super) fn detect_with_history(
         &protected,
         model,
         &mut observations,
+        &mut recovery_budget,
     )?;
     for item in additional {
         if !item.owners.is_empty() {
@@ -522,6 +533,7 @@ pub(super) fn detect_with_history(
     Ok(DetectionReport {
         entities,
         observations: observations.into_observations(),
+        recovery_budget,
         identifier_reviews,
         reviewed_aliases: Vec::new(),
         identity_claims,
@@ -859,7 +871,7 @@ fn bounded_end(text: &str, end: usize) -> bool {
         || text[end..].trim().is_empty()
 }
 
-fn titled_name(text: &str, start: usize, end: usize) -> bool {
+pub(super) fn titled_name(text: &str, start: usize, end: usize) -> bool {
     bounded_end(text, end) && surname_context(text, start)
 }
 

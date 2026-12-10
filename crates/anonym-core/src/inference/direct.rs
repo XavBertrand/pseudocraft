@@ -1,4 +1,4 @@
-use super::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+use super::{DetectionInference, EntitySpan, InferenceEngine, InferenceError, InferenceInput};
 #[cfg(feature = "identity-diagnostics")]
 use crate::txt::identity_diagnostics::{Reason, Stage, raw as diagnostics};
 use ort::{
@@ -7,7 +7,7 @@ use ort::{
 };
 use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::{ops::Range, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, ops::Range, path::Path, sync::LazyLock};
 use tokenizers::Tokenizer;
 
 static WORDS: LazyLock<Regex> =
@@ -51,9 +51,18 @@ impl Direct {
     }
 }
 
+const RECOVERY_SCORE_FLOOR: f32 = 0.45;
+const RECOVERY_PER_WINDOW: usize = 12;
+const RECOVERY_REGIONS: usize = 8;
+const RECOVERY_PER_REGION: usize = 128;
+
+type ScoredSpan = (usize, usize, usize, f32);
+
 pub struct Scan {
     words: Vec<Range<usize>>,
-    candidates: Vec<(usize, usize, usize, f32)>,
+    candidates: Vec<ScoredSpan>,
+    weaker_people: Vec<ScoredSpan>,
+    recovery_limited: bool,
     pub subtokens: usize,
     pub input_sha256: Option<[String; 6]>,
 }
@@ -85,6 +94,7 @@ impl Direct {
         self.scan_window_input(
             request,
             fingerprint_inputs,
+            false,
             #[cfg(feature = "identity-diagnostics")]
             0,
         )
@@ -94,6 +104,7 @@ impl Direct {
         &mut self,
         request: InferenceInput<'_>,
         fingerprint_inputs: bool,
+        collect_recovery: bool,
         #[cfg(feature = "identity-diagnostics")] window_start: usize,
     ) -> Result<Scan, InferenceError> {
         if request.labels.is_empty() || !(0.0..=1.0).contains(&request.threshold) {
@@ -104,6 +115,8 @@ impl Direct {
             return Ok(Scan {
                 words: Vec::new(),
                 candidates: Vec::new(),
+                weaker_people: Vec::new(),
+                recovery_limited: false,
                 subtokens: 0,
                 input_sha256: None,
             });
@@ -198,6 +211,10 @@ impl Direct {
             return Err(InferenceError::InvalidOutput);
         }
         let mut candidates = Vec::new();
+        let mut weaker_people = Vec::new();
+        let person = collect_recovery
+            .then(|| request.labels.iter().position(|label| label == "person"))
+            .flatten();
         #[cfg(feature = "identity-diagnostics")]
         let trace_context = diagnostics::context();
         for start in 0..count {
@@ -222,14 +239,24 @@ impl Direct {
                     }
                     if score > request.threshold {
                         candidates.push((start, start + width, label, score));
+                    } else if person == Some(label) && score >= RECOVERY_SCORE_FLOOR {
+                        weaker_people.push((start, start + width, label, score));
                     }
                 }
             }
         }
         candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+        let recovery_limited = weaker_people.len() > RECOVERY_PER_WINDOW;
+        weaker_people.sort_unstable_by(|a, b| {
+            b.3.total_cmp(&a.3)
+                .then_with(|| (a.0, a.1).cmp(&(b.0, b.1)))
+        });
+        weaker_people.truncate(RECOVERY_PER_WINDOW);
         Ok(Scan {
             words: words.into_iter().map(|word| word.range()).collect(),
             candidates,
+            weaker_people,
+            recovery_limited,
             subtokens: ids_len,
             input_sha256,
         })
@@ -314,6 +341,47 @@ pub fn initialize_pinned_runtime(runtime: &Path) -> Result<(), InferenceError> {
     Ok(())
 }
 
+// Independent region quotas avoid using the entire discovery budget on an
+// early portion of a long document. Never compare scores across sources.
+struct RecoveryPool {
+    width: usize,
+    regions: [BTreeMap<(usize, usize), EntitySpan>; RECOVERY_REGIONS],
+    limited: bool,
+}
+
+impl RecoveryPool {
+    fn new(len: usize) -> Self {
+        Self {
+            width: len.div_ceil(RECOVERY_REGIONS).max(1),
+            regions: Default::default(),
+            limited: false,
+        }
+    }
+
+    fn add(&mut self, span: EntitySpan) {
+        let region = &mut self.regions[(span.start / self.width).min(RECOVERY_REGIONS - 1)];
+        let key = (span.start, span.end);
+        if let Some(previous) = region.get_mut(&key) {
+            if span.score > previous.score {
+                *previous = span;
+            }
+            return;
+        }
+        if region.len() == RECOVERY_PER_REGION {
+            self.limited = true;
+            let (&lowest_key, lowest) = region
+                .iter()
+                .min_by(|(a, x), (b, y)| x.score.total_cmp(&y.score).then_with(|| b.cmp(a)))
+                .expect("a full region is not empty");
+            if span.score < lowest.score || (span.score == lowest.score && key >= lowest_key) {
+                return;
+            }
+            region.remove(&lowest_key);
+        }
+        region.insert(key, span);
+    }
+}
+
 /// Pinned, offline CPU detector with document-wide byte offsets.
 pub struct ProductionModel(Direct);
 
@@ -335,6 +403,7 @@ impl ProductionModel {
         request: &InferenceInput<'_>,
         window: Range<usize>,
         output: &mut Vec<EntitySpan>,
+        mut recovery: Option<&mut RecoveryPool>,
     ) -> Result<(), InferenceError> {
         let text = &request.text[window.clone()];
         #[cfg(feature = "identity-diagnostics")]
@@ -353,6 +422,7 @@ impl ProductionModel {
                 threshold: request.threshold,
             },
             false,
+            recovery.is_some(),
             #[cfg(feature = "identity-diagnostics")]
             window.start,
         );
@@ -372,6 +442,17 @@ impl ProductionModel {
                     span.end += window.start;
                     span
                 }));
+                if let Some(pool) = recovery {
+                    pool.limited |= scan.recovery_limited;
+                    for (a, b, label, score) in scan.weaker_people {
+                        pool.add(EntitySpan {
+                            start: window.start + scan.words[a].start,
+                            end: window.start + scan.words[b].end,
+                            label: request.labels[label].clone(),
+                            score,
+                        });
+                    }
+                }
             }
             Err(InferenceError::InputLimit) => {
                 let words: Vec<_> = WORDS.find_iter(text).collect();
@@ -403,8 +484,8 @@ impl ProductionModel {
                         None,
                     );
                 }
-                self.scan_window(request, window.start..left, output)?;
-                self.scan_window(request, right..window.end, output)?;
+                self.scan_window(request, window.start..left, output, recovery.as_deref_mut())?;
+                self.scan_window(request, right..window.end, output, recovery)?;
             }
             Err(error) => {
                 #[cfg(feature = "identity-diagnostics")]
@@ -438,6 +519,33 @@ impl InferenceEngine for ProductionModel {
     }
 
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        self.infer_document(request, None)
+    }
+
+    fn infer_for_detection(
+        &mut self,
+        request: InferenceInput<'_>,
+    ) -> Result<DetectionInference, InferenceError> {
+        let mut pool = RecoveryPool::new(request.text.len());
+        let spans = self.infer_document(request, Some(&mut pool))?;
+        Ok(DetectionInference {
+            spans,
+            recovery_observations: pool
+                .regions
+                .into_iter()
+                .flat_map(BTreeMap::into_values)
+                .collect(),
+            recovery_observations_limited: pool.limited,
+        })
+    }
+}
+
+impl ProductionModel {
+    fn infer_document(
+        &mut self,
+        request: InferenceInput<'_>,
+        mut recovery: Option<&mut RecoveryPool>,
+    ) -> Result<Vec<EntitySpan>, InferenceError> {
         let mut output = Vec::new();
         let chunks = super::chunks::chunks(request.text, 800);
         let words: Vec<_> = WORDS.find_iter(request.text).collect();
@@ -469,7 +577,7 @@ impl InferenceEngine for ProductionModel {
                 None,
             );
             if previous.as_ref() != Some(&(start..end)) {
-                self.scan_window(&request, start..end, &mut output)?;
+                self.scan_window(&request, start..end, &mut output, recovery.as_deref_mut())?;
                 previous = Some(start..end);
             }
         }
