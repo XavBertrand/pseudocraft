@@ -57,6 +57,13 @@ pub enum Arbitration {
     ExcludedFromSeeds,
 }
 
+/// A sensitivity observation is not necessarily a reusable name anchor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LearningAuthority {
+    None,
+    Independent,
+}
+
 #[derive(Clone)]
 pub struct Observation {
     pub span: ByteSpan,
@@ -70,11 +77,31 @@ pub struct Observation {
     pub admission: Admission,
     pub arbitration: Arbitration,
     pub(super) identities: Vec<Identity>,
+    pub(super) locally_supported: Vec<Identity>,
     pub(super) unqualified: Vec<Identity>,
     pub(super) incompatible: Vec<Identity>,
 }
 
 impl Observation {
+    /// Only surviving independent evidence has authority. Match the existing
+    /// full-name learning threshold, not the lower protection threshold.
+    pub fn learning_authority(&self) -> LearningAuthority {
+        if self.admission == Admission::Accepted
+            && self.arbitration == Arbitration::CorroboratesSeed
+            && match self.origin {
+                ObservationOrigin::Rule | ObservationOrigin::OcrGeometry => true,
+                ObservationOrigin::PrimaryModel => self
+                    .native_confidence
+                    .is_some_and(|score| score.get() >= 0.90),
+                _ => false,
+            }
+        {
+            LearningAuthority::Independent
+        } else {
+            LearningAuthority::None
+        }
+    }
+
     pub fn candidate_identity_count(&self) -> usize {
         self.identities.len()
     }
@@ -124,6 +151,7 @@ impl ObservationRegistry {
             admission: Admission::Observed,
             arbitration: Arbitration::NotConsidered,
             identities: Vec::new(),
+            locally_supported: Vec::new(),
             unqualified: Vec::new(),
             incompatible: Vec::new(),
         });
@@ -203,6 +231,14 @@ impl ObservationRegistry {
                 Admission::Rejected(Evidence::NoPropagationOutcome)
             };
         }
+    }
+
+    pub(super) fn independent_anchors(&self) -> BTreeSet<(ByteSpan, Category)> {
+        self.0
+            .iter()
+            .filter(|item| item.learning_authority() == LearningAuthority::Independent)
+            .map(|item| item.evaluated)
+            .collect()
     }
 
     pub(super) fn into_observations(self) -> std::sync::Arc<[Observation]> {

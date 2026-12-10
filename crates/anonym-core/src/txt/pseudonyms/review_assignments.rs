@@ -131,6 +131,32 @@ impl TxtSession {
                 })
             })
             .collect::<Result<_, TxtError>>()?;
+        let mut locally_incompatible: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        let mut locally_supported: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        for observation in report.observations() {
+            if !observation.incompatible.is_empty() {
+                locally_incompatible
+                    .entry(observation.evaluated)
+                    .or_default()
+                    .extend(
+                        observation
+                            .incompatible
+                            .iter()
+                            .map(|identity| identity.canonical.as_str()),
+                    );
+            }
+            if !observation.locally_supported.is_empty() {
+                locally_supported
+                    .entry(observation.evaluated)
+                    .or_default()
+                    .extend(
+                        observation
+                            .locally_supported
+                            .iter()
+                            .map(|identity| identity.canonical.as_str()),
+                    );
+            }
+        }
         let pending = report
             .identifier_reviews
             .iter()
@@ -138,6 +164,10 @@ impl TxtSession {
                 let surface = item.span.slice(text)?;
                 let key = (item.category, surface.to_owned());
                 let mut candidates = Vec::new();
+                // Do not turn an explicitly contradictory owner into a new
+                // suggestion merely by looking up the graphie in a dictionary.
+                // Keep the pre-filter count for the unchanged protection policy.
+                let mut protection_candidate_count = 0;
                 if identity_category(item.category) {
                     let mut claims = BTreeMap::new();
                     for identity in report
@@ -182,6 +212,16 @@ impl TxtSession {
                             );
                             continue;
                         };
+                        protection_candidate_count += 1;
+                        let location = (item.span, item.category);
+                        if locally_incompatible.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
+                            && !locally_supported.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
+                            && !report.review_choices.get(&item.span).is_some_and(
+                                |choice| matches!(choice, IdentityChoice::Link(choice) if choice.canonical == owner)
+                            )
+                        {
+                            continue;
+                        }
                         #[cfg(feature = "identity-diagnostics")]
                         {
                             let explicit_separation = separate_owner(&owner);
@@ -215,7 +255,7 @@ impl TxtSession {
                     }
                 }
                 let conflict = conflicts.contains(&item.span)
-                    || candidates.len() > 1
+                    || protection_candidate_count > 1
                     || prior.has_alias_owner(key.0, &key.1)
                     || report
                         .identity_claims
@@ -234,7 +274,7 @@ impl TxtSession {
                     ReviewReason::AmbiguousIdentity
                 };
                 let can_mask_ambiguous_person = item.category == Category::Person
-                    && (candidates.len() > 1
+                    && (protection_candidate_count > 1
                         || report
                             .identity_claims
                             .get(&item.span)
@@ -249,7 +289,7 @@ impl TxtSession {
                 let can_exclude_as_false_positive = identity_category(item.category)
                     && !item.category.requires_masking()
                     && !conflict
-                    && candidates.is_empty()
+                    && protection_candidate_count == 0
                     && item.identity.is_none()
                     && !report.identity_claims.contains_key(&item.span)
                     && complete_person_surface(text, item.span, surface)

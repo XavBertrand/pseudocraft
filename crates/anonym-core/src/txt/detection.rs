@@ -1608,10 +1608,12 @@ pub(super) fn propagate(
                         None,
                         vec![ObservationEvidence::LocalIdentity],
                     );
-                    observation.identities.push(Identity {
+                    let identity = Identity {
                         canonical: owner.clone(),
                         form: Form::Given,
-                    });
+                    };
+                    observation.identities.push(identity.clone());
+                    observation.locally_supported.push(identity);
                 }
                 #[cfg(feature = "identity-diagnostics")]
                 diagnostics::emit(|| {
@@ -1750,12 +1752,12 @@ pub(super) fn propagate(
         let matching_title = applicable
             .clone()
             .any(|((category, identity), _)| civil_title(*category, identity) == Some(true));
+        let mut observed_categories = BTreeMap::new();
         if let Some(registry) = observations.as_deref_mut() {
             // Keep local applicability separate from an explicit contradiction.
             // Neither invalidates an independently observed source span.
-            let mut by_category = BTreeMap::new();
             for ((category, identity), witness) in entries {
-                let id = *by_category.entry(*category).or_insert_with(|| {
+                let id = *observed_categories.entry(*category).or_insert_with(|| {
                     let id = registry.len();
                     registry.add(
                         span,
@@ -1768,7 +1770,9 @@ pub(super) fn propagate(
                 });
                 let observation = registry.at(id);
                 observation.identities.push(identity.clone());
-                if !locally_applicable(category, identity, witness) {
+                let local = locally_applicable(category, identity, witness);
+                let contradictory = civil_title(*category, identity) == Some(false);
+                if !local {
                     observation.unqualified.push(identity.clone());
                     if !observation
                         .against
@@ -1778,7 +1782,8 @@ pub(super) fn propagate(
                             .against
                             .push(ObservationEvidence::MissingLocalSupport);
                     }
-                } else if civil_title(*category, identity) == Some(false) {
+                }
+                if contradictory {
                     observation.incompatible.push(identity.clone());
                     if !observation
                         .against
@@ -1788,13 +1793,16 @@ pub(super) fn propagate(
                             .against
                             .push(ObservationEvidence::ContradictoryTitle);
                     }
-                } else if !observation
-                    .favorable
-                    .contains(&ObservationEvidence::LocalIdentity)
-                {
-                    observation
+                } else if local {
+                    observation.locally_supported.push(identity.clone());
+                    if !observation
                         .favorable
-                        .push(ObservationEvidence::LocalIdentity);
+                        .contains(&ObservationEvidence::LocalIdentity)
+                    {
+                        observation
+                            .favorable
+                            .push(ObservationEvidence::LocalIdentity);
+                    }
                 }
             }
         }
@@ -1874,6 +1882,16 @@ pub(super) fn propagate(
             let contradicted = repeat_cues
                 .get(&identity.canonical)
                 .is_some_and(|cues| cues.contradicts(text, start, surface));
+            if contradicted
+                && let Some(registry) = observations.as_deref_mut()
+                && let Some(&id) = observed_categories.get(category)
+            {
+                let observation = registry.at(id);
+                observation.incompatible.push(identity.clone());
+                observation
+                    .against
+                    .push(ObservationEvidence::ContradictoryTitle);
+            }
             let exact = regular_boundary
                 && evidence.repeat == Some(RepeatPerson::Exact)
                 && name_parts(&surface.split_whitespace().collect::<Vec<_>>())

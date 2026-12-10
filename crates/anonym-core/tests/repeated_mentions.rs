@@ -150,3 +150,20 @@ fn keep_an_independently_detected_organization_with_the_same_spelling() {
             .any(|d| d.category() == Category::Organization)
     );
 }
+
+#[test]
+fn explicit_title_contradiction_does_not_reintroduce_the_owner_in_review() {
+    let source = "Mme Alba Rochedor confirme. M. ALBA ROCHEDOR répond.";
+    let mut model = Predictions(&[("Alba Rochedor", "person", 0.87)]);
+    let session = TxtSession::with_seed([63; 32]);
+    let mut report = session.detect(source.as_bytes(), &mut model).unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 1);
+    assert!(plan.pending[0].candidates.is_empty());
+    assert!(report.observations().iter().any(|observation| {
+        observation.incompatible_identity_count() == 1
+            && observation.origin == anonym_core::txt::observations::ObservationOrigin::Propagation
+    }));
+}

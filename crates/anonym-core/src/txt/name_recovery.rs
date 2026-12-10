@@ -6,6 +6,7 @@ use super::{
     identity::{person_name, remove_accents, surname_particle},
     observations::{Admission, Evidence, ObservationOrigin, ObservationRegistry},
     protected::ProtectedRanges,
+    review::masked_owner_id,
     surface::{canonical, restoration_boundary},
 };
 
@@ -86,7 +87,11 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 impl Index {
-    fn new(text: &str, entities: &[Detection]) -> Self {
+    fn new(
+        text: &str,
+        entities: &[Detection],
+        independent: &BTreeSet<(ByteSpan, Category)>,
+    ) -> Self {
         let mut me = Self::default();
         for entity in entities.iter().filter(|e| e.category == Category::Person) {
             let surface = &text[entity.span.start..entity.span.end];
@@ -94,9 +99,16 @@ impl Index {
                 .identity
                 .as_ref()
                 .map_or_else(|| canonical(surface), |identity| identity.canonical.clone());
-            let identity = |form| Identity {
-                canonical: owner.clone(),
-                form,
+            // Legacy source shapes are retained as discovery hints, so a
+            // neutral or uncertain protection is not deleted. Reusing the
+            // matching spelling as an identity proof is a separate choice.
+            let has_authority = independent.contains(&(entity.span, entity.category))
+                && masked_owner_id(&owner).is_none();
+            let identity = |form| {
+                has_authority.then(|| Identity {
+                    canonical: owner.clone(),
+                    form,
+                })
             };
             if let Some(parts) = person_name(surface) {
                 let left = normalized(parts.given);
@@ -109,23 +121,23 @@ impl Index {
                     .or_default()
                     .entry(right.clone())
                     .or_default()
-                    .insert(identity(Form::Full));
+                    .extend(identity(Form::Full));
                 me.surname
                     .entry(right)
                     .or_default()
                     .entry(left.clone())
                     .or_default()
-                    .insert(identity(Form::Full));
+                    .extend(identity(Form::Full));
                 me.single
                     .entry(left)
                     .or_default()
-                    .insert(identity(Form::Given));
+                    .extend(identity(Form::Given));
                 let family = normalized(parts.surname);
                 if decent(&family) {
                     me.single
                         .entry(family)
                         .or_default()
-                        .insert(identity(Form::Surname));
+                        .extend(identity(Form::Surname));
                 }
             } else {
                 let key = normalized(surface);
@@ -135,7 +147,7 @@ impl Index {
                     me.single
                         .entry(key)
                         .or_default()
-                        .insert(identity(Form::Full));
+                        .extend(identity(Form::Full));
                 }
             }
         }
@@ -235,6 +247,7 @@ fn pair_hint(index: &Index, left: &str, right: &str) -> Hint {
     let mut hint = Hint::default();
     if let Some(exact) = index.given.get(left).and_then(|m| m.get(right)) {
         hint.owners.extend(exact.iter().cloned());
+        hint.complete = true;
         hint.formatting = true;
     }
     for (map, exact, other) in [(&index.given, left, right), (&index.surname, right, left)] {
@@ -242,11 +255,11 @@ fn pair_hint(index: &Index, left: &str, right: &str) -> Hint {
             for alternate in alternatives(other) {
                 if let Some(owners) = partners.get(&alternate) {
                     hint.owners.extend(owners.iter().cloned());
+                    hint.complete = true;
                 }
             }
         }
     }
-    hint.complete = !hint.owners.is_empty();
     hint
 }
 
@@ -258,7 +271,7 @@ pub(super) fn recover(
     engine: &mut dyn InferenceEngine,
     registry: &mut ObservationRegistry,
 ) -> Result<Vec<Recovery>, TxtError> {
-    let index = Index::new(text, entities);
+    let index = Index::new(text, entities, &registry.independent_anchors());
     let mut occupied: Vec<_> = entities
         .iter()
         .chain(pending)
@@ -505,4 +518,35 @@ fn push_recovery(selected: &mut BTreeMap<usize, Recovery>, span: ByteSpan, owner
             owners: owners.into_iter().collect(),
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn propagated_shape_remains_a_hint_but_cannot_supply_an_owner() {
+        let text = "Alba Rochedor confirme.";
+        let entity = Detection {
+            span: ByteSpan {
+                start: 0,
+                end: "Alba Rochedor".len(),
+            },
+            category: Category::Person,
+            confidence: Confidence(0.90),
+            source: DetectionSource::Propagation,
+            identity: None,
+        };
+        let index = Index::new(text, std::slice::from_ref(&entity), &BTreeSet::new());
+        let hint = pair_hint(&index, "alba", "rochedor");
+        assert!(hint.formatting && hint.complete);
+        assert!(hint.owners.is_empty());
+        assert!(index.single.get("alba").unwrap().is_empty());
+
+        let independent = BTreeSet::from([(entity.span, Category::Person)]);
+        let index = Index::new(text, &[entity], &independent);
+        let hint = pair_hint(&index, "alba", "rochedor");
+        assert!(hint.formatting && hint.complete);
+        assert_eq!(hint.owners.len(), 1);
+    }
 }
