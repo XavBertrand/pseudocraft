@@ -259,11 +259,16 @@ class Driver:
     def dialog(self, exe, button_xpath, title, path, *, save=False):
         # Native Win32 dialog driver runs outside the WebView, armed before click in case
         # the WebDriver's click waits for the application's modal dialog.
+        pid_args = []
+        if save:
+            pids = process_ids(exe)
+            check("native Save requires one exact staged executable process", len(pids) == 1)
+            pid_args = ["-ExpectedPid", str(next(iter(pids)))]
         with subprocess.Popen([
             "powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-File",
             str(Path(__file__).with_name("native-dialog.ps1").resolve()),
             "-Application", str(exe), "-Title", title, "-Path", str(path),
-            "-Mode", "Save" if save else "Open",
+            "-Mode", "Save" if save else "Open", *pid_args,
         ], stderr=subprocess.DEVNULL) as native:
             try:
                 self.click(button_xpath)
@@ -666,14 +671,39 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     neutral_label = re.search(r"\(([1-9]\d*)\)", driver.text(batch))
     check("the synthetic study did not exercise an eligible unresolved person", neutral_label)
     neutral_count = int(neutral_label.group(1))
+    clear_map_selection(driver)
+    expand_map_occurrences(driver)
+    before_mask = driver.script(MAP_OCCURRENCE_STATE + "return result;")
+    eligible = set()
+    for key in before_mask["pending"]:
+        driver.click(f"//button[@data-decision-key={literal(key)}]")
+        if driver.optional(inline + "//button[normalize-space(.)='Masquer sans attribuer d’identité']"):
+            eligible.add(key)
+    check("visible per-occurrence neutral actions disagree with the batch count",
+          len(eligible) == neutral_count and len(before_mask["pending"]) == len(set(before_mask["pending"])))
+
     driver.click(batch)
-    replacements = driver.wait_for(r"""
-        const matches = [...document.querySelectorAll('[data-export-state=active] [id^=identity-replacement-]')]
-          .map(node => node.textContent.trim()).filter(text => /\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]/i.test(text));
-        return matches.length === arguments[0] ? matches : null;
-    """, "one prepared neutral marker per eligible occurrence", neutral_count)
-    check("neutral masking reused an alias across independent ambiguous occurrences",
-          len(set(replacements)) == neutral_count and not driver.optional(batch))
+    def read_neutral_mask():
+        after = driver.wait_for(MAP_OCCURRENCE_STATE + """
+            return result && arguments[0].every(key => result.active[key]) ? result : null;
+        """, "one prepared neutral marker per eligible occurrence", sorted(eligible))
+        active = after["active"]
+        old_active = {key: value for key, value in active.items() if key not in eligible}
+        check("batch masking changed a non-eligible occurrence",
+              old_active == before_mask["active"]
+              and set(after["pending"]) == set(before_mask["pending"]) - eligible
+              and set(after["rows"]) == set(before_mask["rows"]))
+        added = {key: neutral_marker(active[key]) for key in eligible}
+        baseline = neutral_markers_by_occurrence(before_mask["active"])
+        existing = neutral_markers_by_occurrence(old_active)
+        check("neutral masking reused an alias across independent ambiguous occurrences",
+              len(added) == neutral_count and len(set(added.values())) == neutral_count
+              and not set(added.values()).intersection(baseline.values()) and not driver.optional(batch))
+        check("batch masking changed pre-existing neutral markers", existing == baseline)
+        return baseline | added
+
+    expand_map_occurrences(driver)
+    expected_neutral = read_neutral_mask()
     # Keep one verified multi-drop in the producing revision. Use a fresh
     # synthetic control word so the earlier removal test still preserves "repère".
     driver.step("preparing a separate synthetic destination for the producing drag")
@@ -721,8 +751,11 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
               f"Le {producing_moved} reste à relire." in result
               and f"Relire le {producing_moved}." in result
               and f"repère de {producing_rendered}." in result)
-    check("active neutral markers differ between the map and export",
-          all(marker in projection and marker in output_text for marker in replacements))
+    expected_order = [value for _, value in sorted(expected_neutral.items(),
+                                                     key=lambda item: int(item[0].split(":")[0]))]
+    for result in (projection, output_text):
+        check("active neutral markers differ by occurrence between the map and export",
+              NEUTRAL_MARKER.findall(result) == expected_order)
     driver.step("restarting the application and reopening the direct-study mapping")
     old_pids = process_ids(exe)
     check("direct-study staged executable process was not observed", old_pids)
@@ -752,6 +785,12 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     check("historical review did not retain the producing drag and destination spelling",
           emitted_alias(driver, first_exact) == producing_moved
           and emitted_alias(driver, producing_row) == producing_rendered)
+    expand_map_occurrences(driver)
+    reopened_neutral = driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result && arguments[0].every(key => result.active[key]) ? result.active : null;
+    """, "persisted neutral markers after restart", sorted(expected_neutral))
+    check("historical review changed a neutral mask or introduced another",
+          neutral_markers_by_occurrence(reopened_neutral) == expected_neutral)
     check("direct-study reopen changed the exported Markdown file", export.read_bytes() == output)
     driver.button("Annuler la revue")
     driver.step("restoring the edited Markdown exactly after application restart")
@@ -903,6 +942,46 @@ def emitted_alias(driver, row):
     return emitted
 
 
+
+NEUTRAL_MARKER = re.compile(r"\[IDENTITE_A_VERIFIER_[0-9a-f]{16}\]", re.I)
+
+# Return only synthetic data to the test process, never to the job log.
+MAP_OCCURRENCE_STATE = """
+    const map = document.querySelector('.identity-map');
+    const result = map ? {
+        pending: [...map.querySelectorAll('button[data-decision-key]')].map(button => button.dataset.decisionKey),
+        rows: [...map.querySelectorAll('[data-mention-key]')].map(row => row.dataset.mentionKey),
+        active: Object.fromEntries([...map.querySelectorAll('[data-export-state=active] [data-mention-key]')]
+            .map(row => [row.dataset.mentionKey, row.title.split(' → ').at(-1)])),
+    } : null;
+"""
+
+
+def neutral_marker(value):
+    markers = NEUTRAL_MARKER.findall(value)
+    check("missing or multiple neutral markers for a prepared occurrence", len(markers) == 1)
+    return markers[0]
+
+
+def neutral_markers_by_occurrence(active):
+    return {key: neutral_marker(value) for key, value in active.items() if NEUTRAL_MARKER.search(value)}
+
+
+def expand_map_occurrences(driver):
+    # Use real controls, never increase the display limit through the bridge.
+    # The frozen input has fewer than 60 rows, but groups can be folded.
+    map_graph = "//*[contains(@class,'identity-map-graph')]"
+    more = "//section[contains(@class,'identity-map')]//button[starts-with(normalize-space(.),'Voir davantage')]"
+    folded = map_graph + "//button[@aria-expanded='false' and contains(@aria-label,'occurrences')]"
+    for _ in range(60):
+        if driver.optional(more):
+            driver.click(more)
+        elif driver.optional(folded):
+            driver.click(folded)
+        else:
+            return
+    raise Failure("could not expand the synthetic occurrence map")
+
 def clear_map_selection(driver):
     clear = "//button[normalize-space(.)='Désélectionner']"
     if driver.optional(clear):
@@ -1023,6 +1102,15 @@ def save(driver, exe, destination):
     check("duplicate synthetic destination", not destination.exists())
     driver.dialog(exe, "//button[normalize-space(.)='Exporter en Markdown']",
                   "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
+    driver.wait_for("""
+        const success = [...document.querySelectorAll('[role=status]')].some(
+            n => n.textContent.includes('Fichier Markdown exporté.')
+        );
+        const expected = [...document.querySelectorAll('.case-history .export-path')].some(
+            n => n.textContent.trim().split(/[\\\\/]/).at(-1) === arguments[0]
+        );
+        return success && expected && !!document.querySelector('.case-history .history-status.published');
+    """, "successful publication at the requested Markdown destination", destination.name)
     driver.locate("//button[normalize-space(.)='Nouveau document']")
     check("native Markdown export not created", destination.is_file())
     return destination.read_bytes(), projection
