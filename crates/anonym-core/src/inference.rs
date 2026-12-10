@@ -5,6 +5,8 @@ pub mod chunks;
 pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
+#[cfg(feature = "native")]
+pub mod ort_session;
 
 pub struct InferenceInput<'a> {
     pub text: &'a str,

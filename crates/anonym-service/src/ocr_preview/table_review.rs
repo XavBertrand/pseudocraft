@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use anonym_core::inference::{device::InferenceRole, ort_session::ModelSession};
 use ort::{session::Session, value::Tensor};
 use serde::Serialize;
 
@@ -125,7 +126,7 @@ pub struct Report {
 
 pub(super) struct Fallback {
     path: PathBuf,
-    session: Option<Session>,
+    session: Option<ModelSession>,
     failure: Option<Status>,
 }
 
@@ -138,7 +139,7 @@ impl Fallback {
         }
     }
 
-    fn session(&mut self) -> Result<&mut Session, Status> {
+    fn session(&mut self) -> Result<&mut ModelSession, Status> {
         if let Some(error) = self.failure {
             return Err(error);
         }
@@ -148,7 +149,7 @@ impl Fallback {
                     Error::MissingAssets => Status::ModelMissing,
                     _ => Status::ModelInvalid,
                 })
-                .and_then(|bytes| load(&bytes).ok_or(Status::ModelInvalid));
+                .and_then(|bytes| load(bytes).ok_or(Status::ModelInvalid));
             match result {
                 Ok(session) => self.session = Some(session),
                 Err(error) => {
@@ -186,17 +187,14 @@ impl Fallback {
     }
 }
 
-fn load(bytes: &[u8]) -> Option<Session> {
-    let s = Session::builder()
-        .and_then(|b| b.with_intra_threads(1))
-        .and_then(|b| b.with_inter_threads(1))
-        .and_then(|b| b.commit_from_memory(bytes))
-        .ok()?;
+fn load(bytes: Vec<u8>) -> Option<ModelSession> {
+    let model = ModelSession::from_verified_bytes(InferenceRole::Slanet, bytes).ok()?;
+    let s = model.session();
     (s.inputs.len() == 1
         && s.inputs[0].name == "x"
         && s.outputs.len() == 2
         && s.outputs[1].name == "fetch_name_1")
-        .then_some(s)
+        .then_some(model)
 }
 
 const MAX_ROWS: usize = 32;
@@ -321,7 +319,7 @@ struct Prediction {
 }
 
 fn recognize(
-    session: &mut Session,
+    session: &mut ModelSession,
     pixels: &[u8],
     [w, h]: [u32; 2],
     detail: &mut Attempt,
@@ -347,7 +345,20 @@ fn recognize(
     }
     let tensor = Tensor::from_array(([1usize, 3, SIDE, SIDE], data.into_boxed_slice()))
         .map_err(|_| Status::InferenceFailed)?;
-    let inputs = ort::inputs![tensor].map_err(|_| Status::InferenceFailed)?;
+    session.execute(Status::InferenceFailed, |active| {
+        detail.reason = Some(Reason::RuntimeFailure);
+        decode_model_output(active, &tensor, [w, h], [rw, rh], detail)
+    })
+}
+
+fn decode_model_output(
+    session: &Session,
+    tensor: &Tensor<f32>,
+    [w, h]: [u32; 2],
+    [rw, rh]: [u32; 2],
+    detail: &mut Attempt,
+) -> Result<Prediction, Status> {
+    let inputs = [ort::session::SessionInputValue::from(tensor.view())];
     let out = session.run(inputs).map_err(|_| Status::InferenceFailed)?;
     detail.reason = Some(Reason::InvalidOutput);
     let (shape, scores) = out[1]
