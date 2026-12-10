@@ -1,0 +1,297 @@
+[
+  {
+    "id": "QUAL-01",
+    "family": "qual-inspection-restitution",
+    "kind": "lettre d'observations administrative",
+    "tags": [
+      "attribution-par-fonction",
+      "homonymes",
+      "montants",
+      "prejudice-metier"
+    ],
+    "text": "OBSERVATIONS APRÈS LA VISITE DE CONTRÔLE\n\nMadame la directrice,\n\nLors de la visite, Mme [[P:el|Éline Frécourt]], déléguée du personnel, nous a remis le registre des permanences. Le registre avait été établi par M. [[P:lo|Loïc Frécourt]], responsable du site pour [[O:fa|Ateliers Faurivelle]]. Ces deux personnes exercent des fonctions distinctes. Dans le classeur, la signature « [[P:lo|L. Frécourt]] » figure sous les relevés d'ouverture ; le visa de la déléguée apparaît sous le tableau des astreintes. Mme [[P:el|Frécourt]], représentante des salariés, précise que le visa porte sur la réception, non sur la validation des heures.\n\nLe rapprochement doit porter sur [[B:_|la semaine du 15 au 21 juin]], et non sur la semaine de paie que le logiciel affiche par défaut. Les [[B:_|heures d’astreinte]] et les heures effectivement travaillées doivent rester dans des colonnes distinctes. Le versement provisoire de [[B:_|184,60 €]] ne vaut pas règlement définitif.\n\nNous vous invitons à transmettre la feuille de calcul avec ses formules. Le [[N:_|responsable du site]] peut déléguer cet envoi ; il ne lui est pas demandé de modifier les documents d'origine. Une réponse écrite est attendue avant la clôture du contrôle.\n"
+  },
+  {
+    "id": "QUAL-02",
+    "family": "qual-entretien-sante-travail",
+    "kind": "procès-verbal d’entretien",
+    "tags": [
+      "nom-usage",
+      "nom-naissance",
+      "graphies",
+      "pronom-et-fonction",
+      "confidentialite"
+    ],
+    "text": "PROCÈS-VERBAL D’ENTRETIEN — AMÉNAGEMENT DU POSTE\n\nPrésentes : Mme [[P:so|Solène Évrillon]], salariée ; Mme [[P:ca|Camille Darcivel]], chargée de mission de [[O:sa|Sillage-Relais Prévention]]. La convocation était libellée [[P:so|Solène Méral]], nom de naissance de la salariée. L'entretien est conduit sous son nom d'usage, Mme [[P:so|Évrillon]].\n\nLa salariée indique : « Je travaille seule à l'ouverture. [[N:_|Son]] remplaçant, quand il vient, prend la caisse mais pas le chargement. » Mme [[P:ca|Darcivel]] demande si cette description concerne aussi le samedi. Mme [[P:so|Évrillon]] précise que le samedi, la [[N:_|responsable de permanence]] est déjà sur place.\n\nL'employeur n'a pas participé à l'entretien. La proposition porte sur [[B:_|quatre semaines d’essai]] avec [[B:_|interdiction de tout port de charge supérieur à 5 kg]]. Elle ne vaut ni décision définitive d'affectation ni reconnaissance d'inaptitude. Le document destiné au service du personnel reprendra seulement la durée et les restrictions de poste. La version intégrale reste au dossier de suivi.\n\nLa salariée demande que le compte rendu lui soit relu avant signature. Rectification actée : la restriction concerne aussi les cartons vides s'ils sont manipulés par lots.\n"
+  },
+  {
+    "id": "QUAL-03",
+    "family": "qual-conciliation-assurance",
+    "kind": "relevé de conciliation",
+    "tags": [
+      "identite-indecidable",
+      "homonymes",
+      "pluripartite",
+      "reserve",
+      "faux-ami"
+    ],
+    "text": "RELEVÉ DE CONCILIATION — ÉTAT DES PIÈCES REMISES\n\nPour [[O:fl|Fléronval Logistique]] : M. [[P:ac1|Anatole Clairmont]], mandataire. Pour [[O:ce|Cercle Sérande Assurances]] : M. [[P:ac2|Anatole Clairmont]], expert mandaté. Les parties ont produit deux mandats portant le même nom. Le premier est annexé à la déclaration du transporteur ; le second à la lettre de mission de l'assureur. Mme [[P:ro|Rosalie Vintrec]], conciliatrice, les a vérifiés séparément avant l'ouverture de l'entretien.\n\nUne copie volante, sans en-tête et sans numéro d'annexe, porte seulement « retour à [[A:ac1,ac2|Anatole Clairmont]] ». Aucun des présents ne reconnaît l'avoir adressée. Cette mention est conservée au dossier sans attribution.\n\nDans la déclaration du transporteur, la zone [[N:_|Clair]] désigne la prescription de visibilité de l'étiquetage ; elle n'identifie aucun intervenant. Le relevé du pesage reste arrêté à [[B:_|1 740 kg bruts]]. Les deux sociétés admettent la réception de cette pièce mais maintiennent leurs positions divergentes quant au calcul de la franchise.\n\nMme [[P:ro|Vintrec]] relève qu'aucune transaction n'est signée. Le dossier reste ouvert uniquement pour la transmission de la facture rectificative.\n"
+  },
+  {
+    "id": "QUAL-04",
+    "family": "qual-recours-social-formulaire",
+    "kind": "formulaire administratif et mention de recours",
+    "tags": [
+      "prenom-intermediaire",
+      "ocr-typographique-simule",
+      "champ-explicite",
+      "coordonnees"
+    ],
+    "text": "RECOURS GRACIEUX — RECTIFICATION D’UN AVIS DE TROP-PERÇU\nTranscription de travail établie à partir d'une copie papier.\n\nNom porté sur le formulaire : [[P:na|BRÉVILLAC]]\nPrénoms portés sur le formulaire : [[P:na|Nadège Iris Anne]]\nNom et prénom figurant dans la rubrique de contact : [[P:na|Iris Brévillac]]\nCourriel de notification : [[C:_|contact-recours@brezeline.example]]\n\nLe service indique que le premier accusé a été établi sous [[P:na|Nadége BRÉV1LLAC]], graphie conservée dans la transcription. La requérante ne sollicite pas l'annulation du versement initial. Elle demande une correction de la période et un nouvel échéancier.\n\nLa mention imprimée « [[N:_|recours de droit commun]] » décrit la procédure ouverte ; elle ne désigne ni un avocat ni un organisme extérieur. La case « conjoint du bénéficiaire » est laissée vide. Cette absence n'est pas assimilée à une renonciation.\n\nLe calcul provisoire porte sur [[B:_|trois échéances de 122,40 €]], sans majoration pour la période d'instruction. Un relevé des versements sera demandé à [[O:ca|Caisse mutualisée de Brézeline]]. La réponse de la caisse devra préciser la date de prise d'effet retenue pour chaque ligne ; à défaut, le montant de l'indu ne peut pas être confirmé.\n"
+  },
+  {
+    "id": "QUAL-05",
+    "family": "qual-commission-achats",
+    "kind": "note de constat administratif",
+    "tags": [
+      "homographe-mot-commun",
+      "nom-compose",
+      "sans-lien-par-graphie",
+      "selection-metier"
+    ],
+    "text": "NOTE DE CONSTAT — ACCÈS AUX OFFRES AVANT LA COMMISSION\n\nLa société [[O:no|Nord-Trame Équipements]] conteste la régularité des opérations d'ouverture. Selon son représentant, M. [[P:ma|Mathis Sernal]], le dossier de son concurrent était visible une heure avant la réunion. Le service des marchés ne confirme pas cette chronologie. Mme [[P:ka|Katia Liorne-Vignal]], secrétaire de séance, distingue l'heure de réception du pli de l'heure à laquelle le contenu est consultable.\n\nLe mot [[N:_|trame]] dans la ligne « trame du devis à compléter » désigne le modèle de réponse. Il ne doit pas être confondu avec le nom du fournisseur. Dans le journal, le visa de Mme [[P:ka|Liorne-Vignal]] a été abrégé en [[P:ka|K. Liorne-Vignal]] ; le journal ne comporte pas de signature du représentant.\n\nLa commission n'a examiné ni la qualité technique des offres ni leurs délais d'exécution. En l'état, seule l'anomalie de consultation fait l'objet du constat. Le journal est arrêté à [[B:_|09 h 42, heure du serveur]] et sera conservé avec le fichier d'origine. Une différence de [[B:_|trois minutes]] a été relevée entre les deux horloges ; le présent relevé ne les corrige pas rétroactivement.\n"
+  },
+  {
+    "id": "QUAL-06",
+    "family": "qual-transmission-liquidateur",
+    "kind": "courrier de transmission de pièces",
+    "tags": [
+      "titre-professionnel",
+      "homonymes-par-categorie",
+      "bordereau",
+      "donnee-a-preserver"
+    ],
+    "text": "TRANSMISSION D’UN BORDEREAU RECTIFICATIF AU MANDATAIRE\n\nMaître [[P:sa|Sabine Méridon]],\n\nEn réponse à votre demande, le greffe transmet un exemplaire complet du bordereau. Sur la précédente copie, la dernière ligne portait par erreur la qualité de « [[N:_|mandataire de la société]] » en face du nom du salarié. Cette qualité doit être lue en face du nom de la société [[O:me|Méridon Frêtis Gestion]], dont la dénomination n'autorise aucun rapprochement avec le nom de la destinataire.\n\nPièce 4 — demande de M. [[P:yb|Yvan Bérivelle]], envoyée sous le nom [[P:yb|Y. Bérivelle]].\nPièce 5 — état de créance rectifié visé par Mme [[P:he|Héloïse Marnel]], greffière.\nPièce 6 — accusé de réception signé par M. [[P:yb|Bérivelle]].\n\nLe courrier de la greffière ne modifie pas le rang de créance. L'inscription de [[B:_|2 350 € à titre provisionnel]] ne vaut pas admission. La formule [[B:_|sous réserve de justificatifs]] doit demeurer lisible sur la copie destinée au déclarant. Veuillez nous signaler la réception d'un double de la pièce 5 ; le numéro de pièce est conservé même si ce double est retiré.\n"
+  },
+  {
+    "id": "QUAL-07",
+    "family": "qual-audition-prevention",
+    "kind": "procès-verbal d’audition et extraits",
+    "tags": [
+      "homographe-mot-commun",
+      "attributions",
+      "identite-indecidable",
+      "pluripartite"
+    ],
+    "text": "AUDITION — RECONSTITUTION D’UNE REMISE DE CLÉS\n\nÀ la demande de [[O:ac|Agence Courvelle Habitat]], Mme [[P:av|Ariane Verlain]] a entendu successivement M. [[P:lu|Luc Rivage]], chef de secteur, et M. [[P:pa|Pascal Rivage]], gardien remplaçant. Ils ne se sont pas rencontrés pendant l'audition. Les deux pièces signées sont classées séparément.\n\nM. [[P:lu|Luc Rivage]] : « J’ai remis l’enveloppe au gardien. L’étiquette était au pluriel et indiquait les deux portes. »\nM. [[P:pa|Pascal Rivage]] : « Le chef de secteur m'a demandé de vérifier le registre. J’ai seulement repris le numéro de l’enveloppe. »\n\nLe billet annexé, découvert après leur départ, comporte la mention « appeler [[A:lu,pa|Rivage]] ». Aucun élément ne permet d'identifier le destinataire. Sur le plan joint, le [[N:_|rivage]] est la limite naturelle du terrain, distincte de la clôture. Ce repère explique l'accès de service et ne doit pas être remplacé par le nom d'une personne.\n\nLe délai indiqué par l'agence est de [[B:_|48 heures ouvrées après notification]]. La notification n'a pas encore été faite. Le procès-verbal ne conclut ni à la remise effective des clés ni à un refus de les remettre.\n"
+  },
+  {
+    "id": "QUAL-08",
+    "family": "qual-contradictoire-expertise",
+    "kind": "annexe à un rapport d’expertise",
+    "tags": [
+      "prenom-compose",
+      "prenom-intermediaire",
+      "ocr-typographique-simule",
+      "pluripartite",
+      "document-long"
+    ],
+    "text": "ANNEXE CONTRADICTOIRE — OBSERVATIONS SUR LE RELEVÉ DES HORAIRES\n\n§ I. Origine des données\n\nMme [[P:an|Anne-Lise Maud Verchêne]], ingénieure mandatée par [[O:te|Tessivelle Contrôles]], a rapproché les tickets d’accès avec la main courante du site de [[O:pr|Praxivelle Réseaux]]. La mission portait sur la concordance des heures, non sur la présence physique de chaque agent. Le premier export avait écrasé les changements d’heure. Il a été remis à disposition en conservant [[B:_|le fuseau source et le décalage d’origine]].\n\n§ II. Observations reçues\n\nLe représentant du site, M. [[P:er|Éric Verchêne]], a demandé d'isoler les ouvertures de la porte latérale. L'ingénieure Mme [[P:an|A.-L. Verchêne]] accepte le principe, sans confirmer la cause technique. Mme [[P:ma|Maud Sorlane]], du cabinet [[O:le|Les Lierres Analyse]], fait observer que [[N:_|la partie intervenante]] ne doit pas être assimilée au prestataire informatique. Son courriel a été annexé à la suite des relevés.\n\nLe cartouche du relevé d'essais porte « examiné par [[P:an|ANNE–LlSE VERCHÊNE]] », graphie de transcription, avec le cachet du laboratoire. Le verso contient en clair « pour retour : [[P:ma|Maud Sorlane]] ». La concordance des deux repères n'est pas réclamée : il s'agit de deux destinataires différents. Aucune signature supplémentaire n'est imputée sur ce fondement.\n\n§ III. Conclusions opératoires\n\nLes relevés du dimanche sont matériellement lisibles mais incomplets. Une ouverture à [[B:_|06 h 17]] ne renseigne ni sur la durée du passage ni sur son motif. Le rapport retiendra la seule concordance mesurée sur [[B:_|12 journées exploitables]]. Les journaux du dimanche demeurent annexés afin qu’une reprise contradictoire reste possible.\n"
+  },
+  {
+    "id": "QUAL-09",
+    "family": "qual-dossier-delegation",
+    "kind": "fiche de contrôle d’une délégation et réponse",
+    "tags": [
+      "nom-naissance",
+      "nom-usage",
+      "particule",
+      "homonyme-contextuel",
+      "montants"
+    ],
+    "text": "VÉRIFICATION DES POUVOIRS — FICHE DE SUIVI INTERNE\n\nLe dossier de [[O:as|Association Équerre du Levant]] comporte une délégation au bénéfice de Mme [[P:ju|Judith de Vernel]], née [[P:ju|Judith Armentel]]. Dans la décision initiale, le nom de naissance figure seul : « établi pour [[P:ju|Judith Armentel]] ». La délégation mentionne une signature électronique, mais le document présenté est un tirage papier qui ne permet pas de vérifier la signature elle-même.\n\nLa ligne « suppléant » désigne M. [[P:ad|Adrien de Vernel]], distinct de la délégataire. Quand le secrétariat a noté uniquement « entretien avec [[A:ju,ad|de Vernel]] », il n'a précisé ni la date ni la qualité de son interlocuteur. Cette ligne ne fonde aucune délégation. La direction a demandé ensuite une réponse écrite de Mme [[P:ju|de Vernel]] en sa qualité de délégataire.\n\nLe pouvoir invoqué est limité aux [[B:_|engagements inférieurs à 4 800 € TTC]] et exclut la sous-délégation. La mention [[N:_|bon pour pouvoir]] n'est pas considérée isolément comme une décision de la direction. Le contrôle restera ouvert jusqu’à production du fichier signé et de l’acte qui fixe la durée des pouvoirs. Aucun paiement ne doit être annulé sur le seul fondement de la présente fiche.\n"
+  },
+  {
+    "id": "QUAL-10",
+    "family": "qual-consignation-incendie",
+    "kind": "rapport de conservation après incident",
+    "tags": [
+      "document-long",
+      "pluripartite",
+      "initiales",
+      "donnees-metier"
+    ],
+    "text": "RAPPORT INTERMÉDIAIRE — CONSIGNATION DES PIÈCES APRÈS INCIDENT DANS UN ENTREPÔT\n\n1. Objet et limites de la mission\n\nLa direction territoriale a demandé à Mme [[P:va|Valentine Térivon]] de décrire les conditions de conservation des pièces après l'incendie. Elle n'a pas été chargée de déterminer l'origine du sinistre, ni d'évaluer le montant de l'indemnité. Le présent rapport fait seulement état des supports remis, de leur état apparent et des divergences de datation. Une photographie du matériel sur place ne prouve pas qu'il était encore utilisé à la date du sinistre ; le tableau des inventaires tient compte de cette distinction.\n\n2. Remise des supports\n\nM. [[P:fd|Félix Dorlencourt]], chef de dépôt de [[O:cl|Clairvance Conditionnement]], a remis le registre papier et une clé de sauvegarde à Mme [[P:va|Térivon]]. Sur la feuille de remise, le registre est marqué « ancien exemplaire » ; le support informatique porte seulement le numéro du poste qui l'a produit. Mme [[P:ed|Edmée Savelune]], du prestataire [[O:ne|Nervèle Sécurité]], a isolé les exportations du système d'accès en deux lots. La fiche de la seconde extraction porte le visa « [[P:ed|E. Savelune]] ». Les deux lots ont été placés sous des enveloppes distinctes. Un tableau séparé indique pour chaque enveloppe qui l'a reçue, mais n'emporte pas authentification du contenu.\n\nSelon M. [[P:to|Tobias Brégenelle]], expert désigné par [[O:as|Alliance Mutuelle du Vardel]], l'ouverture du fichier de sauvegarde suffit à établir que celui-ci est lisible. Mme [[P:va|Térivon]] relève qu'il est possible de lire ce fichier sans pouvoir vérifier la date de saisie de chacune des lignes. Elle a donc conservé la copie de travail et l'original séparément. Le [[N:_|chef de dépôt]] n'a pas accès à la copie de travail ; il pourra toutefois demander qu'un extrait lui soit soumis avant clôture.\n\n3. Divergence entre horodatages\n\nL'extrait du système d'accès porte une heure d'ouverture de [[B:_|04 h 27, heure locale]], tandis que la copie de la main courante situe l'appel au service d'astreinte à [[B:_|04 h 23]]. Aucun des deux supports ne mentionne la synchronisation de son horloge. La différence ne suffit pas à affirmer que l'appel précède l'ouverture. Une photographie de l'écran d'accueil a été versée au dossier : elle décrit le réglage constaté après l'incident, pas celui qui prévalait nécessairement le jour des faits.\n\n4. Lacune et observations des parties\n\nLe dossier ne contient pas encore la note de maintenance demandée à [[O:ne|Nervèle Sécurité]]. Mme [[P:ed|Savelune]] indique que la demande a été transmise au service chargé des archives. M. [[P:to|Brégenelle]] demande que le journal des interventions soit remis en même temps. Le document final conservera [[B:_|les deux fichiers avec leurs horodatages natifs]] et indiquera les vérifications impossibles. Les parties pourront produire des observations séparées ; aucune mention « reçu » sur le bordereau ne vaut acceptation du rapport.\n"
+  },
+  {
+    "id": "QUAL-11",
+    "family": "qual-redevance-marquage",
+    "kind": "note d’instruction d’un recours administratif",
+    "tags": [
+      "document-long",
+      "pluripartite",
+      "nom-compose",
+      "homographe-contexte"
+    ],
+    "text": "NOTE D’INSTRUCTION — REDEVANCE D’OCCUPATION ET MARQUAGE AU SOL\n\nObjet : déterminer les surfaces à retenir pour le réexamen de la redevance. Le recours porte sur la base de calcul et sur la période pendant laquelle l'emprise a été facturée. Il ne concerne ni le transfert de l'autorisation ni les modalités de mise en sécurité de la voie. Ces questions ont été signalées au service de la voirie sans joindre les pièces produites exclusivement pour le recours.\n\nI. Pièces initiales\n\nMme [[P:ju|Julianna Perrinac]], chargée de l'instruction, a demandé que l'exploitante produise la décision d'autorisation complète. [[O:be|Bergeval Étalages]] n'a transmis dans un premier temps que le plan portant le cachet du service technique. M. [[P:ni|Nicolas Derval-Josse]], représentant de l'entreprise, a expliqué que la copie utilisée sur le terrain ne comportait pas la page fixant la durée. L'original de cette page a ensuite été transmis par le service d'archives de [[O:co|Communauté des Rives de Brannel]]. Le dossier permet désormais de distinguer la date de signature de celle à laquelle la décision a été notifiée.\n\nII. Visite contradictoire\n\nLe service a procédé à une visite avec Mme [[P:su|Suzelle Fromentier]], géomètre de [[O:ca|Cabinet Lisière et Plans]], et M. [[P:ev|Évrard Maucellan]], agent de la voirie. Deux mesures ont été consignées : [[B:_|18,6 m² d’emprise effectivement occupée]] et [[B:_|22 m² au plan d’autorisation]]. La différence provient du décrochement au droit d'une armoire technique ; elle ne doit pas être reportée dans la colonne des retraits temporaires. Sur le croquis, le mot [[N:_|berge]] désigne la limite de la zone végétalisée et ne fait pas référence à l'exploitante.\n\nMme [[P:su|Fromentier]] a remis un plan coté de l'ensemble de la façade. La version diffusée pour observations sera limitée à l'emprise litigieuse ; elle ne reproduira pas le plan des propriétés voisines. Le plan joint au recours reste, lui, conservé dans son état initial. M. [[P:ni|Derval-Josse]] ne conteste pas le relevé des points fixes. Il indique en revanche qu'une partie du mobilier avait été retirée pendant les travaux de réseau, sans pouvoir encore produire le bon d'enlèvement.\n\nIII. Période à retenir\n\nM. [[P:ev|Maucellan]] a confirmé que les barrières de travaux couvraient l'accès, mais n'a pas relevé le nombre de jours pendant lesquels leur pose a rendu l'installation inutilisable. Le [[N:_|service gestionnaire]] a donc demandé un extrait du registre d'intervention. L'instruction ne retient pas, pour l'instant, une occupation continue sur la seule foi de la facture annuelle. Elle distingue également les jours d'interdiction administrative des jours où l'exploitante déclare s'être abstenue d'ouvrir.\n\nIV. Projet de réponse\n\nLe projet fera apparaître deux options de calcul, chacune avec ses pièces d'appui. Aucun avoir ne sera imputé avant validation de la surface et de la période. Le délai laissé aux observations est de [[B:_|quinze jours à compter de la réception du plan coté]]. La réponse finale rappellera que le bornage et les limites de propriété demeurent hors du champ de cette instruction.\n"
+  },
+  {
+    "id": "QUAL-12",
+    "family": "qual-archives-accuse-occultation",
+    "kind": "accusé de réception d’une demande de communication",
+    "tags": [
+      "cas-courant",
+      "coordonnees",
+      "delai-metier"
+    ],
+    "text": "ACCUSÉ DE RÉCEPTION — DEMANDE DE COMMUNICATION\n\nMadame [[P:la|Lara Vivencel]],\n\nVotre demande relative au procès-verbal de réception des travaux est enregistrée. Elle concerne la version signée du document et ses deux annexes, à l'exclusion des échanges préparatoires. Le service vérifiera que la copie de travail ne contient pas de feuille de circulation ajoutée après la signature.\n\nL'entreprise [[O:co|Couvreselle Travaux]] a déjà déposé son exemplaire. M. [[P:mi|Mickaël Ternaval]], chargé des archives, prendra contact avec le service technique si les deux annexes ne figurent pas dans le même dépôt. Le format demandé est un PDF consultable. En cas d'impossibilité, une consultation sur place pourra être organisée. Le retour sera adressé à [[C:_|guichet-communication@archives-vivelle.example]].\n\nLe délai indiqué dans notre courrier est de [[B:_|vingt jours à compter de la réception de la demande complète]]. Il ne court pas à nouveau du seul fait de ce courrier. La date de consultation, si elle s'avère nécessaire, sera confirmée dans un avis séparé.\n"
+  },
+  {
+    "id": "QUAL-13",
+    "family": "qual-inventaire-depot-temporaire",
+    "kind": "inventaire de dépôt temporaire de pièces",
+    "tags": [
+      "cas-courant",
+      "matieres-a-preserver",
+      "initiales",
+      "sensibilite-indecidable"
+    ],
+    "text": "INVENTAIRE DE DÉPÔT TEMPORAIRE — DOCUMENTS SOUS PLI\n\nMme [[P:em|Émeline Verdouan]], représentant [[O:so|Sormelle Services]], a déposé trois éléments auprès de M. [[P:sa|Sacha Mirlac]], agent d'accueil chargé des réceptions. L'agent a contrôlé le nombre de plis en présence de la déposante, sans procéder à leur ouverture.\n\nLe premier pli contient, selon le bordereau, un relevé de situation. Le second contient un double du relevé et une feuille récapitulative. Le dernier pli porte l'inscription « pièces à restituer ». Le visa [[P:em|É. Verdouan]] figure sur le bordereau, mais pas sur les plis. Cette différence est notée pour faciliter le rapprochement lors de la restitution. Une étiquette détachée porte seulement « retour [[U:_|Vallon]] ». Le service ignore s’il s’agit d’un destinataire ou du nom du casier de retour ; l’étiquette ne figure sur aucun des trois plis.\n\nLe dépôt est accepté pour [[B:_|cinq jours ouvrés]], avec restitution contre émargement. Le contrôle porte uniquement sur [[B:_|le nombre de plis et l’état des scellés]]. Le service ne certifie ni le contenu ni la date d'établissement des documents déposés. Toute demande de consultation devra faire l'objet d'un enregistrement distinct.\n"
+  },
+  {
+    "id": "QUAL-14",
+    "family": "qual-certification-traduction",
+    "kind": "attestation de concordance de traduction",
+    "tags": [
+      "cas-courant",
+      "variantes-typographiques",
+      "conservation-lecture"
+    ],
+    "text": "ATTESTATION DE CONCORDANCE ENTRE UNE COPIE ET SA TRADUCTION\n\nJe soussignée, Mme [[P:lo|Loïse Duvéran]], déclare avoir rapproché la copie remise par [[O:bu|Bureau Norvélie Langues]] de la traduction destinée au dossier d'inscription. L'acte source nomme M. [[P:ad|Adel El-Morselli]], dont le nom a été transcrit [[P:ad|Adel EL MORSELLI]] dans l'ancienne version. Les deux pièces comportent la même référence de folio. Le tiret est conservé dans la traduction rectifiée conformément à la copie produite.\n\nL'attestation porte sur la concordance des passages traduits. Elle ne s'étend ni à l'authenticité de l'acte ni au contenu de la mention manuscrite qui se trouve hors du cadre de l'image. Le mot [[N:_|maître]] dans la mention « exemplaire maître » se rapporte au fichier source et non à la qualité d'un signataire.\n\nLe dossier comprendra [[B:_|une copie source et une traduction datée]], dans cet ordre. Le visa de Mme [[P:lo|Duvéran]] sera porté sur la dernière page, sans ajout sur l'acte d'origine.\n"
+  },
+  {
+    "id": "QUAL-15",
+    "family": "qual-reunion-signalisation-chantier",
+    "kind": "relevé de réunion pour la signalisation d’un chantier",
+    "tags": [
+      "cas-courant",
+      "pluripartite",
+      "invariants-delais"
+    ],
+    "text": "RELEVÉ DE RÉUNION — SIGNALISATION TEMPORAIRE DE CHANTIER\n\nLa commune a réuni Mme [[P:se|Séverine Laumellier]], pour [[O:ma|Marpeline Génie Urbain]], et M. [[P:ho|Honoré Valrec]], pour [[O:fl|Flèche du Cresson Signalétique]]. Cette réunion répond à l'observation écrite de Mme [[P:de|Délia Morvenac]], chargée de l'accès au centre de soins. Elle n'a pas statué sur le décompte des travaux.\n\nL'entreprise de travaux posera un cheminement côté pair. Le prestataire assurera le déplacement des panneaux, qui devront rester lisibles depuis le carrefour. Il a été rappelé qu'un accès piéton continu ne signifie pas que deux cheminements doivent être ouverts simultanément. La [[N:_|personne chargée de la pose]] vérifiera la tenue des panneaux après chaque déplacement.\n\nMme [[P:se|Laumellier]] confirmera le créneau de livraison. Mme [[P:de|Morvenac]] recevra le plan de circulation la veille. Le passage devra rester libre sur [[B:_|une largeur minimale de 1,40 m]]. Les livraisons seront interrompues pendant [[B:_|le créneau de 11 h 45 à 12 h 30]] ; le prestataire organisera le balisage avant ce créneau.\n"
+  },
+  {
+    "id": "QUAL-16",
+    "family": "qual-delai-appeal-public",
+    "kind": "fiche de chronologie d’un recours administratif",
+    "tags": [
+      "chronologie",
+      "cas-courant",
+      "donnees-metier"
+    ],
+    "text": "FICHE DE CHRONOLOGIE — RECOURS CONTRE LE REFUS D’UNE SUBVENTION\n\nObjet : vérifier les dates utiles avant instruction au fond. La fiche ne statue ni sur l'éligibilité des dépenses ni sur le délai de recours.\n\n[[B:_|5 septembre, 10 h 16]] — La décision de refus est enregistrée. Mme [[P:el|Élodie Parrivel]], instructrice, identifie le courrier signé et le projet non signé ; seul le premier est classé parmi les décisions.\n[[B:_|8 septembre, 15 h 42]] — Le portail enregistre la mise à disposition du courrier. Il ne contient pas de preuve de consultation à cette heure.\n[[B:_|20 septembre]] — M. [[P:ma|Marc Novalune]] adresse un recours pour [[O:co|Collectif de la Traverse d’Anvel]]. Le texte vise le refus, mais la pièce jointe correspond au budget initial, antérieur à la demande de complément.\n[[B:_|22 septembre]] — Le service réclame le dernier budget, et non une nouvelle demande de subvention.\n\nLa chronologie est remise à Mme [[P:el|Parrivel]]. Si l'accusé de consultation est retrouvé, il sera annexé sans écraser la date de mise à disposition.\n"
+  },
+  {
+    "id": "QUAL-17",
+    "family": "qual-occupation-pleniere-acces",
+    "kind": "permission temporaire d’accès à un site public",
+    "tags": [
+      "cas-courant",
+      "permissions",
+      "invariants-delais"
+    ],
+    "text": "AUTORISATION TEMPORAIRE — ACCÈS À UNE COUR TECHNIQUE\n\nBénéficiaire : [[O:lu|Lurivelle Contrôle Structures]].\nPersonne habilitée : Mme [[P:ir|Irène Cormelac]].\nResponsable de l'accès : M. [[P:ju|Jules Tanveret]].\n\nL'autorisation couvre l'entrée des agents mentionnés sur le bordereau prévu en annexe, pour procéder au relevé des tassements. Aucun prélèvement destructif n'est autorisé. L'accès par le portail principal reste ouvert aux usagers ; l'équipe utilisera exclusivement le portillon de service.\n\nM. [[P:ju|Tanveret]] remettra la clé contre signature et enregistrera son retour. Mme [[P:ir|Cormelac]] tiendra à disposition le plan de la zone balisée. Un changement de créneau devra être convenu avant le déplacement de l'équipe ; le courrier ne vaut pas accès permanent.\n\nL'intervention est autorisée de [[B:_|07 h 30 à 10 h 00]], hors mardi, à raison d'une visite par semaine. La consigne [[B:_|aucune occupation de la voie de desserte]] s'applique aussi pendant la dépose du matériel. L'autorisation prend fin à la remise du rapport ou, si elle intervient avant, à la fermeture programmée de la cour.\n"
+  },
+  {
+    "id": "QUAL-18",
+    "family": "qual-controle-destruction-archives",
+    "kind": "procès-verbal de suspension d’élimination d’archives",
+    "tags": [
+      "retention",
+      "pluripartite",
+      "invariants-metier"
+    ],
+    "text": "SUSPENSION D’ÉLIMINATION — REGISTRES ET RELEVÉS DE MESURE\n\nLors de la visite, Mme [[P:al|Alix Norvélin]], référente du service de contrôle, a examiné le projet de bordereau d'élimination préparé par M. [[P:fl|Florent Vaudrec]] pour [[O:iv|Inventaires de Valdelle]]. Le bordereau mêlait deux ensembles : les journaux imprimés et des relevés horodatés conservés chez [[O:me|Métrologie du Parviel]].\n\nLes journaux imprimés peuvent être identifiés par trimestre. En revanche, la sauvegarde de la période litigieuse n'est pas isolée sur le serveur. Il faut donc conserver [[B:_|les deux ensembles jusqu’à vérification de leur périmètre]]. Le mot [[N:_|élimination]] désigne ici l'opération d'archivage ; il n'indique ni un événement du dossier ni une personne à retirer.\n\nMme [[P:al|Norvélin]] demande un nouvel inventaire des supports. M. [[P:fl|Vaudrec]] ne modifiera pas la date de conservation pour les séries étrangères au contrôle. Chaque transfert devra être consigné, avec la distinction [[B:_|original, copie de travail ou extraction partielle]], avant autorisation écrite de reprendre l'élimination.\n"
+  },
+  {
+    "id": "QUAL-19",
+    "family": "qual-discipline-service-citation",
+    "kind": "extrait de séance d’une commission disciplinaire",
+    "tags": [
+      "cas-courant",
+      "echanges",
+      "citation",
+      "role-non-nominatif"
+    ],
+    "text": "EXTRAIT DE SÉANCE — REPRISE DE LA PROCÉDURE APRÈS REPORT\n\nLa commission a entendu Mme [[P:ba|Barbara Liorven]], agente titulaire, assistée par M. [[P:ni|Nils Courdelac]]. Mme [[P:sa|Sarah Velrec]], secrétaire de séance, a rappelé que le débat portait seulement sur la remise du dossier et non sur la matérialité des faits reprochés.\n\nMme [[P:ba|Liorven]] déclare : « Les messages figuraient bien dans ma copie, mais la page d'index n'y était pas. Je ne pouvais pas savoir quel document correspondait à l'annexe annoncée. » M. [[P:ni|Courdelac]] présente l'accusé de réception, sans demander à la commission d'en tirer une conclusion sur le contenu reçu.\n\nLe [[N:_|président de séance]] suspend les débats le temps d'imprimer l'index. La liste remise porte deux pages ; les pièces qu'elle recense ne sont pas déclarées admises par cette seule remise. Mme [[P:sa|Velrec]] consigne [[B:_|la remise effective à 14 h 26]] et la décision d'accorder [[B:_|dix jours pour observations]] avant toute nouvelle convocation.\n"
+  },
+  {
+    "id": "QUAL-20",
+    "family": "qual-examen-adossement-regie",
+    "kind": "fiche d’examen des pièces d’une régie",
+    "tags": [
+      "controle-interne",
+      "donnees-metier",
+      "variante-documentaire"
+    ],
+    "text": "FICHE D’EXAMEN — RAPPROCHEMENT ENTRE SOUCHES ET VERSEMENTS\n\nÉtablie par M. [[P:ba|Basile Tressenc]], à la demande de [[O:re|Régie des Halles de Véselune]]. Mme [[P:ag|Agathe Fervalec]], régisseuse, a remis les feuillets utilisés pendant le marché de printemps. Le visa de remise comporte la forme [[P:ag|A. Fervalec]]. Les volets annulés sont joints à la liasse sans effacement de leur numérotation.\n\nLe tableau de contrôle distingue [[B:_|recettes encaissées, recettes à reverser et avances non utilisées]]. La différence provisoire de [[B:_|32,00 €]] concerne deux entrées reportées sur le lendemain. Elle reste identifiée comme différence de période ; le montant ne doit pas être compensé sur une ligne voisine.\n\nM. [[P:ba|Tressenc]] n'a pas examiné les comptes personnels ni les paiements des exposants hors de la régie. Il demandera un extrait du registre de caisse pour la période utile. Mme [[P:ag|Fervalec]] conservera la liasse d'origine ; la copie utilisée pour les contrôles ne la remplace pas.\n"
+  },
+  {
+    "id": "QUAL-21",
+    "family": "qual-rectification-assiette-assurance",
+    "kind": "attestation rectificative pour un service gestionnaire",
+    "tags": [
+      "cas-courant",
+      "sensible-non-personne",
+      "champ-date"
+    ],
+    "text": "ATTESTATION RECTIFICATIVE — DÉCOMPTE D’UNE PARTICIPATION\n\nÀ l’attention de Mme [[P:cl|Clémence Vaurel]], service des remboursements de [[O:mu|Mutuelle des Rives de Sévrel]].\n\nNous avons examiné le décompte établi au nom de M. [[P:an|Antonin Perlevel]]. Son adresse de correspondance dans le dossier est [[L:_|19 impasse de la Lune-Rousse, Cendrevail]] ; la rectification n'emporte pas changement d'adresse. Le demandeur souhaite que la notification soit adressée au même domicile.\n\nLa demande porte sur une ligne dont l'assiette a été recopiée dans la colonne réservée à la participation. Le résultat suivant doit remplacer la ligne antérieure : [[B:_|assiette 260,00 € ; participation 39,00 € ; restant dû 221,00 €]]. La date de prestation reste inchangée. Le décompte rectificatif est transmis seul, sans les notes d'instruction qui ont permis de le préparer.\n\nLa mention imprimée « [[N:_|personne à prévenir]] » n'a pas été renseignée. Elle ne sert pas au calcul. La requête est limitée à la correction arithmétique, sans réexamen des autres postes déjà réglés.\n"
+  },
+  {
+    "id": "QUAL-22",
+    "family": "qual-inventaire-mouvements-exposition",
+    "kind": "bordereau de mouvement d’objets en dépôt",
+    "tags": [
+      "cas-courant",
+      "format-inventaire",
+      "donnees-metier",
+      "initiales"
+    ],
+    "text": "BORDEREAU DE MOUVEMENT — COPIE DU DÉPOSITAIRE\n\nDéposant : [[O:ar|Archives d’Argenelle]] ; représentées par Mme [[P:ca|Carole Mirvelan]].\nTransporteur : [[O:so|Soline Manutention]] ; arrivée visée par M. [[P:ro|Robin Frelac]].\nDestination : salle de réserve désignée par le dépositaire.\n\nLigne 01 — support de présentation ; [[B:_|état stable, angle inférieur déjà marqué]].\nLigne 02 — fac-similé sous verre ; [[B:_|maintenir à plat, ouverture du cadre interdite]].\nLigne 03 — housse de transport vide ; comptée séparément du lot principal.\n\nMme [[P:ca|Mirvelan]] a vérifié la numérotation des lignes au départ. Le visa de M. [[P:ro|Frelac]], abrégé [[P:ro|R. Frelac]] sur la copie d'arrivée, constate seulement le nombre de contenants livrés. La mention [[N:_|sans réserve apparente]] ne vaut pas examen des objets ni levée d'une réserve inscrite au départ.\n\nLe transfèrement s'effectue sous couvert de l'ordre déjà signé. Toute anomalie découverte après ouverture devra faire l'objet d'une fiche distincte. Le dépositaire conserve le présent bordereau et ne le corrige pas rétrospectivement.\n"
+  },
+  {
+    "id": "QUAL-23",
+    "family": "qual-mobilier-funeraire",
+    "kind": "Recours contre la dépose d'un ornement",
+    "tags": [
+      "homographe_contextuel",
+      "prenom_seul",
+      "information_metier"
+    ],
+    "text": "RECOURS GRACIEUX — constat de dépose\n\nMme [[P:requerante|Rose Talmérian]] ne conteste pas l'obligation de retirer les ornements descellés. Elle demande que le service distingue la pièce déposée du support resté sur place. L'inventaire de [[O:prestataire|Marbrerie des Deux Étiers]] décrit une [[N:_|rose]] en métal et un cadre de pierre. Seule la pièce de métal figure au registre des objets remis.\n\nLe récépissé identifie la déposante par son seul prénom, « [[P:requerante|Rose]] ». Il porte à la suite la signature de [[P:agent|Luc Varençois]]. Ce dernier confirme qu'aucun élément du cadre n'a été descellé. Dans son rapport, le mot « [[N:_|rose]] » figure sous la rubrique matériaux et non sous la rubrique usagers.\n\nLe recours demande la rectification de la fiche et le maintien de la mention [[B:_|dépose conservatoire, sans destruction]]. Il ne vaut ni demande de restitution immédiate ni acceptation d'un transfert de propriété. La réponse devra spécifier séparément ce qui relève de l'inventaire et ce qui relève de la procédure de remise."
+  },
+  {
+    "id": "QUAL-24",
+    "family": "qual-inventaire-rapport-comptable",
+    "kind": "Observation à un relevé de prestations",
+    "tags": [
+      "homographe_contextuel",
+      "patronyme_seul",
+      "organisation",
+      "information_metier"
+    ],
+    "text": "OBSERVATIONS SUR LE RELEVÉ DES PRESTATIONS\n\nLe cabinet [[O:cabinet|Audit Fanalciel]] a joint un relevé comportant une colonne « nature du [[N:_|marché]] » et une colonne « visa du responsable ». La ligne d'ouverture a été visée par M. [[P:signataire|Émile Marché]], responsable du suivi du contrat. La validation de la ligne suivante, notée « [[P:signataire|Marché]] » sans prénom dans la colonne de visa, résulte de la délégation individuelle jointe au dossier.\n\nMme [[P:controleuse|Bérénice Ancelot]], chargée de la vérification, indique que le [[N:_|marché]] fixe un plafond global et non une franchise par livraison. Le tableau n'est pas contesté pour ses quantités. L'observation porte sur la ligne de frais, qui a repris deux fois la même pièce d'engagement. Le cabinet n'a pas transmis de facture rectificative à ce stade.\n\nLe service demande de maintenir le [[B:_|plafond de 8 600 euros hors taxes]] et de retrancher uniquement la ligne doublonnée. Il ne demande ni de revoir la durée du contrat ni de modifier le nom du prestataire figurant sur l'original signé."
+  },
+  {
+    "id": "QUAL-25",
+    "family": "qual-tableau-permanences",
+    "kind": "Note de régularisation des permanences",
+    "tags": [
+      "homographe_contextuel",
+      "patronyme_seul",
+      "association",
+      "information_metier"
+    ],
+    "text": "NOTE DE RÉGULARISATION — permanences et relève\n\nLe service a reçu deux versions du tableau remis par l'association [[O:association|Relais des Sillons d'Aube]]. La première utilise la colonne « période » pour les intitulés de congés ; la seconde l'appelle « créneau ». Dans les deux fichiers, « [[N:_|Noël]] » désigne la période où l'accueil a été suspendu. Cette ligne n'est pas une permanence supplémentaire.\n\nL'agent de relève, Mme [[P:agente|Ariane Noël]], figure à la page suivante. L'original de la fiche d'intervention porte seulement « [[P:agente|Noël]] » à côté du matricule déjà rapproché du compte rendu signé. Le responsable de site, M. [[P:chef|Loris Cadremont]], a certifié cette correspondance. Aucun document ne permet de faire partir la durée d'intervention de l'heure de fermeture au public.\n\nLa note maintient [[B:_|deux heures de relève]]. La suspension du service doit rester distincte des heures de présence de l'agent. Le tableau corrigé sera annexé au dossier mais ne remplacera pas les fiches signées qui ont servi à établir les droits."
+  }
+]

@@ -1,0 +1,754 @@
+{
+  "develop": "ccb4e42bfe87fb4a1a2074c08a68099d9c784514",
+  "documents": [
+    {
+      "annotation": "development/DEV-01.json",
+      "family": "dev-contrat-maintenance",
+      "ground_truth_sha256": "a1cbc0dc05ad2b2065190ae009510e4333b25297760dffc31944fa2243b369ca",
+      "id": "DEV-01",
+      "kind": "contrat de travail",
+      "sha256": "712eabddc7dd722fe74fefae36370f594be781fe688232ad75ddd8048071a60d",
+      "split": "development",
+      "txt": "development/DEV-01.txt"
+    },
+    {
+      "annotation": "development/DEV-02.json",
+      "family": "dev-avenant-temps-partiel",
+      "ground_truth_sha256": "c396678d79f7b1e6d1c4622db44835ffb49d40878361adefb1acacb73d25fa1e",
+      "id": "DEV-02",
+      "kind": "avenant au contrat",
+      "sha256": "a6d848ad3be4b0cbfd1da256d686109e04b0de56757e64e040ada32ec508dbf5",
+      "split": "development",
+      "txt": "development/DEV-02.txt"
+    },
+    {
+      "annotation": "development/DEV-03.json",
+      "family": "dev-licenciement-inventaire",
+      "ground_truth_sha256": "986cf31e1f9d5328fc1ebe41a66b0ab096ad6ffa41909c457b85ae9c7f3c2ac3",
+      "id": "DEV-03",
+      "kind": "lettre de licenciement",
+      "sha256": "de9813806f8cf9841bb9b5eae34e1693ff4c14ddb6402025528c4b0afda7e2b4",
+      "split": "development",
+      "txt": "development/DEV-03.txt"
+    },
+    {
+      "annotation": "development/DEV-04.json",
+      "family": "dev-remise-documents-sortie",
+      "ground_truth_sha256": "590cb2e9f46807f4f471503f46934b2e7b5995d5b8a15b789a3620e11f41a2c1",
+      "id": "DEV-04",
+      "kind": "protocole de remise de documents",
+      "sha256": "1721c8301b17cbf19d91a79803df5d208b3b4a4472a6477509232a9b8077a3d1",
+      "split": "development",
+      "txt": "development/DEV-04.txt"
+    },
+    {
+      "annotation": "development/DEV-05.json",
+      "family": "dev-delegation-achats",
+      "ground_truth_sha256": "e72c253b904c4a831be49111904b2eccfa656041b65c8d6114d751e49882f91b",
+      "id": "DEV-05",
+      "kind": "délégation de pouvoirs",
+      "sha256": "ec4da7e73921ffbec50a68c8e8c874f6435825a2cf4cbb10507aabb1f8e108be",
+      "split": "development",
+      "txt": "development/DEV-05.txt"
+    },
+    {
+      "annotation": "development/DEV-06.json",
+      "family": "dev-accord-teletravail-indiv",
+      "ground_truth_sha256": "53de52b04279f4001a7d77bf3b9dc0d055eed27a2ca7fbbf89e1e5ce71936bdf",
+      "id": "DEV-06",
+      "kind": "accord individuel de télétravail",
+      "sha256": "24091825ad145990adbb352151aeb39b8c123943d1a625db9f78ccabcfcdc97f",
+      "split": "development",
+      "txt": "development/DEV-06.txt"
+    },
+    {
+      "annotation": "development/DEV-07.json",
+      "family": "dev-retenue-caisses",
+      "ground_truth_sha256": "334d3708c23a6641e292b1f371a5a4d4a2aabdb2ac377eae944c9b0449f8b0fd",
+      "id": "DEV-07",
+      "kind": "réponse du salarié à une demande d’explications",
+      "sha256": "6734159990d7e209b4d6284c03eb81cfce7e9574d835eb44e26f938fdc2d3e63",
+      "split": "development",
+      "txt": "development/DEV-07.txt"
+    },
+    {
+      "annotation": "development/DEV-08.json",
+      "family": "dev-protocole-preavis",
+      "ground_truth_sha256": "45b8c8ba40eb5990c58b1eb67c242834021b0cc877af0f9801516a13b6bcaaef",
+      "id": "DEV-08",
+      "kind": "protocole d’organisation du préavis",
+      "sha256": "9461f6dc5aeacb894889deeda0fa73630cf4b9461c43535be78b2a06b59a6e84",
+      "split": "development",
+      "txt": "development/DEV-08.txt"
+    },
+    {
+      "annotation": "development/DEV-09.json",
+      "family": "dev-certificat-formation",
+      "ground_truth_sha256": "798a003e9caf2a804ae22693b1d15a9cc7f4c314ec53482298e60572c778f569",
+      "id": "DEV-09",
+      "kind": "engagement de prise en charge d’une formation",
+      "sha256": "bb7263784eaca90a1f165c0bf710e899ec8e7466be629c9d13c446a77f8c2650",
+      "split": "development",
+      "txt": "development/DEV-09.txt"
+    },
+    {
+      "annotation": "development/DEV-10.json",
+      "family": "dev-rapport-enquete-interne",
+      "ground_truth_sha256": "0dd0739d5f699b84d39697414f24630616e75a7ae9ab2961a765e14486fc379e",
+      "id": "DEV-10",
+      "kind": "synthèse d’enquête interne",
+      "sha256": "9336bf378fb68ebcd5be16cec7e45e58c190140444992856561d6b42fc093503",
+      "split": "development",
+      "txt": "development/DEV-10.txt"
+    },
+    {
+      "annotation": "development/DEV-11.json",
+      "family": "dev-audition-securite-atelier",
+      "ground_truth_sha256": "30490c9c77ce06f05e55d6504b49d3b496defb60f25ef1879732f4a4d90b8db3",
+      "id": "DEV-11",
+      "kind": "compte rendu d’audition après incident de sécurité",
+      "sha256": "63baf6de3960313734de0103727d787f39f07ab7607234f6ea5c1e2033206820",
+      "split": "development",
+      "txt": "development/DEV-11.txt"
+    },
+    {
+      "annotation": "development/DEV-12.json",
+      "family": "dev-contestation-annualisation",
+      "ground_truth_sha256": "3e82687331a8fcb8e22e3ebc664bdbf8ce0fe4c1aeaf4f865c756fbdb2b8a801",
+      "id": "DEV-12",
+      "kind": "courrier de contestation d’horaire",
+      "sha256": "58b8d1105d4821be91eaabbf4d5b512e10802dbf8d37b8b5436ee8529f2c8bef",
+      "split": "development",
+      "txt": "development/DEV-12.txt"
+    },
+    {
+      "annotation": "development/DEV-13.json",
+      "family": "dev-avis-deplacement-elu",
+      "ground_truth_sha256": "7576a915c81c90fbfc54d123f9f9e9b9ea21933b0ae661bad17a7245ff7cedaa",
+      "id": "DEV-13",
+      "kind": "avis de déplacement d’un représentant élu",
+      "sha256": "a057b7754c19f8bef1451649649abf28e330e831e8e056b58de3a152c28aec16",
+      "split": "development",
+      "txt": "development/DEV-13.txt"
+    },
+    {
+      "annotation": "development/DEV-14.json",
+      "family": "dev-attestation-echeance-nuit",
+      "ground_truth_sha256": "49c72ce97da9fe397d8abd920535818a25c5b3d0f92277e59b037b82f525ff8a",
+      "id": "DEV-14",
+      "kind": "attestation d’écart entre pointage et intervention",
+      "sha256": "9dff5ee793b9919c8d6c1083b76cd2d316d38a1fd2cbedd70af7ec523005f6e1",
+      "split": "development",
+      "txt": "development/DEV-14.txt"
+    },
+    {
+      "annotation": "development/DEV-15.json",
+      "family": "dev-note-remboursement-transport",
+      "ground_truth_sha256": "bacee474332955b4c85979902727ae735bd5ccd8816553fa2cc569379ca9be93",
+      "id": "DEV-15",
+      "kind": "réclamation relative au remboursement de transport",
+      "sha256": "0b9eb1ff6e199c66cedaa36df6f74d6be31f48f7d223dcc07338dafa7195ff51",
+      "split": "development",
+      "txt": "development/DEV-15.txt"
+    },
+    {
+      "annotation": "development/DEV-16.json",
+      "family": "dev-classement-conventionnel",
+      "ground_truth_sha256": "4f87e9f4f267d3db096cf5e9b0c8e59ff76e78d41f464837a099a12eccd47f7b",
+      "id": "DEV-16",
+      "kind": "réponse à une demande de reclassement du poste",
+      "sha256": "6d2a15b2a9d80e17733743dd15027803668dca055d53815fc24f943e4f15a7cf",
+      "split": "development",
+      "txt": "development/DEV-16.txt"
+    },
+    {
+      "annotation": "development/DEV-17.json",
+      "family": "dev-acces-dossier-personnel",
+      "ground_truth_sha256": "9dae7477dc05fd79698667d64170f5e5d56b98e3b6340afa4f628b1cd3b7f927",
+      "id": "DEV-17",
+      "kind": "réponse à une demande d’accès au dossier personnel",
+      "sha256": "2bb7ec39915c9d0c8dc5aaa4a11f078ec1d1447e2266343605d830a710f3ee91",
+      "split": "development",
+      "txt": "development/DEV-17.txt"
+    },
+    {
+      "annotation": "development/DEV-18.json",
+      "family": "dev-position-mediation-prime",
+      "ground_truth_sha256": "fc597135bd9904487c1706a3ade3bbb92dde8ed4a0f3af6f74874c1cb7f90938",
+      "id": "DEV-18",
+      "kind": "note de position pour une médiation",
+      "sha256": "c22555293438eb5a73c2d357c5902eb1c6d5bb9b41245e7bf1b4f1681c4cc241",
+      "split": "development",
+      "txt": "development/DEV-18.txt"
+    },
+    {
+      "annotation": "development/DEV-19.json",
+      "family": "dev-preconisation-medecine-travail",
+      "ground_truth_sha256": "1f5e4abb6cacdf9bfd393508b9daec2c99bd9010c45b946c0d3009437f8be732",
+      "id": "DEV-19",
+      "kind": "note de mise en œuvre d’une préconisation de poste",
+      "sha256": "eeec39ea95c63f47dc59797ad129f084c8b63619056d07ba3c7bcc43029e1218",
+      "split": "development",
+      "txt": "development/DEV-19.txt"
+    },
+    {
+      "annotation": "development/DEV-20.json",
+      "family": "dev-mutation-ligne-conditionnelle",
+      "ground_truth_sha256": "1095f4de2627e7d0b7bc1fd421f15a682d1bb4fddfa82066c49b7155e79fb15c",
+      "id": "DEV-20",
+      "kind": "notification de changement temporaire de site",
+      "sha256": "3f02c9659bd432541c96f892c8d857d2a5d10d866975527fa30a09fca36fba4c",
+      "split": "development",
+      "txt": "development/DEV-20.txt"
+    },
+    {
+      "annotation": "development/DEV-21.json",
+      "family": "dev-note-effectif-antenne",
+      "ground_truth_sha256": "9ca75f7e2da606e99689be1ac67b42841169695e3614205022a6c7963cd68395",
+      "id": "DEV-21",
+      "kind": "note de répartition de l’effectif entre antennes",
+      "sha256": "e0e67b2fcfba72badc7d0601522eaa0885329bd93b05c1f603a265fff99e4b48",
+      "split": "development",
+      "txt": "development/DEV-21.txt"
+    },
+    {
+      "annotation": "development/DEV-22.json",
+      "family": "dev-projet-reglement-limite",
+      "ground_truth_sha256": "ecc5d83953d73feaced727b2c1ec64c6f3cff70169ff837fba3ee44063320d7d",
+      "id": "DEV-22",
+      "kind": "projet de règlement amiable limité",
+      "sha256": "4989c4a5d3a429665067576ea4d39119d73ede5d5d74ea11102d456831b302d2",
+      "split": "development",
+      "txt": "development/DEV-22.txt"
+    },
+    {
+      "annotation": "validation/VAL-01.json",
+      "family": "val-conclusions-temps-travail",
+      "ground_truth_sha256": "14f744172cda7fe0c6e82364d930e2b46ef68956d14d6041417166067c2e4b01",
+      "id": "VAL-01",
+      "kind": "conclusions prud’homales d'appel",
+      "sha256": "6d445c54502da5cfb7b5aa35063ae12988cad3d21a456c98f0f01af00123d34e",
+      "split": "validation",
+      "txt": "validation/VAL-01.txt"
+    },
+    {
+      "annotation": "validation/VAL-02.json",
+      "family": "val-observations-incident-communicabilite",
+      "ground_truth_sha256": "6ee981b55f12799f545c26973c6c9b9e96bb16d6765e13c99e3350400379d5ad",
+      "id": "VAL-02",
+      "kind": "observations sur incident de communication",
+      "sha256": "cbfefbef281d8181f3cd0de22b11987b16108c3f9e1f4db6fbe2a3ed20890d8d",
+      "split": "validation",
+      "txt": "validation/VAL-02.txt"
+    },
+    {
+      "annotation": "validation/VAL-03.json",
+      "family": "val-replique-clause-mobilite",
+      "ground_truth_sha256": "68a48a0521840bafc772236673e9c7b7261a6d4fe9ab8468c5a92a259d487248",
+      "id": "VAL-03",
+      "kind": "réplique prud’homale",
+      "sha256": "8bfd3c211d2947be9c8a84401fa94fd95d0d9e5def534e774a4a4ab25590a973",
+      "split": "validation",
+      "txt": "validation/VAL-03.txt"
+    },
+    {
+      "annotation": "validation/VAL-04.json",
+      "family": "val-courrier-contradictoire-expertise-paie",
+      "ground_truth_sha256": "c9bb2c75c34ddac7425b276b3b62c42e4be074b25f617de9b70a14674cb6da8d",
+      "id": "VAL-04",
+      "kind": "courrier contradictoire d’avocat à expert",
+      "sha256": "32f8695342603fc986b4d409dea8fd74d9e2429f379cedfc0c6a289bb67dcea1",
+      "split": "validation",
+      "txt": "validation/VAL-04.txt"
+    },
+    {
+      "annotation": "validation/VAL-05.json",
+      "family": "val-bordereau-scellement",
+      "ground_truth_sha256": "e194be6c6645e49607edabfd0e37fab6a84cd8cb88b49287e4eb08b1bef88c87",
+      "id": "VAL-05",
+      "kind": "bordereau commenté de pièces",
+      "sha256": "1ca42a8419424c1e63ef01de4e1ba371830dde737a610e09fd0dc42e62b07b82",
+      "split": "validation",
+      "txt": "validation/VAL-05.txt"
+    },
+    {
+      "annotation": "validation/VAL-06.json",
+      "family": "val-note-apres-audience-inaptitude",
+      "ground_truth_sha256": "c59679eb40cceaab28997c9441c3e05f8fef3f153629cadeadffa304ba199668",
+      "id": "VAL-06",
+      "kind": "note après audience sur invitation",
+      "sha256": "1786753184d4cc1beb8bb52c086f830c5865757d4ecdb08d0e2ace9a0d4336a8",
+      "split": "validation",
+      "txt": "validation/VAL-06.txt"
+    },
+    {
+      "annotation": "validation/VAL-07.json",
+      "family": "val-memoire-avis-cartographie-transfert",
+      "ground_truth_sha256": "3de0bace14484451e2fdb4e244b645fae9cd2b927ce6b431ebb1bd3a3e199a2a",
+      "id": "VAL-07",
+      "kind": "mémoire contradictoire sur le transfert d’activité",
+      "sha256": "25cb05d36fa5d509e5026e9f837a9e03b2e3570b689b354b31119130bf0dd125",
+      "split": "validation",
+      "txt": "validation/VAL-07.txt"
+    },
+    {
+      "annotation": "validation/VAL-08.json",
+      "family": "val-sommation-production-pointage",
+      "ground_truth_sha256": "9f1b51798e2f4a602728f3d775f8cf75256ef21a8d0ee02c633e6ef5f8677a24",
+      "id": "VAL-08",
+      "kind": "sommation de communiquer entre avocats",
+      "sha256": "c5d8baac7398696507c5d4524fcc33d2ca6f123917a9b29f41a8a3e5ce0bf4ae",
+      "split": "validation",
+      "txt": "validation/VAL-08.txt"
+    },
+    {
+      "annotation": "validation/VAL-09.json",
+      "family": "val-projet-transaction-execution",
+      "ground_truth_sha256": "af6ead6bb000e0358245fd64372709383796478e83b4322538b791284454a8b4",
+      "id": "VAL-09",
+      "kind": "projet de clause d’exécution transactionnelle",
+      "sha256": "d6a908af1c9a7e7a907dd66728bb138b54531f176ac56a11ad92f1ed85e3a749",
+      "split": "validation",
+      "txt": "validation/VAL-09.txt"
+    },
+    {
+      "annotation": "validation/VAL-10.json",
+      "family": "val-notification-dossier-pieces-internes",
+      "ground_truth_sha256": "7115a60f49e978e18e1a055e4a2e13da585822f478dcf285bdc21fca0c38c924",
+      "id": "VAL-10",
+      "kind": "notification de recours interne",
+      "sha256": "af28b32bcb9f938d7b975cfc8653a06f3377b9670913ca9ab421dd54c48cc380",
+      "split": "validation",
+      "txt": "validation/VAL-10.txt"
+    },
+    {
+      "annotation": "validation/VAL-11.json",
+      "family": "val-reconstitution-probatoire-astreintes",
+      "ground_truth_sha256": "62760e2daab4736c9612808648be8d6b8d013834219156e505ce44d8a3f016d8",
+      "id": "VAL-11",
+      "kind": "mémoire de reconstitution probatoire",
+      "sha256": "ba10b8dc92c60ea4e8069a4cfdfab14d0692c375cc1859d927e1f66da3b0d8b3",
+      "split": "validation",
+      "txt": "validation/VAL-11.txt"
+    },
+    {
+      "annotation": "validation/VAL-12.json",
+      "family": "val-rapport-mediation-transfert-donnees",
+      "ground_truth_sha256": "55e812f8126f2081eaaf15e9f9afdb715eac2b3227d13906b6085afaf89f75e7",
+      "id": "VAL-12",
+      "kind": "rapport contradictoire préparatoire de médiation",
+      "sha256": "0a7c2de36ad72e31c32581b2b8a3933b79aaab6417613b11a6e7bf9bf8a767c5",
+      "split": "validation",
+      "txt": "validation/VAL-12.txt"
+    },
+    {
+      "annotation": "validation/VAL-13.json",
+      "family": "val-protestation-rectification-attestation",
+      "ground_truth_sha256": "328eaac85d1746e82fdbe5d70e22b47d2e32e11a03c32f669350ee146e975862",
+      "id": "VAL-13",
+      "kind": "protestation motivée contre une attestation",
+      "sha256": "f7ac5ad0aa8c5fd3e769e95a2dbaa96f01c4b30d9915c52f8f2aa9fbf0ebedd2",
+      "split": "validation",
+      "txt": "validation/VAL-13.txt"
+    },
+    {
+      "annotation": "validation/VAL-14.json",
+      "family": "val-courrier-mise-en-etat-messagerie",
+      "ground_truth_sha256": "dec9cd6c1ac4d87d98914c382ac6f59131543967ced2900386dfe5131574225d",
+      "id": "VAL-14",
+      "kind": "courrier de mise en état sur une messagerie",
+      "sha256": "a9722545715238428a2908a03118c85cd55979d089d45a94456315b4fdac8b3a",
+      "split": "validation",
+      "txt": "validation/VAL-14.txt"
+    },
+    {
+      "annotation": "validation/VAL-15.json",
+      "family": "val-courrier-droit-reponse-registre",
+      "ground_truth_sha256": "a7baf2a97402951804744b97d5c9d27a3361e8ad23b3cf61a6d1a1834d4f3774",
+      "id": "VAL-15",
+      "kind": "droit de réponse à une mention de registre",
+      "sha256": "faeb3441c30375d49eb56dba3df1beb8916c66287081f87fae17007931eea7e9",
+      "split": "validation",
+      "txt": "validation/VAL-15.txt"
+    },
+    {
+      "annotation": "validation/VAL-16.json",
+      "family": "val-declaration-reserves-inventaire-denommees",
+      "ground_truth_sha256": "9ce2184169c9568c52b44b9bfff6f5029ab7e13f24176de208bd2d0a881fed0c",
+      "id": "VAL-16",
+      "kind": "déclaration de réserves lors d’une remise de matériel",
+      "sha256": "9e6c0d54886ee21c90bdf4ca0437035e86e7717a2a24373878ef3b02f57fbb80",
+      "split": "validation",
+      "txt": "validation/VAL-16.txt"
+    },
+    {
+      "annotation": "validation/VAL-17.json",
+      "family": "val-creance-execution-service",
+      "ground_truth_sha256": "b255676f94b7db19bf0c73bfa324daeec5d9b13dbac06efaa8b60ffffffa259f",
+      "id": "VAL-17",
+      "kind": "conclusions civiles en recouvrement",
+      "sha256": "0aa097e276e1087536cf24d7da39966bcfff671ede8017a6c4a4be9f90721566",
+      "split": "validation",
+      "txt": "validation/VAL-17.txt"
+    },
+    {
+      "annotation": "validation/VAL-18.json",
+      "family": "val-doctrine-piece-originale",
+      "ground_truth_sha256": "c19ca9bfebdc80c18a1fd765062f2f2fc8365a4d0d911bbe1bec7f8ea13b5605",
+      "id": "VAL-18",
+      "kind": "demande motivée de production d’original",
+      "sha256": "be1e2157ebc1c48ad3c5fd0337deeb9c56eaa5982eb9e7fd002a4dadec64c8be",
+      "split": "validation",
+      "txt": "validation/VAL-18.txt"
+    },
+    {
+      "annotation": "validation/VAL-19.json",
+      "family": "val-retrait-piece-depassee",
+      "ground_truth_sha256": "44a2b466265ee43549dc109701a74a2e0ee8ce4e0844beb000da7c1500f24f78",
+      "id": "VAL-19",
+      "kind": "demande de retrait d’une pièce devenue sans objet",
+      "sha256": "cbfc2df1e68663cdd029edce4e0b80cbdc3814561eee5546af1e13e34448018f",
+      "split": "validation",
+      "txt": "validation/VAL-19.txt"
+    },
+    {
+      "annotation": "validation/VAL-20.json",
+      "family": "val-mediation-passage-prive",
+      "ground_truth_sha256": "d3616f27ae418d86160ac32f0f939637b1143970366a66f49d59b4808d9c5b5b",
+      "id": "VAL-20",
+      "kind": "ordre du jour de médiation civile",
+      "sha256": "566a3c06fbdb63863b309701697027594a63542314450d8fdfd9b54781fb1c76",
+      "split": "validation",
+      "txt": "validation/VAL-20.txt"
+    },
+    {
+      "annotation": "validation/VAL-21.json",
+      "family": "val-notification-conciliation-charge-commune",
+      "ground_truth_sha256": "caf8bcd755e734725c2510ab7becad7a04b2422cf753c12ace6ae5b336b3222b",
+      "id": "VAL-21",
+      "kind": "notification des points d’accord en conciliation",
+      "sha256": "5369b2477fbbf988bc5127a7b44871a1ea6b29a3910619caab847228556bdf8d",
+      "split": "validation",
+      "txt": "validation/VAL-21.txt"
+    },
+    {
+      "annotation": "validation/VAL-22.json",
+      "family": "val-observations-depot-garantie",
+      "ground_truth_sha256": "4d0cf56eeeceb539af74cdc27b3e865c1d8bf7dd9416f932bcadf172b296e47b",
+      "id": "VAL-22",
+      "kind": "observations sur la restitution d’un dépôt de garantie",
+      "sha256": "741d9a12bb66c56ccf61214cd5d64916d2afeaa7073d735ca07e84e6c71b9202",
+      "split": "validation",
+      "txt": "validation/VAL-22.txt"
+    },
+    {
+      "annotation": "validation/VAL-23.json",
+      "family": "val-demande-expertise-limitee-tache",
+      "ground_truth_sha256": "737b7de28f99a014300affcca8d60103775a0d477b85ee4a61d0d1fba78d26c9",
+      "id": "VAL-23",
+      "kind": "observations civiles sur le périmètre d’une expertise",
+      "sha256": "d9e2c1436bc9cee05d903164460f2cf6a989a4ffbd08b9f978b15243d1a97816",
+      "split": "validation",
+      "txt": "validation/VAL-23.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-01.json",
+      "family": "qual-inspection-restitution",
+      "ground_truth_sha256": "e8710b5d51ab58dc28425a8d0a50cae4846648b3fdfdde9712b820c05bd83c7a",
+      "id": "QUAL-01",
+      "kind": "lettre d'observations administrative",
+      "sha256": "3220d119f5f6b2416714a2ee27eaf69d4e5ba6e2272245344589f4228387216b",
+      "split": "qualification",
+      "txt": "qualification/QUAL-01.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-02.json",
+      "family": "qual-entretien-sante-travail",
+      "ground_truth_sha256": "2ae6558199b177d3d1d22156a0198786004cae06aca4dc469862e413e84f09e2",
+      "id": "QUAL-02",
+      "kind": "procès-verbal d’entretien",
+      "sha256": "275de19e8341f319cffd50424ce89a94b5b987e9d0229478c4f5a6d247a57964",
+      "split": "qualification",
+      "txt": "qualification/QUAL-02.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-03.json",
+      "family": "qual-conciliation-assurance",
+      "ground_truth_sha256": "0b3efc3c236e91f76e16fc7a79050c9e30e67c22a552dd154a0f053c737b6a95",
+      "id": "QUAL-03",
+      "kind": "relevé de conciliation",
+      "sha256": "aad8dc8aa1dd4005626e4bcd1b81cd5571e8b6b38852c7106aecc737c6df4ecc",
+      "split": "qualification",
+      "txt": "qualification/QUAL-03.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-04.json",
+      "family": "qual-recours-social-formulaire",
+      "ground_truth_sha256": "dd61420a47fffc80738e85bb6461e0cd521c56575cfcb4bafe64663ed5e9c0ff",
+      "id": "QUAL-04",
+      "kind": "formulaire administratif et mention de recours",
+      "sha256": "3334cdb80ac4b9d6315bb40183371ddaaf23405c21cf1405ee25cf0f96c20bb1",
+      "split": "qualification",
+      "txt": "qualification/QUAL-04.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-05.json",
+      "family": "qual-commission-achats",
+      "ground_truth_sha256": "e184264685d505a52efac94eb289fc6d3ccbcd3ebe6785ab5859d682b809dd1b",
+      "id": "QUAL-05",
+      "kind": "note de constat administratif",
+      "sha256": "827d6ecc8f959e8850bdd79f07b368f5d8eff19396187c06a45b082adcaaba79",
+      "split": "qualification",
+      "txt": "qualification/QUAL-05.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-06.json",
+      "family": "qual-transmission-liquidateur",
+      "ground_truth_sha256": "18f9427b620fb9d8b999ab9b6c33559fb095a340c344d6d14b232fe07b0fe610",
+      "id": "QUAL-06",
+      "kind": "courrier de transmission de pièces",
+      "sha256": "9a3b698ea53ae7dd3df8e279874d46035981e197ac05ea98ca0f63894035b2dc",
+      "split": "qualification",
+      "txt": "qualification/QUAL-06.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-07.json",
+      "family": "qual-audition-prevention",
+      "ground_truth_sha256": "db9b97a88e1f1d0ca7cfb1e73b3587c90cb360ebfaa249905c9c08be8e1aad83",
+      "id": "QUAL-07",
+      "kind": "procès-verbal d’audition et extraits",
+      "sha256": "e886d9157c660f24b645da5235a556473e5640b1872a9a413d9b68157524e77b",
+      "split": "qualification",
+      "txt": "qualification/QUAL-07.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-08.json",
+      "family": "qual-contradictoire-expertise",
+      "ground_truth_sha256": "d2503cacd4f90e7d9f16a24c27238a3398da00afc898e0abc7995365488d0c70",
+      "id": "QUAL-08",
+      "kind": "annexe à un rapport d’expertise",
+      "sha256": "c5a31e4d2abba291c47960e7cecc2c8eb399dd11c271b6bc45770cf93c1a9fa8",
+      "split": "qualification",
+      "txt": "qualification/QUAL-08.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-09.json",
+      "family": "qual-dossier-delegation",
+      "ground_truth_sha256": "59ae3f1aac3dc82748a48650a1286702dd9a865816af6ab96151c2a5665b5711",
+      "id": "QUAL-09",
+      "kind": "fiche de contrôle d’une délégation et réponse",
+      "sha256": "f3cdb47e1b27c1c5445e4d117202f769bb90a6c4ceffd99b1e58f7f5207769f5",
+      "split": "qualification",
+      "txt": "qualification/QUAL-09.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-10.json",
+      "family": "qual-consignation-incendie",
+      "ground_truth_sha256": "dfb2699facdb4bb9d47f884da7865973d4cd698db21e512acf114c1640ae9ee3",
+      "id": "QUAL-10",
+      "kind": "rapport de conservation après incident",
+      "sha256": "25b970c112c25b4e1df4342312b8b7a0003cc7ff67939d3fd4dc82eab1450b0d",
+      "split": "qualification",
+      "txt": "qualification/QUAL-10.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-11.json",
+      "family": "qual-redevance-marquage",
+      "ground_truth_sha256": "022cf5498cf0a2450e0014e161ce6018cca4766d399f162ccb5f5ac5940c4dcb",
+      "id": "QUAL-11",
+      "kind": "note d’instruction d’un recours administratif",
+      "sha256": "5befcc0cef9b215928a4aef59efd008d6ba2a79d7e513807288bf1abd802de43",
+      "split": "qualification",
+      "txt": "qualification/QUAL-11.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-12.json",
+      "family": "qual-archives-accuse-occultation",
+      "ground_truth_sha256": "39bf6b8348e1d62a349d74fccc4a1465e80480118ad5a7f9213a58ad4e7ec982",
+      "id": "QUAL-12",
+      "kind": "accusé de réception d’une demande de communication",
+      "sha256": "c58c8e06ae14b70861ec0b656b0bddbd2e6169cf99770e2cf9f8964e184ee1ac",
+      "split": "qualification",
+      "txt": "qualification/QUAL-12.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-13.json",
+      "family": "qual-inventaire-depot-temporaire",
+      "ground_truth_sha256": "79cacd90ca95af092a10498daa7831f762ef7815829871c0b3daeb9100ca33ee",
+      "id": "QUAL-13",
+      "kind": "inventaire de dépôt temporaire de pièces",
+      "sha256": "59a23fbd7514acf4cc7d56e2073cce58330e0c7a561557581a06646dbb37e83f",
+      "split": "qualification",
+      "txt": "qualification/QUAL-13.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-14.json",
+      "family": "qual-certification-traduction",
+      "ground_truth_sha256": "5b30a7ba322130f60b2a1c3c8c1369562f31a754a554fca18147da7a9443f9be",
+      "id": "QUAL-14",
+      "kind": "attestation de concordance de traduction",
+      "sha256": "3234b5e002b765fbae34a842ac47f4f373c8e2baf443f7a2f53120e94029afb5",
+      "split": "qualification",
+      "txt": "qualification/QUAL-14.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-15.json",
+      "family": "qual-reunion-signalisation-chantier",
+      "ground_truth_sha256": "326e8c98a652befbc2373ae77750e13ea8437f325587a4eda598e86caa5ce4d2",
+      "id": "QUAL-15",
+      "kind": "relevé de réunion pour la signalisation d’un chantier",
+      "sha256": "e2b0034de85af733ad570675af9bb45d52f553adb509b171f3afdeb3f105c73c",
+      "split": "qualification",
+      "txt": "qualification/QUAL-15.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-16.json",
+      "family": "qual-delai-appeal-public",
+      "ground_truth_sha256": "52108fa4d7d7113fd523fadd9d4a197c21cb01d7dbea9e71b7e7caf899002411",
+      "id": "QUAL-16",
+      "kind": "fiche de chronologie d’un recours administratif",
+      "sha256": "6360f3e133f6ffae41390807857f8202edec460db553866ad16bf6636ecbccb3",
+      "split": "qualification",
+      "txt": "qualification/QUAL-16.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-17.json",
+      "family": "qual-occupation-pleniere-acces",
+      "ground_truth_sha256": "8ea440a2a65b2cb462e1ea42d14f9d615d01c8bac108a63302c609364d121944",
+      "id": "QUAL-17",
+      "kind": "permission temporaire d’accès à un site public",
+      "sha256": "ae5f6d2d00ac5198093aada5028a61991b34120440916e0ca29fcbcec3c23a74",
+      "split": "qualification",
+      "txt": "qualification/QUAL-17.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-18.json",
+      "family": "qual-controle-destruction-archives",
+      "ground_truth_sha256": "fe3ab443d86180f1bbcbbf542f78f425189132d06b0ad8e2e893b7701de23ca9",
+      "id": "QUAL-18",
+      "kind": "procès-verbal de suspension d’élimination d’archives",
+      "sha256": "980410b34d97e728186694800f5361405ab956218cfd3d01fcc06157c9536b5a",
+      "split": "qualification",
+      "txt": "qualification/QUAL-18.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-19.json",
+      "family": "qual-discipline-service-citation",
+      "ground_truth_sha256": "05826a1cdc50cbe310cac00495b4e534ba45b2a50abed55206e9b69ee2b30f33",
+      "id": "QUAL-19",
+      "kind": "extrait de séance d’une commission disciplinaire",
+      "sha256": "5164113d4e9a809f336801e970fdd0250d6ba30279955900a917958ce27edc43",
+      "split": "qualification",
+      "txt": "qualification/QUAL-19.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-20.json",
+      "family": "qual-examen-adossement-regie",
+      "ground_truth_sha256": "f10838284f722946a05f9cde2b941c33c59756b6645e34d3a7f0bb37fb405194",
+      "id": "QUAL-20",
+      "kind": "fiche d’examen des pièces d’une régie",
+      "sha256": "09bbfb0484c3a8a5ed382b0dc32d3b1da04584eff621d64abd901beb1db17ede",
+      "split": "qualification",
+      "txt": "qualification/QUAL-20.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-21.json",
+      "family": "qual-rectification-assiette-assurance",
+      "ground_truth_sha256": "ce44c5ed00fe7ac3be23c9bcd744ef7cf514ce0acc78e07f45eb7bab5c27dbb1",
+      "id": "QUAL-21",
+      "kind": "attestation rectificative pour un service gestionnaire",
+      "sha256": "a2a5d46df2e563f1d395fb0609a1443414888749673c41c126e3fd678d81cca6",
+      "split": "qualification",
+      "txt": "qualification/QUAL-21.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-22.json",
+      "family": "qual-inventaire-mouvements-exposition",
+      "ground_truth_sha256": "9f6c26d9f1089aae0d495600331d1146ec634f078709ac989a5f68eab823ecf1",
+      "id": "QUAL-22",
+      "kind": "bordereau de mouvement d’objets en dépôt",
+      "sha256": "baa983619ba00613be733d9264c6a7dc8ff1bc52e2a789686dc7fafe52d3f356",
+      "split": "qualification",
+      "txt": "qualification/QUAL-22.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-23.json",
+      "family": "qual-mobilier-funeraire",
+      "ground_truth_sha256": "b896e2f3f25ce1e0448ea609d491b6a0e9848900566960dd500c1be704e378e8",
+      "id": "QUAL-23",
+      "kind": "Recours contre la dépose d'un ornement",
+      "sha256": "f20fc131cc55d8720ae04f30faaf5c4fdb897d0cfb2e2939aafcff935b879729",
+      "split": "qualification",
+      "txt": "qualification/QUAL-23.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-24.json",
+      "family": "qual-inventaire-rapport-comptable",
+      "ground_truth_sha256": "63ca0ab9355eeaad2865054d72f760b0b7a2dfd454379e65a4e3a13adfad2594",
+      "id": "QUAL-24",
+      "kind": "Observation à un relevé de prestations",
+      "sha256": "6af89857394f853b6d2e582a86f2c83c936b3f52ebf8d09dbb9d53c82811e754",
+      "split": "qualification",
+      "txt": "qualification/QUAL-24.txt"
+    },
+    {
+      "annotation": "qualification/QUAL-25.json",
+      "family": "qual-tableau-permanences",
+      "ground_truth_sha256": "24ad74069ac070660b49931e983f06b2269dd469990fc311bad3a669506425ef",
+      "id": "QUAL-25",
+      "kind": "Note de régularisation des permanences",
+      "sha256": "4088135f2b17ec2dc84ded0612e805425e6c9c99d8c4091b6f8e713e78ac6db8",
+      "split": "qualification",
+      "txt": "qualification/QUAL-25.txt"
+    },
+    {
+      "annotation": "regression/REG-01.json",
+      "family": "reg-usage-intermediaire",
+      "ground_truth_sha256": "e1e2599264d22d8afd094d45bee820f672a4eb900de17c897e816298eebba4c6",
+      "id": "REG-01",
+      "kind": "Formulaire d'emploi de prénom",
+      "sha256": "eb75ce9c45e786810b05e3c83fa42d13686469dad731eef8401a6cd7be928d65",
+      "split": "regression",
+      "txt": "regression/REG-01.txt"
+    },
+    {
+      "annotation": "regression/REG-02.json",
+      "family": "reg-usage-ambigu",
+      "ground_truth_sha256": "3ff315ffa4dc96164d9ce686281df37e25ed1da77bcd44631d49e58dbee905d0",
+      "id": "REG-02",
+      "kind": "Fiche de remise jointe",
+      "sha256": "177545a1445961d4c6cccb1bd57f757318be9a5c6892b4578993578afb62652a",
+      "split": "regression",
+      "txt": "regression/REG-02.txt"
+    },
+    {
+      "annotation": "regression/REG-03.json",
+      "family": "reg-transcription-li",
+      "ground_truth_sha256": "9794698174dcd104ea260eceeeb9d97cadd6dd3bf960f06b8a21827250f98c56",
+      "id": "REG-03",
+      "kind": "Extrait de liste transcrite",
+      "sha256": "de65efe443c37c5666559b67e416dc16c67df3b12024e3869af28a256c6b2df9",
+      "split": "regression",
+      "txt": "regression/REG-03.txt"
+    },
+    {
+      "annotation": "regression/REG-04.json",
+      "family": "reg-transcription-tiret",
+      "ground_truth_sha256": "522b645b165dcc772aa0572f725757dd039ab9b88ce17944aec58d1a4d9c744c",
+      "id": "REG-04",
+      "kind": "Index de pièces transcrit",
+      "sha256": "28a08d17f4d1e17fd4dc34fb9dd41c4c6fcf23228c1c1f222104885631bcfe98",
+      "split": "regression",
+      "txt": "regression/REG-04.txt"
+    }
+  ],
+  "generation_seed": null,
+  "generator_sha256": "d91bf1050ff3759d1096f46f23be52f25657a3ccc1b73a3890d14dddd332f5d7",
+  "source_sha256": {
+    "sources/dev.json": "23eeaab0697191db77b277ef29a8f73146bcd0b67731acf75d9a6673dc8560a7",
+    "sources/qual.json": "43714c50356d5a0a5bc6dd5476b3e2696aa1b2241bbb27cac6388b2124e8e7b3",
+    "sources/reg.json": "e73f14d14452cec4c3724b2f1ba0a73619510e5b20346c25bb265df3c0444ea5",
+    "sources/val.json": "b6cba3fca911e96f9deca129f94fabd3bf5b25fe95efe76d456ddf65e2cd6028"
+  },
+  "version": 1
+}
