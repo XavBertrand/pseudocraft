@@ -585,9 +585,9 @@ async fn advise_txt_review(
             if state.workspace()?.assistance_stamp(&selection, &token)? != request.stamp {
                 return Err(Error::ReviewExpired);
             }
-            if !state
+            if state
                 .assistance_model(false)
-                .is_some_and(|(current, _)| current == generation)
+                .is_none_or(|(current, _)| current != generation)
             {
                 return Err(Error::OperationUnavailable);
             }

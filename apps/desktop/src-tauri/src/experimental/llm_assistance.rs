@@ -111,10 +111,10 @@ mod native {
         }
 
         fn finish(&self, status: Status) {
-            if let Ok(mut current) = self.status.lock() {
-                if !self.cancelled.load(Ordering::Acquire) {
-                    *current = status;
-                }
+            if let Ok(mut current) = self.status.lock()
+                && !self.cancelled.load(Ordering::Acquire)
+            {
+                *current = status;
             }
         }
 
