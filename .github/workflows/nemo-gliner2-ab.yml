@@ -1,4 +1,4 @@
-name: NeMo N2 · GLiNER2 FP32 CPU A/B
+name: NeMo N2/N3 · GLiNER2 FP32 CPU A/B/C
 
 on:
   push:
@@ -24,6 +24,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12.16'
+      - name: Build and verify the isolated Rust qualification tool
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.95.0 fmt --manifest-path tools/nemo-compatible/rust/Cargo.toml -- --check
+          cargo +1.95.0 test --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml
+          cargo +1.95.0 clippy --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml --all-targets -- -D warnings
+          cargo +1.95.0 build --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml
       - name: Verify the synthetic harness and provision the exact CPU model
         shell: bash
         run: |
@@ -43,7 +50,7 @@ jobs:
           uv pip check --python "$upstream/.venv/bin/python"
           (cd tools/nemo-compatible && "$upstream/.venv/bin/python" -B -m unittest -v test_gliner2_ab.UnfoldLoweringTests)
           python -B tools/nemo-compatible/provision_assets.py "$RUNNER_TEMP/nemo-assets" --only gliner2 --fetch
-      - name: Qualify functional A/B offline and retain the complete encoder verdict
+      - name: Compare qualified Python and native Rust offline on identical ONNX graphs
         shell: bash
         run: |
           set -euo pipefail
@@ -60,6 +67,7 @@ jobs:
           sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" HF_HUB_CACHE="$hf" \
             "$upstream/.venv/bin/python" -B tools/nemo-compatible/gliner2_ab.py \
             --nemo-src "$upstream" --snapshot "$snapshot" --output "$RUNNER_TEMP/nemo-ab-models" \
+            --rust-executable "$GITHUB_WORKSPACE/tools/nemo-compatible/rust/target/debug/nemo-gliner2-qualification" \
             2>&1 | tee "$evidence/inference.log"
       - name: Preserve synthetic comparison only (never graphs or weights)
         if: always()

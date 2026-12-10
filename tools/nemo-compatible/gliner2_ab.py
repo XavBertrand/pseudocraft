@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""N2 A/B only: exact GLiNER2 checkpoint, official Python prep/decode, FP32 CPU."""
+"""N2 A/B and optional B/C: pinned GLiNER2 FP32 CPU with synthetic witnesses."""
 
 import argparse
 from contextlib import contextmanager, nullcontext
@@ -307,6 +307,8 @@ def run(args, report):
                            {"ids": {0: "B", 1: "T"}, "mask": {0: "B", 1: "T"}, "hidden": {0: "B", 1: "T"}})
         prior = len(report["tensor_diffs"])
         tensor_diff("encoder", reference, value)
+        if args.rust_executable is not None:
+            current_tensors.append([tensor_proof(value), []])
         if len(report["tensor_diffs"]) > prior and report["tensor_diffs"][-1]["error"] == "numeric":
             diff = report["tensor_diffs"][-1]
             diff.update(
@@ -357,6 +359,14 @@ def run(args, report):
                 {"tokens": {0: "W"}, "schema": {0: "schema_tokens"}, "span_logits": {0: "labels", 1: "W"}},
             )
             count = int(count_logits.argmax(dim=-1).item())
+            if args.rust_executable is not None:
+                current_tensors[head_index - 1][1].append({
+                    "count": count, "count_logits": tensor_proof(count_logits),
+                    "span_logits": tensor_proof(raw),
+                    "threshold_bytes_sha256": hashlib.sha256(
+                        (raw.sigmoid() >= THRESHOLD).to(torch.uint8).numpy().tobytes()
+                    ).hexdigest(),
+                })
             counts.append([count])
             value = raw.unsqueeze(0) if count > 0 else None
             logits.append([value])
@@ -414,6 +424,7 @@ def run(args, report):
         for size, labels in ((1, LABELS), (32, LABELS), (3, list(reversed(LABELS[:-3])))):
             official_batches.clear()
             official_heads.clear()
+            current_tensors = []
             enc_index = head_index = 0
             kwargs = dict(labels=labels, threshold=THRESHOLD, chunk_length=128,
                           overlap=32, flat_ner=False, inference_batch_size=size)
@@ -437,6 +448,8 @@ def run(args, report):
                 pair is not None for _, inputs in official_heads for pair in inputs
             )
             case.update(B=b, differences=compare_entities(a, b))
+            if args.rust_executable is not None:
+                case["B_tensors"] = current_tensors
     exercised = (
         set(sessions) == {"encoder", "head"}
         and any(any(case["A"]) for case in report["cases"])
@@ -446,7 +459,97 @@ def run(args, report):
     report.update(parity_verdict(report))
     # Compatibility alias; consumers should read the explicitly named gates.
     report["qualified_ab"] = report["qualified_ab_functional"]
+    if args.rust_executable is not None and report["qualified_ab_functional"]:
+        # Drop the Python ORT sessions before the child opens the same FP32 graphs.
+        sessions.clear()
+        official_batches.clear()
+        official_heads.clear()
+        report["stage"] = "rust_BC"
+        save_report(args.output, report)
+        qualify_bc(args, report, docs, ort)
     report["stage"] = "completed"
+
+
+def tensor_proof(tensor):
+    import numpy as np
+
+    array = np.ascontiguousarray(tensor.numpy(), dtype="<f4")
+    return {
+        "shape": list(array.shape),
+        "sha256_f32le": hashlib.sha256(array.tobytes()).hexdigest(),
+        "nonfinite": [int(mask.sum()) for mask in
+                      (np.isnan(array), np.isneginf(array), np.isposinf(array))],
+    }
+
+
+def compare_native_path(official, native):
+    differences = []
+    windows = [
+        {"document": w["document"], "char": w["char"], "utf8": w["byte"]}
+        for w in native["windows"]
+    ]
+    if official["windows"] != windows:
+        differences.append({"stage": "windows", "B": official["windows"], "C": windows})
+    if len(official["cases"]) != len(native["cases"]):
+        differences.append({"stage": "case_count"})
+        return differences
+    for i, (b, c) in enumerate(zip(official["cases"], native["cases"], strict=True)):
+        if len(b["preprocessing"]) != len(c["preprocessing"]):
+            differences.append({"case": i, "stage": "batch_count"})
+        for j, (bt, ct) in enumerate(zip(b["preprocessing"], c["preprocessing"])):
+            for field in sorted(set(bt) | set(ct)):
+                if bt.get(field) != ct.get(field):
+                    differences.append({"case": i, "batch": j, "stage": "preprocessing", "field": field})
+        if len(b["B_tensors"]) != len(c["tensors"]):
+            differences.append({"case": i, "stage": "tensor_batch_count"})
+        for j, (bt, ct) in enumerate(zip(b["B_tensors"], c["tensors"])):
+            if bt[0] != ct[0]:
+                differences.append({"case": i, "batch": j, "stage": "encoder_tensor", "B": bt[0], "C": ct[0]})
+            if len(bt[1]) != len(ct[1]):
+                differences.append({"case": i, "batch": j, "stage": "head_count"})
+            for k, (bh, ch) in enumerate(zip(bt[1], ct[1])):
+                for field in sorted(set(bh) | set(ch)):
+                    if bh.get(field) != ch.get(field):
+                        differences.append({"case": i, "batch": j, "row": k, "stage": "head",
+                                            "field": field, "B": bh.get(field), "C": ch.get(field)})
+        if len(b["B"]) != len(c["entities"]):
+            differences.append({"case": i, "stage": "document_count"})
+            continue
+        differences.extend({"case": i, "stage": "entity", "detail": detail}
+                           for detail in compare_entities(b["B"], c["entities"]))
+        for j, (docs_b, docs_c) in enumerate(zip(b["B"], c["entities"], strict=True)):
+            if [r["utf8"] for r in docs_b] != [r["utf8"] for r in docs_c]:
+                differences.append({"case": i, "doc": j, "stage": "entity_utf8"})
+    return differences
+
+
+def qualify_bc(args, report, docs, ort):
+    # Both processes must link the exact same wheel's CPU library.
+    shared_libs = sorted((Path(ort.__file__).parent / "capi").glob("libonnxruntime.so.1.24.3"))
+    if len(shared_libs) != 1 or ort.__version__ != "1.24.3":
+        raise RuntimeError("pinned Linux ONNX Runtime 1.24.3 shared library required")
+    request_path = args.output / "rust-input.json"
+    native_path = args.output / "rust-output.json"
+    request_path.write_text(json.dumps({
+        "docs": docs,
+        "cases": [{k: case[k] for k in ("inference_batch_size", "labels")} for case in report["cases"]],
+    }, ensure_ascii=False), encoding="utf-8")
+    command = [str(args.rust_executable.resolve()), str(args.snapshot / "tokenizer.json"),
+               str(request_path), str(native_path), str(args.output), str(shared_libs[0])]
+    subprocess.run(command, check=True, timeout=600)
+    native = json.loads(native_path.read_text(encoding="utf-8"))
+    differences = compare_native_path(report, native)
+    report["B_C"] = {
+        "qualified": not differences, "differences": differences,
+        "ort_shared_library_sha256": sha(shared_libs[0]),
+        "rust_executable_sha256": sha(args.rust_executable),
+        "windows": len(native["windows"]),
+        "cases": [{"batches": len(case["tensors"]),
+                   "head_rows": sum(len(hed) for _, hed in case["tensors"]),
+                   "entities": sum(map(len, case["entities"]))}
+                  for case in native["cases"]],
+        "C_output_sha256": sha(native_path),
+    }
 
 
 def checked_consumer_positions(torch, processor, batch):
@@ -570,6 +673,7 @@ def main():
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--assets", type=Path, default=Path(__file__).with_name("assets.json"))
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--rust-executable", type=Path)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     report = {"qualified_ab": False, "stage": "provisioning"}
@@ -583,7 +687,10 @@ def main():
     print(json.dumps({key: report[key] for key in
                       ("qualified_ab_full_tensors", "raw_encoder_within_tolerance",
                        "qualified_ab_functional", "functional_blockers")}, indent=2))
-    return 0 if report["qualified_ab_functional"] else 1
+    if args.rust_executable is not None:
+        print(json.dumps(report.get("B_C"), indent=2))
+    return 0 if (report["qualified_ab_functional"] and
+                 (args.rust_executable is None or report.get("B_C", {}).get("qualified"))) else 1
 
 
 if __name__ == "__main__":
