@@ -292,6 +292,10 @@ def run(args, driver):
     doc.write_bytes(fixture.read_bytes())
     export = work / "synthetic-new.anon.md"
     case_name = "Windows identité synthétique" if args.identity_study else "Windows WebView2 synthetic"
+    # Isolate cases when the same hosted runner qualifies the direct study repeatedly.
+    trial = os.environ.get("PSEUDOCRAFT_SYNTHETIC_TRIAL")
+    if args.identity_study == "direct" and trial in {"1", "2", "3"}:
+        case_name += " " + trial
     check("synthetic output path exists", not export.exists())
 
     driver.step("opening staged production release executable")
@@ -697,6 +701,12 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         check("batch masking changed pre-existing neutral markers", existing == baseline)
         return baseline | added
 
+    # The batch updates decision state before Rust returns prepared replacements.
+    # Do not locate expansion controls from that intermediate graph: React can
+    # remove them between the visibility probe and the actual click.
+    driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result && arguments[0].every(key => result.active[key]) ? result : null;
+    """, "prepared neutral replacements before expanding the updated map", sorted(eligible))
     expand_map_occurrences(driver)
     expected_neutral = read_neutral_mask()
     synthetic_source = driver.script(
