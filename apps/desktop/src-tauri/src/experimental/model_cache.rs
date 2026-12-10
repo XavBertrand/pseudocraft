@@ -703,3 +703,283 @@ mod tests {
         .unwrap();
     }
 }
+
+/// Only embedded manifests can authorize executable accelerator files.
+#[derive(Deserialize)]
+struct AcceleratorRegistry<'a> {
+    schema: u8,
+    #[serde(borrow)]
+    packs: Vec<AcceleratorPin<'a>>,
+}
+
+#[derive(Deserialize)]
+struct AcceleratorPin<'a> {
+    version: &'a str,
+    role: AcceleratorPack,
+    #[serde(flatten, borrow)]
+    release: Release<'a>,
+    #[serde(borrow)]
+    files: Vec<AcceleratorFile<'a>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AcceleratorPack {
+    CudaOnnx,
+    CudaQwen,
+}
+
+#[derive(Deserialize)]
+struct AcceleratorFile<'a> {
+    name: &'a str,
+    bytes: u64,
+    sha256: &'a str,
+}
+
+pub(super) struct VerifiedAccelerator {
+    directory: PathBuf,
+    names: Vec<&'static str>,
+    // On Windows, deny write/delete sharing while any binary may be used.
+    _files: Vec<File>,
+}
+
+impl VerifiedAccelerator {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub(super) fn dll_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.names
+            .iter()
+            .filter(|name| name.ends_with(".dll"))
+            .map(|name| self.directory.join(name))
+    }
+
+    pub(super) fn path(&self, name: &str) -> Option<PathBuf> {
+        self.names
+            .contains(&name)
+            .then(|| self.directory.join(name))
+    }
+}
+
+fn flat_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        && !matches!(
+            name.split('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase()
+                .as_str(),
+            "CON"
+                | "NUL"
+                | "PRN"
+                | "AUX"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        )
+}
+
+fn accelerator_registry() -> Result<AcceleratorRegistry<'static>, Error> {
+    let registry: AcceleratorRegistry<'static> = serde_json::from_str(include_str!(
+        "../../../../../tools/m8/accelerator-packs.json"
+    ))
+    .map_err(|_| Error::ModelInvalid)?;
+    if registry.schema != 1
+        || registry.packs.iter().enumerate().any(|(i, pin)| {
+            pin.release.repository != "XavBertrand/pseudocraft"
+                || !flat_filename(pin.version)
+                || !flat_filename(pin.release.tag)
+                || !flat_filename(pin.release.file)
+                || registry.packs[..i]
+                    .iter()
+                    .any(|p| p.role == pin.role || p.version.eq_ignore_ascii_case(pin.version))
+                || pin.files.is_empty()
+                || pin.files.iter().enumerate().any(|(i, file)| {
+                    !flat_filename(file.name)
+                        || file.bytes == 0
+                        || pin.files[..i]
+                            .iter()
+                            .any(|p| p.name.eq_ignore_ascii_case(file.name))
+                })
+        })
+    {
+        return Err(Error::ModelInvalid);
+    }
+    Ok(registry)
+}
+
+fn verified_accelerator(
+    dir: &Path,
+    pin: &AcceleratorPin<'static>,
+) -> Result<VerifiedAccelerator, Error> {
+    validate_local(dir, false).map_err(|_| Error::ModelCache)?;
+    // Reject extra DLLs instead of trusting relative transitive dependency resolution.
+    for entry in fs::read_dir(dir).map_err(|_| Error::ModelCache)? {
+        let entry = entry.map_err(|_| Error::ModelCache)?;
+        if !pin.files.iter().any(|p| entry.file_name() == p.name) {
+            return Err(Error::ModelInvalid);
+        }
+    }
+    let mut files = Vec::with_capacity(pin.files.len());
+    for spec in &pin.files {
+        let path = dir.join(spec.name);
+        validate_local(&path, false).map_err(|_| Error::ModelInvalid)?;
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            options.share_mode(1); // FILE_SHARE_READ
+        }
+        let mut file = options.open(path).map_err(|_| Error::ModelInvalid)?;
+        let meta = file.metadata().map_err(|_| Error::ModelInvalid)?;
+        let mut hash = Sha256::new();
+        if !meta.is_file()
+            || meta.len() != spec.bytes
+            || io::copy(&mut (&mut file).take(spec.bytes), &mut hash)
+                .map_err(|_| Error::ModelInvalid)?
+                != spec.bytes
+            || format!("{:x}", hash.finalize()) != spec.sha256
+        {
+            return Err(Error::ModelInvalid);
+        }
+        files.push(file);
+    }
+    Ok(VerifiedAccelerator {
+        directory: dir.to_owned(),
+        names: pin.files.iter().map(|p| p.name).collect(),
+        _files: files,
+    })
+}
+
+pub(super) fn accelerator(
+    role: AcceleratorPack,
+    active: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<VerifiedAccelerator, Error> {
+    let registry = accelerator_registry()?;
+    let pin = registry
+        .packs
+        .iter()
+        .find(|p| p.role == role)
+        .ok_or(Error::ModelMissing)?;
+    let cache = directory("accelerators")?;
+    let _lock = lock(&cache)?;
+    let slot = cache.join(pin.version);
+    if let Ok(verified) = verified_accelerator(&slot, pin) {
+        return Ok(verified);
+    }
+    if !active() {
+        return Err(Error::ModelMissing);
+    }
+    let staged = tempfile::tempdir_in(&cache).map_err(|_| Error::ModelCache)?;
+    let files: Vec<_> = pin
+        .files
+        .iter()
+        .map(|file| (file.name, file.sha256))
+        .collect();
+    install_archive(
+        staged.path(),
+        &files,
+        &pin.release,
+        || {
+            download(&pin.release).map(|reader| CancelledRead {
+                reader,
+                active: &active,
+            })
+        },
+        progress,
+    )?;
+    // Verify the exact unlocked staging tree before publishing the directory.
+    // Versions are immutable: never overwrite an old, possibly in-use directory.
+    drop(verified_accelerator(staged.path(), pin)?);
+    if !active() {
+        return Err(Error::ModelMissing);
+    }
+    validate_local(&slot, true).map_err(|_| Error::ModelCache)?;
+    if slot.exists() {
+        return Err(Error::ModelInvalid);
+    }
+    fs::rename(staged.path(), &slot).map_err(|_| Error::ModelCache)?;
+    verified_accelerator(&slot, pin)
+}
+
+#[cfg(test)]
+mod accelerator_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_packs_require_neither_network_nor_cache() {
+        assert!(matches!(
+            accelerator(
+                AcceleratorPack::CudaOnnx,
+                || panic!("unexpected fetch"),
+                |_, _| {}
+            ),
+            Err(Error::ModelMissing)
+        ));
+    }
+
+    #[test]
+    fn executable_pins_require_plain_names() {
+        assert!(flat_filename("onnxruntime.dll"));
+        for name in [
+            "..", ".dll", "day.", "nul.dll", "COM1", "x:y", "b/x", "b\\x", "x y",
+        ] {
+            assert!(!flat_filename(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_verified_pack_refuses_extra_or_modified_files() {
+        const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let dir = tempfile::tempdir().unwrap();
+        let name = "test.dll";
+        let path = dir.path().join(name);
+        let pin = AcceleratorPin {
+            version: "win-test-v1",
+            role: AcceleratorPack::CudaOnnx,
+            release: Release {
+                repository: "",
+                tag: "",
+                file: "",
+                bytes: 3,
+                sha256: HASH,
+            },
+            files: vec![AcceleratorFile {
+                name,
+                bytes: 3,
+                sha256: HASH,
+            }],
+        };
+        fs::write(&path, b"abc").unwrap();
+        let verified = verified_accelerator(dir.path(), &pin).unwrap();
+        assert_eq!(verified.path(name), Some(path.clone()));
+        assert_eq!(verified.path("extra.dll"), None);
+        drop(verified);
+        let extra = dir.path().join("extra.dll");
+        fs::write(&extra, b"abc").unwrap();
+        assert!(verified_accelerator(dir.path(), &pin).is_err());
+        fs::remove_file(extra).unwrap();
+        fs::write(&path, b"abd").unwrap();
+        assert!(verified_accelerator(dir.path(), &pin).is_err());
+    }
+}
