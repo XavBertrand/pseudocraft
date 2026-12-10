@@ -1,0 +1,43 @@
+name: PR 33 · Isolated native Save probe
+on:
+  push:
+    branches: ['ci/pr33-isolated-save']
+permissions:
+  contents: read
+jobs:
+  native-save:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preflight the five synthetic destination checks in Windows PowerShell
+        run: |
+          py -3 scripts/windows-save-probe/native-dialog-preflight.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile only the pinned native-dialog fixture
+        working-directory: scripts/windows-save-probe
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup run 1.95.0-x86_64-pc-windows-msvc cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          from pathlib import Path
+          import tomllib
+          pkgs = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))["package"]
+          rfd = [p for p in pkgs if p["name"] == "rfd"]
+          assert len(rfd) == 1 and rfd[0]["version"] == "0.16.1"
+          assert rfd[0]["checksum"] == "f4fe518b6db89699d59862e4d1e3a0226316090f4e4ec09f7dd686be25634c7c"
+          print("Fixture rfd version and checksum match PR #33")
+          '@ | py -3 -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash Cargo.lock -Algorithm SHA256
+          rustup run 1.95.0-x86_64-pc-windows-msvc cargo build --locked --target-dir target --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Require three consecutive real native Save successes
+        run: |
+          py -3 scripts/windows-save-probe/probe.py scripts/windows-save-probe/target/x86_64-pc-windows-msvc/debug/pseudocraft-save-fixture.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

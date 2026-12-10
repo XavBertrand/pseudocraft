@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "pseudocraft-save-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "=0.16.1", default-features = false }
+raw-window-handle = "=0.6.2"
+sha2 = "=0.10.9"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

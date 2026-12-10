@@ -1,0 +1,7 @@
+# Isolated Windows Save probe for PR #33
+
+This branch builds only a standalone fixture. It does not build Tauri, WebView2 or PseudoCraft and is not a PR check. The fixture uses the same pinned `rfd` 0.16.1 native Save implementation via AsyncFileDialog ([Tauri plugin source](https://docs.rs/tauri-plugin-dialog/2.7.3/src/tauri_plugin_dialog/desktop.rs.html)), a real HWND parent, and the same title, directory, suggested basename and Markdown filter. The independent parent window is not a Tauri window.
+
+The driver uses physical Windows keyboard events only with the foreground owned dialog and unique fixture filename field already focused. It validates fixture hash and destination before writing, verifies the exact text read back and checks focus again before Enter. It does not use UI Automation, change the foreground window, guess at a control or retry after modified input. Windows input queue injection is not atomic with the focus observation: run only on a dedicated, unattended Windows runner, never alongside another person or process interacting with the desktop.
+
+A result is valid only when the original HWND closes, the fixture returns the exact requested path, and the expected bytes appear after create-new publication, with the original synthetic PDF unchanged. The workflow needs three consecutive successes in independent folders. A non-focus or non-input failure leaves the test red. Success here cannot replace the separate PseudoCraft Windows checks.
