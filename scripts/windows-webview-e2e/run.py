@@ -447,6 +447,8 @@ def run(args, driver):
     driver.button("Restaurer une réponse")
     text_field = "//textarea[@id='llm-response']"
     restored = "//div[@role='region' and @aria-label='Texte restauré']"
+    install_restore_trace(driver)
+    revision_evidence = []
     for name, known_alias, projection in (
         (export.name, first_emitted, old_projection),
         (export_v2.name, second_emitted, new_projection),
@@ -462,17 +464,12 @@ def run(args, driver):
         check("historical/current alias does not restore exactly", driver.script(
             '''return document.querySelector('[aria-label="Texte restauré"]').textContent;'''
         ) == "gabarit")
-        driver.clear(text_field)
-        driver.type(text_field, projection)
-        for _ in range(80):
-            if driver.script('''
-                const element = document.querySelector('[aria-label="Texte restauré"]');
-                return element?.getAttribute('aria-busy') !== 'true' && element?.textContent === arguments[0];
-            ''', accepted):
-                break
-            time.sleep(.2)
-        else:
-            raise Failure("historical projection did not restore exactly")
+        revision_evidence.append(qualify_restoration(driver, text_field, name, projection, accepted))
+    check("historical exports did not use independent operations and revisions",
+          len({(item["operationId"], item["revisionId"]) for item in revision_evidence}) == 2
+          and len({item["revisionId"] for item in revision_evidence}) == 2)
+    check("historical projection did not restore exactly",
+          all(item["passed"] for item in revision_evidence))
     print("PASS: native Tauri OCR, manual edits, Markdown, full process restart, history reopening and exact alias restoration", flush=True)
 
 
@@ -704,6 +701,13 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
 
     expand_map_occurrences(driver)
     expected_neutral = read_neutral_mask()
+    synthetic_source = driver.script(
+        """return document.querySelector('pre[aria-label="Texte original du document"]').textContent;"""
+    ).encode("utf-8")
+    heading_key = "9:14"
+    check("unexpected synthetic heading or offsets", synthetic_source[:14] == b"FICHE DE SUIVI")
+    check("the synthetic heading was already masked before adding its anchor",
+          heading_key not in expected_neutral)
     # Keep one verified multi-drop in the producing revision. Use a fresh
     # synthetic control word so the earlier removal test still preserves "repère".
     driver.step("preparing a separate synthetic destination for the producing drag")
@@ -714,6 +718,19 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     producing_group = mention_group("suivi")
     producing_alias = alias_value(driver, producing_group)
     producing_rendered = emitted_alias(driver, producing_row)
+    choose_option(driver, "//section[contains(@class,'identity-map')]//select/option[@value='all']")
+    expand_map_occurrences(driver)
+    post_anchor = driver.wait_for(MAP_OCCURRENCE_STATE + """
+        return result?.active[arguments[0]] ? result.active : null;
+    """, "guard preparation for synthetic heading SUIVI after the manual anchor", heading_key)
+    post_anchor_neutral = neutral_markers_by_occurrence(post_anchor)
+    heading_marker = post_anchor_neutral.get(heading_key)
+    check("adding the lowercase anchor did not introduce exactly the expected neutral heading mask",
+          heading_marker and heading_marker not in expected_neutral.values()
+          and post_anchor_neutral == expected_neutral | {heading_key: heading_marker})
+    expected_neutral = post_anchor_neutral
+    print("Native neutral causal evidence: synthetic SUIVI [9,14) first masked after adding the lowercase "
+          "Personne anchor, before drag; all 31 previous markers unchanged.", flush=True)
     check("producing drag fixture must begin with distinct aliases", alias_value(driver, group) != producing_alias)
     clear_map_selection(driver)
     driver.click(first_exact)
@@ -743,6 +760,7 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     producing_map_snapshot = driver.script(MAP_OCCURRENCE_STATE + "return result;")
     check("diagnostic: producing identity map unavailable", producing_map_snapshot is not None)
     producing_map_neutral = neutral_markers_by_occurrence(producing_map_snapshot["active"])
+    check("later edits changed the exact post-anchor neutral replacements", producing_map_neutral == expected_neutral)
     print("Native neutral map evidence: " + json.dumps({
         "before_later_edits": len(expected_neutral),
         "at_export": len(producing_map_neutral),
@@ -830,17 +848,124 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         "return document.querySelector('#restoration-export').selectedOptions[0].textContent"
     ))
     text_field = "//textarea[@id='llm-response']"
-    driver.type(text_field, projection)
-    for _ in range(80):
-        if driver.script('''
-            const element = document.querySelector('[aria-label="Texte restauré"]');
-            return element?.getAttribute('aria-busy') !== 'true' && element?.textContent === arguments[0];
-        ''', accepted):
-            break
-        time.sleep(.2)
-    else:
-        raise Failure("reviewed batch projection did not restore exactly")
+    install_restore_trace(driver)
+    check("reviewed batch projection did not restore exactly",
+          qualify_restoration(driver, text_field, export.name, projection, accepted)["passed"])
     print("PASS: native single/multiple drags, direct grouping, Markdown, full process restart and exact restoration", flush=True)
+
+
+
+def install_restore_trace(driver):
+    # Synthetic test only: inspect the actual IPC using a copy of the response.
+    check("passive restoration trace could not be installed", driver.script("""
+        if (window.__syntheticRestoreTrace) return true;
+        const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('deanonymize_text', 'ipc');
+        const original = window.fetch;
+        const records = [];
+        window.__syntheticRestoreTrace = records;
+        window.fetch = function(url, options) {
+            if (String(url) !== endpoint || options?.method !== 'POST')
+                return original.apply(this, arguments);
+            const payload = JSON.parse(options.body);
+            const item = {text: payload.text, target: payload.target};
+            records.push(item);
+            return original.apply(this, arguments).then(response => {
+                response.clone().json().then(result => {
+                    item.result = result;
+                    item.status = response.headers.get('Tauri-Response');
+                    item.complete = true;
+                }, () => { item.complete = true; item.status = 'unreadable'; });
+                return response;
+            });
+        };
+        return true;
+    """))
+
+
+def exact_text_evidence(expected, observed):
+    if not isinstance(observed, str):
+        return {"exact": False, "observed": "unavailable"}
+    first = next((i for i, (left, right) in enumerate(zip(expected, observed))
+                  if left != right), min(len(expected), len(observed)))
+
+    def point(text):
+        return f"U+{ord(text[first]):04X}" if first < len(text) else "END"
+
+    return {
+        "exact": expected == observed,
+        "expected_bytes": len(expected.encode("utf-8")),
+        "observed_bytes": len(observed.encode("utf-8")),
+        "expected_cr_lf": (expected.count("\r"), expected.count("\n")),
+        "observed_cr_lf": (observed.count("\r"), observed.count("\n")),
+        "first_difference": None if expected == observed else {
+            "codepoint_offset": first, "utf8_offset": len(expected[:first].encode("utf-8")),
+            "expected": point(expected), "observed": point(observed),
+        },
+    }
+
+
+def qualify_restoration(driver, text_field, filename, projection, accepted):
+    read_value = "return document.querySelector('#llm-response').value;"
+    operation = driver.script("return document.querySelector('#restoration-export').value;")
+    check("restoration did not bind an explicit export operation", operation)
+    driver.clear(text_field)
+    cleared = driver.script(read_value)
+    driver.type(text_field, projection)
+    legacy = driver.script(read_value)
+
+    def trace(label, value):
+        snapshot = None
+        for _ in range(80 if value else 1):
+            snapshot = driver.script("""
+                const element = document.querySelector('[aria-label="Texte restauré"]');
+                const records = window.__syntheticRestoreTrace;
+                const current = [...records].reverse().find(item => item.target?.operationId === arguments[0]
+                    && item.text === arguments[1]);
+                return {record: current ?? null, displayed: element?.textContent,
+                        busy: element?.getAttribute('aria-busy') === 'true',
+                        requests: records.length,
+                        last: records.at(-1) ? {text: records.at(-1).text, target: records.at(-1).target} : null};
+            """, operation, value)
+            if snapshot["record"] and snapshot["record"].get("complete") and not snapshot["busy"]:
+                break
+            time.sleep(.2)
+        record = snapshot["record"] or {}
+        result = record.get("result")
+        result = result if isinstance(result, dict) else {}
+        target = (record or snapshot["last"] or {}).get("target") or {}
+        segments = result.get("segments")
+        joined = "".join(part["text"] for part in segments) if isinstance(segments, list) else None
+        evidence = {
+            "input": exact_text_evidence(projection, value),
+            "sent": exact_text_evidence(projection, (record or snapshot["last"] or {}).get("text")),
+            "rust_plain": exact_text_evidence(accepted, result.get("plain_text")),
+            "rust_segments": exact_text_evidence(accepted, joined),
+            "react": exact_text_evidence(accepted, snapshot["displayed"]),
+            "ipc_status": record.get("status"), "ipc_requests": snapshot["requests"],
+            "selected_operation": operation, "target": target, "export": filename,
+        }
+        print("Native restore " + label + ": " + json.dumps(evidence, sort_keys=True), flush=True)
+        return {
+            "operationId": target.get("operationId"), "revisionId": target.get("revisionId"),
+            "passed": record.get("complete") and record.get("status") == "ok"
+                and target.get("operationId") == operation and bool(target.get("revisionId"))
+                and not snapshot["busy"]
+                and all(evidence[key]["exact"] for key in ("input", "sent", "rust_plain", "rust_segments", "react")),
+        }
+
+    print("Native restore clear: " + json.dumps(
+        {"export": filename, **exact_text_evidence("", cleared)}, sort_keys=True), flush=True)
+    evidence = trace("legacy", legacy)
+    if legacy == projection:
+        return evidence
+    # The legacy sequence failed at the textarea. Use the existing React reset
+    # action followed by true WebDriver input, never a DOM setter.
+    erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
+    if legacy:
+        driver.click(erase)
+    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
+    driver.type(text_field, projection)
+    return trace("visible reset", driver.script(read_value))
 
 
 FORM = "//form[contains(@class,'review-selection-action')]"
