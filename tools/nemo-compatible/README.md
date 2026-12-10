@@ -20,3 +20,17 @@ La frontière de conformité est `final_entities`, avant remplacement. Ni Rewrit
 3. **N2/N3 B → C** : confronter préparation, tokenisation, segmentation et décodage Rust/ONNX au chemin B qualifié. Recenser toute différence de candidat au voisinage de 0,30 ; une tolérance numérique ne permet pas de l'ignorer.
 
 Un résultat non mesuré reste non qualifié. Aucun N4–N8, aucune utilisation du lot final, aucun modèle dans Git, aucun pack ni release, aucune intégration moteur dans ce chantier.
+
+## Lecture des verdicts A/B
+
+`qualified_ab_full_tensors` et `raw_encoder_within_tolerance` conservent
+le contrôle intégral d'origine, avec les écarts détaillés. Le résultat
+bloquant pour B/C est `qualified_ab_functional` : une différence numérique
+du tenseur encodeur n'est non bloquante que si la consommation réelle
+de chaque lot a été vérifiée avec le processeur Python officiel et
+qu'aucune coordonnée hors tolérance n'atteint les représentations de mots
+ou de schéma. Les tenseurs consommés, les formes, les valeurs non
+finies, les logits de détection, les scores, les passages du seuil et les
+candidats finaux restent contrôlés aux mêmes tolérances. Un verdict
+fonctionnel vert ne signifie ni égalité numérique brute ni conformité
+du pipeline NeMo complet hors des témoins utilisés.

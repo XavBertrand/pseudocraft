@@ -168,7 +168,7 @@ def run(args, report):
         versions={n: version(n) for n in ("gliner2", "torch", "transformers", "tokenizers", "onnx", "onnxruntime")},
         nemo=NE_MO, dtype="float32", provider="CPUExecutionProvider", threshold=THRESHOLD,
         logit_atol=LOGIT_ATOL, logit_rtol=LOGIT_RTOL, score_atol=SCORE_ATOL,
-        cases=[], tensor_diffs=[], graphs={},
+        cases=[], tensor_diffs=[], graphs={}, verified_consumption_batches=0, expected_head_pairs=0,
     )
 
     class Encoder(torch.nn.Module):
@@ -298,6 +298,10 @@ def run(args, report):
         enc_index += 1
         if trace != batch_trace(batch):
             raise RuntimeError("Python preprocessing changed across A/B")
+        # Re-run the actual pinned processor gather on unique position tags.
+        # This verifies the consumption map independently for every batch.
+        word_positions, schema_positions = checked_consumer_positions(torch, model.processor, batch)
+        report["verified_consumption_batches"] += 1
         (value,) = session("encoder", Encoder(), (batch.input_ids, batch.attention_mask),
                            ["ids", "mask"], ["hidden"],
                            {"ids": {0: "B", 1: "T"}, "mask": {0: "B", 1: "T"}, "hidden": {0: "B", 1: "T"}})
@@ -312,21 +316,9 @@ def run(args, report):
             )
             finite = torch.isfinite(reference) & torch.isfinite(value)
             mismatches = finite & ~torch.isclose(reference, value, atol=LOGIT_ATOL, rtol=LOGIT_RTOL)
-            word_positions = [
-                set(indices[valid].tolist())
-                for indices, valid in zip(batch.text_word_indices, batch.text_word_mask, strict=True)
-            ]
-            schema_positions = [
-                {index for group in groups for index in group} for groups in batch.schema_special_indices
-            ]
-            diff["violating_coordinates"] = [
-                {"batch": i, "token": j, "feature": k,
-                 "word_gather": j in word_positions[i], "schema_gather": j in schema_positions[i]}
-                for i, j, k in mismatches.nonzero()[:128].tolist()
-            ]
-            diff["violating_count"] = int(mismatches.sum().item())
-            if model.processor.token_pooling != "first":
-                raise RuntimeError("gather diagnostic requires first-subtoken pooling")
+            diff.update(classify_encoder_violations(
+                mismatches.nonzero().tolist(), word_positions, schema_positions,
+            ))
             if "first_encoder_wrapper_check" not in report:
                 # The exact inputs and the same weights, before any ONNX conversion.
                 eager = Encoder().eval()(batch.input_ids, batch.attention_mask)
@@ -345,6 +337,8 @@ def run(args, report):
         for i in range(len(batch)):
             if list(batch.task_types[i]) != ["entities"]:
                 raise RuntimeError("N2 adapter only supports one entities schema")
+            if (ref_inputs[i] is None) != (tokens[i].numel() == 0):
+                raise RuntimeError("A/B head input coverage mismatch")
             if tokens[i].numel() == 0:
                 counts.append([0])
                 logits.append([None])
@@ -439,6 +433,9 @@ def run(args, report):
             b = record_entities(backend.detect_entities_for_texts(model, docs, **kwargs), docs)
             if (enc_index, head_index) != (len(official_batches), len(official_heads)):
                 raise RuntimeError("A/B batch coverage mismatch")
+            report["expected_head_pairs"] += sum(
+                pair is not None for _, inputs in official_heads for pair in inputs
+            )
             case.update(B=b, differences=compare_entities(a, b))
     exercised = (
         set(sessions) == {"encoder", "head"}
@@ -446,10 +443,89 @@ def run(args, report):
         and any(len(batch["ids"]) > 1 for case in report["cases"] for batch in case["preprocessing"])
     )
     report["exercised_required_graphs_and_batches"] = exercised
-    report["qualified_ab"] = exercised and not report["tensor_diffs"] and not any(
-        case["differences"] for case in report["cases"]
-    )
+    report.update(parity_verdict(report))
+    # Compatibility alias; consumers should read the explicitly named gates.
+    report["qualified_ab"] = report["qualified_ab_functional"]
     report["stage"] = "completed"
+
+
+def checked_consumer_positions(torch, processor, batch):
+    """Prove the official first-subtoken/schema footprint for these exact inputs."""
+    if processor.token_pooling != "first":
+        raise RuntimeError("unverified encoder consumer: expected first-subtoken pooling")
+    rows, width = batch.input_ids.shape
+    if not 0 < rows * width < 2**24:
+        raise RuntimeError("cannot prove unique FP32 position tags")
+    tagged = torch.arange(rows * width, dtype=torch.float32, device=batch.input_ids.device)
+    words, schemas = processor.extract_embeddings_from_batch(
+        tagged.reshape(rows, width, 1), batch.input_ids, batch,
+    )
+    if len(words) != rows or len(schemas) != rows:
+        raise RuntimeError("official processor returned unexpected batch size")
+    word_positions, schema_positions = [], []
+    for i, (words_i, schemas_i) in enumerate(zip(words, schemas, strict=True)):
+        start = i * width
+        expected_words = batch.text_word_indices[i][batch.text_word_mask[i]].tolist()
+        expected_groups = batch.schema_special_indices[i]
+        # Check the ordered results, not just sets, including row-local shape.
+        actual_words = words_i.flatten().tolist()
+        actual_groups = [[token.item() for token in group] for group in schemas_i]
+        if (words_i.shape != (len(expected_words), 1)
+                or actual_words != [start + pos for pos in expected_words]
+                or actual_groups != [[start + pos for pos in group] for group in expected_groups]):
+            raise RuntimeError("official processor consumption map does not match the trace")
+        word_positions.append(set(expected_words))
+        schema_positions.append({pos for group in expected_groups for pos in group})
+    return word_positions, schema_positions
+
+
+def classify_encoder_violations(coordinates, word_positions, schema_positions):
+    positions = [
+        {"batch": i, "token": j, "feature": k,
+         "word_gather": j in word_positions[i], "schema_gather": j in schema_positions[i]}
+        for i, j, k in coordinates
+    ]
+    return {"violating_coordinates": positions, "violating_count": len(positions),
+            "consumption_verified": True,
+            "consumed_violating_count": sum(row["word_gather"] or row["schema_gather"] for row in positions)}
+
+
+def parity_verdict(report):
+    """Keep the original complete-tensor result; fail closed on missing proof."""
+    differences = report["tensor_diffs"]
+    exercised = report["exercised_required_graphs_and_batches"]
+    candidates_ok = all(case["differences"] == [] for case in report["cases"])
+    blockers = []
+    if not exercised:
+        blockers.append("missing_required_graph_or_batch")
+    if not candidates_ok:
+        blockers.append("candidate_differences")
+    expected_batches = sum(len(case["preprocessing"]) for case in report["cases"])
+    if not expected_batches or report.get("verified_consumption_batches") != expected_batches:
+        blockers.append("unverified_encoder_consumption")
+    expected_pairs = report.get("expected_head_pairs", 0)
+    for name in ("word_embeddings", "schema_embeddings"):
+        check = report.get("head_input_checks", {}).get(name, {})
+        if not expected_pairs or check.get("tensors") != expected_pairs or check.get("outside_tolerance") != 0:
+            blockers.append(name)
+    for entry in differences:
+        raw_only = (
+            entry["stage"] == "encoder" and entry["error"] == "numeric"
+            and entry.get("consumption_verified") is True
+            and entry.get("violating_count", 0) > 0
+            and entry.get("violating_count") == len(entry.get("violating_coordinates", ()))
+            and entry.get("consumed_violating_count") == 0
+            and all(row.get("word_gather") is False and row.get("schema_gather") is False
+                    for row in entry.get("violating_coordinates", ()))
+        )
+        if not raw_only:
+            blockers.append(entry["stage"] + ":" + entry["error"])
+    return {
+        "raw_encoder_within_tolerance": not any(d["stage"] == "encoder" for d in differences),
+        "qualified_ab_full_tensors": exercised and candidates_ok and not differences,
+        "qualified_ab_functional": not blockers,
+        "functional_blockers": blockers,
+    }
 
 
 def encoder_error_profile(torch, reference, converted, attention_mask):
@@ -504,7 +580,10 @@ def main():
         raise
     finally:
         save_report(args.output, report)
-    return 0 if report["qualified_ab"] else 1
+    print(json.dumps({key: report[key] for key in
+                      ("qualified_ab_full_tensors", "raw_encoder_within_tolerance",
+                       "qualified_ab_functional", "functional_blockers")}, indent=2))
+    return 0 if report["qualified_ab_functional"] else 1
 
 
 if __name__ == "__main__":

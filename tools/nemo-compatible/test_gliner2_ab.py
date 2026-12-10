@@ -49,6 +49,41 @@ class ReportingTests(unittest.TestCase):
         self.assertGreater(len(docs[-1].split()), 320)
 
 
+class FunctionalGateTests(unittest.TestCase):
+    def report(self, entry):
+        return {
+            "tensor_diffs": [entry], "exercised_required_graphs_and_batches": True,
+            "verified_consumption_batches": 1, "expected_head_pairs": 1,
+            "head_input_checks": {name: {"tensors": 1, "outside_tolerance": 0}
+                                  for name in ("word_embeddings", "schema_embeddings")},
+            "cases": [{"differences": [], "preprocessing": [object()]}],
+        }
+
+    def test_consumed_error_is_blocking_but_unused_error_remains_visible(self):
+        for token, functional in ((2, True), (3, False), (4, False)):
+            with self.subTest(token=token):
+                entry = {"stage": "encoder", "error": "numeric",
+                         **ab.classify_encoder_violations([(0, token, 1)], [{3}], [{4}])}
+                result = ab.parity_verdict(self.report(entry))
+                self.assertEqual(result["qualified_ab_functional"], functional)
+                self.assertFalse(result["qualified_ab_full_tensors"])
+                self.assertFalse(result["raw_encoder_within_tolerance"])
+
+    def test_missing_consumption_proof_and_nonfinite_mask_are_blocking(self):
+        entry = {"stage": "encoder", "error": "numeric",
+                 **ab.classify_encoder_violations([(0, 2, 1)], [{3}], [{4}])}
+        report = self.report(entry)
+        report["verified_consumption_batches"] = 0
+        self.assertFalse(ab.parity_verdict(report)["qualified_ab_functional"])
+        report = self.report({**entry, "error": "nonfinite_mask"})
+        self.assertFalse(ab.parity_verdict(report)["qualified_ab_functional"])
+        report = self.report({**entry, "violating_coordinates": []})
+        self.assertFalse(ab.parity_verdict(report)["qualified_ab_functional"])
+        report = self.report(entry)
+        report["head_input_checks"]["schema_embeddings"]["outside_tolerance"] = 1
+        self.assertFalse(ab.parity_verdict(report)["qualified_ab_functional"])
+
+
 @unittest.skipUnless(
     all(importlib.util.find_spec(p) for p in ("torch", "onnx", "onnxruntime")),
     "conversion-only probe requires Torch, ONNX and ONNX Runtime",
