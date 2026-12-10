@@ -57,7 +57,7 @@ pub struct LocalContextualValidator {
 
 enum Runtime {
     Cpu(NativeModel),
-    Auto(Mutex<AutoRuntime>),
+    Auto(Box<Mutex<AutoRuntime>>),
 }
 
 struct AutoRuntime {
@@ -111,7 +111,7 @@ impl LocalContextualValidator {
             return Err(Unavailable);
         }
         Ok(Self {
-            runtime: Runtime::Auto(Mutex::new(AutoRuntime {
+            runtime: Runtime::Auto(Box::new(Mutex::new(AutoRuntime {
                 model: model.to_owned(),
                 worker: verified_worker.to_owned(),
                 memory_budget_bytes,
@@ -119,7 +119,7 @@ impl LocalContextualValidator {
                 gpu: None,
                 cpu: None,
                 fallback: None,
-            })),
+            }))),
             status: Mutex::new(DeviceStatus::waiting(DevicePreference::Auto)),
         })
     }
