@@ -32,6 +32,10 @@ pub enum Evidence {
     CoordinatedNames,
     NotAName,
     RuleValidation,
+    ExplicitNonNominativeRole,
+    RoleRequiresReview,
+    DeterministicCategory,
+    CompletedOrganization,
     OverlappingWinner,
     MissingLocalSupport,
     NoPropagationOutcome,
@@ -48,6 +52,7 @@ pub enum Admission {
     Accepted,
     ReviewRequired,
     Rejected(Evidence),
+    Reclassified(Evidence),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -381,5 +386,66 @@ mod tests {
         assert_eq!(all[0].incompatible_identity_count(), 1);
         assert_eq!(all[0].favorable, [Evidence::LocalIdentity]);
         assert_eq!(all[0].against, [Evidence::ContradictoryTitle]);
+    }
+
+    #[test]
+    fn a_labelled_role_and_a_name_with_the_same_spelling_are_separate_occurrences() {
+        let text = "Fonction : maire.\nMme MAIRE confirme.";
+        let report = detect(
+            text.as_bytes(),
+            &mut Predictions(vec![("maire", "person", 0.96), ("MAIRE", "person", 0.96)]),
+        )
+        .unwrap();
+        assert!(report.observations().iter().any(|record| {
+            record.span.slice(text).unwrap() == "maire"
+                && record.admission == Admission::Rejected(Evidence::ExplicitNonNominativeRole)
+        }));
+        assert!(report.entities.iter().any(|record| {
+            record.span.slice(text).unwrap() == "MAIRE" && record.category == Category::Person
+        }));
+    }
+
+    #[test]
+    fn a_generic_title_in_prose_can_require_review_without_rejecting_a_nearby_name() {
+        let text = "La juge aux affaires familiales entend Mme Élodie Gréval.";
+        let report = detect(
+            text.as_bytes(),
+            &mut Predictions(vec![
+                ("juge aux affaires familiales", "person", 0.96),
+                ("Élodie Gréval", "person", 0.96),
+            ]),
+        )
+        .unwrap();
+        assert!(report.observations().iter().any(|record| {
+            record.span.slice(text).unwrap() == "juge aux affaires familiales"
+                && record.admission == Admission::ReviewRequired
+                && record.against.contains(&Evidence::RoleRequiresReview)
+        }));
+        assert!(report.entities.iter().any(|record| {
+            record.span.slice(text).unwrap() == "Élodie Gréval"
+                && record.category == Category::Person
+        }));
+    }
+
+    #[test]
+    fn independent_critical_rule_overrides_only_the_model_category_for_that_span() {
+        let text = "Matricule RH : XZ-9042";
+        let report = detect(
+            text.as_bytes(),
+            &mut Predictions(vec![("XZ-9042", "person", 0.99)]),
+        )
+        .unwrap();
+        assert!(report.observations().iter().any(|record| {
+            record.category == Category::Person
+                && record.evaluated.1 == Category::EmployeeId
+                && record.admission == Admission::Reclassified(Evidence::DeterministicCategory)
+        }));
+        assert_eq!(report.entities.len(), 1);
+        assert!(
+            report
+                .entities
+                .iter()
+                .any(|record| record.category == Category::EmployeeId)
+        );
     }
 }

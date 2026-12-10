@@ -10,6 +10,47 @@ use regex::Regex;
 use std::sync::LazyLock;
 use time::{Date, Month};
 
+// Exact role phrases only. A title followed by a proper name, an expanded
+// organization name or location, or part of such a span must not qualify.
+pub(super) fn generic_professional_role(surface: &str, before: &str) -> bool {
+    let folded = canonical(surface);
+    let normalized = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (title, qualifier) = normalized.split_once(' ').unwrap_or((&normalized, ""));
+    match (title, qualifier) {
+        ("juge", jurisdiction) if !jurisdiction.is_empty() => matches!(
+            jurisdiction,
+            "aux affaires familiales"
+                | "des enfants"
+                | "de l'application des peines"
+                | "des libertés et de la détention"
+        ),
+        ("conseiller" | "conseillère", specialty) => {
+            specialty == "prud'homal" || specialty == "prud'homale"
+        }
+        (
+            "maire" | "préfet" | "préfète" | "greffier" | "greffière" | "salarié" | "salariée"
+            | "gérant" | "gérante" | "juge",
+            "",
+        ) => professional_role_field(before),
+        _ => false,
+    }
+}
+
+/// A complete labelled role is not a nominative field.
+pub(super) fn professional_role_field(before: &str) -> bool {
+    let line = before
+        .rsplit(['\n', '\r', '\t'])
+        .next()
+        .unwrap_or("")
+        .trim_end();
+    line.strip_suffix(':').is_some_and(|label| {
+        matches!(
+            canonical(label.trim()).as_str(),
+            "fonction" | "rôle" | "profession" | "poste"
+        )
+    })
+}
+
 pub(super) const MONTHS: [&str; 12] = [
     "janvier",
     "février",

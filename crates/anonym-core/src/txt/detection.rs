@@ -35,6 +35,7 @@ use super::{
     pseudonyms::Dictionary,
     rules,
     surface::{boundary, canonical, fold_grapheme, name_hyphen, restoration_boundary, word},
+    validation::{CandidateContext, ContextualDecision},
 };
 use crate::inference::{InferenceEngine, InferenceError, InferenceInput};
 use aho_corasick::AhoCorasick;
@@ -237,6 +238,20 @@ pub(super) fn detect_with_history(
     account_reserved.sort_by_key(Detection::span);
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
+    let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
+    for item in candidates
+        .iter()
+        .filter(|item| item.category.requires_masking())
+    {
+        deterministic_categories
+            .entry(item.span)
+            .and_modify(|previous| {
+                if *previous != Some(item.category) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(item.category));
+    }
     let reserved_ends: Vec<_> = reserved
         .iter()
         .scan(0, |end, item| {
@@ -370,22 +385,19 @@ pub(super) fn detect_with_history(
             trace_detection!(&detection, ModelAdmission, ProtectedRange);
             continue;
         }
-        if reserved_overlaps(detection.span) {
-            observation.reject(ObservationEvidence::ReservedRange);
-            trace_detection!(&detection, ModelAdmission, ReservedRange);
-            continue;
-        }
-        if !surface.chars().any(char::is_alphanumeric) {
+        let already_reserved = reserved_overlaps(detection.span);
+        if !already_reserved && !surface.chars().any(char::is_alphanumeric) {
             observation.reject(ObservationEvidence::NotAlphanumeric);
             trace_detection!(&detection, ModelAdmission, NotAlphanumeric);
             continue;
         }
-        if category == Category::Person && person_coordination(surface) {
+        if !already_reserved && category == Category::Person && person_coordination(surface) {
             observation.reject(ObservationEvidence::CoordinatedNames);
             trace_detection!(&detection, ModelAdmission, CoordinatedNames);
             continue;
         }
-        if category == Category::Person
+        if !already_reserved
+            && category == Category::Person
             && matches!(
                 canonical(surface).as_str(),
                 "les parties"
@@ -401,26 +413,51 @@ pub(super) fn detect_with_history(
             trace_detection!(&detection, ModelAdmission, NotAName);
             continue;
         }
-        let ByteSpan { start, end } = detection.span;
-        let validation = if completed_organization.is_some() {
-            rules::ModelValidation::Review
-        } else {
-            rules::validate_model(category, surface, &text[..start], &text[end..])
-        };
-        match validation {
-            rules::ModelValidation::Accept => {
+        match (CandidateContext {
+            source: text,
+            span: detection.span,
+            surface,
+            category,
+            reserved: already_reserved,
+            deterministic_category: deterministic_categories
+                .get(&detection.span)
+                .copied()
+                .flatten(),
+            completed_organization: completed_organization.is_some(),
+            nominative_cue: category == Category::Person
+                && titled_name(text, detection.span.start, detection.span.end),
+        })
+        .decide()
+        {
+            ContextualDecision::Accept => {
                 observation.admission = Admission::Accepted;
                 trace_detection!(&detection, ModelAdmission, Accepted);
                 candidates.push(detection);
             }
-            rules::ModelValidation::Review => {
+            ContextualDecision::Review(reason) => {
+                observation.against.extend(reason);
                 observation.admission = Admission::ReviewRequired;
                 trace_detection!(&detection, ModelAdmission, ReviewRequired);
                 identifier_reviews.push(detection);
             }
-            rules::ModelValidation::Reject => {
-                observation.reject(ObservationEvidence::RuleValidation);
-                trace_detection!(&detection, ModelAdmission, ModelValidationReject);
+            ContextualDecision::Reject(reason) => {
+                observation.reject(reason);
+                if reason == ObservationEvidence::ReservedRange {
+                    trace_detection!(&detection, ModelAdmission, ReservedRange);
+                } else {
+                    trace_detection!(&detection, ModelAdmission, ModelValidationReject);
+                }
+            }
+            ContextualDecision::Reclassify(authoritative) => {
+                // A separate accepted deterministic detection already owns
+                // this exact range. Keep model provenance, not a second mask.
+                observation.evaluated.1 = authoritative;
+                observation
+                    .favorable
+                    .push(ObservationEvidence::DeterministicCategory);
+                observation.admission =
+                    Admission::Reclassified(ObservationEvidence::DeterministicCategory);
+                trace_detection!(&detection, ModelAdmission, ReservedRange);
             }
         }
     }

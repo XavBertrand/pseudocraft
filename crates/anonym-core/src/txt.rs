@@ -15,6 +15,7 @@ mod review_snapshot;
 pub use review_snapshot::ReviewBasis;
 mod rules;
 mod surface;
+mod validation;
 
 pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;

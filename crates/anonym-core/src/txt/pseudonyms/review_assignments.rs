@@ -293,7 +293,7 @@ impl TxtSession {
                     && item.identity.is_none()
                     && !report.identity_claims.contains_key(&item.span)
                     && complete_person_surface(text, item.span, surface)
-                    && generic_professional_role(surface, &text[..item.span.start])
+                    && rules::generic_professional_role(surface, &text[..item.span.start])
                     && preceding_legal_form(&text[..item.span.start]).is_none()
                     && following_legal_form(&text[item.span.end..]).is_none();
                 Ok(PendingReview {
@@ -335,44 +335,6 @@ fn complete_person_surface(text: &str, span: crate::txt::ByteSpan, surface: &str
         && restoration_boundary(text, span.start, span.end)
 }
 
-// Exact role phrases only. A title followed by a proper name, an expanded
-// organization name or location, or part of such a span must not qualify.
-fn generic_professional_role(surface: &str, before: &str) -> bool {
-    let folded = canonical(surface);
-    let normalized = folded.split_whitespace().collect::<Vec<_>>().join(" ");
-    let (title, qualifier) = normalized.split_once(' ').unwrap_or((&normalized, ""));
-    match (title, qualifier) {
-        ("juge", jurisdiction) if !jurisdiction.is_empty() => matches!(
-            jurisdiction,
-            "aux affaires familiales"
-                | "des enfants"
-                | "de l'application des peines"
-                | "des libertés et de la détention"
-        ),
-        ("conseiller" | "conseillère", specialty) => {
-            specialty == "prud'homal" || specialty == "prud'homale"
-        }
-        (
-            "maire" | "préfet" | "préfète" | "greffier" | "greffière" | "salarié" | "salariée"
-            | "gérant" | "gérante" | "juge",
-            "",
-        ) => {
-            let line = before
-                .rsplit(['\n', '\r', '\t'])
-                .next()
-                .unwrap_or("")
-                .trim_end();
-            line.strip_suffix(':').is_some_and(|label| {
-                matches!(
-                    canonical(label.trim()).as_str(),
-                    "fonction" | "rôle" | "profession" | "poste"
-                )
-            })
-        }
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
@@ -388,9 +350,9 @@ fn generic_role_can_be_excluded_but_a_role_with_a_name_cannot() {
         }
     }
 
-    assert!(generic_professional_role("Maire", "Fonction : "));
-    assert!(!generic_professional_role("Maire", "Monsieur "));
-    assert!(!generic_professional_role("Juge aux affaires", ""));
+    assert!(rules::generic_professional_role("Maire", "Fonction : "));
+    assert!(!rules::generic_professional_role("Maire", "Monsieur "));
+    assert!(!rules::generic_professional_role("Juge aux affaires", ""));
 
     for (role, category, permitted) in [
         ("Juge aux affaires familiales", Category::Person, true),
