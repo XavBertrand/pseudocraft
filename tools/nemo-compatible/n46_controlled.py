@@ -200,7 +200,7 @@ def build(nemo):
             "id":id_, "text":text, "detector":{"labels":model_labels}, "llm_responses":tape,
             "seed_detection_result":row["_seed_detection_result"],"allowed_labels":labels,
             "regex_overrides":spec["overrides"], "max_entities_per_call":spec["max_entities"],
-            "excerpt_window_chars":spec["context"], "single_chunk_full_text":spec["whole"],
+            "excerpt_window_chars":spec["context"], "single_chunk_full_text":spec["whole"], "validator_restarts":0,
             "expected":{key:row[key] for key in STAGES},
         })
     return {"schema":1,"synthetic":True,"data_summary":DATA_SUMMARY,"recipe_suffixes":recipe_suffixes,"documents":outputs}

@@ -43,6 +43,8 @@ pub struct Document {
     pub excerpt_window_chars: usize,
     #[serde(default = "yes")]
     pub single_chunk_full_text: bool,
+    #[serde(default = "five")]
+    pub validator_restarts: usize,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +54,9 @@ pub struct Detector {
 
 fn yes() -> bool {
     true
+}
+fn five() -> usize {
+    5
 }
 fn hundred() -> usize {
     100
@@ -175,19 +180,12 @@ pub fn run_document(
     let mut completions = Vec::new();
     for request in requests {
         let prompt = recipes.render_wire_prompt(Stage::Validation, &request.prompt);
-        let mut attempt = 0;
-        let bound = loop {
+        let bound = bind_with_restarts(doc_validator_restarts(document)?, || {
             let completion = provider(Stage::Validation, &prompt)?;
             let bound = validation::bind_validation_response(&completion.reply, &request.inventory);
             completions.push(json!({"stage":"validation","completion":completion}));
-            match bound {
-                Ok(value) => break value,
-                Err(BindError::DuplicateAssignedAliases(_)) if attempt == 0 => {
-                    attempt += 1;
-                }
-                Err(error) => return Err(format!("validator request failed: {error:?}").into()),
-            }
-        };
+            Ok(bound)
+        })?;
         inventories.push(request.inventory);
         decisions.push(bound);
     }
@@ -272,6 +270,37 @@ pub fn run_document(
     }))
 }
 
+fn doc_validator_restarts(document: &Document) -> Result<usize> {
+    if document.validator_restarts > 5 {
+        return Err("unsupported validation restart count for the pinned profile".into());
+    }
+    Ok(document.validator_restarts)
+}
+
+// N1 DataDesigner defaults: five fresh conversation restarts, zero
+// correction steps. NeMo separately retries duplicate assigned aliases once
+// for a singleton pool. A bad transport is not evidence to drop a mention.
+fn bind_with_restarts(
+    max_restarts: usize,
+    mut call: impl FnMut() -> Result<std::result::Result<Value, BindError>>,
+) -> Result<Value> {
+    let mut semantic_retry = false;
+    let mut model_restarts = 0;
+    loop {
+        match call()? {
+            Ok(value) => return Ok(value),
+            Err(BindError::InvalidResponse(_)) if model_restarts < max_restarts => {
+                model_restarts += 1;
+            }
+            Err(BindError::DuplicateAssignedAliases(_)) if !semantic_retry => {
+                semantic_retry = true;
+                model_restarts = 0;
+            }
+            Err(error) => return Err(format!("validator request failed: {error:?}").into()),
+        }
+    }
+}
+
 fn materialize(
     text: &str,
     observations: &[Value],
@@ -319,4 +348,42 @@ pub fn replay_dataset(suite: &Dataset) -> Result<Value> {
         );
     }
     Ok(json!({"synthetic":true,"documents":rows}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn raw_parse_restarts_and_duplicate_alias_retry_are_independent() {
+        let mut script = std::collections::VecDeque::from([
+            Err(BindError::InvalidResponse("invalid JSON".into())),
+            Err(BindError::DuplicateAssignedAliases(vec!["c1".into()])),
+            Err(BindError::InvalidResponse("invalid schema".into())),
+            Ok(json!({"request_id":"r","decisions":[]})),
+        ]);
+        assert_eq!(
+            bind_with_restarts(1, || Ok(script.pop_front().unwrap())).unwrap()["request_id"],
+            "r"
+        );
+        assert!(script.is_empty());
+    }
+    #[test]
+    fn transport_failure_and_exhausted_restarts_fail_closed() {
+        let mut calls = 0;
+        let result = bind_with_restarts(5, || {
+            calls += 1;
+            Ok(Err(BindError::InvalidResponse("broken".into())))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 6);
+        let mut calls = 0;
+        assert!(
+            bind_with_restarts(5, || {
+                calls += 1;
+                Err("transport failed".into())
+            })
+            .is_err()
+        );
+        assert_eq!(calls, 1);
+    }
 }
