@@ -739,6 +739,17 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     accepted = driver.script(
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
+    expand_map_occurrences(driver)
+    producing_map_snapshot = driver.script(MAP_OCCURRENCE_STATE)
+    producing_map_neutral = neutral_markers_by_occurrence(producing_map_snapshot["active"])
+    print("Native neutral map evidence: " + json.dumps({
+        "before_later_edits": len(expected_neutral),
+        "at_export": len(producing_map_neutral),
+        "missing_keys": len(expected_neutral.keys() - producing_map_neutral.keys()),
+        "extra_keys": len(producing_map_neutral.keys() - expected_neutral.keys()),
+        "changed_values_at_same_keys": sum(expected_neutral[k] != producing_map_neutral[k]
+            for k in expected_neutral.keys() & producing_map_neutral.keys()),
+    }, sort_keys=True), flush=True)
     output, projection = save(driver, exe, export)
     output_text = output.decode("utf-8-sig")
     check("merged replacement is inconsistent between the map and export",
@@ -753,6 +764,17 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
               and f"repère de {producing_rendered}." in result)
     expected_order = [value for _, value in sorted(expected_neutral.items(),
                                                      key=lambda item: int(item[0].split(":")[0]))]
+    for label, result in (("preview", projection), ("file", output_text)):
+        actual = NEUTRAL_MARKER.findall(result)
+        print("Native neutral " + label + " evidence: " + json.dumps({
+            "expected_total": len(expected_order), "actual_total": len(actual),
+            "actual_distinct": len(set(actual)),
+            "missing_expected": len(set(expected_order) - set(actual)),
+            "unexpected": len(set(actual) - set(expected_order)),
+            "same_order": actual == expected_order, "same_multiset": sorted(actual) == sorted(expected_order),
+            "same_as_producing_map_order": actual == [v for k, v in
+                sorted(producing_map_neutral.items(), key=lambda item: int(item[0].split(":")[0]))],
+        }, sort_keys=True), flush=True)
     for result in (projection, output_text):
         check("active neutral markers differ by occurrence between the map and export",
               NEUTRAL_MARKER.findall(result) == expected_order)
@@ -1125,11 +1147,18 @@ def verify_export(source, emitted):
 
 def process_ids(exe):
     env = dict(os.environ, PSEUDOCRAFT_TEST_EXACT_EXE=str(exe))
-    out = subprocess.check_output(
-        ["powershell.exe", "-NoProfile", "-Command",
-         "Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:PSEUDOCRAFT_TEST_EXACT_EXE)) -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PSEUDOCRAFT_TEST_EXACT_EXE | Select-Object -ExpandProperty Id"],
-        env=env, stderr=subprocess.DEVNULL, timeout=10,
-    )
+    try:
+        out = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:PSEUDOCRAFT_TEST_EXACT_EXE)) -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PSEUDOCRAFT_TEST_EXACT_EXE | Select-Object -ExpandProperty Id"],
+            env=env, stderr=subprocess.DEVNULL, timeout=10,
+        )
+    except subprocess.CalledProcessError as e:
+        print("Native process enumeration evidence: " + json.dumps({
+            "exit": e.returncode, "nonempty_stdout": bool(e.output and e.output.strip()),
+            "stage": "enumerating the exact executable",
+        }, sort_keys=True), flush=True)
+        raise
     return {int(line) for line in out.decode("ascii").splitlines() if line.strip()}
 
 
