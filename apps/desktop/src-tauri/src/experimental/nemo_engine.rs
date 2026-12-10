@@ -108,14 +108,24 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
     }
 
     fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
-        let analysis = nemo_runtime::analyze(
+        #[cfg(not(test))]
+        let result = nemo_runtime::analyze(
             source,
             &self.models,
             &self.llm,
             self.cancel,
             &mut self.progress,
-        )
-        .map_err(|error| {
+        );
+        #[cfg(test)]
+        let result = nemo_runtime::analyze_with_failure_report(
+            source,
+            &self.models,
+            &self.llm,
+            self.cancel,
+            &mut self.progress,
+            |context| eprintln!("Windows NeMo synthetic qualification: failure_context={context:?}"),
+        );
+        let analysis = result.map_err(|error| {
             #[cfg(test)]
             eprintln!("Windows NeMo synthetic qualification: runtime_error={error:?}");
             match error {

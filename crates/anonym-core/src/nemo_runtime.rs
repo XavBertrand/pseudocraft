@@ -150,7 +150,30 @@ pub fn analyze(
     models: &NemoModelPaths,
     profile: &NemoLlmProfile,
     cancel: &AtomicBool,
+    progress: impl FnMut(NemoProgress),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    analyze_with_failure_report(source, models, profile, cancel, progress, |_| {})
+}
+
+/// Sanitized qualification evidence. No values, prompts, model output or
+/// offsets may cross this interface.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NemoFailureContext {
+    NativePipeline,
+    ValidationTruncated,
+    AugmentationTruncated,
+    FinalEntityContract,
+}
+
+#[doc(hidden)]
+pub fn analyze_with_failure_report(
+    source: &str,
+    models: &NemoModelPaths,
+    profile: &NemoLlmProfile,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(NemoProgress),
+    mut failure_report: impl FnMut(NemoFailureContext),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     let cancelled = || cancel.load(Ordering::Acquire);
     if cancelled() {
@@ -198,16 +221,27 @@ pub fn analyze(
         } else {
             // Do not leak detailed errors from native libraries, prompts,
             // validator aliases or source data across the product boundary.
-            failure.unwrap_or(NemoRuntimeError::InvalidOutput)
+            failure.unwrap_or_else(|| {
+                failure_report(NemoFailureContext::NativePipeline);
+                NemoRuntimeError::InvalidOutput
+            })
         }
     })?;
     if cancelled() {
         return Err(NemoRuntimeError::Cancelled);
     }
+    if result.validation_truncated {
+        failure_report(NemoFailureContext::ValidationTruncated);
+    }
+    if result.augmentation_truncated {
+        failure_report(NemoFailureContext::AugmentationTruncated);
+    }
     if result.validation_truncated || result.augmentation_truncated {
         return Err(NemoRuntimeError::InvalidOutput);
     }
-    let entities = map_offsets(source, &result.final_entities)?;
+    let entities = map_offsets(source, &result.final_entities).inspect_err(|_| {
+        failure_report(NemoFailureContext::FinalEntityContract);
+    })?;
     progress(NemoProgress {
         stage: NemoStage::Complete,
         completed: 1,
