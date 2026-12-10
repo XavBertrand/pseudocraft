@@ -1,0 +1,78 @@
+name: M8 CUDA · Build-only Qwen worker
+on:
+  push:
+    branches: [audit/m8-cuda-worker-build]
+permissions:
+  contents: read
+jobs:
+  worker:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/audit/m8-cuda-worker-build'
+    runs-on: windows-2022
+    timeout-minutes: 195
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure isolated compiler paths
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+          if (!(Test-Path -LiteralPath (Join-Path $llvm 'libclang.dll'))) { throw 'libclang.dll missing.' }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $root = & $vswhere -version '[17.0,18.0)' -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$root) { throw 'Visual Studio 2022 missing.' }
+          $cmd = Join-Path $root 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd.exe /s /c "`"`"$cmd`" >nul && set`"" | ForEach-Object {
+            if ($_ -match '^(PATH|INCLUDE|LIB|LIBPATH)=(.*)$') { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_ENV }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PC_MSVC_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Fetch and verify the build-only CUDA toolkit files
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolkit = Join-Path $env:RUNNER_TEMP 'pseudocraft-cuda-toolkit'
+          py -3 tools/m8/provision-cuda-build.py $toolkit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CUDA_PATH=$toolkit" >> $env:GITHUB_ENV
+          "CUDACXX=$toolkit\bin\nvcc.exe" >> $env:GITHUB_ENV
+          "$toolkit\bin" >> $env:GITHUB_PATH
+      - name: Build the locked worker on Windows (does not exercise GPU)
+        env:
+          CMAKE_GENERATOR: Ninja
+          CUDAARCHS: '75;86;89'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-Command cl.exe,nvcc.exe,ninja.exe,cmake.exe | Select-Object Name
+          cargo build --manifest-path tools/qwen-cuda-worker/Cargo.toml --release --locked -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record the executable hash and PE imports without publishing binaries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'tools/qwen-cuda-worker/target/release/pseudocraft-qwen-cuda-worker.exe'
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $imports = & dumpbin.exe /dependents $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dependencies = @($imports | ForEach-Object { if ($_ -match '^\s{2,}([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1] } })
+          if ($dependencies.Count -eq 0) { throw 'PE import table evidence missing.' }
+          [ordered]@{
+            commit = $env:GITHUB_SHA
+            bytes = (Get-Item -LiteralPath $exe).Length
+            sha256 = $hash
+            cuda_toolkit = '12.8.1'
+            cuda_arch = @('75','86','89')
+            imported_dlls = $dependencies
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'qwen-cuda-worker-pe.json')
+      - uses: actions/upload-artifact@v7
+        with:
+          name: m8-cuda-worker-build-proof-only
+          retention-days: 30
+          path: ${{ runner.temp }}/qwen-cuda-worker-pe.json
+          if-no-files-found: error
