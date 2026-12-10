@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""N2 A/B only: exact GLiNER2 checkpoint, official Python prep/decode, FP32 CPU."""
+
+import argparse
+import hashlib
+from importlib import import_module
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import types
+
+NE_MO = "9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9"
+REVISION = "59894c087cb2923b01f337d4ee72f6ff84d5bdd6"
+MODEL = "fastino/gliner2-privacy-filter-PII-multi"
+LABELS = [
+    "first_name", "last_name", "person", "city", "organization",
+    "user_name", "username", "state", "postcode", "bank_routing_number",
+    "credit_debit_card", "email",
+]
+THRESHOLD = 0.30
+LOGIT_ATOL = 1e-4
+LOGIT_RTOL = 1e-4
+SCORE_ATOL = 2.5e-5
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_snapshot(snapshot, pins):
+    observed = {p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file()}
+    if observed != set(pins):
+        raise RuntimeError(f"snapshot file inventory mismatch: missing={sorted(set(pins) - observed)}, unexpected={sorted(observed - set(pins))}")
+    verified = {}
+    for relative, (size, digest) in sorted(pins.items()):
+        path = snapshot / relative
+        if path.stat().st_size != size or sha(path) != digest:
+            raise RuntimeError(f"asset size/SHA-256 mismatch: {relative}")
+        verified[relative] = {"bytes": size, "sha256": digest}
+    return verified
+
+
+def witnesses():
+    # Entirely synthetic, including non-routable .example domains.
+    name = "Maître Josée D’Anjou-Laurent"
+    return [
+        "",
+        "…?!",
+        f"🧪 {name} rencontre M. Jacque\N{COMBINING ACUTE ACCENT}s; avis@exemple.example",
+        "L’av0cate Émile Dupré et Rosa de la Croix, code 75001.",
+        "Prénom: Nour\nUtilisatrice: fictive_17\nVille: Paris",
+        ("marge " * 111) + name + " " + ("note " * 211) + "Luc Martin",
+    ]
+
+
+def record_entities(rows, texts):
+    return [
+        [
+            {
+                "label": str(entity.label),
+                "char": list(entity.span),
+                "utf8": [len(text[:i].encode("utf-8")) for i in entity.span],
+                "score": entity.score,
+                "near_threshold": abs(entity.score - THRESHOLD) <= SCORE_ATOL,
+            }
+            for entity in entities
+        ]
+        for entities, text in zip(rows, texts, strict=True)
+    ]
+
+
+def compare_entities(a, b):
+    discrepancies = []
+    for doc, (left, right) in enumerate(zip(a, b, strict=True)):
+        ak = [(r["label"], tuple(r["char"])) for r in left]
+        bk = [(r["label"], tuple(r["char"])) for r in right]
+        if ak != bk:
+            for tag, order, other in [("A_only", ak, set(bk)), ("B_only", bk, set(ak))]:
+                entries = left if tag == "A_only" else right
+                discrepancies.extend(
+                    {"doc": doc, "kind": tag, "entity": row}
+                    for key, row in zip(order, entries, strict=True) if key not in other
+                )
+            if set(ak) == set(bk):
+                discrepancies.append({"doc": doc, "kind": "order"})
+        for key in set(ak) & set(bk):
+            av, bv = left[ak.index(key)]["score"], right[bk.index(key)]["score"]
+            if abs(av - bv) > SCORE_ATOL:
+                discrepancies.append({"doc": doc, "kind": "score", "key": key, "A": av, "B": bv})
+    return discrepancies
+
+
+def run(args, report):
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+                      HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
+    for package, expected in {"gliner2": "2.1.0", "onnx": "1.20.1", "onnxruntime": "1.24.3"}.items():
+        if version(package) != expected:
+            raise RuntimeError(f"{package} {expected} required")
+    if args.snapshot.name != REVISION or args.snapshot.parent.name != "snapshots":
+        raise RuntimeError("supply the Hugging Face cache snapshot at the exact pinned revision")
+    manifest = json.loads(args.assets.read_text(encoding="utf-8"))
+    pin = manifest["gliner2"]
+    if manifest["schema"] != 1 or (pin["repo"], pin["revision"]) != (MODEL, REVISION):
+        raise RuntimeError("asset manifest differs from qualification pin")
+    assets = verify_snapshot(args.snapshot, pin["files"])
+    git = lambda *cmd: subprocess.check_output(
+        ["git", "-C", str(args.nemo_src), *cmd], text=True
+    ).strip()
+    if git("rev-parse", "HEAD") != NE_MO or git("status", "--porcelain", "--untracked-files=no"):
+        raise RuntimeError("clean NeMo checkout at the pinned revision required")
+    # The upstream detector intentionally supports top-level imports in its
+    # isolated server environment; do not install the NeMo client stack here.
+    source = args.nemo_src / "src/anonymizer/engine/local_inference/gliner2"
+    sys.path.insert(0, str(source))
+    backend = import_module("backend")
+    if Path(backend.__file__).resolve() != (source / "backend.py").resolve():
+        raise RuntimeError("incorrect NeMo backend module")
+    import onnx
+    import onnxruntime as ort
+    import torch
+    from gliner2 import GLiNER2
+
+    torch.set_num_threads(1)
+    model = GLiNER2.from_pretrained(args.snapshot, map_location="cpu").eval()
+    if any(p.is_floating_point() and p.dtype != torch.float32 for p in model.parameters()):
+        raise RuntimeError("non-FP32 model parameters")
+    if (backend.MODEL_ID, backend.MODEL_REVISION) != (MODEL, REVISION):
+        raise RuntimeError("NeMo checkpoint differs from qualification pin")
+    report.update(
+        checkpoint={"model": MODEL, "revision": REVISION, "assets": assets,
+                    "manifest_sha256": sha(args.assets)},
+        versions={n: version(n) for n in ("gliner2", "torch", "transformers", "tokenizers", "onnx", "onnxruntime")},
+        nemo=NE_MO, dtype="float32", provider="CPUExecutionProvider", threshold=THRESHOLD,
+        logit_atol=LOGIT_ATOL, logit_rtol=LOGIT_RTOL, score_atol=SCORE_ATOL,
+        cases=[], tensor_diffs=[], graphs={},
+    )
+
+    class Encoder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.encoder = model.encoder
+
+        def forward(self, ids, mask):
+            return self.encoder(input_ids=ids, attention_mask=mask).last_hidden_state
+
+    class Head(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.count_pred = model.count_pred
+            self.count_embed = model.count_embed
+            self.span_rep = model.span_rep
+
+        def forward(self, tokens, schema):
+            # For entities, official runtime consumes only the first causal
+            # count step (if argmax > 0). Compute the count logits separately.
+            count_logits = self.count_pred(schema[:1])
+            queries = self.count_embed(schema[1:], 1)
+            logits = self.span_rep.score_queries(tokens.unsqueeze(0), queries, mask_invalid=True)
+            return count_logits, logits[0]
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    sessions, official_batches, official_heads = {}, [], []
+    original_encoder = model.encode_tokens
+    original_head = model._compute_direct_span_logits_batched
+
+    def session(name, wrapper, inputs, input_names, output_names, axes):
+        if name not in sessions:
+            report["stage"] = "export_" + name
+            path = args.output / f"{name}.onnx"
+            torch.onnx.export(wrapper.eval(), inputs, str(path), opset_version=17,
+                              dynamo=False, input_names=input_names, output_names=output_names,
+                              dynamic_axes=axes, external_data=False)
+            graph = onnx.load(path, load_external_data=False)
+            onnx.checker.check_model(graph)
+            for weight in graph.graph.initializer:
+                if weight.data_type in (onnx.TensorProto.FLOAT16, onnx.TensorProto.BFLOAT16):
+                    raise RuntimeError(f"non-FP32 weight in {name}")
+            report["graphs"][name] = {
+                "sha256": sha(path),
+                "operators": sorted({f"{n.domain or 'ai.onnx'}:{n.op_type}" for n in graph.graph.node}),
+                "inputs": input_names, "outputs": output_names,
+            }
+            del graph
+            report["stage"] = "load_" + name
+            sessions[name] = ort.InferenceSession(str(path), sess_options=options,
+                                                  providers=["CPUExecutionProvider"])
+        report["stage"] = "run_" + name
+        return [
+            torch.from_numpy(v) for v in sessions[name].run(None, dict(zip(input_names, (x.numpy() for x in inputs), strict=True)))
+        ]
+
+    def tensor_diff(label, a, b):
+        if a.shape != b.shape or a.dtype != b.dtype:
+            report["tensor_diffs"].append({"stage": label, "error": "shape_dtype", "A": [list(a.shape), str(a.dtype)], "B": [list(b.shape), str(b.dtype)]})
+            return
+        finite = torch.isfinite(a)
+        if not (torch.equal(finite, torch.isfinite(b)) and torch.equal(a[~finite], b[~finite])):
+            report["tensor_diffs"].append({"stage": label, "error": "nonfinite_mask"})
+            return
+        if not torch.allclose(a[finite], b[finite], atol=LOGIT_ATOL, rtol=LOGIT_RTOL):
+            report["tensor_diffs"].append({"stage": label, "error": "numeric", "max_abs": (a[finite] - b[finite]).abs().max().item()})
+
+    def batch_trace(batch):
+        return {
+            "ids": batch.input_ids.tolist(),
+            "mask": batch.attention_mask.tolist(),
+            "schema_tokens": batch.schema_tokens_list,
+            "window_model_text": batch.original_texts,
+            "text_word_indices": batch.text_word_indices.tolist(),
+            "text_word_mask": batch.text_word_mask.tolist(),
+            "schema_special_indices": batch.schema_special_indices,
+            "query_marker_indices": batch.query_marker_indices.tolist(),
+            "query_marker_mask": batch.query_marker_mask.tolist(),
+            "text_tokens": batch.text_tokens,
+            "start": batch.start_mappings,
+            "end": batch.end_mappings,
+        }
+
+    def encode_a(_self, batch, hidden_states=None):
+        value = original_encoder(batch, hidden_states)
+        official_batches.append((batch_trace(batch), value))
+        return value
+
+    def head_a(_self, batch, tokens, schemas):
+        value = original_head(batch, tokens, schemas)
+        official_heads.append(value)
+        return value
+
+    enc_index = head_index = 0
+
+    def encode_b(_self, batch, hidden_states=None):
+        nonlocal enc_index
+        if hidden_states is not None:
+            raise RuntimeError("unexpected external hidden_states")
+        trace, reference = official_batches[enc_index]
+        enc_index += 1
+        if trace != batch_trace(batch):
+            raise RuntimeError("Python preprocessing changed across A/B")
+        (value,) = session("encoder", Encoder(), (batch.input_ids, batch.attention_mask),
+                           ["ids", "mask"], ["hidden"],
+                           {"ids": {0: "B", 1: "T"}, "mask": {0: "B", 1: "T"}, "hidden": {0: "B", 1: "T"}})
+        tensor_diff("encoder", reference, value)
+        return value
+
+    def head_b(_self, batch, tokens, schemas):
+        nonlocal head_index
+        ref_logits, ref_counts = official_heads[head_index]
+        head_index += 1
+        logits, counts = [], []
+        for i in range(len(batch)):
+            if list(batch.task_types[i]) != ["entities"]:
+                raise RuntimeError("N2 adapter only supports one entities schema")
+            if tokens[i].numel() == 0:
+                counts.append([0])
+                logits.append([None])
+                continue
+            schema = torch.stack(schemas[i][0])
+            count_logits, raw = session(
+                "head", Head(), (tokens[i], schema), ["tokens", "schema"], ["count_logits", "span_logits"],
+                {"tokens": {0: "W"}, "schema": {0: "schema_tokens"}, "span_logits": {0: "labels", 1: "W"}},
+            )
+            count = int(count_logits.argmax(dim=-1).item())
+            counts.append([count])
+            value = raw.unsqueeze(0) if count > 0 else None
+            logits.append([value])
+            reference = ref_logits[i][0]
+            if reference is not None and value is not None:
+                tensor_diff("span_logits", reference, value)
+                mask = torch.isfinite(reference) & torch.isfinite(value)
+                pa, pb = reference[mask].sigmoid(), value[mask].sigmoid()
+                crossing = (pa >= THRESHOLD) != (pb >= THRESHOLD)
+                if crossing.any():
+                    # Window-local tensor coordinates: count slot, label, word start, width offset.
+                    indices = torch.nonzero(mask)[crossing].tolist()
+                    report["tensor_diffs"].extend(
+                        {"stage": "span_logits", "error": "threshold_crossing", "coordinates": pos,
+                         "A": av, "B": bv}
+                        for pos, av, bv in zip(indices, pa[crossing].tolist(), pb[crossing].tolist(), strict=True)
+                    )
+        if counts != ref_counts:
+            report["tensor_diffs"].append({"stage": "head", "error": "count_argmax", "A": ref_counts, "B": counts})
+        return logits, counts
+
+    docs = witnesses()
+    report["fixtures"] = [{"sha256": hashlib.sha256(doc.encode()).hexdigest(),
+                           "chars": len(doc), "utf8_bytes": len(doc.encode())}
+                          for doc in docs]
+    report["windows"] = [
+        {"document": window.text_index,
+         "char": [window.offset, window.offset + len(window.text)],
+         "utf8": [len(doc[:pos].encode()) for pos in (window.offset, window.offset + len(window.text))]}
+        for i, doc in enumerate(docs)
+        for window in backend._create_text_chunks(i, doc, 128, 32, model.processor.word_splitter)
+    ]
+    # Both single and mixed padded encoder batches, with a second label order
+    # to exercise alias fan-out and the dynamic head label dimension.
+    with torch.inference_mode():
+        for size, labels in ((1, LABELS), (32, LABELS), (3, list(reversed(LABELS[:-3])))):
+            official_batches.clear()
+            official_heads.clear()
+            enc_index = head_index = 0
+            kwargs = dict(labels=labels, threshold=THRESHOLD, chunk_length=128,
+                          overlap=32, flat_ner=False, inference_batch_size=size)
+            report["stage"] = "reference_A"
+            model.encode_tokens = types.MethodType(encode_a, model)
+            model._compute_direct_span_logits_batched = types.MethodType(head_a, model)
+            a = record_entities(backend.detect_entities_for_texts(model, docs, **kwargs), docs)
+            case = {"inference_batch_size": size, "labels": labels,
+                    "A": a, "B": None, "differences": None,
+                    "preprocessing": [trace for trace, _ in official_batches]}
+            report["cases"].append(case)
+            report["stage"] = "conversion_B"
+            model.encode_tokens = types.MethodType(encode_b, model)
+            model._compute_direct_span_logits_batched = types.MethodType(head_b, model)
+            b = record_entities(backend.detect_entities_for_texts(model, docs, **kwargs), docs)
+            if (enc_index, head_index) != (len(official_batches), len(official_heads)):
+                raise RuntimeError("A/B batch coverage mismatch")
+            case.update(B=b, differences=compare_entities(a, b))
+    exercised = (
+        set(sessions) == {"encoder", "head"}
+        and any(any(case["A"]) for case in report["cases"])
+        and any(len(batch["ids"]) > 1 for case in report["cases"] for batch in case["preprocessing"])
+    )
+    report["exercised_required_graphs_and_batches"] = exercised
+    report["qualified_ab"] = exercised and not report["tensor_diffs"] and not any(
+        case["differences"] for case in report["cases"]
+    )
+    report["stage"] = "completed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--nemo-src", type=Path, required=True)
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--assets", type=Path, default=Path(__file__).with_name("assets.json"))
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=False)
+    report = {"qualified_ab": False, "stage": "provisioning"}
+    try:
+        run(args, report)
+    except Exception as error:
+        report["failure"] = {"type": type(error).__name__, "detail": str(error)}
+        raise
+    finally:
+        (args.output / "ab-report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return 0 if report["qualified_ab"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
