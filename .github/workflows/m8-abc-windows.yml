@@ -1,0 +1,69 @@
+name: M8 · Banc A/B/C Windows isolé
+on:
+  push:
+    branches:
+      - bench/m8-abc-windows
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: m8-abc-windows
+  cancel-in-progress: false
+jobs:
+  public-benchmark:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/bench/m8-abc-windows'
+    runs-on: windows-2022
+    timeout-minutes: 345
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Configure pinned MSVC Rust and hosted LLVM for the CPU benchmark
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) { throw 'CMake is missing on the Windows runner.' }
+          $llvm = Join-Path $env:ProgramFiles 'LLVM/bin'
+          if (!(Test-Path -LiteralPath (Join-Path $llvm 'libclang.dll'))) { throw 'Hosted libclang.dll is missing.' }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+          $llvm >> $env:GITHUB_PATH
+      - name: Verify the native gate and public assets, then run all three arms on the same host
+        timeout-minutes: 320
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: py -3 benchmarks/legal-fr-synth/run_m8_abc.py hosted
+      - name: Archive explicit public metrics and provenance only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: m8-abc-windows-public-metrics
+          retention-days: 90
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/m8-abc-reports/windows-gate.json
+            ${{ runner.temp }}/m8-abc-reports/provenance.json
+            ${{ runner.temp }}/m8-abc-reports/development-smoke/A.json
+            ${{ runner.temp }}/m8-abc-reports/development-smoke/B.json
+            ${{ runner.temp }}/m8-abc-reports/development-smoke/C.json
+            ${{ runner.temp }}/m8-abc-reports/development-smoke/comparison.json
+            ${{ runner.temp }}/m8-abc-reports/development-smoke/report.md
+            ${{ runner.temp }}/m8-abc-reports/validation/A.json
+            ${{ runner.temp }}/m8-abc-reports/validation/B.json
+            ${{ runner.temp }}/m8-abc-reports/validation/C.json
+            ${{ runner.temp }}/m8-abc-reports/validation/comparison.json
+            ${{ runner.temp }}/m8-abc-reports/validation/report.md
+            ${{ runner.temp }}/m8-abc-reports/qualification/A.json
+            ${{ runner.temp }}/m8-abc-reports/qualification/B.json
+            ${{ runner.temp }}/m8-abc-reports/qualification/C.json
+            ${{ runner.temp }}/m8-abc-reports/qualification/comparison.json
+            ${{ runner.temp }}/m8-abc-reports/qualification/report.md
