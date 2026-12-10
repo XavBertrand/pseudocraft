@@ -163,6 +163,8 @@ pub struct DetectionReport {
     recovery_budget: RecoveryBudget,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
+    homonym_reviews: std::collections::BTreeSet<ByteSpan>,
+    #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
     identity_claims: BTreeMap<ByteSpan, Vec<detection::Identity>>,
@@ -172,6 +174,8 @@ pub struct DetectionReport {
     review_prepared: bool,
     #[serde(skip)]
     export_guard: Vec<ByteSpan>,
+    #[serde(skip)]
+    guard_context_conflicts: Vec<ByteSpan>,
     #[serde(skip)]
     source_digest: [u8; 32],
     // Restored reviews keep their own occurrence namespace while their
@@ -187,6 +191,12 @@ impl DetectionReport {
     /// Historical snapshots created without the register do not recreate it.
     pub fn observations(&self) -> &[observations::Observation] {
         &self.observations
+    }
+
+    /// Guard masks also applied over an explicitly rejected contextual role.
+    /// These are diagnostic source spans; they never waive a protection.
+    pub fn guard_context_conflicts(&self) -> &[ByteSpan] {
+        &self.guard_context_conflicts
     }
 
     pub fn recovery_budget(&self) -> RecoveryBudget {

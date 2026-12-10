@@ -214,6 +214,9 @@ impl TxtSession {
                         };
                         protection_candidate_count += 1;
                         let location = (item.span, item.category);
+                        if report.homonym_reviews.contains(&item.span) {
+                            continue;
+                        }
                         if locally_incompatible.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
                             && !locally_supported.get(&location).is_some_and(|owners| owners.contains(owner.as_str()))
                             && !report.review_choices.get(&item.span).is_some_and(
@@ -254,7 +257,9 @@ impl TxtSession {
                         });
                     }
                 }
+                let ambiguity = report.homonym_reviews.contains(&item.span);
                 let conflict = conflicts.contains(&item.span)
+                    || ambiguity
                     || protection_candidate_count > 1
                     || prior.has_alias_owner(key.0, &key.1)
                     || report
@@ -274,7 +279,7 @@ impl TxtSession {
                     ReviewReason::AmbiguousIdentity
                 };
                 let can_mask_ambiguous_person = item.category == Category::Person
-                    && (protection_candidate_count > 1
+                    && (ambiguity || protection_candidate_count > 1
                         || report
                             .identity_claims
                             .get(&item.span)

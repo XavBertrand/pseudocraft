@@ -12,6 +12,7 @@ pub enum ObservationOrigin {
     Propagation,
     RecoveryHint,
     RecoveryModel,
+    IdentityReconciliation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,6 +44,8 @@ pub enum Evidence {
     NoPropagationOutcome,
     ReconciledRuleField,
     ContradictoryTitle,
+    ContradictoryFullName,
+    ModelOrRuleProtection,
     RecoveryWindowTooLarge,
     RecoveryModelUnavailable,
     RecoveryUnconfirmed,

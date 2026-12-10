@@ -677,3 +677,149 @@ fn explicit_alias_keeps_the_destination_spelling_after_an_earlier_mention_is_lin
         .and_then(|segment| segment.original_pseudonym.as_deref());
     assert_eq!(at_destination, Some(suggestion.rendered.as_str()));
 }
+
+struct AllOccurrences<'a>(&'a [(&'a str, f32)]);
+
+impl InferenceEngine for AllOccurrences<'_> {
+    fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Ok(self
+            .0
+            .iter()
+            .flat_map(|&(value, score)| {
+                input
+                    .text
+                    .match_indices(value)
+                    .map(move |(start, _)| EntitySpan {
+                        start,
+                        end: start + value.len(),
+                        label: "person".to_owned(),
+                        score,
+                    })
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn same_full_spelling_with_contradictory_titles_stays_protected_without_merging() {
+    let source = "M. Alex Bredon confirme.\nMme Alex Bredon signe.\n";
+    let mut session = TxtSession::with_seed([41; 32]);
+    let first = "Alex Bredon confirme.";
+    let original = process(
+        first.as_bytes(),
+        &mut AllOccurrences(&[("Alex Bredon", 0.97)]),
+        &mut session,
+    )
+    .unwrap();
+    let historical = TxtSession::from_snapshot(session.snapshot()).unwrap();
+
+    let report = session
+        .detect(
+            source.as_bytes(),
+            &mut AllOccurrences(&[("Alex Bredon", 0.97)]),
+        )
+        .unwrap();
+    assert!(report.entities.is_empty());
+    assert_eq!(report.identifier_reviews().len(), 2);
+    let basis = anonym_core::txt::ReviewBasis::capture(&report).unwrap();
+    let mut legacy = serde_json::to_value(&basis).unwrap();
+    legacy.as_object_mut().unwrap().remove("homonym_reviews");
+    let legacy: anonym_core::txt::ReviewBasis = serde_json::from_value(legacy).unwrap();
+    let mut restored_legacy = legacy
+        .restore(source.as_bytes(), &historical, &session)
+        .unwrap();
+    let historical_plan = session
+        .prepare_review(source.as_bytes(), &mut restored_legacy)
+        .unwrap();
+    assert!(
+        historical_plan
+            .pending
+            .iter()
+            .all(|item| !item.candidates.is_empty()),
+        "older reviews keep their recorded owner choices"
+    );
+    let mut tampered = serde_json::to_value(&basis).unwrap();
+    tampered["homonym_reviews"] = serde_json::json!([{"start": 0, "end": 1}]);
+    let tampered: anonym_core::txt::ReviewBasis = serde_json::from_value(tampered).unwrap();
+    assert!(matches!(
+        tampered.restore(source.as_bytes(), &historical, &session),
+        Err(TxtError::Integrity)
+    ));
+    let persisted = serde_json::to_vec(&basis).unwrap();
+    let basis: anonym_core::txt::ReviewBasis = serde_json::from_slice(&persisted).unwrap();
+    let known = basis
+        .restore(source.as_bytes(), &historical, &session)
+        .unwrap();
+    let mut reloaded = known.clone();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut reloaded)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 2);
+    assert!(plan.pending.iter().all(|item| {
+        let wire = serde_json::to_value(item).unwrap();
+        item.candidates.is_empty()
+            && wire["canExcludeAsFalsePositive"] == false
+            && wire["canMaskAmbiguousPerson"] == true
+    }));
+    assert_eq!(
+        reloaded
+            .resolve_export_review(
+                source.as_bytes(),
+                &plan,
+                &[ReviewDecision::Automatic; 2],
+                &known
+            )
+            .unwrap(),
+        2
+    );
+    let output = session.rewrite(source.as_bytes(), reloaded).unwrap();
+    let output_text = std::str::from_utf8(&output.bytes).unwrap();
+    let masks: Vec<_> = output_text
+        .split_whitespace()
+        .filter(|value| value.starts_with("[IDENTITE_A_VERIFIER_"))
+        .collect();
+    assert_eq!(masks.len(), 2);
+    assert_ne!(masks[0], masks[1]);
+    assert_eq!(output.restore(output_text).plain_text, source);
+    assert_eq!(
+        historical
+            .restore(std::str::from_utf8(&original.bytes).unwrap())
+            .plain_text,
+        first
+    );
+}
+
+#[test]
+fn the_guard_reports_a_contextual_disagreement_without_waiving_protection() {
+    let source = "Claire Maire confirme.\nFonction : Maire.\n";
+    let mut session = TxtSession::with_seed([41; 32]);
+    let known = session
+        .detect(
+            source.as_bytes(),
+            &mut AllOccurrences(&[("Claire Maire", 0.98), ("Maire", 0.89)]),
+        )
+        .unwrap();
+    let mut report = known.clone();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert!(plan.pending.is_empty());
+    assert_eq!(
+        report
+            .resolve_export_review(source.as_bytes(), &plan, &[], &known)
+            .unwrap(),
+        1
+    );
+    let [span] = report.guard_context_conflicts() else {
+        panic!("expected guarded role disagreement");
+    };
+    assert_eq!(span.start, source.rfind("Maire").unwrap());
+    assert_eq!(&source[span.start..span.end], "Maire");
+    let output = session.rewrite(source.as_bytes(), report).unwrap();
+    assert_eq!(
+        output
+            .restore(std::str::from_utf8(&output.bytes).unwrap())
+            .plain_text,
+        source
+    );
+}

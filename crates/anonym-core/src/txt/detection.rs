@@ -25,10 +25,10 @@ use super::{
     arbitration::{Reconciliation, reconcile, structured},
     decode,
     identity::{
-        AliasLists, PersonCues, following_legal_form, organization_name, organization_owners,
-        organization_seed, organization_spelling, person_name, person_owners, person_spelling,
-        preceding_legal_form, remove_accents, same_person_spelling, spelled_medical_title,
-        surname_particle,
+        AliasLists, PersonCues, following_legal_form, incompatible_full_names, organization_name,
+        organization_owners, organization_seed, organization_spelling, person_name, person_owners,
+        person_spelling, preceding_legal_form, remove_accents, same_person_spelling,
+        spelled_medical_title, surname_particle,
     },
     name_recovery,
     observations::{
@@ -538,16 +538,19 @@ pub(super) fn detect_with_history(
             );
         }
     }
+    let homonym_reviews = incompatible_full_names(text, &identifier_reviews);
     Ok(DetectionReport {
         entities,
         observations: observations.into_observations(),
         recovery_budget,
         identifier_reviews,
+        homonym_reviews,
         reviewed_aliases: Vec::new(),
         identity_claims,
         review_choices: BTreeMap::new(),
         review_prepared: false,
         export_guard: Vec::new(),
+        guard_context_conflicts: Vec::new(),
         source_digest: Sha256::digest(input).into(),
         historical_occurrence_scope: None,
         dictionary_digest: None,
@@ -1367,6 +1370,23 @@ pub(super) fn propagate(
     let mut conflicts = history.map_or_else(BTreeMap::new, |history| {
         reconcile_history(text, &seeds, history, &mut people, &mut organizations)
     });
+    let homonyms = incompatible_full_names(text, &seeds);
+    for &span in &homonyms {
+        conflicts.entry(span).or_default();
+        if let Some(registry) = observations.as_deref_mut() {
+            let observation = registry.add(
+                span,
+                Category::Person,
+                ObservationOrigin::IdentityReconciliation,
+                None,
+                vec![ObservationEvidence::ModelOrRuleProtection],
+            );
+            observation
+                .against
+                .push(ObservationEvidence::ContradictoryFullName);
+            observation.admission = Admission::ReviewRequired;
+        }
+    }
     let mut reviews: Vec<_> = seeds
         .iter()
         .filter(|seed| conflicts.contains_key(&seed.span))
@@ -1382,6 +1402,12 @@ pub(super) fn propagate(
                 .entry(key.clone())
                 .or_default()
                 .insert(seed.category);
+        }
+        if homonyms.contains(&seed.span) {
+            // Keep an exact-spelling lead for sensitivity, but never let the
+            // automatic owner of a conflicting homonym generate shorter names.
+            claims.repeat_person(surface, &key, RepeatPerson::Review);
+            continue;
         }
         // A weaker plausible full person can block an alias. It cannot establish one.
         if seed.category == Category::Person

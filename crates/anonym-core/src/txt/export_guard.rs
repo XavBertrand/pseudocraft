@@ -1,6 +1,7 @@
 use super::{
     ByteSpan, Category, Detection, DetectionReport, TxtError, decode,
     identity::{person_name, surname_particle},
+    observations::{Admission, Evidence},
     protected::ProtectedRanges,
     review::{ReviewDecision, ReviewPlan, identity_category},
     rules,
@@ -211,6 +212,15 @@ impl DetectionReport {
             .chain(&staged.entities)
             .cloned()
             .collect();
+        let contextual_rejections: BTreeSet<_> = known
+            .observations()
+            .iter()
+            .filter(|item| {
+                item.admission == Admission::Rejected(Evidence::ExplicitNonNominativeRole)
+            })
+            .map(|item| item.evaluated.0)
+            .collect();
+        staged.guard_context_conflicts.clear();
         let mut additions = Vec::new();
         let mut added_end = 0;
         for span in name_hits(text, &anchors)? {
@@ -233,6 +243,9 @@ impl DetectionReport {
                 continue;
             }
             added_end = span.end;
+            if contextual_rejections.contains(&span) {
+                staged.guard_context_conflicts.push(span);
+            }
             required.push(span);
             additions.push(Detection::manual(span, Category::Person));
             staged

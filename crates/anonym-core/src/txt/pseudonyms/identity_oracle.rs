@@ -89,8 +89,11 @@ impl TxtSession {
                 identity_claims.get(&item.span).map(Vec::len),
             );
         }
+        let homonym_reviews =
+            crate::txt::identity::incompatible_full_names(text, &identifier_reviews);
         Ok(DetectionReport {
             entities,
+            homonym_reviews,
             observations: Default::default(),
             recovery_budget: Default::default(),
             identifier_reviews,
@@ -99,6 +102,7 @@ impl TxtSession {
             review_choices: BTreeMap::new(),
             review_prepared: false,
             export_guard: Vec::new(),
+            guard_context_conflicts: Vec::new(),
             source_digest: Sha256::digest(input).into(),
             historical_occurrence_scope: None,
             dictionary_digest: Some(self.dictionary_digest()?),
