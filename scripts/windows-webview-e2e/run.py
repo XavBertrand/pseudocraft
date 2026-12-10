@@ -449,9 +449,9 @@ def run(args, driver):
     restored = "//div[@role='region' and @aria-label='Texte restauré']"
     install_restore_trace(driver)
     revision_evidence = []
-    for name, known_alias, projection in (
-        (export.name, first_emitted, old_projection),
-        (export_v2.name, second_emitted, new_projection),
+    for name, known_alias, projection, written in (
+        (export.name, first_emitted, old_projection, old_bytes),
+        (export_v2.name, second_emitted, new_projection, new_bytes),
     ):
         driver.locate("//select[@id='restoration-export']")
         choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(name) + ")]")
@@ -464,7 +464,14 @@ def run(args, driver):
         check("historical/current alias does not restore exactly", driver.script(
             '''return document.querySelector('[aria-label="Texte restauré"]').textContent;'''
         ) == "gabarit")
-        revision_evidence.append(qualify_restoration(driver, text_field, name, projection, accepted))
+        restored_projection = qualify_restoration(driver, text_field, name, projection, accepted)
+        restored_file = qualify_restoration(driver, text_field, name + " (written Markdown)",
+                                            written.decode("utf-8"), accepted)
+        check("file restoration did not use the producing projection's export and revision",
+              (restored_file["operationId"], restored_file["revisionId"])
+              == (restored_projection["operationId"], restored_projection["revisionId"]))
+        restored_projection["passed"] = restored_projection["passed"] and restored_file["passed"]
+        revision_evidence.append(restored_projection)
     check("historical exports did not use independent operations and revisions",
           len({(item["operationId"], item["revisionId"]) for item in revision_evidence}) == 2
           and len({item["revisionId"] for item in revision_evidence}) == 2)
@@ -849,8 +856,13 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
     ))
     text_field = "//textarea[@id='llm-response']"
     install_restore_trace(driver)
-    check("reviewed batch projection did not restore exactly",
-          qualify_restoration(driver, text_field, export.name, projection, accepted)["passed"])
+    restored_projection = qualify_restoration(driver, text_field, export.name, projection, accepted)
+    restored_file = qualify_restoration(driver, text_field, export.name + " (written Markdown)",
+                                        output.decode("utf-8"), accepted)
+    check("reviewed batch projection or Markdown did not restore exactly",
+          restored_projection["passed"] and restored_file["passed"]
+          and (restored_file["operationId"], restored_file["revisionId"])
+          == (restored_projection["operationId"], restored_projection["revisionId"]))
     print("PASS: native single/multiple drags, direct grouping, Markdown, full process restart and exact restoration", flush=True)
 
 
@@ -908,10 +920,13 @@ def qualify_restoration(driver, text_field, filename, projection, accepted):
     read_value = "return document.querySelector('#llm-response').value;"
     operation = driver.script("return document.querySelector('#restoration-export').value;")
     check("restoration did not bind an explicit export operation", operation)
-    driver.clear(text_field)
-    cleared = driver.script(read_value)
-    driver.type(text_field, projection)
-    legacy = driver.script(read_value)
+    erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
+    if driver.script(read_value):
+        driver.click(erase)
+    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
+    driver.script("window.__syntheticRestoreTrace.length = 0;")
+    paste_synthetic_restoration(driver, text_field, projection)
+    readback = driver.script(read_value)
 
     def trace(label, value):
         snapshot = None
@@ -925,7 +940,7 @@ def qualify_restoration(driver, text_field, filename, projection, accepted):
                         busy: element?.getAttribute('aria-busy') === 'true',
                         requests: records.length,
                         last: records.at(-1) ? {text: records.at(-1).text, target: records.at(-1).target} : null};
-            """, operation, value)
+            """, operation, projection)
             if snapshot["record"] and snapshot["record"].get("complete") and not snapshot["busy"]:
                 break
             time.sleep(.2)
@@ -953,19 +968,37 @@ def qualify_restoration(driver, text_field, filename, projection, accepted):
                 and all(evidence[key]["exact"] for key in ("input", "sent", "rust_plain", "rust_segments", "react")),
         }
 
-    print("Native restore clear: " + json.dumps(
-        {"export": filename, **exact_text_evidence("", cleared)}, sort_keys=True), flush=True)
-    evidence = trace("legacy", legacy)
-    if legacy == projection:
-        return evidence
-    # The legacy sequence failed at the textarea. Use the existing React reset
-    # action followed by true WebDriver input, never a DOM setter.
-    erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
-    if legacy:
-        driver.click(erase)
-    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
-    driver.type(text_field, projection)
-    return trace("visible reset", driver.script(read_value))
+    return trace("native paste", readback)
+
+
+def paste_synthetic_restoration(driver, xpath, text):
+    # The only clipboard we overwrite is the disposable hosted Windows runner.
+    check("synthetic clipboard exercise requires a hosted Windows runner",
+          os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
+          and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false, $true)
+$exact = [Console]::In.ReadToEnd()
+if (!$exact) { throw 'Synthetic paste fixture is empty' }
+[System.Windows.Forms.Clipboard]::SetText($exact, [System.Windows.Forms.TextDataFormat]::UnicodeText)
+if (![String]::Equals($exact,
+    [System.Windows.Forms.Clipboard]::GetText([System.Windows.Forms.TextDataFormat]::UnicodeText),
+    [StringComparison]::Ordinal)) { throw 'Synthetic clipboard readback differs' }
+"""], input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=10)
+    driver.click(xpath)
+    check("restoration textarea does not have focus", driver.script(
+        "return document.activeElement === document.querySelector('#llm-response');"))
+    driver.cmd(driver.session + "/actions", {"actions": [
+        {"type": "key", "id": "keyboard", "actions": [
+            {"type": "keyDown", "value": "\ue009"},
+            {"type": "keyDown", "value": "v"}, {"type": "keyUp", "value": "v"},
+            {"type": "keyUp", "value": "\ue009"},
+        ]},
+    ]})
+    driver.actions += 1
 
 
 FORM = "//form[contains(@class,'review-selection-action')]"
