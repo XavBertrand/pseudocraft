@@ -2,6 +2,7 @@ use super::{
     ByteSpan, Category, Confidence, Detection, DetectionSource,
     date::{ParsedDate, date_value_pattern},
     identity::person_name,
+    observations::{Admission, Evidence, ObservationRegistry},
     protected::tabular_header_labels,
     surface::{boundary, canonical},
 };
@@ -25,6 +26,13 @@ pub(super) const MONTHS: [&str; 12] = [
 ];
 
 pub(super) fn detections(text: &str) -> Vec<Detection> {
+    detections_observed(text, None)
+}
+
+pub(super) fn detections_observed(
+    text: &str,
+    mut observations: Option<&mut ObservationRegistry>,
+) -> Vec<Detection> {
     static RULES: LazyLock<Vec<(Category, Regex)>> = LazyLock::new(|| {
         use Category::*;
         [
@@ -77,23 +85,27 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
                 start: value.start(),
                 end: value.end(),
             };
-            if !boundary(text, span.start, span.end, false)
-                || !valid(
-                    *category,
-                    value.as_str(),
-                    &text[..span.start],
-                    &text[span.end..],
-                )
-            {
-                continue;
-            }
-            result.push(Detection {
+            let item = Detection {
                 span,
                 category: *category,
                 confidence: Confidence(1.0),
                 source: DetectionSource::Rule,
                 identity: None,
-            });
+            };
+            let accepted = boundary(text, span.start, span.end, false)
+                && valid(
+                    *category,
+                    value.as_str(),
+                    &text[..span.start],
+                    &text[span.end..],
+                );
+            if !accepted {
+                if let Some(registry) = observations.as_deref_mut() {
+                    registry.rule(&item).reject(Evidence::RuleValidation);
+                }
+                continue;
+            }
+            result.push(item);
         }
     }
     let mut fields = school_fields(text);
@@ -105,17 +117,28 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
         .map(|field| field.span)
         .collect();
     result.retain(|candidate| {
-        candidate.category != Category::Address
+        let keep = candidate.category != Category::Address
             || address_fields
                 .get(address_fields.partition_point(|field| field.end <= candidate.span.start))
                 .is_none_or(|field| {
                     field.start > candidate.span.start || field.end < candidate.span.end
-                })
+                });
+        if !keep && let Some(registry) = observations.as_deref_mut() {
+            registry
+                .rule(candidate)
+                .reject(Evidence::ReconciledRuleField);
+        }
+        keep
     });
     result.extend(fields);
     result.extend(wrapped_phone_values(text));
     result.extend(dash_wrapped_phone_values(text));
     result.extend(typed_table_values(text));
+    if let Some(registry) = observations {
+        for item in &result {
+            registry.rule(item).admission = Admission::Accepted;
+        }
+    }
     result
 }
 

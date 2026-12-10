@@ -4,6 +4,7 @@ use super::{
     ByteSpan, Category, Confidence, Detection, DetectionSource, TxtError,
     detection::{Form, Identity},
     identity::{person_name, remove_accents, surname_particle},
+    observations::{Admission, Evidence, ObservationOrigin, ObservationRegistry},
     protected::ProtectedRanges,
     surface::{canonical, restoration_boundary},
 };
@@ -255,6 +256,7 @@ pub(super) fn recover(
     pending: &[Detection],
     protected: &ProtectedRanges,
     engine: &mut dyn InferenceEngine,
+    registry: &mut ObservationRegistry,
 ) -> Result<Vec<Recovery>, TxtError> {
     let index = Index::new(text, entities);
     let mut occupied: Vec<_> = entities
@@ -379,12 +381,30 @@ pub(super) fn recover(
     let mut reads = BTreeMap::new();
     let mut enabled = true;
     for (span, hint) in ranked {
+        let evidence = [
+            (hint.formatting, Evidence::Formatting),
+            (hint.field, Evidence::ExplicitField),
+            (hint.complete, Evidence::NamePair),
+        ]
+        .into_iter()
+        .filter_map(|(present, evidence)| present.then_some(evidence))
+        .collect();
+        let id = registry.len();
+        let observation = registry.add(
+            span,
+            Category::Person,
+            ObservationOrigin::RecoveryHint,
+            None,
+            evidence,
+        );
+        observation.identities.extend(hint.owners.iter().cloned());
         trace_recovery!(span, Proposed);
         if selected
             .range(..span.end)
             .next_back()
             .is_some_and(|(_, item)| item.detection.span.end > span.start)
         {
+            observation.reject(Evidence::OverlappingWinner);
             trace_recovery!(span, OverlappingWinner);
             continue;
         }
@@ -392,11 +412,13 @@ pub(super) fn recover(
         // Two exactly matching name components already suffice to request
         // neutral masking; save the model budget for uncertain cases.
         if hint.formatting && person_name(plain).is_some() {
+            observation.admission = Admission::ReviewRequired;
             trace_recovery!(span, RecoveryFormatting);
             push_recovery(&mut selected, span, hint.owners);
             continue;
         }
         if span.end - span.start > MAX_WINDOW_BYTES {
+            observation.reject(Evidence::RecoveryWindowTooLarge);
             trace_recovery!(span, RecoveryWindowTooLarge);
             continue;
         }
@@ -412,6 +434,7 @@ pub(super) fn recover(
                 #[cfg(not(feature = "identity-diagnostics"))]
                 let output = engine.reread_people(excerpt, FLOOR);
                 let Some(predictions) = output? else {
+                    registry.at(id).reject(Evidence::RecoveryModelUnavailable);
                     trace_recovery!(span, RecoveryModelUnavailable);
                     // Inference engines that implement only the first pass
                     // cannot confirm this or any later window.
@@ -423,6 +446,16 @@ pub(super) fn recover(
                     if prediction.label != "person" {
                         return Err(InferenceError::InvalidOutput.into());
                     }
+                    registry.add(
+                        ByteSpan {
+                            start: prediction.start + context.start,
+                            end: prediction.end + context.start,
+                        },
+                        Category::Person,
+                        ObservationOrigin::RecoveryModel,
+                        Confidence::new(prediction.score),
+                        vec![Evidence::ModelPrediction],
+                    );
                 }
                 slot.insert(predictions);
             }
@@ -445,9 +478,13 @@ pub(super) fn recover(
         // Glyph confusions or isolated tokens need additional contextual
         // evidence from the separate model pass. No automatic identity link.
         if confirmation {
+            let observation = registry.at(id);
+            observation.favorable.push(Evidence::ModelPrediction);
+            observation.admission = Admission::ReviewRequired;
             trace_recovery!(span, RecoveryModelConfirmed);
             push_recovery(&mut selected, span, hint.owners);
         } else {
+            registry.at(id).reject(Evidence::RecoveryUnconfirmed);
             trace_recovery!(span, RecoveryModelUnconfirmed);
         }
     }

@@ -68,8 +68,13 @@ impl TxtSession {
         for seed in &seeds {
             emit(|| Event::detection(seed, Stage::SeedInput, Reason::Proposed));
         }
-        let (mut entities, mut identifier_reviews, identity_claims) =
-            propagate(text, seeds, &protected, Some(&self.revision.dictionary))?;
+        let (mut entities, mut identifier_reviews, identity_claims) = propagate(
+            text,
+            seeds,
+            &protected,
+            Some(&self.revision.dictionary),
+            None,
+        )?;
         identifier_reviews.sort_by_key(|item| (item.span, item.category));
         identifier_reviews.dedup_by_key(|item| (item.span, item.category));
         without_review_overlaps(&mut entities, &identifier_reviews);
@@ -86,6 +91,7 @@ impl TxtSession {
         }
         Ok(DetectionReport {
             entities,
+            observations: Default::default(),
             identifier_reviews,
             reviewed_aliases: Vec::new(),
             identity_claims,

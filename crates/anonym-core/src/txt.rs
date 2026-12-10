@@ -7,6 +7,7 @@ mod identity;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
 mod name_recovery;
+pub mod observations;
 mod protected;
 mod pseudonyms;
 mod review;
@@ -145,6 +146,8 @@ impl Detection {
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
+    #[serde(skip)]
+    observations: std::sync::Arc<[observations::Observation]>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
@@ -167,6 +170,12 @@ pub struct DetectionReport {
 }
 
 impl DetectionReport {
+    /// Original analysis evidence stays available for local, in-memory review.
+    /// Historical snapshots created without the register do not recreate it.
+    pub fn observations(&self) -> &[observations::Observation] {
+        &self.observations
+    }
+
     pub fn identifier_reviews(&self) -> &[Detection] {
         &self.identifier_reviews
     }

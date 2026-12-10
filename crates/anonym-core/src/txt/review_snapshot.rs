@@ -127,6 +127,7 @@ impl ReviewBasis {
         }
         Ok(DetectionReport {
             entities,
+            observations: Default::default(),
             identifier_reviews,
             identity_claims,
             reviewed_aliases: Vec::new(),
