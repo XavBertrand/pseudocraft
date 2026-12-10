@@ -2005,6 +2005,31 @@ describe("NeMo desktop entry", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("cancels a NeMo analysis of approved OCR text without losing the user’s corrections", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    let fail!: (error: unknown) => void;
+    service.approveOcrReview = vi.fn(() => new Promise<CaseReview>((_, reject) => { fail = reject; }));
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(ocrResult({
+      sessionId: 6, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Texte synthétique", bounds: [0.1, 0.1, 0.8, 0.2] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const ocr = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = ocr.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor, { target: { value: "Texte synthétique corrigé" } });
+    fireEvent.click(button("Pseudonymiser le document"));
+    await waitFor(() => expect(service.approveOcrReview).toHaveBeenCalled());
+    act(() => progress({ selection, importId: 17, stage: "nemo_detect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler l’import" }));
+    await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 17));
+    act(() => fail("import_cancelled"));
+    expect(await screen.findByText("Analyse annulée. Vos corrections sont conservées.")).toBeTruthy();
+    expect(editor.value).toBe("Texte synthétique corrigé");
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("labels a completed NeMo review with its profile and does not open a second M8 assistance path", async () => {
     const service = backend();
     withEngine(service, "nemo");
