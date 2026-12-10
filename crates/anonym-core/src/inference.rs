@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 pub mod chunks;
+pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
 
