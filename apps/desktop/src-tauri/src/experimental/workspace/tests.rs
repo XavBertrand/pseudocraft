@@ -1,3 +1,5 @@
+mod unassignment;
+
 use super::*;
 use anonym_core::inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
 use std::fs;
@@ -743,4 +745,1075 @@ fn desktop_pdf_review_identifies_the_wrapped_table_page() {
             .text
             .contains("Pièce\tObjet\tMontant\n1\tAffiche créée\t250 €")
     );
+}
+
+#[test]
+fn desktop_mapping_edits_publish_a_new_revision_without_rewriting_history() {
+    struct People;
+    impl InferenceEngine for People {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(["Alice Monval", "Marc Bruneval"]
+                .into_iter()
+                .filter_map(|name| {
+                    input.text.find(name).map(|start| EntitySpan {
+                        start,
+                        end: start + name.len(),
+                        label: "person".into(),
+                        score: 0.99,
+                    })
+                })
+                .collect())
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source_file = root.path().join("Convention.txt");
+    let source = "Alice Monval signe. Marc Bruneval répond.";
+    fs::write(&source_file, source).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Convention fictive").unwrap();
+    let scope = &case.selection;
+    let inspect = |workspace: &mut Workspace| {
+        let inspection = workspace.import_revision(scope).unwrap();
+        let revision = inspection.revision_id().to_owned();
+        let draft = inspection.inspect_txt(&source_file, &mut People).unwrap();
+        workspace.begin(scope, revision, draft).unwrap()
+    };
+    let before = inspect(&mut workspace);
+    workspace
+        .approve(scope, &before.token, ReviewEdits::default())
+        .unwrap();
+    let first = workspace
+        .export(scope, &before.token, root.path(), "avant.txt")
+        .unwrap();
+    let after = inspect(&mut workspace);
+    let edit = |item: &ReviewEntity| ByteSpan {
+        start: item.start,
+        end: item.end,
+    };
+    let anchor = edit(&after.entities[0]);
+    let target = anonym_core::txt::MappingTarget::Replacement {
+        anchor,
+        generation: 1,
+        alias: Some("Thaïs Rivecourt".into()),
+    };
+    let edits = ReviewEdits {
+        mapping: after
+            .entities
+            .iter()
+            .map(|item| MappingEdit {
+                span: edit(item),
+                target: target.clone(),
+            })
+            .collect(),
+        ..ReviewEdits::default()
+    };
+    workspace.approve(scope, &after.token, edits).unwrap();
+    let second = workspace
+        .export(scope, &after.token, root.path(), "apres.txt")
+        .unwrap();
+    let original_output = fs::read_to_string(root.path().join("avant.txt")).unwrap();
+    let revised_output = fs::read_to_string(root.path().join("apres.txt")).unwrap();
+    assert_ne!(original_output, revised_output);
+    assert!(revised_output.contains("Thaïs Rivecourt"));
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened = workspace
+        .open(Some(scope.case_id.clone()))
+        .unwrap()
+        .unwrap();
+    for (record, output) in [(first, original_output), (second, revised_output)] {
+        let target = RestoreTarget {
+            revision_id: record.details.unwrap().revision_id,
+            operation_id: Some(record.id),
+        };
+        let restored = workspace
+            .restore(&reopened.selection, &target, &output)
+            .unwrap();
+        assert_eq!(restored.plain_text, source);
+    }
+}
+
+#[test]
+fn historical_mapping_edit_starts_a_new_native_operation_and_keeps_both_revisions() {
+    use anonym_core::txt::MappingTarget;
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "Contact : premier@bureau.invalid. Marianne Vervain signe.";
+    fs::write(&source, original).unwrap();
+    let start = original.find("Marianne").unwrap();
+    let end = start + "Marianne Vervain".len();
+    let edits = |alias: &str, generation| ReviewEdits {
+        added: vec![ManualSpan {
+            start,
+            end,
+            category: Category::Person,
+            separate: false,
+        }],
+        mapping: vec![MappingEdit {
+            span: ByteSpan { start, end },
+            target: MappingTarget::Replacement {
+                anchor: ByteSpan { start, end },
+                generation,
+                alias: Some(alias.into()),
+            },
+        }],
+        ..ReviewEdits::default()
+    };
+
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    workspace
+        .approve(&case.selection, &review.token, edits("Nathalie Corran", 1))
+        .unwrap();
+    let first = workspace
+        .export(&case.selection, &review.token, root.path(), "ancien.txt")
+        .unwrap();
+    let first_revision = first.details.unwrap().revision_id;
+    let first_bytes = fs::read_to_string(root.path().join("ancien.txt")).unwrap();
+    assert!(first_bytes.contains("Nathalie Corran"));
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let view = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    assert!(
+        view.documents[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .can_edit_mappings
+    );
+    let reopened = workspace
+        .reopen_mappings(&view.selection, &first.id)
+        .unwrap();
+    assert_ne!(reopened.token, first.id);
+    assert_eq!(reopened.text, original);
+    let state = reopened.historical_edits.unwrap();
+    assert_eq!(state.added[0].start, start);
+    assert!(
+        matches!(&state.mapping[0].target, MappingTarget::Replacement { alias: Some(alias), .. }
+        if alias == "Nathalie Corran")
+    );
+    let unchanged = workspace
+        .approve(
+            &view.selection,
+            &reopened.token,
+            edits("Nathalie Corran", 1),
+        )
+        .unwrap();
+    assert_eq!(unchanged.text, first_bytes);
+    workspace
+        .resume_review(&view.selection, &reopened.token)
+        .unwrap();
+    workspace
+        .approve(
+            &view.selection,
+            &reopened.token,
+            edits("Estelle Somerin", 2),
+        )
+        .unwrap();
+    assert!(matches!(
+        workspace.export(&view.selection, &reopened.token, root.path(), "ancien.txt"),
+        Err(Error::DestinationOccupied)
+    ));
+    let second = workspace
+        .export(&view.selection, &reopened.token, root.path(), "nouveau.txt")
+        .unwrap();
+    let second_revision = second.details.unwrap().revision_id;
+    assert_ne!(first_revision, second_revision);
+    assert_eq!(
+        fs::read_to_string(root.path().join("ancien.txt")).unwrap(),
+        first_bytes
+    );
+    let second_bytes = fs::read_to_string(root.path().join("nouveau.txt")).unwrap();
+    assert!(second_bytes.contains("Estelle Somerin"));
+    for (document, revision_id, output) in [
+        (first.id, first_revision, first_bytes),
+        (second.id, second_revision, second_bytes),
+    ] {
+        assert_eq!(
+            workspace
+                .restore(
+                    &view.selection,
+                    &RestoreTarget {
+                        revision_id,
+                        operation_id: Some(document),
+                    },
+                    &output
+                )
+                .unwrap()
+                .plain_text,
+            original
+        );
+    }
+}
+
+#[test]
+fn a_manual_alias_suggested_before_export_is_the_exact_visible_replacement() {
+    use anonym_core::txt::MappingTarget;
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "📎 GABARIT";
+    fs::write(&source, original).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let start = original.find("GABARIT").unwrap();
+    let end = original.len();
+    let span = ByteSpan { start, end };
+    assert!(matches!(
+        workspace.suggest_mapping_alias(
+            &case.selection,
+            &review.token,
+            ByteSpan { start: 1, end },
+            Category::Person,
+            &[]
+        ),
+        Err(Error::InvalidReview)
+    ));
+    let first = workspace
+        .suggest_mapping_alias(&case.selection, &review.token, span, Category::Person, &[])
+        .unwrap();
+    let next = workspace
+        .suggest_mapping_alias(
+            &case.selection,
+            &review.token,
+            span,
+            Category::Person,
+            &[first.alias.clone(), first.rendered.clone()],
+        )
+        .unwrap();
+    assert_ne!(first.rendered, next.rendered);
+    assert_eq!(
+        workspace
+            .snapshot(&case.selection)
+            .unwrap()
+            .case
+            .active_revision,
+        case.case.active_revision
+    );
+    let approved = workspace
+        .approve(
+            &case.selection,
+            &review.token,
+            ReviewEdits {
+                added: vec![ManualSpan {
+                    start,
+                    end,
+                    category: Category::Person,
+                    separate: false,
+                }],
+                mapping: vec![MappingEdit {
+                    span,
+                    target: MappingTarget::Replacement {
+                        anchor: span,
+                        generation: 1,
+                        alias: Some(next.alias),
+                    },
+                }],
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(approved.text, format!("📎 {}", next.rendered));
+    let export = workspace
+        .export(&case.selection, &review.token, root.path(), "nouveau.txt")
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join("nouveau.txt")).unwrap(),
+        approved.text
+    );
+    assert_eq!(
+        workspace
+            .restore(
+                &case.selection,
+                &RestoreTarget {
+                    revision_id: export.details.unwrap().revision_id,
+                    operation_id: Some(export.id),
+                },
+                &approved.text
+            )
+            .unwrap()
+            .plain_text,
+        original
+    );
+}
+
+#[test]
+fn historical_markdown_replays_explicit_links_from_pending_mentions_after_restart() {
+    historical_markdown_round_trip(false);
+}
+
+#[test]
+fn historical_markdown_replays_pending_recategorization_and_mapping_after_restart() {
+    historical_markdown_round_trip(true);
+}
+
+fn historical_markdown_round_trip(recategorize: bool) {
+    use anonym_core::txt::MappingTarget;
+    use anonym_service::{OcrReviewedPage, document::OcrReviewSource};
+
+    struct Names;
+    impl InferenceEngine for Names {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            let places = input.text.find("Toulouse").map(|start| EntitySpan {
+                start,
+                end: start + "Toulouse".len(),
+                label: "location".into(),
+                score: 0.99,
+            });
+            Ok(["Éloïse Brumelle", "Lise Brumelle", "Porte Horizon"]
+                .into_iter()
+                .flat_map(|name| {
+                    input
+                        .text
+                        .match_indices(name)
+                        .map(move |(start, _)| EntitySpan {
+                            start,
+                            end: start + name.len(),
+                            label: "person".into(),
+                            score: 0.99,
+                        })
+                })
+                .chain(places)
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.pdf");
+    fs::write(
+        &source,
+        include_bytes!(
+            "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf"
+        ),
+    )
+    .unwrap();
+    let text = concat!(
+        "Mme Éloïse Brumelle et Mme Lise Brumelle. ",
+        "Mme Brumelle écrit. Mme Brumelle répond. Porte Horizon est une référence. GABARIT. ",
+        "Lieu : Toulouse. La réunion se tient à Toulouse."
+    );
+    let manual_start = text.find("GABARIT").unwrap();
+    let manual = ByteSpan {
+        start: manual_start,
+        end: manual_start + "GABARIT".len(),
+    };
+    let mut workspace = open(&database);
+    let case = workspace.create("Contrat fictif").unwrap();
+    let scope = &case.selection;
+    let inspection = workspace.import_revision(scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection
+        .inspect_ocr(
+            OcrReviewSource::from_test_fixture(&source).unwrap(),
+            vec![OcrReviewedPage::Transcribed(text.into())],
+            &mut Names,
+        )
+        .unwrap();
+    let review = workspace.begin(scope, revision, draft).unwrap();
+    assert_eq!(review.text, text);
+    assert_eq!(review.identifier_reviews.len(), 2);
+    assert_eq!(
+        review
+            .entities
+            .iter()
+            .filter(|item| item.category == Category::Location)
+            .count(),
+        2
+    );
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|item| item.category == Category::Location
+                && item.source == DetectionSource::Propagation)
+    );
+
+    let excluded = vec![
+        review
+            .entities
+            .iter()
+            .find(|item| &review.text[item.start..item.end] == "Porte Horizon")
+            .unwrap()
+            .index,
+    ];
+    let mut mappings = Vec::new();
+    let mut decisions = Vec::new();
+    for (row, desired) in review
+        .identifier_reviews
+        .iter()
+        .zip(["Éloïse Brumelle", "Lise Brumelle"])
+    {
+        let candidate = row
+            .pending
+            .candidates
+            .iter()
+            .position(|candidate| candidate.original == desired)
+            .unwrap();
+        decisions.push(ReviewDecision::Link { candidate });
+        mappings.push(MappingEdit {
+            span: ByteSpan {
+                start: row.entity.start,
+                end: row.entity.end,
+            },
+            target: MappingTarget::Existing {
+                group: row.pending.candidates[candidate].id,
+            },
+        });
+    }
+    if recategorize {
+        let destination = review
+            .entities
+            .iter()
+            .find(|item| &review.text[item.start..item.end] == "Toulouse")
+            .unwrap()
+            .proposal
+            .as_ref()
+            .unwrap()
+            .group;
+        // The review decision changes the pending category before applying
+        // the explicit association to an existing identity of that category.
+        decisions[0] = ReviewDecision::ReclassifyIdentity {
+            category: Category::Location,
+        };
+        mappings[0].target = MappingTarget::Existing { group: destination };
+    }
+    mappings.push(MappingEdit {
+        span: manual,
+        target: MappingTarget::Replacement {
+            anchor: manual,
+            generation: 1,
+            alias: Some("Nathalie Corran".into()),
+        },
+    });
+    let before = workspace
+        .approve(
+            scope,
+            &review.token,
+            ReviewEdits {
+                excluded,
+                added: vec![ManualSpan {
+                    start: manual.start,
+                    end: manual.end,
+                    category: Category::Person,
+                    separate: false,
+                }],
+                decisions,
+                mapping: mappings,
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert!(before.text.contains("Porte Horizon"));
+    assert!(before.text.contains("NATHALIE-CORRAN"));
+    assert!(!before.text.contains("Brumelle"));
+    assert!(!before.text.contains("Toulouse"));
+    let first = workspace
+        .export(scope, &review.token, root.path(), "ancien.md")
+        .unwrap();
+    let first_revision = first.details.unwrap().revision_id;
+    let first_bytes = fs::read_to_string(root.path().join("ancien.md")).unwrap();
+    assert_eq!(
+        workspace
+            .restore(
+                scope,
+                &RestoreTarget {
+                    revision_id: first_revision.clone(),
+                    operation_id: Some(first.id.clone()),
+                },
+                &first_bytes,
+            )
+            .unwrap()
+            .plain_text,
+        text
+    );
+
+    // Advance the dossier independently before reopening the historical item.
+    let later = root.path().join("suite.txt");
+    fs::write(&later, "Contact : versant@fixture.invalid.").unwrap();
+    let later = analyze(&mut workspace, scope, &later);
+    workspace
+        .approve(scope, &later.token, ReviewEdits::default())
+        .unwrap();
+    let advanced = workspace
+        .export(scope, &later.token, root.path(), "suite.anon.txt")
+        .unwrap()
+        .details
+        .unwrap()
+        .revision_id;
+    assert_ne!(advanced, first_revision);
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    let reopened = workspace
+        .reopen_mappings(&reopened_case.selection, &first.id)
+        .unwrap();
+    assert_eq!(reopened.revision_id, advanced);
+    assert_eq!(reopened.text, text);
+    assert_ne!(reopened.token, first.id);
+    let edits = reopened.historical_edits.unwrap();
+    assert_eq!(edits.excluded.len(), 1);
+    assert_eq!(edits.added.len(), 1);
+    assert_eq!(edits.mapping.len(), 3);
+    assert!(edits.decisions.iter().all(Option::is_some));
+    if recategorize {
+        assert!(matches!(
+            edits.decisions[0],
+            Some(ReviewDecision::ReclassifyIdentity {
+                category: Category::Location
+            })
+        ));
+        assert_eq!(
+            edits.mapping[0].span,
+            ByteSpan {
+                start: reopened.identifier_reviews[0].entity.start,
+                end: reopened.identifier_reviews[0].entity.end,
+            }
+        );
+        let destination = reopened
+            .entities
+            .iter()
+            .find(|item| &reopened.text[item.start..item.end] == "Toulouse")
+            .unwrap()
+            .proposal
+            .as_ref()
+            .unwrap()
+            .group;
+        assert!(edits.mapping[0].target == MappingTarget::Existing { group: destination });
+    }
+    let mut edits = ReviewEdits {
+        excluded: edits.excluded,
+        added: edits.added,
+        separated: edits.separated,
+        mapping: edits.mapping,
+        decisions: edits.decisions.into_iter().collect::<Option<_>>().unwrap(),
+        reclassified: edits.reclassified,
+        merged: edits.merged,
+        canonical_labels: edits.canonical_labels,
+        unassigned: vec![],
+    };
+    let unchanged = workspace
+        .approve(&reopened_case.selection, &reopened.token, edits.clone())
+        .unwrap();
+    assert_eq!(unchanged.text, before.text);
+    workspace
+        .resume_review(&reopened_case.selection, &reopened.token)
+        .unwrap();
+    edits.mapping.last_mut().unwrap().target = MappingTarget::Replacement {
+        anchor: manual,
+        generation: 2,
+        alias: Some("Estelle Somerin".into()),
+    };
+    let changed = workspace
+        .approve(&reopened_case.selection, &reopened.token, edits)
+        .unwrap();
+    assert!(changed.text.contains("ESTELLE-SOMERIN"));
+    assert!(!changed.text.contains("NATHALIE-CORRAN"));
+    let second = workspace
+        .export(
+            &reopened_case.selection,
+            &reopened.token,
+            root.path(),
+            "nouveau.md",
+        )
+        .unwrap();
+    let second_revision = second.details.unwrap().revision_id;
+    let second_bytes = fs::read_to_string(root.path().join("nouveau.md")).unwrap();
+    assert_ne!(first_revision, second_revision);
+    assert_ne!(first_bytes, second_bytes);
+    assert_eq!(
+        fs::read_to_string(root.path().join("ancien.md")).unwrap(),
+        first_bytes
+    );
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        include_bytes!(
+            "../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf"
+        )
+    );
+    let id = reopened_case.selection.case_id.clone();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(id)).unwrap().unwrap();
+    for (id, revision_id, output) in [
+        (first.id, first_revision, first_bytes),
+        (second.id, second_revision, second_bytes),
+    ] {
+        let restored = workspace
+            .restore(
+                &reopened_case.selection,
+                &RestoreTarget {
+                    revision_id,
+                    operation_id: Some(id),
+                },
+                &output,
+            )
+            .unwrap();
+        assert_eq!(restored.plain_text, text);
+    }
+}
+
+#[test]
+fn legacy_export_has_no_review_but_its_exact_restoration_is_preserved() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("historique.txt");
+    let target = root.path().join("historique.anon.txt");
+    fs::write(&source, FIRST).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let scope = &case.selection;
+    let inspection = workspace.import_revision(scope).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&source, &mut Fixture).unwrap();
+    // Legacy/native headless exports never generated a review snapshot.
+    let record = workspace
+        .write_store()
+        .unwrap()
+        .export_txt(&case.case.id, &revision, draft, &target)
+        .unwrap();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    assert!(matches!(
+        workspace.reopen_mappings(&reopened.selection, &record.id),
+        Err(Error::HistoricalReviewUnavailable)
+    ));
+    assert!(workspace.verify(&reopened.selection, &record.id).is_ok());
+    let restored = workspace
+        .restore(
+            &reopened.selection,
+            &RestoreTarget {
+                revision_id: record.revision_id,
+                operation_id: Some(record.id),
+            },
+            &fs::read_to_string(&target).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text, FIRST);
+}
+
+#[test]
+fn guarded_map_is_read_only_and_binds_the_exact_text_and_restoration() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let source = root.path().join("synthetic.txt");
+    let text = "Contact : premier@bureau.invalid. Téléphone : 06 23 45 67 89.";
+    fs::write(&source, text).unwrap();
+    let case = workspace.create("Dossier synthétique").unwrap();
+    let scope = &case.selection;
+    let review = analyze(&mut workspace, scope, &source);
+    let Approval::Prepared { prepared } = workspace
+        .approve_review(scope, &review.token, ReviewEdits::default(), true, None)
+        .unwrap()
+    else {
+        panic!("no prepared map");
+    };
+    assert_eq!(prepared.replacements.len(), 2);
+    assert_eq!(
+        workspace.snapshot(scope).unwrap().case.active_revision,
+        case.case.active_revision
+    );
+    let Approval::Prepared {
+        prepared: refreshed,
+    } = workspace
+        .approve_review(
+            scope,
+            &review.token,
+            ReviewEdits::default(),
+            false,
+            Some(&"0".repeat(64)),
+        )
+        .unwrap()
+    else {
+        panic!("a stale map must not be approved");
+    };
+    assert_eq!(prepared.stamp, refreshed.stamp);
+    assert!(matches!(
+        workspace.export_directory(scope, &review.token),
+        Err(Error::ReviewPending)
+    ));
+    let Approval::Approved(approved) = workspace
+        .approve_review(
+            scope,
+            &review.token,
+            ReviewEdits::default(),
+            false,
+            Some(&refreshed.stamp),
+        )
+        .unwrap()
+    else {
+        panic!("unchanged map was not approved");
+    };
+    let mut cursor = 0;
+    let mut projected = String::new();
+    for item in prepared.replacements {
+        projected.push_str(&text[cursor..item.span.start]);
+        projected.push_str(&item.replacement);
+        cursor = item.span.end;
+    }
+    projected.push_str(&text[cursor..]);
+    assert_eq!(approved.text, projected);
+    let exported = workspace
+        .export(scope, &review.token, root.path(), &approved.filename)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join(&approved.filename)).unwrap(),
+        projected
+    );
+    let restore = RestoreTarget {
+        revision_id: exported.details.unwrap().revision_id,
+        operation_id: Some(review.token),
+    };
+    assert_eq!(
+        workspace
+            .restore(scope, &restore, &projected)
+            .unwrap()
+            .plain_text,
+        text
+    );
+}
+
+#[test]
+fn direct_occurrence_edits_round_trip_and_reopen_without_moving_source_offsets() {
+    struct PersonFixture;
+    impl InferenceEngine for PersonFixture {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Ok(input
+                .text
+                .find("Roche Valmont")
+                .map(|start| EntitySpan {
+                    start,
+                    end: start + "Roche Valmont".len(),
+                    label: "person".into(),
+                    score: 0.99,
+                })
+                .into_iter()
+                .collect())
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.db");
+    let source = root.path().join("source.txt");
+    let original = "Événement : Roche Valmont. Secteur : Mireval‑Clairmont. Contact : relais@preuve.invalid.\nSuite.";
+    fs::write(&source, original).unwrap();
+    let span = |value: &str| {
+        let start = original.find(value).unwrap();
+        ByteSpan {
+            start,
+            end: start + value.len(),
+        }
+    };
+    let manual = |span: ByteSpan, category| ManualSpan {
+        start: span.start,
+        end: span.end,
+        category,
+        separate: false,
+    };
+    let label = span("Roche Valmont");
+    let first = span("Mireval");
+    let second = span("Clairmont");
+    let complete = span("Mireval‑Clairmont");
+    let critical = span("relais@preuve.invalid");
+
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let selection = &case.selection;
+    let inspection = workspace.import_revision(selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_txt(&source, &mut PersonFixture).unwrap();
+    let review = workspace.begin(selection, revision, draft).unwrap();
+    assert!(review.entities.iter().any(|item| item.start == label.start
+        && item.end == label.end
+        && item.category == Category::Person));
+    assert!(
+        review
+            .entities
+            .iter()
+            .any(|item| item.start == critical.start
+                && item.end == critical.end
+                && item.category == Category::Email
+                && !item.may_exclude)
+    );
+
+    let reclass = |range| ReviewEdits {
+        reclassified: vec![manual(range, Category::Organization)],
+        ..ReviewEdits::default()
+    };
+    let invalid = |workspace: &mut Workspace, edits: ReviewEdits| {
+        assert!(matches!(
+            workspace.approve(selection, &review.token, edits),
+            Err(Error::InvalidReview)
+        ))
+    };
+    invalid(&mut workspace, reclass(critical));
+    invalid(
+        &mut workspace,
+        reclass(ByteSpan {
+            start: label.start + 1,
+            end: label.end,
+        }),
+    );
+    invalid(
+        &mut workspace,
+        ReviewEdits {
+            added: vec![manual(first, Category::Location)],
+            merged: vec![MergedMention {
+                start: first.start,
+                end: critical.end,
+                category: Category::Person,
+                fragments: vec![first, critical],
+            }],
+            ..ReviewEdits::default()
+        },
+    );
+    let across_words = span("Suite");
+    invalid(
+        &mut workspace,
+        ReviewEdits {
+            added: vec![
+                manual(first, Category::Location),
+                manual(across_words, Category::Person),
+            ],
+            merged: vec![MergedMention {
+                start: first.start,
+                end: across_words.end,
+                category: Category::Person,
+                fragments: vec![first, across_words],
+            }],
+            ..ReviewEdits::default()
+        },
+    );
+    let edits = ReviewEdits {
+        reclassified: vec![manual(label, Category::Organization)],
+        added: vec![
+            manual(first, Category::Location),
+            manual(second, Category::Location),
+        ],
+        merged: vec![MergedMention {
+            start: complete.start,
+            end: complete.end,
+            category: Category::Organization,
+            fragments: vec![second, first],
+        }],
+        mapping: vec![
+            MappingEdit {
+                span: label,
+                target: MappingTarget::Replacement {
+                    anchor: label,
+                    generation: 1,
+                    alias: Some("Codal Cabinet".into()),
+                },
+            },
+            MappingEdit {
+                span: complete,
+                target: MappingTarget::Replacement {
+                    anchor: complete,
+                    generation: 1,
+                    alias: Some("Ardélia Conseil".into()),
+                },
+            },
+        ],
+        ..ReviewEdits::default()
+    };
+    let approved = workspace.approve(selection, &review.token, edits).unwrap();
+    assert_eq!(approved.substitutions, 3);
+    for value in [
+        "Roche Valmont",
+        "Mireval",
+        "Clairmont",
+        "relais@preuve.invalid",
+    ] {
+        assert!(!approved.text.contains(value));
+    }
+    let record = workspace
+        .export(selection, &review.token, root.path(), "historique.anon.txt")
+        .unwrap();
+    let revision_id = record.details.unwrap().revision_id;
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    drop(workspace);
+
+    let mut workspace = open(&database);
+    let view = workspace.open(Some(case.case.id)).unwrap().unwrap();
+    let review = workspace
+        .reopen_mappings(&view.selection, &record.id)
+        .unwrap();
+    assert_eq!(review.text, original);
+    let restored = review.historical_edits.unwrap();
+    assert_eq!(restored.reclassified[0].span(), label);
+    assert_eq!(restored.reclassified[0].category, Category::Organization);
+    assert_eq!(restored.merged[0].fragments, vec![second, first]);
+    assert_eq!(restored.mapping.len(), 2);
+    let duplicate = workspace
+        .approve(
+            &view.selection,
+            &review.token,
+            ReviewEdits {
+                reclassified: restored.reclassified,
+                merged: restored.merged,
+                added: restored.added,
+                mapping: restored.mapping,
+                ..ReviewEdits::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(duplicate.text, approved.text);
+    let history = RestoreTarget {
+        revision_id,
+        operation_id: Some(record.id),
+    };
+    assert_eq!(
+        workspace
+            .restore(&view.selection, &history, &approved.text)
+            .unwrap()
+            .plain_text,
+        original
+    );
+}
+
+#[test]
+fn direct_merge_rejects_line_tab_and_literal_word_gaps_without_a_new_revision() {
+    let long_gap = " ".repeat(33);
+    for gap in ["\r\n", "\t", " si ", " 12 ", "\u{2028}", long_gap.as_str()] {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.txt");
+        let text = format!("Cavriel{gap}Valmeric");
+        fs::write(&source, &text).unwrap();
+        let mut workspace = open(&root.path().join("cases.db"));
+        let case = workspace.create("Dossier fictif").unwrap();
+        let review = analyze(&mut workspace, &case.selection, &source);
+        assert!(review.entities.is_empty() && review.identifier_reviews.is_empty());
+        let first = ByteSpan {
+            start: 0,
+            end: "Cavriel".len(),
+        };
+        let second = ByteSpan {
+            start: first.end + gap.len(),
+            end: text.len(),
+        };
+        let edits = ReviewEdits {
+            added: [first, second]
+                .into_iter()
+                .map(|span| ManualSpan {
+                    start: span.start,
+                    end: span.end,
+                    category: Category::Person,
+                    separate: false,
+                })
+                .collect(),
+            merged: vec![MergedMention {
+                start: 0,
+                end: text.len(),
+                category: Category::Person,
+                fragments: vec![first, second],
+            }],
+            ..ReviewEdits::default()
+        };
+        assert!(matches!(
+            workspace.approve(&case.selection, &review.token, edits),
+            Err(Error::InvalidReview)
+        ));
+        assert_eq!(
+            workspace
+                .snapshot(&case.selection)
+                .unwrap()
+                .case
+                .active_revision,
+            case.case.active_revision
+        );
+    }
+}
+
+#[test]
+fn original_name_metadata_is_scope_validated_and_reopens_without_changing_the_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("nom.txt");
+    let original = "Céleste Arven conserve ce dossier.";
+    let span = ByteSpan {
+        start: 0,
+        end: "Céleste Arven".len(),
+    };
+    fs::write(&source, original).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let review = analyze(&mut workspace, &case.selection, &source);
+    let target = MappingTarget::New { anchor: span };
+    let mut edits = ReviewEdits {
+        added: vec![ManualSpan {
+            start: span.start,
+            end: span.end,
+            category: Category::Person,
+            separate: false,
+        }],
+        mapping: vec![MappingEdit {
+            span,
+            target: target.clone(),
+        }],
+        canonical_labels: vec![CanonicalLabel {
+            target: MappingTarget::Existing { group: usize::MAX },
+            label: "Référente synthétique".into(),
+        }],
+        ..ReviewEdits::default()
+    };
+    assert!(matches!(
+        workspace.approve_review(&case.selection, &review.token, edits.clone(), true, None),
+        Err(Error::InvalidReview)
+    ));
+    edits.canonical_labels[0].target = target;
+    let staged = workspace
+        .approve_review(&case.selection, &review.token, edits.clone(), true, None)
+        .unwrap();
+    let Approval::Prepared { prepared } = staged else {
+        panic!("no map");
+    };
+    assert_eq!(prepared.replacements.len(), 1);
+    let replacement = &prepared.replacements[0].replacement;
+    assert_ne!(replacement, &edits.canonical_labels[0].label);
+    let Approval::Approved(approved) = workspace
+        .approve_review(
+            &case.selection,
+            &review.token,
+            edits,
+            false,
+            Some(&prepared.stamp),
+        )
+        .unwrap()
+    else {
+        panic!("unchanged plan not approved");
+    };
+    let output = workspace
+        .export(
+            &case.selection,
+            &review.token,
+            root.path(),
+            &approved.filename,
+        )
+        .unwrap();
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(case.case.id.clone())).unwrap().unwrap();
+    let reopened = workspace
+        .reopen_mappings(&reopened_case.selection, &output.id)
+        .unwrap();
+    let saved = reopened.historical_edits.unwrap();
+    assert_eq!(saved.canonical_labels[0].label, "Référente synthétique");
+    let restored = workspace
+        .restore(
+            &reopened_case.selection,
+            &RestoreTarget {
+                revision_id: output.details.unwrap().revision_id,
+                operation_id: Some(output.id),
+            },
+            &approved.text,
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text, original);
 }

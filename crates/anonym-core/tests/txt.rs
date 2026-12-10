@@ -1091,6 +1091,52 @@ fn organization_variants_share_a_base_and_preserve_legal_forms_exactly() {
 }
 
 #[test]
+fn new_organizations_favor_unused_roots_without_rewriting_saved_aliases() {
+    let source = "Vitrail Argenté SAS.";
+    let fixture = [("Vitrail Argenté SAS", "organization", 0.98)];
+    let mut slot = session(40);
+    let first = process(source.as_bytes(), &mut Fixture(&fixture), &mut slot).unwrap();
+    let saved = slot.snapshot();
+    let first_export = std::str::from_utf8(&first.bytes).unwrap();
+    let first_root = first_export.split_whitespace().next().unwrap();
+    let mut reopened = TxtSession::from_snapshot(slot.snapshot()).unwrap();
+    let mut roots = std::collections::BTreeSet::from([first_root.to_owned()]);
+    let mut aliases = std::collections::BTreeSet::from([first_export.to_owned()]);
+
+    for index in 0..52 {
+        let designation = format!(
+            "Opérateur{}{} Témoin SAS",
+            char::from(b'A' + index / 26),
+            char::from(b'a' + index % 26)
+        );
+        let source = format!("{designation}.");
+        let rewritten = process(
+            source.as_bytes(),
+            &mut Fixture(&[(&designation, "organization", 0.98)]),
+            &mut reopened,
+        )
+        .unwrap();
+        let exported = std::str::from_utf8(&rewritten.bytes).unwrap();
+        let unused = roots.insert(exported.split_whitespace().next().unwrap().to_owned());
+        if index < 47 {
+            assert!(unused, "prefer unused organization roots while available");
+        } else {
+            assert!(!unused, "reuse roots after the vocabulary is exhausted");
+        }
+        assert!(
+            aliases.insert(exported.to_owned()),
+            "whole aliases stay unique"
+        );
+        assert_eq!(rewritten.restore(exported).plain_text, source);
+    }
+    let repeat = process(source.as_bytes(), &mut Fixture(&fixture), &mut reopened).unwrap();
+    assert_eq!(repeat.bytes, first.bytes);
+    assert_eq!(reopened.restore(first_export).plain_text, source);
+    let original = TxtSession::from_snapshot(saved).unwrap();
+    assert_eq!(original.restore(first_export).plain_text, source);
+}
+
+#[test]
 fn competing_organization_forms_and_shared_tokens_remain_distinct() {
     let source = "Atlas Orme ; Atlas Orme SAS ; Atlas Orme SARL ; Atlas Orme Finance SA.";
     let mut model = Fixture(&[
@@ -2487,4 +2533,43 @@ fn ocr_nir_no_label_allows_distinct_corroboration_farther_down_same_page() {
             expected
         );
     }
+}
+
+#[test]
+fn manually_suggested_organization_aliases_use_the_pool_and_avoid_used_roots() {
+    let source = "Référence de qualification FIC-0427.";
+    let start = source.find("FIC-0427").unwrap();
+    let span = ByteSpan {
+        start,
+        end: start + "FIC-0427".len(),
+    };
+    let active = session(32);
+    let report = active.detect(source.as_bytes(), &mut Fixture(&[])).unwrap();
+    let first = active
+        .suggest_review_alias(
+            source.as_bytes(),
+            &report,
+            span,
+            Category::Organization,
+            &[],
+        )
+        .unwrap();
+    let second = active
+        .suggest_review_alias(
+            source.as_bytes(),
+            &report,
+            span,
+            Category::Organization,
+            std::slice::from_ref(&first.rendered),
+        )
+        .unwrap();
+    let (first_root, _) = first
+        .alias
+        .split_once(' ')
+        .expect("organization base of two words");
+    let (second_root, _) = second
+        .alias
+        .split_once(' ')
+        .expect("organization base of two words");
+    assert_ne!(first_root, second_root);
 }

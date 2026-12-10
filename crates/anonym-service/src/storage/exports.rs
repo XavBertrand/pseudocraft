@@ -28,6 +28,8 @@ pub(crate) fn markdown_shape_for_research(
 
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod review_snapshot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExportError {
@@ -114,6 +116,8 @@ impl std::fmt::Display for PdfInspectionError {
 impl std::error::Error for PdfInspectionError {}
 
 /// Metadata for the exact PDF projection used by the text review.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PdfEvidence {
     pub projection_sha256: [u8; 32],
     pub spans: Vec<pdf::Span>,
@@ -165,9 +169,20 @@ pub struct TxtDraft {
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
     preview_digest: Option<[u8; 32]>,
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
 }
 
 impl TxtDraft {
+    #[cfg(not(any(windows, all(test, target_os = "linux"))))]
+    pub fn record_review(
+        &mut self,
+        _: anonym_core::txt::ReviewBasis,
+        _: Zeroizing<String>,
+    ) -> Result<(), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn operation_id(&self) -> &str {
         &self.operation_id
     }
@@ -566,6 +581,8 @@ impl TxtInspection {
             input: Arc::new(bytes),
             report,
             preview_digest: None,
+            #[cfg(any(windows, all(test, target_os = "linux")))]
+            review_snapshot: None,
         })
     }
 }
@@ -574,9 +591,21 @@ pub struct TxtPreview {
     pub substitutions: usize,
     pub text: String,
     geometry_placements: Option<Vec<geometry::Placement>>,
+    replacement_spans: Vec<anonym_core::txt::ReplacementSpan>,
 }
 
 impl TxtPreview {
+    pub fn rendered_replacement(&self, source: ByteSpan) -> Option<&str> {
+        let spans = &self.replacement_spans;
+        let found = spans.get(
+            spans
+                .binary_search_by_key(&source, |item| item.source)
+                .ok()?,
+        )?;
+        let body = self.text.strip_prefix('\u{feff}').unwrap_or(&self.text);
+        body.get(found.output.start..found.output.end)
+    }
+
     pub fn geometry_placements(&self) -> Option<&[geometry::Placement]> {
         self.geometry_placements.as_deref()
     }
@@ -658,6 +687,25 @@ impl Store {
         self.preview_txt_with_conflict(case_id, expected, draft, &mut None)
     }
 
+    /// Suggest a candidate alias for a live review without allocating a mapping.
+    pub fn suggest_review_alias(
+        &self,
+        draft: &TxtDraft,
+        span: ByteSpan,
+        category: anonym_core::txt::Category,
+        current_aliases: &[String],
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, ExportError> {
+        let dictionary =
+            self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        Ok(dictionary.suggest_review_alias(
+            &draft.input,
+            &draft.report,
+            span,
+            category,
+            current_aliases,
+        )?)
+    }
+
     /// Stage suggestions and expose the ranges requiring a decision in this case.
     pub fn prepare_txt_review(
         &self,
@@ -694,12 +742,14 @@ impl Store {
             )
             .ok()
         });
+        let replacement_spans = output.replacement_spans().to_vec();
         let text = String::from_utf8(output.bytes).map_err(|_| TxtError::Integrity)?;
         draft.preview_digest = Some(Sha256::digest(text.as_bytes()).into());
         Ok(TxtPreview {
             substitutions: output.substitution_count,
             text,
             geometry_placements,
+            replacement_spans,
         })
     }
 
@@ -912,6 +962,32 @@ pub(super) fn guard_case_deletion(
 
 #[cfg(not(any(windows, all(test, target_os = "linux"))))]
 impl Store {
+    pub fn has_review_snapshot(&self, _: &str) -> Result<bool, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn review_snapshot_too_large(&self, _: &str) -> Result<bool, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn reopen_review(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<(TxtDraft, anonym_core::txt::ReviewBasis, Zeroizing<String>), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn prepare_reopened_review(
+        &self,
+        _: &str,
+        _: &str,
+        _: &mut TxtDraft,
+    ) -> Result<ReviewPlan, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
     pub fn export_pdf(
         &mut self,
         _: &str,
@@ -975,6 +1051,19 @@ impl Store {
     }
 
     pub fn list_exports(&self, _: &str) -> Result<Vec<String>, ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn export_record_with_history(&self, _: &str) -> Result<(ExportRecord, bool), ExportError> {
+        Err(StoreError::ProtectionUnavailable.into())
+    }
+
+    pub fn set_export_history_hidden(
+        &mut self,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<(), ExportError> {
         Err(StoreError::ProtectionUnavailable.into())
     }
 

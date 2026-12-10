@@ -1,7 +1,8 @@
 //! Local, snapshot-scoped geometry over an unchanged UTF-8 projection.
-//! This is an in-memory contract, not a sidecar file or a frontend DTO.
+//! Only the local, protected review snapshot persists this contract.
 
 use anonym_core::txt::ByteSpan;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod mapping;
@@ -18,7 +19,7 @@ pub(crate) use ocr_nir::fields as ocr_nir_fields;
 
 pub const VERSION: u16 = 2;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 pub enum Shape {
     /// PDFCraft's rendered page coordinate space, in points, not raw PDF user space.
     NativeQuad([[f32; 2]; 4]),
@@ -45,7 +46,7 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Default, PartialEq)]
 pub struct Frame {
     /// Attested unrotated crop in PDF points and PDF-declared clockwise quarter turn.
     pub pdf_viewport: Option<([f32; 4], u16)>,
@@ -84,7 +85,7 @@ impl Frame {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Separator {
     Word,
     Line,
@@ -93,7 +94,7 @@ pub enum Separator {
     Page,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Origin {
     NativeGlyph,
     NativeLine,
@@ -108,7 +109,7 @@ pub enum Origin {
     Separator(Separator),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Anomaly {
     CoverageUnknown,
     UnreadableRegion,
@@ -120,7 +121,7 @@ pub enum Anomaly {
     PageOmitted,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 pub struct Element {
     pub bytes: ByteSpan,
     pub page: usize,
@@ -128,14 +129,14 @@ pub struct Element {
     pub shape: Option<Shape>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
     Unstructured,
     Paragraph,
     Table,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 pub struct Block {
     pub kind: BlockKind,
     /// Ordered element IDs (indices in this immutable document).
@@ -144,7 +145,7 @@ pub struct Block {
 
 /// Qualified grid in the same display point frame as its native glyphs.
 /// Neither tabs nor OCR line alignments prove a grid.
-#[derive(Clone, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 pub struct Table {
     pub bounds: [f32; 4],
     pub rows: u32,
@@ -152,7 +153,7 @@ pub struct Table {
     pub cells: Vec<Cell>,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 pub struct Cell {
     pub bounds: [f32; 4],
     pub row: u32,
@@ -163,14 +164,14 @@ pub struct Cell {
     pub content: CellContent,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 pub enum CellContent {
     Empty,
     Uncertain,
     Elements(Vec<usize>),
 }
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Default, PartialEq)]
 pub struct Page {
     pub frame: Frame,
     pub anomalies: Vec<Anomaly>,
@@ -178,9 +179,11 @@ pub struct Page {
     pub tables: Vec<Table>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InvalidEvidence;
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Document {
     projection_sha256: [u8; 32],
     projection_len: usize,
@@ -204,6 +207,97 @@ impl Document {
     pub fn matches(&self, projection: &str) -> bool {
         self.projection_len == projection.len()
             && self.projection_sha256 == <[u8; 32]>::from(Sha256::digest(projection.as_bytes()))
+    }
+
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    pub(crate) fn valid_snapshot(&self, projection: &str) -> bool {
+        let rect =
+            |[l, t, r, b]: [f32; 4]| [l, t, r, b].into_iter().all(f32::is_finite) && l < r && t < b;
+        let mut cursor = 0;
+        let mut page_index = 0;
+        if !self.matches(projection)
+            || projection.len() > 128 * 1024
+            || self.pages.is_empty()
+            || self.pages.len() > 1024
+            || !self.elements.iter().all(|element| {
+                let valid = element.bytes.start == cursor
+                    && element.bytes.end > cursor
+                    && projection.get(cursor..element.bytes.end).is_some()
+                    && (page_index..self.pages.len()).contains(&element.page)
+                    && element.shape.is_none_or(Shape::valid);
+                cursor = element.bytes.end;
+                page_index = element.page;
+                valid
+            })
+            || cursor != projection.len()
+        {
+            return false;
+        }
+        let owner = |id, page| {
+            self.elements
+                .get(id)
+                .is_some_and(|item: &Element| item.page == page)
+        };
+        self.pages.iter().enumerate().all(|(page_id, page)| {
+            let frame = page.frame;
+            if frame
+                .pdf_viewport
+                .is_some_and(|(crop, turn)| !rect(crop) || !matches!(turn, 0 | 90 | 180 | 270))
+                || frame
+                    .displayed_points
+                    .is_some_and(|p| p.into_iter().any(|v| !v.is_finite() || v <= 0.0))
+                || frame.displayed_pixels.is_some_and(|p| p.contains(&0))
+                || frame
+                    .ocr_input
+                    .is_some_and(|_| frame.ocr_edge_to_display([0.0, 0.0]).is_none())
+            {
+                return false;
+            }
+            if !page.blocks.iter().all(|block| {
+                block.elements.start < block.elements.end
+                    && block.elements.end <= self.elements.len()
+                    && owner(block.elements.start, page_id)
+                    && owner(block.elements.end - 1, page_id)
+            }) {
+                return false;
+            }
+            page.tables.iter().all(|table| {
+                if !rect(table.bounds) || table.rows == 0 || table.columns == 0 {
+                    return false;
+                }
+                let Some(area) = table.rows.checked_mul(table.columns) else {
+                    return false;
+                };
+                if area > 128 * 1024 || table.cells.len() > area as usize {
+                    return false;
+                }
+                let mut occupied = std::collections::BTreeSet::new();
+                let mut seen = std::collections::BTreeSet::new();
+                table.cells.iter().all(|cell| {
+                    let Some(end_row) = cell.row.checked_add(cell.row_span) else {
+                        return false;
+                    };
+                    let Some(end_column) = cell.column.checked_add(cell.column_span) else {
+                        return false;
+                    };
+                    rect(cell.bounds)
+                        && cell.row_span > 0
+                        && end_row <= table.rows
+                        && cell.column_span > 0
+                        && end_column <= table.columns
+                        && (cell.row..end_row).all(|row| {
+                            (cell.column..end_column).all(|column| occupied.insert((row, column)))
+                        })
+                        && match &cell.content {
+                            CellContent::Elements(ids) => {
+                                !ids.is_empty()
+                                    && ids.iter().all(|&id| owner(id, page_id) && seen.insert(id))
+                            }
+                            CellContent::Empty | CellContent::Uncertain => true,
+                        }
+                })
+            })
+        })
     }
 
     pub(crate) fn new(
@@ -429,3 +523,42 @@ pub(crate) fn native_element(span: &crate::pdf::Span, page: usize) -> Element {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+#[test]
+fn historical_geometry_rejects_bad_cell_element_references() {
+    let source = "hé";
+    let element = Element {
+        bytes: ByteSpan {
+            start: 0,
+            end: source.len(),
+        },
+        page: 0,
+        origin: Origin::NativeLine,
+        shape: None,
+    };
+    let cell = Cell {
+        bounds: [0., 0., 1., 1.],
+        row: 0,
+        column: 0,
+        row_span: 1,
+        column_span: 1,
+        content: CellContent::Elements(vec![0]),
+    };
+    let page = Page {
+        tables: vec![Table {
+            bounds: cell.bounds,
+            rows: 1,
+            columns: 1,
+            cells: vec![cell],
+        }],
+        ..Page::default()
+    };
+    let mut document = Document::new(source, vec![page], vec![element]).unwrap();
+    assert!(document.valid_snapshot(source));
+    document.pages[0].tables[0].cells[0].content = CellContent::Elements(vec![1]);
+    assert!(!document.valid_snapshot(source));
+    document.pages[0].tables[0].cells[0].content = CellContent::Elements(vec![0]);
+    document.elements[0].bytes.end -= 1;
+    assert!(!document.valid_snapshot(source));
+}

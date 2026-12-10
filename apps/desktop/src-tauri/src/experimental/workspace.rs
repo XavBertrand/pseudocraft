@@ -1,9 +1,11 @@
 use super::Error;
+mod canonical_labels;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
-        ByteSpan, Category, Detection, DetectionReport, DetectionSource, PendingReview,
-        ReviewDecision, ReviewPlan, ReviewProposal,
+        ByteSpan, Category, Detection, DetectionReport, DetectionSource, MappingEdit,
+        MappingTarget, PendingReview, ReviewBasis, ReviewDecision, ReviewKeys, ReviewPlan,
+        ReviewProposal,
     },
 };
 use anonym_service::{
@@ -11,8 +13,9 @@ use anonym_service::{
     files::MAX_INPUT,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -74,6 +77,9 @@ struct DocumentViewDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     output_format: Option<String>,
     substitutions: Option<u64>,
+    can_edit_mappings: bool,
+    review_snapshot_too_large: bool,
+    history_hidden: bool,
 }
 
 impl From<ExportRecord> for DocumentView {
@@ -89,6 +95,9 @@ impl From<ExportRecord> for DocumentView {
                 format: record.document.format,
                 output_format: record.document.output_format,
                 substitutions: record.document.statistics.get("substitutions").copied(),
+                can_edit_mappings: false,
+                review_snapshot_too_large: false,
+                history_hidden: false,
             }),
             error: None,
         }
@@ -111,6 +120,8 @@ pub struct Review {
     text: String,
     entities: Vec<ReviewEntity>,
     identifier_reviews: Vec<ReviewItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    historical_edits: Option<HistoricalEdits>,
 }
 
 #[derive(Serialize)]
@@ -120,6 +131,8 @@ struct ReviewEntity {
     end: usize,
     category: Category,
     source: DetectionSource,
+    #[serde(rename = "mayExclude")]
+    may_exclude: bool,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     proposal: Option<ReviewProposal>,
 }
@@ -132,7 +145,8 @@ struct ReviewItem {
     pending: PendingReview,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(Default))]
 pub struct ReviewEdits {
     excluded: Vec<usize>,
@@ -141,15 +155,67 @@ pub struct ReviewEdits {
     added: Vec<ManualSpan>,
     #[serde(default)]
     decisions: Vec<ReviewDecision>,
+    #[serde(default)]
+    mapping: Vec<MappingEdit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reclassified: Vec<ManualSpan>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merged: Vec<MergedMention>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    canonical_labels: Vec<CanonicalLabel>,
+    // Draft-only detached occurrences. A revision cannot be published with
+    // any of these flags, so no successful historical export needs them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unassigned: Vec<ByteSpan>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct ManualSpan {
     start: usize,
     end: usize,
     category: Category,
     #[serde(default)]
     separate: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct MergedMention {
+    start: usize,
+    end: usize,
+    category: Category,
+    fragments: Vec<ByteSpan>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CanonicalLabel {
+    target: MappingTarget,
+    label: String,
+}
+
+#[derive(Clone, Serialize)]
+struct HistoricalEdits {
+    excluded: Vec<usize>,
+    added: Vec<ManualSpan>,
+    separated: Vec<usize>,
+    mapping: Vec<MappingEdit>,
+    decisions: Vec<Option<ReviewDecision>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reclassified: Vec<ManualSpan>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    merged: Vec<MergedMention>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    canonical_labels: Vec<CanonicalLabel>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredReview {
+    edits: ReviewEdits,
+    keys: ReviewKeys,
+    automatic: Vec<(ByteSpan, Category)>,
 }
 
 #[derive(Serialize)]
@@ -163,9 +229,26 @@ pub struct Approved {
 }
 
 #[derive(Serialize)]
+pub struct PreparedReplacement {
+    #[serde(flatten)]
+    span: ByteSpan,
+    category: Category,
+    replacement: String,
+}
+
+#[derive(Serialize)]
+pub struct PreparedReview {
+    stamp: String,
+    replacements: Vec<PreparedReplacement>,
+}
+
+#[derive(Serialize)]
 #[serde(untagged)]
 pub enum Approval {
     Approved(Approved),
+    Prepared {
+        prepared: PreparedReview,
+    },
     Conflict {
         conflict: ByteSpan,
         issue: ReviewIssue,
@@ -184,6 +267,9 @@ struct ReviewOperation {
     draft: TxtDraft,
     plan: ReviewPlan,
     approved: Option<TxtDraft>,
+    basis: ReviewBasis,
+    historical_edits: Option<HistoricalEdits>,
+    suggested_spellings: BTreeMap<(ByteSpan, String), String>,
 }
 
 #[derive(Default)]
@@ -342,8 +428,19 @@ impl Workspace {
         let mut documents: Vec<_> = store
             .list_exports(&case.id)?
             .into_iter()
-            .map(|id| match store.export_record(&id) {
-                Ok(record) => record.into(),
+            .map(|id| match store.export_record_with_history(&id) {
+                Ok((record, hidden)) => {
+                    let has_snapshot = record.state == ExportState::Published
+                        && store.has_review_snapshot(&id).unwrap_or_default();
+                    let mut view = DocumentView::from(record);
+                    if let Some(details) = &mut view.details {
+                        details.can_edit_mappings = has_snapshot;
+                        details.history_hidden = hidden;
+                        details.review_snapshot_too_large = details.state == ExportState::Published
+                            && store.review_snapshot_too_large(&id).unwrap_or_default();
+                    }
+                    view
+                }
                 Err(error) => DocumentView {
                     id,
                     details: None,
@@ -402,6 +499,7 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
+        let basis = ReviewBasis::capture(draft.report())?;
         let plan =
             self.store()?
                 .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)?;
@@ -411,8 +509,137 @@ impl Workspace {
             draft,
             plan,
             approved: None,
+            basis,
+            historical_edits: None,
+            suggested_spellings: BTreeMap::new(),
         });
         Ok(review)
+    }
+
+    pub fn reopen_mappings(&mut self, selection: &Selection, id: &str) -> Result<Review, Error> {
+        self.require_selection(selection)?;
+        if self.operation.is_some() {
+            return Err(Error::ReviewPending);
+        }
+        let store = self.store()?;
+        let revision_id = store.case(&selection.case_id)?.active_revision;
+        let (mut draft, _, serialized) =
+            match store.reopen_review(&selection.case_id, &revision_id, id) {
+                Err(ExportError::OperationNotFound) => {
+                    return Err(Error::HistoricalReviewUnavailable);
+                }
+                outcome => outcome?,
+            };
+        let basis = ReviewBasis::capture(draft.report())?;
+        let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
+        let stored: StoredReview =
+            serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;
+        if !stored.edits.unassigned.is_empty() {
+            return Err(Error::HistoricalReviewConflict);
+        }
+        let automatic = automatic_keys(&draft);
+        let mut reconcile = false;
+        let reindex = |old: usize| {
+            let key = stored.automatic.get(old)?;
+            automatic.iter().position(|current| current == key)
+        };
+        let excluded: Vec<_> = stored
+            .edits
+            .excluded
+            .iter()
+            .filter_map(|&id| reindex(id))
+            .collect();
+        let separated: Vec<_> = stored
+            .edits
+            .separated
+            .iter()
+            .filter_map(|&id| reindex(id))
+            .collect();
+        reconcile |= excluded.len() != stored.edits.excluded.len()
+            || separated.len() != stored.edits.separated.len();
+        let decisions = plan.restore_decisions(&stored.keys, &stored.edits.decisions);
+        // Replay mappings only for pending decisions that retain the exact
+        // source span as a mappable entity. Reclassification is authorized by
+        // restore_decisions against the current plan and rechecked with the
+        // mapping when preparing any new export; it is not permission to Keep.
+        let resolved_pending: BTreeSet<_> = draft
+            .report()
+            .identifier_reviews()
+            .iter()
+            .zip(&decisions)
+            .filter(|(item, decision)| match decision {
+                Some(ReviewDecision::Link { .. } | ReviewDecision::Separate) => true,
+                Some(ReviewDecision::ReclassifyIdentity { category }) => {
+                    matches!(
+                        *category,
+                        Category::Person | Category::Organization | Category::Location
+                    ) && *category != item.category()
+                }
+                _ => false,
+            })
+            .map(|(item, _)| item.span())
+            .collect();
+        let direct = resolve_direct_edits(
+            &draft,
+            &stored.edits,
+            &excluded.iter().copied().collect(),
+            &separated.iter().copied().collect(),
+        )
+        .map_err(|_| Error::HistoricalReviewConflict)?;
+        let mut mapping = stored.edits.mapping;
+        mapping.retain_mut(|edit| {
+            let known = direct
+                .replacements
+                .iter()
+                .any(|item| item.span() == edit.span)
+                || (!direct.consumed.contains(&edit.span)
+                    && (automatic.iter().any(|(span, _)| span == &edit.span)
+                        || resolved_pending.contains(&edit.span)
+                        || stored
+                            .edits
+                            .added
+                            .iter()
+                            .any(|item| item.span() == edit.span)));
+            let restored = known && plan.restore_mapping(&stored.keys, edit);
+            reconcile |= !restored;
+            restored
+        });
+        let mut canonical_labels = stored.edits.canonical_labels;
+        for label in &mut canonical_labels {
+            let mut reference = MappingEdit {
+                span: ByteSpan { start: 0, end: 0 },
+                target: label.target.clone(),
+            };
+            reconcile |= !plan.restore_mapping(&stored.keys, &mut reference);
+            label.target = reference.target;
+        }
+        // Do not partially rebase a relationship graph. Reconciliation needs
+        // clear user action, not silently dropping or reassigning saved edits.
+        if reconcile {
+            return Err(Error::HistoricalReviewConflict);
+        }
+        let historical_edits = HistoricalEdits {
+            separated,
+            excluded,
+            decisions,
+            mapping,
+            added: stored.edits.added,
+            reclassified: stored.edits.reclassified,
+            merged: stored.edits.merged,
+            canonical_labels,
+        };
+        let mut view = review_view(selection, &revision_id, &draft, &plan)?;
+        view.historical_edits = Some(historical_edits.clone());
+        self.operation = Some(ReviewOperation {
+            revision_id,
+            draft,
+            plan,
+            basis,
+            approved: None,
+            historical_edits: Some(historical_edits),
+            suggested_spellings: BTreeMap::new(),
+        });
+        Ok(view)
     }
 
     pub fn review(
@@ -435,7 +662,10 @@ impl Workspace {
                     &operation.draft,
                     &operation.plan,
                 )
-                .map(Some)
+                .map(|mut view| {
+                    view.historical_edits = operation.historical_edits.clone();
+                    Some(view)
+                })
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
             _ => Ok(None),
@@ -446,6 +676,49 @@ impl Workspace {
         self.operation(selection, token)?;
         self.operation = None;
         Ok(())
+    }
+
+    pub fn suggest_mapping_alias(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        span: ByteSpan,
+        category: Category,
+        current_aliases: &[String],
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() || operation.suggested_spellings.len() >= 4096 {
+            return Err(Error::ReviewExpired);
+        }
+        let source = operation.draft.report();
+        if source
+            .entities
+            .iter()
+            .chain(source.identifier_reviews())
+            .any(|item| {
+                let other = item.span();
+                other.start < span.end
+                    && span.start < other.end
+                    && !(other == span && item.category() == category)
+            })
+        {
+            return Err(Error::InvalidReview);
+        }
+        let suggestion = self.store()?.suggest_review_alias(
+            &operation.draft,
+            span,
+            category,
+            current_aliases,
+        )?;
+        self.operation
+            .as_mut()
+            .expect("checked operation")
+            .suggested_spellings
+            .insert(
+                (span, suggestion.alias.clone()),
+                suggestion.rendered.clone(),
+            );
+        Ok(suggestion)
     }
 
     pub fn resume_review(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
@@ -462,9 +735,10 @@ impl Workspace {
         token: &str,
         edits: ReviewEdits,
     ) -> Result<Approved, Error> {
-        match self.approve_review(selection, token, edits)? {
+        match self.approve_review(selection, token, edits, false, None)? {
             Approval::Approved(approved) => Ok(approved),
             Approval::Conflict { .. } => Err(Error::IdentityConflict),
+            Approval::Prepared { .. } => Err(Error::Integrity),
         }
     }
 
@@ -473,13 +747,32 @@ impl Workspace {
         selection: &Selection,
         token: &str,
         edits: ReviewEdits,
+        prepare_only: bool,
+        expected_stamp: Option<&str>,
     ) -> Result<Approval, Error> {
         let operation = self.operation(selection, token)?;
         if operation.approved.is_some() {
             return Err(Error::ReviewExpired);
         }
         let mut draft = operation.draft.clone();
+        let saved = StoredReview {
+            edits: edits.clone(),
+            keys: operation.plan.historical_keys(),
+            automatic: automatic_keys(&draft),
+        };
         let (edited, automatic_masks) = apply_edits(&draft, &operation.plan, edits)?;
+        let unassigned: BTreeSet<_> = saved.edits.unassigned.iter().copied().collect();
+        if !prepare_only {
+            if !unassigned.is_empty() {
+                return Err(Error::ReviewPending);
+            }
+            draft.record_review(
+                operation.basis.clone(),
+                zeroize::Zeroizing::new(
+                    serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
+                ),
+            )?;
+        }
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;
         let mut conflict = None;
@@ -517,6 +810,75 @@ impl Workspace {
         }
         let preview = preview?;
         let operation = self.operation.as_mut().expect("preview succeeded");
+        for edit in &saved.edits.mapping {
+            if let MappingTarget::Replacement {
+                anchor,
+                alias: Some(alias),
+                ..
+            } = &edit.target
+                && *anchor == edit.span
+                && let Some(spelling) = operation.suggested_spellings.get(&(*anchor, alias.clone()))
+                && preview.rendered_replacement(*anchor) != Some(spelling.as_str())
+            {
+                return Ok(Approval::Conflict {
+                    conflict: *anchor,
+                    issue: ReviewIssue::Identity,
+                });
+            }
+        }
+        if prepare_only || expected_stamp.is_some() {
+            let undecided: Vec<_> = operation
+                .draft
+                .report()
+                .identifier_reviews()
+                .iter()
+                .zip(&saved.edits.decisions)
+                .filter(|(_, decision)| matches!(decision, ReviewDecision::Automatic))
+                .map(|(item, _)| item.span())
+                .collect();
+            let replacements = draft
+                .report()
+                .entities
+                .iter()
+                .map(|item| {
+                    let span = item.span();
+                    let replacement = preview.rendered_replacement(span).ok_or(Error::Integrity)?;
+                    Ok(PreparedReplacement {
+                        span,
+                        category: item.category(),
+                        replacement: replacement.to_owned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            if replacements.len() != preview.substitutions {
+                return Err(Error::Integrity);
+            }
+            // Bind the checked projection, ranges and exact emitted spellings.
+            // A dry run neither grants consent nor installs an approved draft.
+            let mut digest = Sha256::new();
+            digest.update(preview.text.as_bytes());
+            digest.update(serde_json::to_vec(&replacements).map_err(|_| Error::Integrity)?);
+            digest.update(serde_json::to_vec(&unassigned).map_err(|_| Error::Integrity)?);
+            let stamp = format!("{:x}", digest.finalize());
+            if prepare_only || expected_stamp != Some(stamp.as_str()) {
+                return Ok(Approval::Prepared {
+                    prepared: PreparedReview {
+                        stamp,
+                        replacements: replacements
+                            .into_iter()
+                            .filter(|item| {
+                                let i =
+                                    undecided.partition_point(|span| span.end <= item.span.start);
+                                !unassigned.contains(&item.span)
+                                    && undecided
+                                        .get(i)
+                                        .is_none_or(|span| item.span.end <= span.start)
+                            })
+                            .collect(),
+                    },
+                });
+            }
+        }
         operation.approved = Some(draft);
         Ok(Approval::Approved(Approved {
             token: token.to_owned(),
@@ -572,8 +934,17 @@ impl Workspace {
         };
         match export {
             Ok(record) if record.state == ExportState::Published => {
+                let has_snapshot = store.has_review_snapshot(&record.id).unwrap_or_default();
+                let too_large = store
+                    .review_snapshot_too_large(&record.id)
+                    .unwrap_or_default();
                 self.operation = None;
-                Ok(record.into())
+                let mut view = DocumentView::from(record);
+                if let Some(details) = &mut view.details {
+                    details.can_edit_mappings = has_snapshot;
+                    details.review_snapshot_too_large = too_large;
+                }
+                Ok(view)
             }
             Ok(_) => {
                 self.operation = None;
@@ -658,6 +1029,18 @@ impl Workspace {
         Ok(store)
     }
 
+    pub fn set_export_history_hidden(
+        &mut self,
+        selection: &Selection,
+        operation_id: &str,
+        hidden: bool,
+    ) -> Result<CaseView, Error> {
+        self.require_selection(selection)?;
+        self.write_store()?
+            .set_export_history_hidden(&selection.case_id, operation_id, hidden)?;
+        self.snapshot(selection)
+    }
+
     pub fn verify(&self, selection: &Selection, operation_id: &str) -> Result<(), Error> {
         Ok(self
             .export_store(selection, operation_id)?
@@ -720,6 +1103,7 @@ fn review_view(
             end,
             category: entity.category(),
             source: entity.source(),
+            may_exclude: !entity.category().requires_masking(),
             proposal,
         }
     };
@@ -741,6 +1125,7 @@ fn review_view(
             .zip(&plan.proposed)
             .map(|((index, entity), proposal)| view(index, entity, Some(proposal.clone())))
             .collect(),
+        historical_edits: None,
         identifier_reviews: draft
             .report()
             .identifier_reviews()
@@ -783,6 +1168,153 @@ fn export_name(draft: &TxtDraft) -> Result<String, Error> {
     Ok(format!("{stem}.anon.{extension}"))
 }
 
+fn automatic_keys(draft: &TxtDraft) -> Vec<(ByteSpan, Category)> {
+    draft
+        .report()
+        .entities
+        .iter()
+        .map(|item| (item.span(), item.category()))
+        .collect()
+}
+
+impl ManualSpan {
+    fn span(&self) -> ByteSpan {
+        ByteSpan {
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirectEdits {
+    consumed: BTreeSet<ByteSpan>,
+    replacements: Vec<ManualSpan>,
+}
+
+fn direct_category(category: Category) -> bool {
+    matches!(
+        category,
+        Category::Person | Category::Organization | Category::Location | Category::Address
+    )
+}
+
+fn resolve_direct_edits(
+    draft: &TxtDraft,
+    edits: &ReviewEdits,
+    excluded: &BTreeSet<usize>,
+    separated: &BTreeSet<usize>,
+) -> Result<DirectEdits, Error> {
+    let count = edits.reclassified.len().saturating_add(edits.merged.len());
+    let mut result = DirectEdits::default();
+    if count == 0 {
+        return Ok(result);
+    }
+    if count > 4096 || edits.added.len() > MAX_INPUT {
+        return Err(Error::InvalidReview);
+    }
+    let text = draft.text();
+    let report = draft.report();
+    let mut sources: Vec<_> = report
+        .entities
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.span(), item.category(), Some(index)))
+        .chain(
+            edits
+                .added
+                .iter()
+                .map(|item| (item.span(), item.category, None)),
+        )
+        .collect();
+    sources.sort_unstable_by_key(|(span, _, _)| *span);
+    if sources.iter().any(|(span, _, _)| {
+        span.start >= span.end
+            || text
+                .get(span.start..span.end)
+                .is_none_or(|value| value.trim() != value)
+    }) || sources
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        return Err(Error::InvalidReview);
+    }
+    let eligible = |category: Category, index: Option<usize>| {
+        direct_category(category)
+            && !category.requires_masking()
+            && index.is_none_or(|i| !excluded.contains(&i) && !separated.contains(&i))
+    };
+    for label in &edits.reclassified {
+        let span = label.span();
+        let index = sources
+            .binary_search_by_key(&span, |(span, _, _)| *span)
+            .map_err(|_| Error::InvalidReview)?;
+        let (_, original, automatic_index) = sources[index];
+        if !eligible(original, automatic_index)
+            || !direct_category(label.category)
+            || label.category == original
+            || report.overlaps_pending_review(span)
+            || !result.consumed.insert(span)
+        {
+            return Err(Error::InvalidReview);
+        }
+        result.replacements.push(label.clone());
+    }
+    for merge in &edits.merged {
+        const MAX_FRAGMENTS: usize = 64;
+        let span = ByteSpan {
+            start: merge.start,
+            end: merge.end,
+        };
+        if !(2..=MAX_FRAGMENTS).contains(&merge.fragments.len()) {
+            return Err(Error::InvalidReview);
+        }
+        let mut fragments = merge.fragments.clone();
+        fragments.sort_unstable();
+        if fragments
+            .first()
+            .is_none_or(|item| item.start != span.start)
+            || fragments.last().is_none_or(|item| item.end != span.end)
+            || !direct_category(merge.category)
+            || !matches!(text.get(span.start..span.end), Some(value) if !value.is_empty() && value.len() <= 4096 && value.trim() == value)
+            || report.overlaps_pending_review(span)
+        {
+            return Err(Error::InvalidReview);
+        }
+        let start = sources.partition_point(|(item, _, _)| item.end <= span.start);
+        let end = sources.partition_point(|(item, _, _)| item.start < span.end);
+        if end - start != fragments.len()
+            || sources[start..end].iter().zip(&fragments).any(
+                |((item, category, index), fragment)| {
+                    item != fragment
+                        || !eligible(*category, *index)
+                        || !result.consumed.insert(*item)
+                },
+            )
+            || fragments.windows(2).any(|pair| {
+                text.get(pair[0].end..pair[1].start).is_none_or(|gap| {
+                    gap.len() > 32
+                        || !gap.chars().all(|c| {
+                            (c.is_whitespace()
+                                && !c.is_control()
+                                && !matches!(c, '\u{2028}' | '\u{2029}'))
+                                || matches!(c, '-' | '‐' | '‑' | '–' | '\'' | '’')
+                        })
+                })
+            })
+        {
+            return Err(Error::InvalidReview);
+        }
+        result.replacements.push(ManualSpan {
+            start: span.start,
+            end: span.end,
+            category: merge.category,
+            separate: false,
+        });
+    }
+    Ok(result)
+}
+
 fn apply_edits(
     draft: &TxtDraft,
     plan: &ReviewPlan,
@@ -800,22 +1332,25 @@ fn apply_edits(
     {
         return Err(Error::InvalidReview);
     }
+    let direct = resolve_direct_edits(draft, &edits, &excluded, &separated)?;
     let mut report = draft.report().clone();
     for index in separated {
         let entity = &draft.report().entities[index];
         report.separate_occurrence(entity.span(), entity.category())?;
     }
     let mut index = 0;
-    report.entities.retain(|_| {
-        let keep = !excluded.contains(&index);
+    report.entities.retain(|item| {
+        let keep = !excluded.contains(&index) && !direct.consumed.contains(&item.span());
         index += 1;
         keep
     });
-    for added in edits.added {
-        let span = ByteSpan {
-            start: added.start,
-            end: added.end,
-        };
+    for added in edits
+        .added
+        .iter()
+        .filter(|item| !direct.consumed.contains(&item.span()))
+        .chain(&direct.replacements)
+    {
+        let span = added.span();
         if report.overlaps_pending_review(span) {
             return Err(Error::InvalidReview);
         }
@@ -845,7 +1380,52 @@ fn apply_edits(
     if report.entities.is_empty() {
         return Err(Error::NoSubstitutions);
     }
+    validate_unassigned(&report, &edits)?;
+    canonical_labels::validate_canonical_labels(plan, &report, &edits)?;
+    report.apply_mapping(plan, &edits.mapping)?;
     Ok((report, automatic_masks))
+}
+
+// Deleting an alias is not consent to leave its source visible. The
+// underlying detections stay intact (including their implicit safe preview);
+// only exact eligible span references can be marked as not ready to export.
+fn validate_unassigned(report: &DetectionReport, edits: &ReviewEdits) -> Result<(), Error> {
+    if edits.unassigned.is_empty() {
+        return Ok(());
+    }
+    let count = edits.unassigned.len();
+    if count > 4096 {
+        return Err(Error::InvalidReview);
+    }
+    let spans: BTreeSet<_> = edits.unassigned.iter().copied().collect();
+    if count != spans.len()
+        || edits.mapping.iter().any(|edit| {
+            spans.contains(&edit.span)
+                || match edit.target {
+                    MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => {
+                        spans.contains(&anchor)
+                    }
+                    MappingTarget::Existing { .. } => false,
+                }
+        })
+    {
+        return Err(Error::InvalidReview);
+    }
+    for span in spans {
+        let entity = report
+            .entities
+            .binary_search_by_key(&span, Detection::span)
+            .ok()
+            .and_then(|index| report.entities.get(index))
+            .ok_or(Error::InvalidReview)?;
+        if !matches!(
+            entity.category(),
+            Category::Person | Category::Organization | Category::Location
+        ) {
+            return Err(Error::InvalidReview);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(test, windows))]

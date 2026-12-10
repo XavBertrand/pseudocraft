@@ -577,7 +577,7 @@ fn v1_migrates_with_history_and_rolls_back_on_invalid_schema() {
         .connection
         .execute_batch(
             "DROP TRIGGER case_with_unresolved_export;
-         DROP TABLE exports; DROP TABLE documents; PRAGMA user_version = 1;",
+         DROP TABLE export_history_visibility; DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents; PRAGMA user_version = 1;",
         )
         .unwrap();
     drop(store);
@@ -588,7 +588,7 @@ fn v1_migrates_with_history_and_rolls_back_on_invalid_schema() {
         .connection
         .execute_batch(
             "DROP TRIGGER case_with_unresolved_export;
-         DROP TABLE exports; DROP TABLE documents;
+         DROP TABLE export_history_visibility; DROP TABLE review_snapshots; DROP TABLE exports; DROP TABLE documents;
          CREATE TABLE exports (old INTEGER); PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -1205,6 +1205,8 @@ fn explicit_review_keeps_homonyms_separate_and_reuses_the_chosen_key_after_reope
     );
 }
 
+#[cfg(feature = "ocr-preview")]
+mod manual_alias;
 mod pdf;
 
 #[cfg(feature = "ocr-preview")]
@@ -1396,16 +1398,20 @@ fn raster_row_bands_export_with_approved_pseudonyms_and_keep_the_clipped_band() 
             &mut Fixture,
         )
         .unwrap();
+    let basis = anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap();
     store
         .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
         .unwrap();
     let _ = store
         .preview_txt_with_conflict(&case.id, &case.active_revision, &mut draft, &mut None)
         .unwrap();
+    draft
+        .record_review(basis, Zeroizing::new("{}".into()))
+        .unwrap();
     let record = store
         .export_ocr_markdown(&case.id, &case.active_revision, draft, &target)
         .unwrap();
-    let export = fs::read_to_string(target).unwrap();
+    let export = fs::read_to_string(&target).unwrap();
     assert_eq!(export.matches("<tr>").count(), 4);
     assert!(
         export
@@ -1426,6 +1432,25 @@ fn raster_row_bands_export_with_approved_pseudonyms_and_keep_the_clipped_band() 
             .plain_text,
         exact
     );
+    drop(store);
+    let mut store = open(&root.path().join(DB));
+    let (mut resumed, _, _) = store
+        .reopen_review(&case.id, &record.revision_id, &record.id)
+        .unwrap();
+    let plan = store
+        .prepare_reopened_review(&case.id, &record.revision_id, &mut resumed)
+        .unwrap();
+    assert!(plan.pending.is_empty());
+    assert_eq!(resumed.text(), exact);
+    store
+        .preview_txt(&case.id, &record.revision_id, &mut resumed)
+        .unwrap();
+    let second = root.path().join("again.anon.md");
+    store
+        .export_ocr_markdown(&case.id, &record.revision_id, resumed, &second)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&second).unwrap(), export);
+    assert_eq!(fs::read_to_string(&target).unwrap(), export);
 }
 
 #[cfg(feature = "ocr-preview")]
@@ -1715,4 +1740,180 @@ fn guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen() {
         .unwrap()
         .dictionary;
     assert_eq!(dictionary.restore(&preview.text).plain_text, original);
+}
+
+#[test]
+fn historical_review_restarts_and_does_not_depend_on_the_original_or_public_copy_to_open() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let case = &setup.case_id;
+    let base = &setup.old.revision_id;
+    let source = setup.root.path().join(SOURCE);
+    fs::write(&source, format!("\u{feff}Contact : {SECOND} — déjà.")).unwrap();
+    let mut draft = setup.inspect(&store, &source);
+    let basis = anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap();
+    let prepared = store.prepare_txt_review(case, base, &mut draft).unwrap();
+    assert!(prepared.pending.is_empty());
+    store.preview_txt(case, base, &mut draft).unwrap();
+    draft
+        .record_review(basis, Zeroizing::new("{\"example\":true}".into()))
+        .unwrap();
+    let target = setup.root.path().join(TARGET);
+    let record = store.export_txt(case, base, draft, &target).unwrap();
+    assert!(!store.has_review_snapshot(&setup.old.id).unwrap());
+    assert!(matches!(
+        store.reopen_review(case, &record.revision_id, &setup.old.id),
+        Err(ExportError::OperationNotFound)
+    ));
+    let first_bytes = fs::read(&target).unwrap();
+    drop(store);
+
+    let mut store = setup.store();
+    let (mut second, _, state) = store
+        .reopen_review(case, &record.revision_id, &record.id)
+        .unwrap();
+    assert_eq!(&*state, "{\"example\":true}");
+    assert_eq!(second.text(), format!("Contact : {SECOND} — déjà."));
+    assert_ne!(second.operation_id(), record.id);
+    store
+        .prepare_reopened_review(case, &record.revision_id, &mut second)
+        .unwrap();
+    store
+        .preview_txt(case, &record.revision_id, &mut second)
+        .unwrap();
+    let second_path = setup.root.path().join("reexport.txt");
+    let new_record = store
+        .export_txt(case, &record.revision_id, second, &second_path)
+        .unwrap();
+    assert_eq!(fs::read(&target).unwrap(), first_bytes);
+    assert_eq!(fs::read(second_path).unwrap(), first_bytes);
+    assert_ne!(new_record.id, record.id);
+
+    // Reopening provides only the sealed text projection. A replaced/missing
+    // original must still fail the native source proof before preview/export.
+    fs::remove_file(&source).unwrap();
+    let (mut draft, _, _) = store
+        .reopen_review(case, &new_record.revision_id, &record.id)
+        .unwrap();
+    assert!(
+        store
+            .prepare_reopened_review(case, &new_record.revision_id, &mut draft)
+            .is_ok()
+    );
+    assert!(
+        store
+            .preview_txt(case, &new_record.revision_id, &mut draft)
+            .is_err()
+    );
+    let mut protected: Vec<u8> = store
+        .connection
+        .query_row(
+            "SELECT protected FROM review_snapshots WHERE export_id = ?1",
+            [&record.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    protected[0] ^= 0x80;
+    store
+        .connection
+        .execute(
+            "UPDATE review_snapshots SET protected = ?1 WHERE export_id = ?2",
+            params![protected, record.id],
+        )
+        .unwrap();
+    assert!(
+        store
+            .reopen_review(case, &new_record.revision_id, &record.id)
+            .is_err()
+    );
+    assert!(store.export_record(&record.id).is_ok());
+    assert!(store.verify_export(&record.id).is_ok());
+    assert!(store.verify_export(&setup.old.id).is_ok());
+}
+
+#[test]
+fn v2_preserves_existing_exports_and_records_snapshot_size_limit_without_blocking_export() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    store
+        .connection
+        .execute_batch("DROP TABLE export_history_visibility; DROP TABLE review_snapshots; PRAGMA user_version = 2;")
+        .unwrap();
+    drop(store);
+    store = setup.store();
+    assert!(store.verify_export(&setup.old.id).is_ok());
+    assert!(!store.has_review_snapshot(&setup.old.id).unwrap());
+    assert!(!store.review_snapshot_too_large(&setup.old.id).unwrap());
+    let mut draft = setup.inspect(&store, &setup.root.path().join(SOURCE));
+    draft
+        .record_review(
+            anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap(),
+            Zeroizing::new("x".repeat(2 * 1024 * 1024 + 1)),
+        )
+        .unwrap();
+    let record = store
+        .export_txt(
+            &setup.case_id,
+            &setup.old.revision_id,
+            draft,
+            &setup.root.path().join(TARGET),
+        )
+        .unwrap();
+    assert!(!store.has_review_snapshot(&record.id).unwrap());
+    assert!(store.review_snapshot_too_large(&record.id).unwrap());
+    assert!(store.verify_export(&record.id).is_ok());
+    assert!(matches!(
+        store.reopen_review(&setup.case_id, &record.revision_id, &record.id),
+        Err(ExportError::OperationNotFound)
+    ));
+}
+
+#[test]
+fn export_history_visibility_migrates_persists_and_preserves_restoration() {
+    let setup = Setup::new();
+    let mut store = setup.store();
+    store
+        .connection
+        .execute_batch("DROP TABLE export_history_visibility; PRAGMA user_version = 3;")
+        .unwrap();
+    drop(store);
+
+    store = setup.store();
+    let id = &setup.old.id;
+    assert!(!store.export_record_with_history(id).unwrap().1);
+    let other = store.create_case("Other synthetic case").unwrap();
+    assert_eq!(
+        store.set_export_history_hidden(&other.id, id, true),
+        Err(ExportError::OperationNotFound)
+    );
+
+    // A missing artifact deliberately does not prevent changing this UI metadata.
+    let target = &setup.old.document.destination_path;
+    let moved = target.with_extension("test-moved");
+    fs::rename(target, &moved).unwrap();
+    store
+        .set_export_history_hidden(&setup.case_id, id, true)
+        .unwrap();
+    assert!(!target.exists());
+    fs::rename(moved, target).unwrap();
+    drop(store);
+
+    store = setup.store();
+    let (record, hidden) = store.export_record_with_history(id).unwrap();
+    assert!(hidden);
+    assert_eq!(record.revision_id, setup.old.revision_id);
+    assert_eq!(store.list_exports(&setup.case_id).unwrap(), [id.as_str()]);
+    setup.assert_history(&store);
+    assert_eq!(
+        store.set_export_history_hidden(&other.id, id, false),
+        Err(ExportError::OperationNotFound)
+    );
+    store
+        .set_export_history_hidden(&setup.case_id, id, false)
+        .unwrap();
+    drop(store);
+
+    let store = setup.store();
+    assert!(!store.export_record_with_history(id).unwrap().1);
+    setup.assert_history(&store);
 }

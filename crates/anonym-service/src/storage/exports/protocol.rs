@@ -14,12 +14,12 @@ const ADAPTER_VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Intent {
+pub(super) struct Intent {
     version: u32,
     document_id: String,
     revision_id: String,
     state: ExportState,
-    source: files::Identity,
+    pub(super) source: files::Identity,
     directory: Stamp,
     temporary: Option<Stamp>,
 }
@@ -182,6 +182,15 @@ impl Store {
         {
             return Err(TxtError::Integrity.into());
         }
+        let approved_len = output
+            .bytes
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(&output.bytes)
+            .len();
+        let substitutions = draft
+            .review_snapshot
+            .as_ref()
+            .map(|_| output.replacement_spans().to_vec());
         let mut markdown_snapshot = None;
         let bytes = match format {
             OutputFormat::Pdf => {
@@ -284,6 +293,22 @@ impl Store {
             "INSERT INTO exports VALUES (?1, ?2, 'pending', ?3)",
             params![operation_id, document_id, journal],
         )?;
+        if let Some(snapshot) = &draft.review_snapshot {
+            review_snapshot::save(
+                &tx,
+                &*self.protector,
+                review_snapshot::ExportBinding {
+                    case: case_id,
+                    operation: &operation_id,
+                    revision: &revision_id,
+                    document: &payload.details,
+                    approved_digest: preview_sha256,
+                    approved_len,
+                    substitutions: substitutions.as_deref().ok_or(TxtError::Integrity)?,
+                },
+                snapshot,
+            )?;
+        }
         fault(Boundary::InTransaction);
         tx.commit()?;
         fault(Boundary::Committed);
@@ -375,6 +400,63 @@ impl Store {
         Ok(query
             .query_map([case_id], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Presentation metadata only. The export remains in the restoration index.
+    pub fn export_record_with_history(
+        &self,
+        id: &str,
+    ) -> Result<(ExportRecord, bool), ExportError> {
+        let record = self.export_record(id)?;
+        let hidden = if record.state == ExportState::Published {
+            read_history_visibility(&self.connection, &*self.protector, &record.case_id, id)?
+        } else {
+            false
+        };
+        Ok((record, hidden))
+    }
+
+    /// Does not inspect, modify, move or delete the export file or its revision.
+    pub fn set_export_history_hidden(
+        &mut self,
+        case_id: &str,
+        operation_id: &str,
+        hidden: bool,
+    ) -> Result<(), ExportError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM exports e JOIN documents d ON d.id = e.document_id
+                           WHERE e.id = ?1 AND d.case_id = ?2)",
+            params![operation_id, case_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(ExportError::OperationNotFound);
+        }
+        let (record, _) = load_export(&tx, &*self.protector, operation_id)?;
+        if record.case_id != case_id || record.state != ExportState::Published {
+            return Err(ExportError::OperationNotFound);
+        }
+        // Scope before opening the sealed record; do not expose another case's records.
+        if read_history_visibility(&tx, &*self.protector, case_id, operation_id)? == hidden {
+            return Ok(());
+        }
+        let visibility = seal(
+            &*self.protector,
+            "export-history",
+            case_id,
+            operation_id,
+            hidden,
+        )?;
+        tx.execute(
+            "INSERT INTO export_history_visibility (export_id, protected) VALUES (?1, ?2)
+             ON CONFLICT(export_id) DO UPDATE SET protected = excluded.protected",
+            params![operation_id, visibility],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Check a previously published record against the file as it exists now.
@@ -635,7 +717,30 @@ pub(super) fn guard_case_deletion(
     Ok(())
 }
 
-fn load_export(
+fn read_history_visibility(
+    connection: &Connection,
+    protector: &dyn Protector,
+    case_id: &str,
+    id: &str,
+) -> Result<bool, ExportError> {
+    let sealed: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT v.protected FROM exports e JOIN documents d ON d.id = e.document_id
+             LEFT JOIN export_history_visibility v ON v.export_id = e.id
+             WHERE e.id = ?1 AND d.case_id = ?2",
+            params![id, case_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(ExportError::OperationNotFound)?;
+    sealed
+        .map(|bytes| unseal(protector, "export-history", case_id, id, &bytes))
+        .transpose()
+        .map(|hidden| hidden.unwrap_or_default())
+        .map_err(Into::into)
+}
+
+pub(super) fn load_export(
     connection: &Connection,
     protector: &dyn Protector,
     id: &str,

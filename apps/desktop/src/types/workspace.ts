@@ -46,9 +46,9 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
+  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
-  | "pseudonym_collision"
+  | "pseudonym_collision" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
@@ -92,11 +92,15 @@ export interface IdentityCandidate {
 export interface PendingOccurrence extends ManualSpan {
   reason: "identifier" | "ambiguous_identity" | "identity_conflict";
   candidates: IdentityCandidate[];
+  canMaskAmbiguousPerson?: boolean;
+  canExcludeAsFalsePositive?: boolean;
+  canReclassifyIdentity?: boolean;
 }
 
 export type ReviewDecision =
-  | { action: "substitute" | "keep" | "separate" }
-  | { action: "link"; candidate: number };
+  | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" | "exclude_false_positive" }
+  | { action: "link"; candidate: number }
+  | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
 export interface ReviewDraft {
   token: string;
@@ -106,14 +110,50 @@ export interface ReviewDraft {
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
-  entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
+  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
+  historicalEdits?: {
+    excluded: number[];
+    added: ReviewEdits["added"];
+    separated: number[];
+    decisions: (ReviewDecision | null)[];
+    mapping: MappingEdit[];
+    reclassified?: ManualSpan[];
+    merged?: MergedReviewMention[];
+    canonical_labels?: CanonicalLabel[];
+  };
+}
+
+export type MappingTarget =
+  | { kind: "existing"; group: number }
+  | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> }
+  | { kind: "replacement"; anchor: Pick<ManualSpan, "start" | "end">; generation: number; alias?: string };
+
+export interface SuggestedReviewAlias { alias: string; rendered: string }
+
+export interface MappingEdit {
+  span: Pick<ManualSpan, "start" | "end">;
+  target: MappingTarget;
+}
+
+export interface CanonicalLabel {
+  target: MappingTarget;
+  label: string;
+}
+
+export interface MergedReviewMention extends ManualSpan {
+  fragments: Pick<ManualSpan, "start" | "end">[];
 }
 
 export interface ReviewEdits {
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
+  mapping?: MappingEdit[];
+  reclassified?: ManualSpan[];
+  merged?: MergedReviewMention[];
+  canonical_labels?: CanonicalLabel[];
+  unassigned?: Pick<ManualSpan, "start" | "end">[];
   decisions?: (ReviewDecision | { action: "automatic" })[];
 }
 
@@ -155,6 +195,9 @@ export type DocumentRecord =
     format: string;
     outputFormat?: string;
     substitutions: number | null;
+    canEditMappings?: boolean;
+    historyHidden?: boolean;
+    reviewSnapshotTooLarge?: boolean;
   };
 
 export interface CaseView {
@@ -187,7 +230,13 @@ export interface ReviewConflict {
   issue: "identity" | "reversal";
 }
 
-export type ReviewApproval = ApprovedReview | ReviewConflict;
+export interface PreparedReview {
+  stamp: string;
+  replacements: (ManualSpan & { replacement: string })[];
+}
+
+export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
+export type ReviewApproval = ApprovedReview | ReviewPreparation;
 
 export type ImportedDocument =
   | { kind: "review"; review: CaseReview }
@@ -275,6 +324,7 @@ export interface CaseBackend {
   rename(selection: CaseSelection, name: string): Promise<CaseSummary>;
   delete(caseId: string): Promise<void>;
   history(selection: CaseSelection): Promise<CaseView>;
+  reopenMappings?(selection: CaseSelection, operationId: string): Promise<CaseReview>;
   modelStatus(): Promise<ModelStatus>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;
@@ -285,13 +335,17 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
-  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
+  suggestMappingAlias?(selection: CaseSelection, token: string,
+    span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
+  prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;
+  approve(selection: CaseSelection, token: string, edits: ReviewEdits, expectedStamp?: string): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
+  setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
   restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
   copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;

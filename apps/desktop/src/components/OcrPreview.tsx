@@ -253,7 +253,7 @@ export function OcrPreview({ page, busy, preparing, onPage, onRotation, onContin
       </button>}
     </div>
 
-    {preparing && <p role="status">Lecture des pages restantes et détection des informations à remplacer.</p>}
+    {preparing && <p role="status"><progress aria-label="Préparation du document" /> Lecture des pages restantes et détection des informations à remplacer.</p>}
     <nav className="ocr-toolbar ocr-pagination" aria-label="Pages du document">
       <button type="button" className="button" disabled={busy || !onPage || page.page === 0} onClick={() => revisit(page.page - 1)}>Page précédente</button>
       <label htmlFor={pageId} className="sr-only">Choisir une page</label>

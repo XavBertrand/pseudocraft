@@ -4,7 +4,7 @@ use super::{
 };
 use crate::txt::{
     detection::Form,
-    review::{identity_category, masked_owner_id, separate_owner},
+    review::{identity_category, mapping_category, masked_owner_id, separate_owner},
 };
 use aho_corasick::AhoCorasick;
 use regex::Regex;
@@ -79,7 +79,7 @@ impl Assignment {
 }
 
 impl TxtSession {
-    pub(super) fn dictionary_digest(&self) -> Result<[u8; 32], TxtError> {
+    pub(in crate::txt) fn dictionary_digest(&self) -> Result<[u8; 32], TxtError> {
         if let Some(digest) = self.revision.digest.get() {
             return Ok(*digest);
         }
@@ -221,7 +221,7 @@ impl TxtSession {
                 Category::Person | Category::Organization | Category::Location
             ) || !(valid_surface(&original) && canonical(&original) == original
                 || version >= REVIEWED_IDENTITY_VERSION
-                    && identity_category(category)
+                    && mapping_category(category)
                     && separate_owner(&original))
                 || !valid_surface(&pseudonym)
                 || !dictionary.reserved_names.insert(canonical(&pseudonym))
@@ -300,7 +300,9 @@ impl TxtSession {
                     .is_some_and(|base| explains_key(category, base, form, &key.1, &pseudonym))
             };
             let folded = canonical(&pseudonym);
-            if !form.valid_for(category)
+            let valid_form =
+                form.valid_for(category) || (category == Category::Location && form == Form::Full);
+            if !valid_form
                 || !valid_surface(&key.1)
                 || !valid_replacement(&key.1, &pseudonym)
                 || folded == canonical(&key.1)

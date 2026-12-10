@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelTools } from "./components/ModelTools";
 import { WorkspaceNavigation, type Destination } from "./components/WorkspaceNavigation";
-import { CaseHistory, exportDate } from "./components/CaseHistory";
+import { CaseHistory, exportDate, exportName, publishedDocuments } from "./components/CaseHistory";
 import { ConfirmCaseSwitch } from "./components/ConfirmCaseSwitch";
 import { ConfirmDelete } from "./components/ConfirmDelete";
 import { ReviewWorkspace } from "./components/ReviewWorkspace";
@@ -13,7 +13,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -55,6 +55,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
   const [ocr, setOcr] = useState<OcrPreviewPage | null>(null);
+  const [reviewRaster, setReviewRaster] = useState<{ token: string; image: string; page: number } | null>(null);
   const [destination, setDestination] = useState<Destination>("protect");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [nameForm, setNameForm] = useState<NameForm | null>(null);
@@ -67,28 +68,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const [reviewLanguage, setReviewLanguage] = useState<ReviewLanguage>("fr");
   const [reviewConflict, setReviewConflict] = useState<ReviewConflict | null>(null);
   const [approved, setApproved] = useState<ApprovedReview | null>(null);
+  const [previewRequested, setPreviewRequested] = useState(true);
+  const [directPublishing, setDirectPublishing] = useState(false);
   const [filename, setFilename] = useState("");
   const [exportCancelled, setExportCancelled] = useState(false);
   const [historicalId, setHistoricalId] = useState<string | null>(null);
-  const focusRestoration = useRef(false);
   const options = useRef<HTMLDetailsElement>(null);
-  const restorationHeading = useRef<HTMLHeadingElement>(null);
-
-  function chooseRestoration(documentId: string | null) {
-    setHistoricalId(documentId);
-    if (destination === "restore") restorationHeading.current?.focus();
-    else {
-      focusRestoration.current = true;
-      setDestination("restore");
-    }
-  }
-
-  useEffect(() => {
-    if (destination === "restore" && focusRestoration.current) {
-      focusRestoration.current = false;
-      restorationHeading.current?.focus();
-    }
-  }, [destination]);
   const [checks, setChecks] = useState<Record<string, string>>({});
   const blocked = Boolean(work || dropping);
   const caseSelectionBlocked = !storageReady || blocked || Boolean(deleting || caseSwitch);
@@ -132,7 +117,6 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setCaseSwitch(null);
     setCaseSwitchError(null);
     setHistoricalId(null);
-    focusRestoration.current = false;
     setDestination("protect");
     setChecks({});
     if (view) updateSummary(view.case, true);
@@ -187,11 +171,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
   }
 
-  function showReview(review: CaseReview) {
+  useEffect(() => {
+    if (!draft) setReviewRaster(null);
+  }, [draft]);
+
+  function showReview(review: CaseReview, raster?: OcrPreviewPage) {
     if (!sameSelection(selectionRef.current, review.selection)) return;
     setReviewError(null);
     setDraft(review);
     setReviewConflict(null);
+    setReviewRaster(raster?.image ? { token: review.token, image: raster.image, page: raster.page } : null);
   }
 
   const receiveDrop = useEffectEvent(async (event: CaseDropEvent) => {
@@ -385,7 +374,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const review = await approve(selection, ocr.sessionId, pages);
         if (!sameSelection(selectionRef.current, selection) || !sameSelection(selection, review.selection)) return;
         setOcr(null);
-        showReview(review);
+        showReview(review, ocr);
       } catch (error) {
         const page = error && typeof error === "object" && "ocr_page_blocked" in error
           && error.ocr_page_blocked && typeof error.ocr_page_blocked === "object"
@@ -401,6 +390,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }
       }
     });
+  }
+
+  function startNewDocument() {
+    if (!storageReady || !active || blocked || draft || approved || ocr || deleting || hasInterrupted) return;
+    setDestination("protect");
+    void pick();
   }
 
   async function pick() {
@@ -428,21 +423,45 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
-  async function finishReview(edits?: ReviewEdits) {
+  const prepareReview = useCallback((edits: ReviewEdits) =>
+    backend.prepareReview!(draft!.selection, draft!.token, edits), [backend, draft]);
+
+  async function finishReview(edits?: ReviewEdits, direct = false, stamp?: string) {
     if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
+    const pending = draft.identifierReviews?.length ?? 0;
+    if (direct && (!edits || reviewConflict || (pending > 0
+      && (edits.decisions?.length !== pending || edits.decisions.some(({ action }) => action === "automatic"))))) return;
+    let refreshed: PreparedReview | undefined;
     await run("review", async () => {
       setReviewError(null);
       setReviewConflict(null);
       setExportCancelled(false);
       try {
         if (edits) {
-          const result = await backend.approve(draft.selection, draft.token, edits);
+          const result = stamp === undefined ? await backend.approve(draft.selection, draft.token, edits)
+            : await backend.approve(draft.selection, draft.token, edits, stamp);
           if ("conflict" in result) {
             setReviewConflict(result);
             return;
           }
+          if (!sameSelection(selectionRef.current, draft.selection)) return;
+          if ("prepared" in result) {
+            refreshed = result.prepared;
+            setReviewError("review_values_changed");
+            return;
+          }
+          const output = draft.ocrReviewed ? result.filename.replace(/\.(?:pdf|txt)$/i, ".md") : result.filename;
           setApproved(result);
-          setFilename(result.filename);
+          setFilename(output);
+          setPreviewRequested(!direct);
+          if (direct) {
+            setDirectPublishing(true);
+            try {
+              await publishApproved(draft.selection, result.token, output);
+            } finally {
+              setDirectPublishing(false);
+            }
+          }
         } else {
           await backend.cancel(draft.selection, draft.token);
           setApproved(null);
@@ -460,6 +479,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }
       }
     });
+    return refreshed;
   }
 
   async function resumeReview() {
@@ -483,37 +503,73 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function publishApproved(scope: CaseSelection, token: string, output: string) {
+    try {
+      const record = await backend.exportFile(scope, token, output);
+      if (!record) {
+        setExportCancelled(true);
+        return;
+      }
+      setApproved(null);
+      setDraft(null);
+      if (record.state !== "published") throw "recovery_required";
+      setDestination("history");
+      const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
+      setNotice({ text: `Fichier ${format} exporté.` });
+      try {
+        await refreshHistory(scope);
+      } catch {
+        setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
+      }
+    } catch (error) {
+      if (expired(error) || error === "recovery_required" || error === "intervention_required") {
+        setApproved(null);
+        setDraft(null);
+        await refreshAfter(scope);
+        failure(error, "Impossible d’exporter le fichier.");
+      } else {
+        setReviewError(error);
+      }
+    }
+  }
+
   async function exportFile() {
     if (!selection || !approved) return;
     await run("export", async () => {
       setReviewError(null);
       setExportCancelled(false);
+      await publishApproved(selection, approved.token, filename);
+    });
+  }
+
+  async function reopenMappings(id: string) {
+    if (!selection || !backend.reopenMappings || draft || ocr) return;
+    await run("review", async () => {
       try {
-        const record = await backend.exportFile(selection, approved.token, filename);
-        if (!record) {
-          setExportCancelled(true);
-          return;
-        }
-        setApproved(null);
-        setDraft(null);
-        if (record.state !== "published") throw "recovery_required";
-        setDestination("history");
-        const format = record.outputFormat === "md" ? "Markdown" : record.format === "pdf" ? "PDF" : "TXT";
-        setNotice({ text: `Fichier ${format} exporté.` });
-        try {
-          await refreshHistory(selection);
-        } catch {
-          setNotice({ text: `Fichier ${format} exporté. L’historique n’a pas pu être actualisé.`, error: true });
-        }
+        const reopened = await backend.reopenMappings!(selection, id);
+        if (!sameSelection(selectionRef.current, reopened.selection)) return;
+        showReview(reopened);
+        setDestination("protect");
       } catch (error) {
-        if (expired(error) || error === "recovery_required" || error === "intervention_required") {
-          setApproved(null);
-          setDraft(null);
-          await refreshAfter(selection);
-          failure(error, "Impossible d’exporter le fichier.");
-        } else {
-          setReviewError(error);
-        }
+        failure(error, "Impossible de rouvrir cette revue enregistrée.");
+      }
+    });
+  }
+
+  async function changeHistoryVisibility(id: string, hidden: boolean) {
+    const setHidden = backend.setExportHistoryHidden;
+    if (!selection || !setHidden) return;
+    await run("file", async () => {
+      try {
+        const view = await setHidden(selection, id, hidden);
+        if (!sameSelection(selectionRef.current, view.selection)) return;
+        updateSummary(view.case);
+        setActive({ ...view, selection });
+        setNotice({ text: hidden
+          ? "Export retiré de l’historique. Le fichier reste sur le disque."
+          : "Export réaffiché dans l’historique." });
+      } catch (error) {
+        failure(error, "Impossible de modifier l’affichage de cet export.");
       }
     });
   }
@@ -566,10 +622,15 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }} canCreate={storageReady} onCreate={() => setNameForm({ mode: "create", value: "" })} />
       {draft ?
         <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
+    sourceRaster={reviewRaster?.token === draft.token ? reviewRaster : null}
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
-    exporting={work === "export"} exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
-    context={active?.case.name} onClose={() => void finishReview()} onApprove={(edits) => void finishReview(edits)}
+    exporting={work === "export" || directPublishing} previewRequested={previewRequested}
+    exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
+    context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
+    onPrepare={backend.prepareReview ? prepareReview : undefined}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
+    onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
+      backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>
@@ -649,7 +710,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
               </button></>}
               {importInProgress && importStage && <div role="status" className="feedback">
-                {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
+                <progress aria-label={stageLabel} /> {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
               </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}
@@ -666,12 +727,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
           </div>
           <div id="section-history" hidden={destination !== "history"}>
             <CaseHistory key={active.selection.generation} documents={active.documents} disabled={!storageReady || blocked || Boolean(draft || deleting)} checks={checks}
-              onAction={(action, id) => void fileAction(action, id)} onRestore={chooseRestoration}
-              onImport={() => setDestination("protect")} />
+              onAction={(action, id) => void fileAction(action, id)}
+              onReopen={backend.reopenMappings ? (id) => void reopenMappings(id) : undefined}
+              onVisibility={backend.setExportHistoryHidden ? (id, hidden) => void changeHistoryVisibility(id, hidden) : undefined}
+              onImport={startNewDocument} importDisabled={Boolean(hasInterrupted)} />
           </div>
           <div id="section-restore" hidden={destination !== "restore"}>
             <CaseRestoration key={active.selection.generation} backend={backend} active={active} historicalId={historicalId}
-              headingRef={restorationHeading} onUseCase={() => chooseRestoration(null)} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
+              onSelectExport={setHistoricalId} canCopy={info.copy_text} disabled={!storageReady || blocked || Boolean(draft || deleting)} />
           </div>
         </>}
         {!active && <Feedback notice={notice} />}
@@ -684,12 +747,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   );
 }
 
-function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase, canCopy, disabled }: {
+function CaseRestoration({ active, backend, historicalId, onSelectExport, canCopy, disabled }: {
   active: CaseView;
   backend: CaseBackend;
   historicalId: string | null;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  onUseCase: () => void;
+  onSelectExport: (id: string | null) => void;
   canCopy: boolean;
   disabled: boolean;
 }) {
@@ -697,8 +759,8 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
   const [copy, setCopy] = useState<(Notice & { request: typeof restore }) | null>(null);
   const [copying, setCopying] = useState(false);
   const copyingRef = useRef(false);
-  const selectedExport = active.documents.find((record) => record.id === historicalId);
-  const historic = selectedExport?.error === null && selectedExport.state === "published" ? selectedExport : null;
+  const published = publishedDocuments(active.documents);
+  const historic = published.find((record) => record.id === historicalId);
   // An unavailable export must not silently switch a draft to a different
   // dictionary version. The user can explicitly return to the open dossier.
   const revision = historicalId === null ? active.case.activeRevision : historic?.revisionId;
@@ -727,14 +789,22 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
 
   return <section className="restore-panel" aria-labelledby="restore">
     <p className="eyebrow">03 / Rétablir les correspondances</p>
-    <h2 id="restore" ref={headingRef} tabIndex={-1}>Restaurer une réponse IA</h2>
+    <h2 id="restore">Restaurer une réponse IA</h2>
     <p className="panel-lead">Collez la réponse de votre outil IA. PseudoCraft rétablit les valeurs d’origine reconnues, sur cet ordinateur.</p>
     <p className="active-dictionary">Dossier <strong>{active.case.name}</strong></p>
-    {historicalId !== null && <div className="restoration-context">
-      <p role="status">{historic
+    {(published.length > 0 || historicalId !== null) && <div className="restoration-context">
+      <label className="text-label" htmlFor="restoration-export">Correspondances à utiliser</label>
+      <select id="restoration-export" value={historicalId ?? ""} disabled={disabled || copying}
+        onChange={(event) => onSelectExport(event.target.value || null)}>
+        <option value="">Dictionnaire actuel du dossier</option>
+        {historicalId !== null && !historic && <option value={historicalId} disabled>Cet export n’est plus disponible</option>}
+        {published.map((record) => <option key={record.id} value={record.id}>
+          {record.sourceName} · {exportDate.format(record.processedAt)}{record.historyHidden && " · retiré de l’historique"} · {exportName(record.destinationPath)}
+        </option>)}
+      </select>
+      {historicalId !== null && <p role="status">{historic
         ? <>Pour le document <strong>{historic.sourceName}</strong> · export du {exportDate.format(historic.processedAt)}</>
-        : "Cet export n’est plus disponible."}</p>
-      <button className="button" onClick={onUseCase} disabled={disabled || copying}>Revenir au dossier</button>
+        : "Cet export n’est plus disponible. Choisissez un autre export ou le dictionnaire actuel du dossier."}</p>}
     </div>}
     <div className="text-grid">
       <div className="text-column">
@@ -763,7 +833,7 @@ function CaseRestoration({ active, backend, historicalId, headingRef, onUseCase,
             ? <mark key={index} title={segment.original_pseudonym ?? undefined}>{segment.text}</mark>
             : <span key={index}>{segment.text}</span>)
             : <p className={error ? "error" : "placeholder"} role={error ? "alert" : undefined}>
-              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Revenez au dossier ou choisissez un autre document dans l’historique.")}
+              {error ?? (pending ? "Restauration en cours…" : revision ? "Le texte restauré apparaîtra ici." : "Choisissez le dictionnaire actuel du dossier ou un autre export.")}
             </p>}
         </div>
         <p className="occurrence-count" role="status">{result && `${result.restored_count} occurrence(s) restaurée(s)`}</p>

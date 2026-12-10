@@ -1,15 +1,43 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, FileText, ShieldAlert } from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
+import { ReviewSplit } from "./ReviewSplit";
+import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import type {
-  ApprovedReview, ManualSpan, PendingOccurrence, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ServiceError,
+  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
 type Copy = typeof reviewStrings[ReviewLanguage];
 type Occurrence = PendingOccurrence & { index: number; line: number; page?: number; value: string };
-type Automatic = ReviewDraft["entities"][number];
+const preservesSource = (decision?: ReviewDecision) => decision?.action === "keep" || decision?.action === "exclude_false_positive";
+type MapSnapshot = {
+  excluded: number[]; added: ReviewEdits["added"]; separated: number[];
+  decisions: Record<number, ReviewDecision>; mapping: MappingEdit[];
+  reclassified: ManualSpan[]; merged: MergedReviewMention[]; canonicalLabels: CanonicalLabel[];
+  unassigned: Range[];
+};
+function spanKey(span: Range) { return `${span.start}:${span.end}`; }
+function groupable(category: ManualSpan["category"]) {
+  return category === "person" || category === "organization" || category === "location";
+}
+function editableCategory(category: ManualSpan["category"]) {
+  return groupable(category) || category === "address";
+}
+function searchableLabel(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+function mapReanchor(edits: MappingEdit[]) {
+  const anchors = new Map<string, Range>();
+  for (const edit of edits) {
+    if (edit.target.kind === "existing") continue;
+    const key = targetKey(edit.target);
+    if (!anchors.has(key) || spanKey(edit.span) === spanKey(edit.target.anchor)) anchors.set(key, edit.span);
+  }
+  return edits.map(edit => edit.target.kind !== "existing"
+    ? { ...edit, target: { ...edit.target, anchor: anchors.get(targetKey(edit.target))! } } : edit);
+}
 
 const priority = { identity_conflict: 0, ambiguous_identity: 1, identifier: 2 };
 
@@ -106,7 +134,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }) {
   const isIdentifier = item.reason === "identifier";
   const reason = isIdentifier ? copy.identifier : item.reason === "identity_conflict" ? copy.conflict : copy.ambiguous;
-  return <section className="review-card" aria-labelledby="review-decision-heading">
+  return <section className="review-card" id="review-inline-decision" aria-labelledby="review-decision-heading">
     <div className="review-card-meta">
       <span>{reason} · {copy.categories[item.category]} · {location(copy, item.line, item.page)}</span>
       {decision && <span className="review-decided"><Check size={15} aria-hidden="true" />{copy.resolved}</span>}
@@ -142,79 +170,38 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
           onClick={() => onLinkAll(candidate.id)}>{copy.applyAll(candidate.original, choices.length + 1)}</button>)}
       </div>
     </details>}
-    {decision?.action === "keep" ? <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
-      : <details className="review-disclosure">
-        <summary>{copy.keep}</summary>
-        <p className="review-privacy"><ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}</p>
-        <button type="button" className="button" disabled={busy} onClick={() => onChoose({ action: "keep" })}>
-          {copy.confirmKeep}
-        </button>
-      </details>}
+    <div className="review-disclosure">
+      <p className="review-privacy" id="review-keep-warning">
+        <ShieldAlert size={18} aria-hidden="true" />{copy.keepWarning}
+      </p>
+      {decision?.action !== "keep" && <button type="button" className="button" disabled={busy}
+        aria-describedby="review-keep-warning" onClick={() => onChoose({ action: "keep" })}>
+        {copy.keepClear}
+      </button>}
+    </div>
   </section>;
 }
 
-function AutomaticList({ groups, draft, excluded, separated, offsets, lines, copy, busy, onToggle, disclosure }: {
-  groups: Automatic[][];
-  draft: ReviewDraft;
-  excluded: ReadonlySet<number>;
-  separated: readonly number[];
-  offsets: Uint32Array;
-  lines: number[];
-  copy: Copy;
-  busy: boolean;
-  onToggle(index: number, include: boolean): void;
-  disclosure: RefObject<HTMLDetailsElement | null>;
-}) {
-  const [open, setOpen] = useState(false);
-  return <details ref={disclosure} className="review-card review-disclosure" onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>{copy.automatic} <span className="review-meta">{copy.occurrences(draft.entities.length)}</span></summary>
-    {open && <ul className="review-automatic">
-      {groups.map((group) => {
-        const sample = group[0];
-        const description = draft.text.slice(offsets[sample.start], offsets[sample.end]);
-        return <li key={sample.index}>
-          <details className="review-disclosure">
-            <summary><strong>{description}</strong> {sample.pseudonym && <span>→ {sample.pseudonym}</span>}
-              {" "}<span className="review-meta">{copy.occurrences(group.length)}</span></summary>
-            <ul className="review-occurrences">
-              {group.map((item) => {
-                const start = offsets[item.start];
-                const end = offsets[item.end];
-                const line = locateLine(lines, start);
-                const name = copy.include(draft.text.slice(start, end), line);
-                return <li key={item.index}>
-                  <label className="review-check"><input type="checkbox" checked={!excluded.has(item.index)} disabled={busy}
-                    onChange={(event) => onToggle(item.index, event.target.checked)} />
-                    <span>{name}{item.pseudonym && !separated.includes(item.index) && <> → {item.pseudonym}</>}</span></label>
-                  {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, item.start))}</small>}
-                  <Excerpt text={draft.text} start={start} end={end} />
-                  {excluded.has(item.index) && <p className="review-privacy">{copy.keepWarning}</p>}
-                </li>;
-              })}
-            </ul>
-          </details>
-        </li>;
-      })}
-    </ul>}
-  </details>;
-}
-
-export function ReviewWorkspace({ draft, approved, filename, busy, exporting, error, conflict, context,
-  exportCancelled, language, onLanguage, onClose, onApprove, onBack, onFilename, onExport, onResolveIssue,
+export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
   filename: string;
   busy: boolean;
   exporting: boolean;
+  previewRequested: boolean;
   exportCancelled: boolean;
   error: unknown;
   conflict: ReviewConflict | null;
   context?: string;
+  sourceRaster?: { image: string; page: number } | null;
   language: ReviewLanguage;
   onLanguage(language: ReviewLanguage): void;
   onClose(): void;
-  onApprove(edits: ReviewEdits): void;
+  onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
+  onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
+  onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -225,28 +212,43 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const markdownOutput = draft.ocrReviewed && /\.md$/i.test(filename.trim());
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const suggestActive = useRef(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const busy = workBusy || suggesting;
+  const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
+  const [aliasError, setAliasError] = useState<string | null>(null);
   const source = useRef<HTMLPreElement>(null);
   const savedSelection = useRef<readonly [number, number] | null>(null);
-  const [view, setView] = useState<"decisions" | "text">("decisions");
-  const [excluded, setExcluded] = useState<number[]>([]);
-  const [added, setAdded] = useState<ReviewEdits["added"]>([]);
-  const [separated, setSeparated] = useState<number[]>([]);
-  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>({});
+  const [expandedPane, setExpandedPane] = useState<"source" | "map" | null>(null);
+  const [showRaster, setShowRaster] = useState(false);
+  const [sourceChoice, setSourceChoice] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  const [sourceTarget, setSourceTarget] = useState("new");
+  const [sourceAlias, setSourceAlias] = useState("");
+  const [sourceSearch, setSourceSearch] = useState("");
+  const [focusedMention, setFocusedMention] = useState<string>();
+  const [sourceReveal, setSourceReveal] = useState<{ key: string }>();
+  const [pickedMentions, setPickedMentions] = useState<Set<string>>(new Set());
+  const documentScroll = useRef<HTMLDivElement>(null);
+  const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
+  const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
+  const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
+  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>(() =>
+    Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) =>
+      decision ? [[index, decision]] : [])));
+  const [mapping, setMapping] = useState<MappingEdit[]>(() => draft.historicalEdits?.mapping ?? []);
+  const [reclassified, setReclassified] = useState<ManualSpan[]>(() => draft.historicalEdits?.reclassified ?? []);
+  const [merged, setMerged] = useState<MergedReviewMention[]>(() => draft.historicalEdits?.merged ?? []);
+  const [canonicalLabels, setCanonicalLabels] = useState<CanonicalLabel[]>(() => draft.historicalEdits?.canonical_labels ?? []);
+  const [unassigned, setUnassigned] = useState<Range[]>([]);
+  const unassignedKeys = useMemo(() => new Set(unassigned.map(spanKey)), [unassigned]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [past, setPast] = useState<MapSnapshot[]>([]);
+  const [future, setFuture] = useState<MapSnapshot[]>([]);
   const [index, setIndex] = useState<number>();
   const [category, setCategory] = useState<ManualSpan["category"]>("person");
   const [localError, setLocalError] = useState<"noSelection" | "invalidSelection" | null>(null);
   const offsets = useMemo(() => positions(draft.text), [draft.text]);
   const lines = useMemo(() => [0, ...Array.from(draft.text.matchAll(/\n/g), ({ index }) => index + 1)], [draft.text]);
-  const groups = useMemo(() => {
-    const byIdentity = new Map<string, Automatic[]>();
-    for (const entity of draft.entities) {
-      const key = entity.group === undefined ? `item-${entity.index}` : `group-${entity.group}`;
-      const group = byIdentity.get(key) ?? [];
-      group.push(entity);
-      byIdentity.set(key, group);
-    }
-    return [...byIdentity.values()];
-  }, [draft.entities]);
   const pending = draft.identifierReviews ?? [];
   const occurrences = useMemo(() => (draft.identifierReviews ?? []).map((item, index) => ({
     ...item, index, line: locateLine(lines, offsets.units[item.start]),
@@ -255,103 +257,579 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   })).sort((a, b) => priority[a.reason] - priority[b.reason] || a.start - b.start),
   [draft.identifierReviews, draft.pageStarts, draft.text, lines, offsets]);
   const unresolved = occurrences.filter((item) => !decisions[item.index]);
-  const current = occurrences.find((item) => item.index === index) ?? occurrences[0];
+  const neutralEligible = unresolved.filter(item => item.canMaskAmbiguousPerson === true);
+  const current = occurrences.find((item) => item.index === index);
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
   const group = current ? identifierGroup(current) : null;
-  const sameIdentifier = group === null ? [] : occurrences.filter((item) =>
+  const sameIdentifier = !current || group === null ? [] : occurrences.filter((item) =>
     item.index !== current.index && item.category === current.category && identifierGroup(item) === group);
   const omitted = new Set(excluded);
-  const automatic = draft.entities.filter(({ index }) => !omitted.has(index));
-  const active = [...automatic, ...pending.filter((_, i) => decisions[i] && decisions[i].action !== "keep"), ...added];
+  const structural = useMemo(() => ({
+    replaced: new Set(merged.flatMap(item => item.fragments.map(spanKey))),
+    types: new Map(reclassified.map(item => [spanKey(item), item.category])),
+  }), [reclassified, merged]);
+  const automatic = draft.entities.filter(item => !omitted.has(item.index) && !structural.replaced.has(spanKey(item)));
+  const active = [...automatic, ...pending.filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
+    ...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged];
+  const edits = useMemo<ReviewEdits>(() => {
+    const activeKeys = new Set([
+      ...draft.entities.filter(item => !excluded.includes(item.index) && !structural.replaced.has(spanKey(item))),
+      ...(draft.identifierReviews ?? []).filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
+      ...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged,
+    ].map(spanKey));
+    const retained = mapReanchor(mapping.filter(edit => activeKeys.has(spanKey(edit.span))));
+    const originalTargets = new Set(draft.entities.filter(item => activeKeys.has(spanKey(item))
+      && !structural.types.has(spanKey(item)) && !unassignedKeys.has(spanKey(item)) && item.group !== undefined)
+      .map(item => item.group));
+    for (const edit of retained) if (edit.target.kind === "existing") originalTargets.add(edit.target.group);
+    const labels = canonicalLabels.flatMap(entry => {
+      if (entry.target.kind === "existing") return originalTargets.has(entry.target.group) ? [entry] : [];
+      const before = mapping.find(edit => targetKey(edit.target) === targetKey(entry.target) && activeKeys.has(spanKey(edit.span)));
+      const after = before && retained.find(edit => spanKey(edit.span) === spanKey(before.span));
+      return after ? [{ ...entry, target: after.target }] : [];
+    });
+    return { excluded, added, ...(separated.length > 0 && { separated }),
+      ...(reclassified.length > 0 && { reclassified }),
+      ...(merged.length > 0 && { merged }),
+      ...(labels.length > 0 && { canonical_labels: labels }),
+      ...(retained.length > 0 && { mapping: retained }),
+      ...(unassigned.length > 0 && { unassigned }),
+      ...((draft.identifierReviews?.length ?? 0) > 0 && {
+        decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
+      }) };
+  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural]);
+  const [preparation, setPreparation] = useState<{
+    edits: ReviewEdits; result?: ReviewPreparation; error?: unknown;
+  }>();
+  const [preparationRetry, setPreparationRetry] = useState(0);
+  useEffect(() => {
+    if (!onPrepare || approved || active.length + unresolved.length === 0) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    function fetchMap(attempt = 0) {
+      timer = setTimeout(() => {
+        void onPrepare!(edits).then(result => {
+          if (!cancelled) setPreparation({ edits, result });
+        }, error => {
+          if (cancelled) return;
+          if (error === "busy" && attempt < 4) fetchMap(attempt + 1);
+          else setPreparation({ edits, error });
+        });
+      }, attempt === 0 ? 100 : 150 * attempt);
+    }
+    fetchMap();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [onPrepare, edits, approved, active.length, unresolved.length, preparationRetry]);
+  const currentPreparation = preparation?.edits === edits ? preparation : undefined;
+  const result = currentPreparation?.result;
+  const prepared = result && "prepared" in result ? result.prepared : undefined;
+  const conflict = approvalConflict ?? (result && "conflict" in result ? result : null);
+  const preparationError = currentPreparation?.error;
+  const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
+  const tr = (fr: string, en: string) => language === "fr" ? fr : en;
+  const mappingBySpan = useMemo(() => new Map(mapping.map(edit => [spanKey(edit.span), edit.target])), [mapping]);
+  const mapRows: MapRow[] = [];
+  const mapAliases = new Map<string, MapAlias>();
+  const originalColors = new Map(draft.entities.filter(item => item.group !== undefined)
+    .map(item => [spanKey(item), item.group!]));
+
+  function aliasKey(target: Extract<MappingTarget, {kind: "replacement"}>) {
+    return [spanKey(target.anchor), target.generation, target.alias ?? ""].join(":");
+  }
+  function addMapRow(item: ManualSpan, status: MapRow["status"], originalTarget?: MappingTarget, proposal?: string | null) {
+    const { start, end } = item;
+    const key = spanKey(item);
+    const category = structural.types.get(key) ?? item.category;
+    const editable = editableCategory(item.category) && !("reason" in item) && !("fragments" in item)
+      && !("mayExclude" in item && item.mayExclude === false)
+      && (draft.entities.some(entity => spanKey(entity) === key) || added.some(entry => spanKey(entry) === key));
+    const detached = status !== "excluded" && unassignedKeys.has(key);
+    const target = status === "excluded" || detached ? undefined : mappingBySpan.get(key) ?? originalTarget;
+    if (target && target.kind !== "existing" && groupable(category)) mapAliases.set(targetKey(target), {
+      target, category, ...(onPrepare ? { original: textAt(target.anchor) } : {}), colorIndex: originalColors.get(spanKey(target.anchor)),
+      label: onPrepare
+        ? (target.kind === "replacement" && target.alias || emitted.get(spanKey(target.anchor))?.replacement || tr("Identité à finaliser", "Identity not final"))
+        : target.kind === "replacement"
+        ? (aliasSpellings[aliasKey(target)] ?? target.alias ?? (language === "fr" ? "Nouveau pseudonyme à l’export" : "New pseudonym at export"))
+        : (language === "fr" ? `Nouvelle identité · ${textAt(target.anchor)}` : `New identity · ${textAt(target.anchor)}`),
+    });
+    const actual = emitted.get(key);
+    const needsDecision = status === "pending";
+    const awaitingGuard = Boolean(onPrepare && "reason" in item && status === "confirmed" && !prepared);
+    const exportState = status === "excluded" ? "excluded" : detached ? "unavailable" : needsDecision || awaitingGuard ? "pending"
+      : actual || !onPrepare && (proposal || target || status === "automatic") ? "active" : "unavailable";
+    mapRows.push({ key, span: { start, end }, category, target, unassigned: detached,
+      status: target && mappingBySpan.has(key) ? "confirmed" : status,
+      canLink: groupable(category) && status !== "excluded"
+        && !(status === "pending" && "reason" in item && item.reason === "identifier"),
+      mergedFragments: "fragments" in item,
+      canMergeFragments: editable && status !== "excluded" && category === "person",
+      canReclassify: editable && status !== "excluded",
+      canExclude: status === "automatic" && draft.entities.some(entity => spanKey(entity) === key && entity.mayExclude !== false),
+      canRestore: status === "excluded" && (draft.entities.some(entity => spanKey(entity) === key)
+        || occurrences.some(review => spanKey(review) === key && decisions[review.index]?.action === "exclude_false_positive")),
+      canRemove: added.some(entry => spanKey(entry) === key) || "fragments" in item,
+      decision: "reason" in item,
+      canMaskPending: "reason" in item && (item as PendingOccurrence).canMaskAmbiguousPerson === true,
+      canExcludePending: "reason" in item && (item as PendingOccurrence).canExcludeAsFalsePositive === true,
+      canReclassifyPending: "reason" in item && (item as PendingOccurrence).canReclassifyIdentity === true,
+      ...(onPrepare ? {
+        exportState, replacement: detached ? undefined : actual?.replacement,
+        replacementReason: detached ? undefined : needsDecision
+          ? tr("Une décision est nécessaire pour finaliser ce remplacement.", "A decision is required to finalize this replacement.")
+          : awaitingGuard
+            ? tr("Association à vérifier par Rust.", "Rust still needs to verify this assignment.")
+          : !actual && status !== "excluded" ? (currentPreparation
+            ? tr("Non finalisé : le contrôle Rust n’a pas validé cette valeur.", "Not finalized: Rust could not verify this replacement.")
+            : tr("Vérification du remplacement…", "Checking the replacement…")) : undefined,
+      } : { replacement: proposal ?? undefined }),
+      manual: "source" in item && item.source === "manual" || added.some(entry => spanKey(entry) === key),
+      units: [offsets.units[start], offsets.units[end]], value: textAt(item),
+      page: draft.pageStarts ? locateLine(draft.pageStarts, start) : undefined,
+    });
+  }
+  function textAt(span: Range) {
+    return draft.text.slice(offsets.units[span.start], offsets.units[span.end]);
+  }
+  if (!approved) {
+    for (const item of draft.entities) {
+      if (omitted.has(item.index) || structural.replaced.has(spanKey(item)) || structural.types.has(spanKey(item))) continue;
+      if (item.group === undefined || !item.pseudonym || !groupable(item.category)) continue;
+      const target = { kind: "existing" as const, group: item.group };
+      const original = textAt(item);
+      const current = mapAliases.get(targetKey(target));
+      if (!current || (onPrepare && original.length > (current.original?.length ?? 0))) {
+        mapAliases.set(targetKey(target), { target, label: item.canonicalPseudonym ?? item.pseudonym, category: item.category,
+          ...(onPrepare ? { original } : {}) });
+      }
+    }
+    for (const item of occurrences) {
+      const category = item.category;
+      if (groupable(category)) {
+        for (const candidate of item.candidates) {
+          const target = { kind: "existing" as const, group: candidate.id };
+          mapAliases.set(targetKey(target), { target, label: candidate.pseudonym, category,
+            ...(onPrepare ? { original: candidate.original } : {}) });
+        }
+      }
+      const decision = decisions[item.index];
+      const candidate = decision?.action === "link" ? item.candidates[decision.candidate] : undefined;
+      const displayed = decision?.action === "reclassify_identity" ? { ...item, category: decision.category } : item;
+      addMapRow(displayed, preservesSource(decision) ? "excluded" : decision ? "confirmed" : "pending",
+        candidate ? { kind: "existing", group: candidate.id } : undefined);
+    }
+    for (const item of draft.entities.filter(item => !structural.replaced.has(spanKey(item)))) addMapRow(item,
+      omitted.has(item.index) ? "excluded" : "automatic",
+      !groupable(item.category) || item.group === undefined || !item.pseudonym || separated.includes(item.index) || structural.types.has(spanKey(item))
+        ? undefined : { kind: "existing", group: item.group },
+      !groupable(item.category) && !separated.includes(item.index) ? item.pseudonym : undefined);
+    for (const item of [...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged]) addMapRow(item,
+      !groupable(structural.types.get(spanKey(item)) ?? item.category) || mappingBySpan.has(spanKey(item)) ? "confirmed" : "pending");
+    for (const { target, label } of canonicalLabels) {
+      const current = mapAliases.get(targetKey(target));
+      if (current) mapAliases.set(targetKey(target), { ...current, original: label });
+    }
+    const mentioned = new Set(mapRows.map(row => row.key));
+    for (const item of prepared?.replacements ?? []) {
+      if (!mentioned.has(spanKey(item))) addMapRow(item, "automatic");
+    }
+    mapRows.sort((a, b) => a.span.start - b.span.start);
+  }
+  function snapshot(): MapSnapshot {
+    return { excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned };
+  }
+  function saveMapEdit() { setPast([...past.slice(-39), snapshot()]); setFuture([]); }
+  function openDecisions() {
+    setExpandedPane(null);
+    const next = unresolved[0] ?? occurrences[0];
+    if (next) jumpTo(next.index);
+  }
+  function restoreMap(state: MapSnapshot) {
+    setExcluded(state.excluded); setAdded(state.added); setSeparated(state.separated);
+    setDecisions(state.decisions); setMapping(state.mapping);
+    setReclassified(state.reclassified); setMerged(state.merged); setCanonicalLabels(state.canonicalLabels);
+    setUnassigned(state.unassigned);
+  }
+  function updateLinks(rows: MapRow[], target: MappingTarget, preserveChoices = false) {
+    if (busy) return;
+    saveMapEdit();
+    const keys = new Set(rows.map(row => row.key));
+    setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
+    const next = { ...decisions };
+    for (const item of occurrences) {
+      if (!keys.has(spanKey(item)) || next[item.index]?.action === "reclassify_identity"
+        || (preserveChoices && next[item.index]?.action === "link")) continue;
+      const candidate = target.kind === "existing" ? item.candidates.findIndex(candidate => candidate.id === target.group) : -1;
+      next[item.index] = item.reason === "identifier" ? { action: "substitute" }
+        : candidate >= 0 ? { action: "link", candidate } : { action: "separate" };
+    }
+    setDecisions(next);
+    if (current && keys.has(spanKey(current))) setIndex(undefined);
+    setAliasError(null);
+    setMapping(mapReanchor([
+      ...mapping.filter(edit => !keys.has(spanKey(edit.span))),
+      ...rows.map(row => ({ span: row.span, target })),
+    ]));
+  }
+  function removeMapAlias(alias: MapAlias) {
+    if (busy) return;
+    const key = targetKey(alias.target);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    if (rows.length === 0) return;
+    const keys = new Set(rows.map(row => row.key));
+    saveMapEdit();
+    setUnassigned([...unassigned.filter(span => !keys.has(spanKey(span))), ...rows.map(row => row.span)]);
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
+    setCanonicalLabels(canonicalLabels.filter(entry => targetKey(entry.target) !== key));
+    const next = { ...decisions };
+    for (const item of occurrences) if (keys.has(spanKey(item))) delete next[item.index];
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  function maskAmbiguousPeople() {
+    if (busy || neutralEligible.length === 0) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    const resolved = new Set(neutralEligible.map(spanKey));
+    for (const item of neutralEligible) next[item.index] = { action: "mask_ambiguous_person" };
+    setUnassigned(unassigned.filter(span => !resolved.has(spanKey(span))));
+    setDecisions(next);
+    if (current && resolved.has(spanKey(current))) setIndex(undefined);
+  }
+  function resolvePendingRows(rows: MapRow[], action: "mask" | "exclude") {
+    if (busy || !rows.length) return;
+    const requested = new Set(rows.map(row => row.key));
+    const resolved = unresolved.filter(item => requested.has(spanKey(item)) && (action === "mask"
+      ? item.canMaskAmbiguousPerson === true : item.canExcludeAsFalsePositive === true));
+    if (!resolved.length || resolved.length !== requested.size) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    for (const item of resolved) next[item.index] = {
+      action: action === "mask" ? "mask_ambiguous_person" : "exclude_false_positive",
+    };
+    setMapping(mapReanchor(mapping.filter(edit => !requested.has(spanKey(edit.span)))));
+    setUnassigned(unassigned.filter(span => !requested.has(spanKey(span))));
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  function reclassifyPendingRows(rows: MapRow[], category: "person" | "organization" | "location") {
+    if (busy || !rows.length) return;
+    const keys = new Set(rows.map(row => row.key));
+    const resolved = unresolved.filter(item => keys.has(spanKey(item))
+      && item.canReclassifyIdentity === true && item.category !== category);
+    if (resolved.length !== keys.size) return;
+    saveMapEdit();
+    const next = { ...decisions };
+    for (const item of resolved) next[item.index] = { action: "reclassify_identity", category };
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
+    setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
+    setDecisions(next);
+    setIndex(undefined);
+  }
+  async function generatedTarget(span: Range, category: ManualSpan["category"], generation = 1): Promise<MappingTarget> {
+    const changedCategory = occurrences.some(item => spanKey(item) === spanKey(span)
+      && decisions[item.index]?.action === "reclassify_identity");
+    if (!onSuggestAlias || structural.types.has(spanKey(span)) || changedCategory || merged.some(item => spanKey(item) === spanKey(span))) {
+      return generation === 1 ? { kind: "new", anchor: span } : { kind: "replacement", anchor: span, generation };
+    }
+    if (suggestActive.current) throw "busy";
+    suggestActive.current = true;
+    setSuggesting(true);
+    setAliasError(null);
+    try {
+      const currentAliases = [...new Set([...mapAliases.values()].flatMap(item =>
+        item.target.kind === "replacement" && item.target.alias ? [item.label, item.target.alias] : [item.label]))];
+      const { alias, rendered } = await onSuggestAlias(span, category, currentAliases);
+      if (!alias.trim() || !rendered.trim()) throw "integrity";
+      const target = { kind: "replacement" as const, anchor: span, generation, alias };
+      setAliasSpellings(current => ({ ...current, [aliasKey(target)]: rendered }));
+      return target;
+    } finally {
+      suggestActive.current = false;
+      setSuggesting(false);
+    }
+  }
+
+  function showAliasError(error: unknown) {
+    const fallback = language === "fr" ? "Le pseudonyme n’a pas pu être préparé. Réessayez ou choisissez un pseudonyme personnalisé."
+      : "The alias could not be prepared. Try again or choose a custom pseudonym.";
+    setAliasError(language === "fr" ? messageFor(error, fallback, true)
+      : englishReviewErrors[error as ServiceError] ?? fallback);
+  }
+
+  async function linkMapRows(rows: MapRow[], target: MappingTarget) {
+    if (busy || rows.length === 0 || !rows.every(row => row.canLink && row.category === rows[0].category)) return;
+    try {
+      updateLinks(rows, target.kind === "new" && onSuggestAlias
+        ? await generatedTarget(target.anchor, rows[0].category) : target);
+    } catch (error) {
+      showAliasError(error);
+    }
+  }
+
+  async function editMapAlias(alias: MapAlias, value?: string) {
+    const key = targetKey(alias.target);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    if (!rows.length) return;
+    const generation = alias.target.kind === "replacement" ? alias.target.generation + 1 : 1;
+    try {
+      const target = value || !onSuggestAlias
+        ? { kind: "replacement" as const, anchor: rows[0].span, generation, alias: value }
+        : await generatedTarget(rows[0].span, alias.category, generation);
+      updateLinks(rows, target, true);
+      const named = canonicalLabels.find(item => targetKey(item.target) === key);
+      if (named) setCanonicalLabels([...canonicalLabels.filter(item => item !== named), { ...named, target }]);
+    } catch (error) {
+      showAliasError(error);
+    }
+
+  }
+  function canonicalName(alias: MapAlias, label: string) {
+    const value = label.trim();
+    if (busy || !value || value.length > 180) return;
+    saveMapEdit();
+    setCanonicalLabels([...canonicalLabels.filter(item => targetKey(item.target) !== targetKey(alias.target)),
+      { target: alias.target, label: value }]);
+  }
+
+  function reclassifyRows(rows: MapRow[], category: ManualSpan["category"]) {
+    if (busy || !editableCategory(category) || !rows.length || rows.some(row => !row.canReclassify)) return;
+    const changes = rows.filter(row => row.category !== category);
+    if (!changes.length) return;
+    saveMapEdit();
+    const keys = new Set(changes.map(row => row.key));
+    setSeparated(separated.filter(id => !draft.entities.some(item => item.index === id && keys.has(spanKey(item)))));
+    setReclassified([...reclassified.filter(item => !keys.has(spanKey(item))), ...changes.flatMap(row => {
+      const original = [...draft.entities, ...added].find(item => spanKey(item) === row.key);
+      return original?.category !== category ? [{ ...row.span, category }] : [];
+    })]);
+    setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
+    setIndex(undefined);
+    setAliasError(null);
+  }
+
+  function mergeFragments(rows: MapRow[]) {
+    if (busy || rows.length < 2 || rows.some(row => !row.canMergeFragments)) return false;
+    const sorted = [...rows].sort((a, b) => a.span.start - b.span.start);
+    const keys = new Set(rows.map(row => row.key));
+    const span = { start: sorted[0].span.start, end: sorted.at(-1)!.span.end };
+    if (mapRows.some(row => row.span.start < span.end && span.start < row.span.end && !keys.has(row.key))
+      || sorted.some((row, i) => i > 0 && (
+        sorted[i - 1].span.end > row.span.start
+        || !/^[\p{Zs}’'\-‐‑–]*$/u.test(textAt({ start: sorted[i - 1].span.end, end: row.span.start }))
+      ))) {
+      setLocalError("invalidSelection");
+      return false;
+    }
+    saveMapEdit();
+    setSeparated(separated.filter(id => !draft.entities.some(item => item.index === id && keys.has(spanKey(item)))));
+    setReclassified(reclassified.filter(item => !keys.has(spanKey(item))));
+    setUnassigned(unassigned.filter(item => !keys.has(spanKey(item))));
+    setMerged([...merged, { ...span, category: "person", fragments: sorted.map(row => row.span) }]);
+    setMapping(mapReanchor([
+      ...mapping.filter(edit => !keys.has(spanKey(edit.span))),
+      { span, target: { kind: "new", anchor: span } },
+    ]));
+    setLocalError(null);
+    setAliasError(null);
+    setPickedMentions(new Set([spanKey(span)]));
+    return true;
+  }
+
+  function excludeFromMap(row: MapRow) {
+    const item = draft.entities.find(item => spanKey(item) === row.key);
+    if (busy || !item || !row.canExclude) return;
+    saveMapEdit();
+    setUnassigned(unassigned.filter(span => spanKey(span) !== row.key));
+    // Keep the draft link for reintegration. submit() excludes this span
+    // and reanchors only the links that are actually sent for export.
+    toggleAutomatic(item.index, false);
+  }
+  function restoreExcluded(row: MapRow) {
+    const item = draft.entities.find(item => spanKey(item) === row.key);
+    const pending = occurrences.find(item => spanKey(item) === row.key
+      && decisions[item.index]?.action === "exclude_false_positive");
+    if (!busy && pending) {
+      saveMapEdit();
+      const next = { ...decisions };
+      delete next[pending.index];
+      setDecisions(next);
+      return;
+    }
+    if (busy || !item || !omitted.has(item.index)) return;
+    saveMapEdit();
+    toggleAutomatic(item.index, true);
+  }
+  async function addMapHits(hits: Range[], category: MapRow["category"]) {
+    if (busy) return;
+    const spans: Range[] = [];
+    for (const hit of hits) {
+      const start = offsets.bytes[hit.start] - 1;
+      const end = offsets.bytes[hit.end] - 1;
+      const value = draft.text.slice(hit.start, hit.end);
+      if (start < 0 || end <= start || value.trim() !== value
+        || [...draft.entities, ...pending, ...added, ...merged, ...spans].some(item => item.start < end && start < item.end)) {
+        setLocalError("invalidSelection");
+        return;
+      }
+      spans.push({ start, end });
+    }
+    if (!spans.length) return;
+    try {
+      const target = !groupable(category) ? undefined : onSuggestAlias ? await generatedTarget(spans[0], category)
+        : { kind: "new" as const, anchor: spans[0] };
+      saveMapEdit();
+      setLocalError(null);
+      setAliasError(null);
+      setAdded([...added, ...spans.map(span => ({ ...span, category }))]);
+      if (target) setMapping([...mapping, ...spans.map(span => ({ span, target }))]);
+    } catch (error) {
+      showAliasError(error);
+    }
+  }
+  const activeCount = onPrepare ? mapRows.filter(row => row.exportState === "active").length : active.length;
+  const excludedCount = mapRows.filter(row => row.status === "excluded").length;
   const range = conflict?.conflict;
-  const affected = (item: ManualSpan) => item.start === range?.start && item.end === range.end;
+  const affected = (item: Range) => item.start === range?.start && item.end === range.end;
   const issueAdded = added.findIndex(affected);
   const issueAutomatic = automatic.find(affected);
   const issuePending = occurrences.find(affected);
   const issueCategory = added[issueAdded]?.category ?? issueAutomatic?.category;
   const canSeparate = issueCategory === "person" || issueCategory === "organization";
   const showIssue = range && (issueAdded >= 0 || issueAutomatic || issuePending);
-  const stage = approved ? "preview" : view;
+  const stage = approved ? "preview" : "review";
   useLayoutEffect(() => {
     title.current?.focus();
     if (body.current) body.current.scrollTop = 0;
   }, [stage]);
-  const cardAnchor = useRef<HTMLDivElement>(null);
   const decisionHeading = useRef<HTMLHeadingElement>(null);
-  const automaticList = useRef<HTMLDetailsElement>(null);
   const previewButton = useRef<HTMLButtonElement>(null);
-  const focusAfterUpdate = useRef<"decision" | "preview" | "automatic" | null>(null);
-  const previewDisabled = busy || Boolean(showIssue) || (active.length === 0 && unresolved.length === 0);
+  const directButton = useRef<HTMLButtonElement>(null);
+  const focusAfterUpdate = useRef<"decision" | "preview" | null>(null);
+  const unmapped = [...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged]
+    .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category)
+      && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item))).length + unassigned.length;
+  const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length === 0 && unresolved.length === 0);
+  const waitingForChecks = onPrepare && !prepared
+    ? occurrences.filter(item => decisions[item.index]).length : 0;
+  const remaining = unresolved.length + unmapped + waitingForChecks;
+  const directDisabled = previewDisabled || Boolean(conflict) || unresolved.length > 0;
   const position = current ? occurrences.indexOf(current) : -1;
   useLayoutEffect(() => {
     const target = focusAfterUpdate.current;
     focusAfterUpdate.current = null;
-    if (target === "preview" && !previewDisabled) {
+    if (target === "preview" && !directDisabled) {
+      directButton.current?.focus();
+    } else if (target === "preview" && !previewDisabled) {
       previewButton.current?.focus();
     } else if (target === "decision" || target === "preview") {
-      cardAnchor.current?.scrollIntoView?.({ block: "start" });
+      decisionHeading.current?.scrollIntoView?.({ block: "nearest" });
       decisionHeading.current?.focus({ preventScroll: true });
-    } else if (target === "automatic" && automaticList.current) {
-      automaticList.current.open = true;
-      automaticList.current.querySelector("summary")?.focus();
     }
   });
 
   function jumpTo(index: number) {
     focusAfterUpdate.current = "decision";
     setIndex(index);
+    setShowSuggestions(false);
     setLocalError(null);
-    setView("decisions");
-  }
-
-  function go(direction: -1 | 1) {
-    const target = occurrences[position + direction];
-    if (target) jumpTo(target.index);
   }
 
   function resolve(next: Record<number, ReviewDecision>) {
     setLocalError(null);
     setDecisions(next);
+    if (onPrepare) {
+      setIndex(undefined);
+      if (!occurrences.some(item => !next[item.index])) focusAfterUpdate.current = "preview";
+      return;
+    }
     const target = [...occurrences.slice(position + 1), ...occurrences.slice(0, position)]
       .find((item) => !next[item.index]);
     if (target) jumpTo(target.index);
-    else focusAfterUpdate.current = "preview";
+    else { setIndex(undefined); focusAfterUpdate.current = "preview"; }
   }
 
-  function showAutomatic() {
-    clearSelection();
-    if (automaticList.current) {
-      automaticList.current.open = true;
-      automaticList.current.querySelector("summary")?.focus();
-    } else {
-      focusAfterUpdate.current = "automatic";
-      setView("decisions");
-    }
-  }
 
   function clearSelection() {
     savedSelection.current = null;
+    setSourceChoice(null);
+    setAliasError(null);
     window.getSelection()?.removeAllRanges();
     setLocalError(null);
   }
 
-  function addSelection() {
-    const range = (source.current && selectedUnits(source.current)) ?? savedSelection.current;
-    if (!range) {
-      setLocalError("noSelection");
+  function captureSelection() {
+    const selection = source.current && selectedUnits(source.current);
+    if (!selection || !documentScroll.current) return;
+    if (savedSelection.current?.[0] === selection[0] && savedSelection.current[1] === selection[1]) return;
+    savedSelection.current = selection;
+    setLocalError(null);
+    setAliasError(null);
+    const range = window.getSelection()?.getRangeAt(0);
+    const anchor = range?.getBoundingClientRect?.();
+    const box = documentScroll.current.getBoundingClientRect();
+    const left = anchor ? Math.min(Math.max(8, anchor.left - box.left), Math.max(8, box.width - 292)) : 8;
+    const above = Boolean(anchor && box.bottom - anchor.bottom < 175 && anchor.top - box.top > box.bottom - anchor.bottom);
+    const top = anchor ? Math.max(2,
+      (above ? anchor.top - 6 : anchor.bottom + 6) - box.top + documentScroll.current.scrollTop) : 0;
+    setFocusedMention(undefined);
+    setSourceTarget("new");
+    setSourceAlias("");
+    setSourceSearch("");
+    setSourceChoice({ left, top, above });
+  }
+
+  async function addSelection(useTarget: boolean) {
+    if (busy) return;
+    const range = savedSelection.current ?? (source.current && selectedUnits(source.current));
+    if (!range) { setLocalError("noSelection"); return; }
+    const selected = draft.text.slice(range[0], range[1]);
+    const first = range[0] + selected.length - selected.trimStart().length;
+    const last = range[0] + selected.trimEnd().length;
+    const span = { start: offsets.bytes[first] - 1, end: offsets.bytes[last] - 1 };
+    const covered = mapRows.filter(row => row.span.start < span.end && span.start < row.span.end);
+    if (category === "person" && covered.length > 1 && covered.every(row => row.canMergeFragments)
+      && covered[0].span.start === span.start && covered.at(-1)?.span.end === span.end) {
+      if (mergeFragments(covered)) clearSelection();
       return;
     }
-    const [first, last] = range;
-    const value = draft.text.slice(first, last);
-    const start = offsets.bytes[first] - 1;
-    const end = offsets.bytes[last] - 1;
-    if (start < 0 || end <= start || value.trim() !== value
-      || [...active, ...pending].some((item) => item.start < end && start < item.end)) {
+    if (!Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0 || span.end <= span.start
+      || [...draft.entities, ...added, ...merged, ...pending].some(item => item.start < span.end && span.start < item.end)) {
       setLocalError("invalidSelection");
       return;
     }
-    setAdded([...added, { start, end, category }]);
-    clearSelection();
+    try {
+      const target = useTarget && groupable(category) ? (
+        sourceTarget === "new" ? onSuggestAlias ? await generatedTarget(span, category) : { kind: "new" as const, anchor: span }
+          : sourceTarget === "custom" && sourceAlias.trim()
+            ? { kind: "replacement" as const, anchor: span, generation: 1, alias: sourceAlias.trim() }
+            : mapAliases.get(sourceTarget)?.target
+      ) : undefined;
+      if (useTarget && groupable(category) && !target) {
+        setAliasError(language === "fr" ? "Choisissez une identité disponible ou créez-en une."
+          : "Choose an available identity or create a new one.");
+        return;
+      }
+      saveMapEdit();
+      setAdded([...added, { ...span, category }]);
+      if (target) setMapping([...mapping, { span, target }]);
+      clearSelection();
+    } catch (error) {
+      showAliasError(error);
+    }
+  }
+
+  function refocusSource(key?: string, reveal = true) {
+    setFocusedMention(key);
+    if (!reveal || !key || !source.current) return;
+    const marker = source.current.querySelector<HTMLElement>(`[data-mention="${key}"]`);
+    const pane = documentScroll.current;
+    if (!marker || !pane) return;
+    const box = pane.getBoundingClientRect();
+    const part = marker.getBoundingClientRect();
+    if (part.top < box.top || part.bottom > box.bottom) {
+      pane.scrollTop += part.top - box.top - Math.min(42, box.height / 3);
+    }
   }
 
   function toggleAutomatic(index: number, include: boolean) {
@@ -365,10 +843,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
     clearSelection();
   }
 
-  function submit() {
+  async function submit(direct: boolean) {
+    if (direct ? directDisabled : previewDisabled) return;
     setLocalError(null);
-    onApprove({ excluded, added, ...(separated.length > 0 && { separated }),
-      ...(pending.length > 0 && { decisions: pending.map((_, i) => decisions[i] ?? { action: "automatic" }) }) });
+    const refreshed = await onApprove(edits, direct, prepared?.stamp);
+    if (refreshed) setPreparation({ edits, result: { prepared: refreshed } });
   }
 
   function editIssue() {
@@ -384,24 +863,56 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   }
 
   function separateIssue() {
-    if (issueAdded >= 0) setAdded(added.map((item, index) => index === issueAdded ? { ...item, separate: true } : item));
-    else if (issueAutomatic && !separated.includes(issueAutomatic.index)) setSeparated([...separated, issueAutomatic.index]);
+    if (issueAdded >= 0) {
+      const { start, end } = added[issueAdded];
+      const span = { start, end };
+      setMapping([...mapReanchor(mapping.filter(edit => !affected(edit.span))), { span, target: { kind: "new", anchor: span } }]);
+    } else if (issueAutomatic) {
+      if (!separated.includes(issueAutomatic.index)) setSeparated([...separated, issueAutomatic.index]);
+      setMapping(mapReanchor(mapping.filter(edit => !affected(edit.span))));
+    }
     onResolveIssue();
   }
 
   function renderSource() {
     let cursor = 0;
-    const spans = [...active, ...unresolved].sort((a, b) => a.start - b.start);
+    const spans = mapRows.filter(row => row.status !== "excluded").map(row => ({ ...row.span, category: row.category, exportState: row.exportState }));
+    const targets = new Map(mapRows.map(row => [row.key, row.target]));
     const highlights = spans.map((item) => {
       const start = offsets.units[item.start];
       const end = offsets.units[item.end];
       const before = draft.text.slice(cursor, start);
       cursor = end;
-      return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]}>{draft.text.slice(start, end)}</mark></Fragment>;
+      const key = spanKey(item);
+      const target = targets.get(key);
+      const alias = target && mapAliases.get(targetKey(target));
+      function selectMention(multi: boolean) {
+        setFocusedMention(key);
+        setExpandedPane(null);
+        setSourceReveal({ key });
+        const row = mapRows.find(item => item.key === key);
+        if (!row?.canLink) return;
+        setPickedMentions(previous => {
+          if (!multi) return new Set([key]);
+          const next = new Set(previous);
+          if (next.has(key)) next.delete(key); else next.add(key);
+          return next;
+        });
+      }
+      return <Fragment key={item.start}>{before}<mark title={copy.categories[item.category]} data-mention={key} data-export-state={item.exportState}
+        className={focusedMention === key || pickedMentions.has(key) ? "source-mention-active" : undefined}
+        style={{ "--mention-color": alias ? identityColor(alias) : undefined } as CSSProperties}
+        tabIndex={0} role="button" aria-pressed={pickedMentions.has(key)}
+        onClick={event => {
+          if (window.getSelection()?.isCollapsed === false) return;
+          selectMention(event.ctrlKey || event.metaKey);
+        }}
+        onKeyDown={event => {
+          if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectMention(event.ctrlKey || event.metaKey); }
+        }}>{draft.text.slice(start, end)}</mark></Fragment>;
     });
     return <pre ref={source} className="review-preview" aria-label={copy.source} tabIndex={0}
-      onMouseUp={() => { savedSelection.current = selectedUnits(source.current!); }}
-      onKeyUp={() => { savedSelection.current = selectedUnits(source.current!); }}>
+      onMouseUp={captureSelection} onKeyUp={captureSelection}>
       {highlights}{draft.text.slice(cursor)}
     </pre>;
   }
@@ -413,8 +924,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
   const ocrGaps = draft.ocrReviewed
     ? [...draft.text.matchAll(/\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE(?: \/ PAGE NOT TRANSCRIBED)?)\]/g)].length : 0;
 
-  return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby="review-title" lang={language}
+  return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby={approved ? "review-title" : "review-workspace-label"} lang={language}
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
+    {!approved && <span id="review-workspace-label" className="sr-only">{copy.review}</span>}
     <header className="review-header">
       <div className="review-frame">
         <ol className="review-steps" aria-label={language === "fr" ? "Étapes du document" : "Document steps"}>
@@ -425,9 +937,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         <div className="review-title-row">
           <div className="review-doc-heading">
             <FileText size={23} aria-hidden="true" />
-            <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? copy.preview : copy.review}</h1>
-              <p>{context && <>{context}<span aria-hidden="true"> / </span></>}{draft.filename}</p>
-              {draft.format === "pdf" && <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>}
+            <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? (previewRequested ? copy.preview : copy.readyToExport) : draft.filename}</h1>
+              {(context || approved) && <p className="review-path">{context}
+                {approved && <>{context && <span aria-hidden="true"> / </span>}{draft.filename}</>}</p>}
+              {draft.format === "pdf" && <details className="review-document-note">
+                <summary>{language === "fr" ? "Format et mise en page" : "Format and layout"}</summary>
+                <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>
+              </details>}
               {ocrGaps > 0 && <p role="status">{language === "fr"
                 ? `Zones ou pages non transcrites signalées dans le texte : ${ocrGaps}.`
                 : `Untranscribed regions or pages marked in the text: ${ocrGaps}.`}</p>}
@@ -443,40 +959,59 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
         </div>
         <div className="review-summary">
           <div className="review-counts" role="status">
-            <span>{approved ? copy.confirmed(approved.substitutions) : copy.proposed(active.length + unresolved.length)}</span>
+            <span>{approved ? copy.confirmed(approved.substitutions) : tr(
+              `${activeCount} ${activeCount === 1 ? "substitution active" : "substitutions actives"}`,
+              `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
-            {!approved && <span className={unresolved.length > 0 ? "review-count-pending" : "review-decided"}>{copy.remaining(unresolved.length)}</span>}
+            <span className={!approved && remaining > 0 ? "review-count-pending" : "review-decided"}>
+              {copy.remaining(approved ? 0 : remaining)}
+            </span>
+            {!approved && <span>{tr(
+              `${excludedCount} ${excludedCount === 1 ? "écartée" : "écartées"}`,
+              `${excludedCount} excluded`)}</span>}
+            {approved && <span>{copy.allResolved}</span>}
           </div>
-          {!approved && <nav aria-label={copy.review} className="review-tabs">
-            <button type="button" aria-pressed={view === "decisions"} onClick={() => { setView("decisions"); clearSelection(); }}>{copy.decisions}</button>
-            <button type="button" aria-pressed={view === "text"} onClick={() => { setView("text"); clearSelection(); }}>{copy.original}</button>
-            {groups.length > 0 && <button type="button" onClick={showAutomatic}>{copy.autoShortcut}</button>}
-          </nav>}
+
         </div>
       </div>
     </header>
 
     {!approved && <div className="review-action-bar">
       <div className="review-frame">
-        <p role="status">{unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
+        <p role="status">{unmapped > 0
+          ? (language === "fr" ? `${unmapped} mention(s) à associer avant export.` : `Link ${unmapped} mention(s) before export.`)
+          : waitingForChecks > 0 ? tr("Vérification des décisions par Rust…", "Checking the decisions in Rust…")
+          : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
           : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
             : copy.needSubstitution}</p>
+        {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
+          <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
+            language === "fr" ? messageFor(preparationError, "", true)
+              : englishReviewErrors[preparationError as ServiceError] ?? ""
+          }</p>
+          <button type="button" className="button" disabled={busy}
+            onClick={() => { setPreparation(undefined); setPreparationRetry(attempt => attempt + 1); }}>
+            {tr("Réessayer", "Retry")}
+          </button>
+        </div>}
         {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
-        <button ref={previewButton} className="button primary review-preview-action" type="button" disabled={previewDisabled} onClick={submit}>
-          {busy ? copy.checking : copy.preview}<ArrowRight size={17} aria-hidden="true" />
-        </button>
+        <div className="review-controls">
+          {occurrences.length > 0 && <button className="button" type="button" disabled={busy}
+            onClick={openDecisions}>{copy.decisions} ({unresolved.length})</button>}
+          <button ref={previewButton} className="button" type="button" disabled={previewDisabled} onClick={() => submit(false)}>
+            {copy.preview}
+          </button>
+          <button ref={directButton} className="button primary review-preview-action" type="button"
+            disabled={directDisabled} onClick={() => submit(true)}>
+            {draft.ocrReviewed ? copy.exportMarkdown : copy.export}<ArrowRight size={17} aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>}
 
     <div className="review-scroll" ref={body}>
       <div className="review-frame review-content">
-        {!approved && <p className="review-local-note">
-          {language === "fr"
-            ? "Sur les documents synthétiques, comparez les substitutions au texte original. Des passages peuvent ne pas avoir été repérés."
-            : "On synthetic documents, compare the proposed substitutions with the original text. Some passages may not have been detected."}
-        </p>}
         {approved ? <>
-          <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
             {draft.ocrReviewed && <label>{copy.exportFormat}<select disabled={busy} value={markdownOutput ? "md" : pdfOutput ? "pdf" : "txt"}
               onChange={(event) => {
@@ -491,72 +1026,157 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
               ? "Seuls les tableaux dont les cellules ont pu être vérifiées sont structurés. Le reste est conservé en texte."
               : "Only tables whose cells could be verified are structured. Other content is kept as text."}</p>}
           </form>
-          <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
-        </> : view === "text" ? <>
-          <p>{copy.inspectSource}</p>
-          <div className="review-add">
-            <label>{copy.selectCategory} <select value={category} disabled={busy}
-              onChange={(event) => setCategory(event.target.value as ManualSpan["category"])}>
-              {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select></label>
-            <button type="button" className="button" disabled={busy}
-              onMouseDown={(event) => event.preventDefault()} onClick={addSelection}>{copy.add}</button>
+          <details className="review-disclosure" open={previewRequested}>
+            <summary>{copy.preview}</summary>
+            <p className="review-privacy"><ShieldAlert size={19} aria-hidden="true" />{copy.verifyPrivacy}</p>
+            <pre className="review-preview" aria-label={copy.output} tabIndex={0}>{approved.text}</pre>
+          </details>
+        </> : <ReviewSplit expanded={expandedPane} english={language === "en"}>
+          <div className="review-split-controls">
+            <button type="button" className="text-button" onClick={() => setExpandedPane(expandedPane === "source" ? null : "source")}>
+              {expandedPane === "source" ? (language === "fr" ? "Deux panneaux" : "Both panes") : copy.original}</button>
+            <button type="button" className="text-button" onClick={() => setExpandedPane(expandedPane === "map" ? null : "map")}>
+              {expandedPane === "map" ? (language === "fr" ? "Deux panneaux" : "Both panes") : (language === "fr" ? "Agrandir les correspondances" : "Expand mappings")}</button>
           </div>
-          {renderSource()}
-        </> : <>
-          {current ? <>
-            <div ref={cardAnchor} className="review-navigator">
-              <label>{copy.jump}
-                <select value={current.index} disabled={busy} onChange={(event) => jumpTo(Number(event.target.value))}>
-                  {occurrences.map((item) => <option key={item.index} value={item.index}>
-                    {location(copy, item.line, item.page)} · {item.value}{decisions[item.index] ? ` · ${copy.resolved}` : ""}
-                  </option>)}
-                </select>
-              </label>
-              <div className="review-controls">
-                <button type="button" className="button" disabled={busy || position <= 0}
-                  onClick={() => go(-1)}><ArrowUp size={16} aria-hidden="true" />{copy.previous}</button>
-                <button type="button" className="button" disabled={busy || position >= occurrences.length - 1}
-                  onClick={() => go(1)}>{copy.next}<ArrowDown size={16} aria-hidden="true" /></button>
-              </div>
+          <section className="review-document-panel" aria-label={copy.original} hidden={expandedPane === "map"}>
+            <div className="review-document-title"><h2>{copy.original}</h2>
+              {sourceRaster && <button className="text-button" type="button" aria-pressed={showRaster}
+                onClick={() => { clearSelection(); setShowRaster(!showRaster); }}>
+                {showRaster ? (language === "fr" ? "Texte sélectionnable" : "Selectable text")
+                  : (language === "fr" ? `Afficher la page ${sourceRaster.page + 1} du PDF` : `Show PDF page ${sourceRaster.page + 1}`)}
+              </button>}
             </div>
-            <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
-              text={draft.text} units={offsets.units} copy={copy} busy={busy}
-              identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
-              onChoose={(decision) => {
-                const next = { ...decisions, [current.index]: decision };
-                for (const item of sameIdentifier) next[item.index] = decision;
-                resolve(next);
+            <div className="review-document-scroll" ref={documentScroll}>
+              {showRaster && sourceRaster
+                ? <img className="review-source-raster" src={`data:image/png;base64,${sourceRaster.image}`}
+                  alt={language === "fr" ? `Vue d’origine de la page ${sourceRaster.page + 1}` : `Original view of page ${sourceRaster.page + 1}`} />
+                : renderSource()}
+              {sourceChoice && <form className="review-selection-action" aria-label={language === "fr" ? "Ajouter cette mention" : "Add this mention"}
+                style={{ left: sourceChoice.left, top: sourceChoice.top, transform: sourceChoice.above ? "translateY(-100%)" : undefined }} onSubmit={event => { event.preventDefault(); void addSelection(true); }}>
+                {savedSelection.current && <strong className="review-selected-text">
+                  {draft.text.slice(savedSelection.current[0], savedSelection.current[1])}</strong>}
+                <label>{copy.selectCategory}<select value={category} disabled={busy}
+                  onChange={event => { setCategory(event.target.value as ManualSpan["category"]); setSourceTarget("new"); }}>
+                  {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </select></label>
+                {groupable(category) && <>
+                  {onPrepare && <label>{tr("Rechercher une identité", "Find an identity")}
+                    <input type="search" value={sourceSearch} onChange={event => {
+                      setSourceSearch(event.target.value); setSourceTarget("new");
+                    }}/></label>}
+                  <label>{tr("Identité cible", "Target identity")}<select value={sourceTarget}
+                    onChange={event => setSourceTarget(event.target.value)}>
+                    <option value="new">{onPrepare
+                      ? category === "person" ? tr("Créer une nouvelle personne", "Create a new person")
+                        : category === "location" ? tr("Créer un nouveau lieu", "Create a new place")
+                          : tr("Créer une nouvelle organisation", "Create a new organization")
+                      : tr("Nouvelle identité (générée)", "New identity (generated)")}</option>
+                    <option value="custom">{tr("Créer avec un pseudonyme personnalisé", "Create with a custom alias")}</option>
+                    {[...mapAliases.values()].filter(alias => alias.category === category
+                      && searchableLabel((alias.original ?? "") + " " + alias.label).includes(searchableLabel(sourceSearch.trim())))
+                      .sort((a, b) => (a.original ?? a.label).localeCompare(b.original ?? b.label))
+                      .map(alias => <option key={targetKey(alias.target)} value={targetKey(alias.target)}>
+                        {alias.original ? `${alias.original} — alias ${alias.label}` : alias.label}
+                      </option>)}
+                  </select></label>
+                </>}
+                {onPrepare && <small>{tr("Ce rattachement remplace le passage à l’export. Laissez un rôle générique tel quel si le document doit le conserver.",
+                  "Linking here replaces the passage on export. Leave a generic role unchanged if the document needs to preserve it.")}</small>}
+                {sourceTarget === "custom" && <input aria-label={language === "fr" ? "Pseudonyme personnalisé" : "Custom pseudonym"}
+                  value={sourceAlias} maxLength={100} onChange={event => setSourceAlias(event.target.value)} />}
+                {(localError || aliasError) && <ReviewError text={localError ? copy[localError] : aliasError} />}
+                <div className="review-controls">
+                  <button type="submit" className="button primary" disabled={busy || (sourceTarget === "custom" && !sourceAlias.trim())}>
+                    {suggesting ? (language === "fr" ? "Préparation…" : "Preparing…") : language === "fr" ? "Ajouter cette mention" : "Add this mention"}</button>
+                  <button type="button" className="text-button" disabled={busy} onClick={clearSelection}>{language === "fr" ? "Annuler" : "Cancel"}</button>
+                </div>
+              </form>}
+            </div>
+            {!showRaster && <details className="review-disclosure review-source-fallback">
+              <summary>{language === "fr" ? "Autre ajout manuel" : "Other manual addition"}</summary>
+              <label>{copy.selectCategory} <select value={category} disabled={busy}
+                onChange={event => setCategory(event.target.value as ManualSpan["category"])}>
+                {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select></label>
+              <button type="button" className="button" disabled={busy}
+                onMouseDown={event => event.preventDefault()} onClick={() => void addSelection(true)}>{copy.add}</button>
+            </details>}
+          </section>
+          <div className="review-mapping-panel" hidden={expandedPane === "source"}>
+            <IdentityMap rows={mapRows} aliases={[...mapAliases.values()]} text={draft.text}
+              disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}
+              onUndo={() => {
+                const state = past.at(-1);
+                if (!state) return;
+                setFuture([snapshot(), ...future]); setPast(past.slice(0, -1)); restoreMap(state);
               }}
-              onLinkAll={(id) => {
-                const next = { ...decisions };
-                for (const item of [current, ...compatible]) {
-                  next[item.index] = { action: "link", candidate: item.candidates.findIndex((candidate) => candidate.id === id) };
+              onRedo={() => {
+                const state = future[0];
+                if (!state) return;
+                setPast([...past, snapshot()]); setFuture(future.slice(1)); restoreMap(state);
+              }}
+              onLink={(rows, target) => void linkMapRows(rows, target)} onExclude={excludeFromMap} onRestore={restoreExcluded} onAdd={(_value, category, start, end) => addMapHits([{ start, end }], category)}
+              onAddBatch={(hits, kind) => void addMapHits(hits, kind)} onAlias={(alias, value) => void editMapAlias(alias, value)}
+              onDetach={rows => { if (rows.length) void linkMapRows(rows, { kind: "new", anchor: rows[0].span }); }}
+              onReclassify={reclassifyRows} onMergeFragments={mergeFragments} onCanonical={canonicalName}
+              focused={focusedMention} reveal={sourceReveal} picked={pickedMentions} setPicked={setPickedMentions}
+              onFocusMention={key => { setSourceReveal(undefined); refocusSource(key); }} onDecisions={openDecisions}
+              onRemoveAlias={onPrepare ? removeMapAlias : undefined}
+              neutralCount={onPrepare ? neutralEligible.length : 0} onMaskNeutral={maskAmbiguousPeople}
+              onResolvePending={onPrepare ? resolvePendingRows : undefined}
+              onReclassifyPending={onPrepare ? reclassifyPendingRows : undefined}
+              categoryLabels={copy.categories} onOriginal={() => { setExpandedPane(null); source.current?.focus(); }}
+              onRemove={(row) => {
+                saveMapEdit();
+                setAdded(added.filter(item => spanKey(item) !== row.key));
+                setMerged(merged.filter(item => spanKey(item) !== row.key));
+                setReclassified(reclassified.filter(item => spanKey(item) !== row.key));
+                setMapping(mapReanchor(mapping.filter(edit => spanKey(edit.span) !== row.key)));
+                setUnassigned(unassigned.filter(span => spanKey(span) !== row.key));
+                setLocalError(null);
+              }}
+              onDecision={(row) => {
+                const item = occurrences.find(item => spanKey(item) === row.key);
+                if (item) {
+                  if (index === item.index) setIndex(undefined);
+                  else jumpTo(item.index);
                 }
-                resolve(next);
-              }} />
-          </> : null}
-          {groups.length > 0 && <AutomaticList groups={groups} draft={draft} excluded={omitted} separated={separated}
-            offsets={offsets.units} lines={lines} copy={copy} busy={busy} onToggle={toggleAutomatic} disclosure={automaticList} />}
-          {added.length > 0 && <section className="review-card" aria-label={copy.manual}><h2>{copy.manual}</h2>
-            <ul className="review-occurrences">
-              {added.map((item, i) => <li key={item.start}>
-                {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, item.start))}</small>}
-                <Excerpt text={draft.text} start={offsets.units[item.start]} end={offsets.units[item.end]} />
-                <button type="button" className="button" disabled={busy}
-                  onClick={() => { setAdded(added.filter((_, index) => index !== i)); setLocalError(null); }}>
-                  {copy.removeAdded}
-                </button>
-              </li>)}
-            </ul>
-          </section>}
-        </>}
+              }}
+              decisionKey={current && spanKey(current)}
+              decisionCard={current && <>
+                {onPrepare && current.reason !== "identifier" && <div className="review-controls">
+                  <button type="button" className="text-button" aria-expanded={showSuggestions}
+                    onClick={() => setShowSuggestions(!showSuggestions)}>{tr("Suggestions facultatives", "Optional suggestions")}</button>
+                </div>}
+                {(!onPrepare || current.reason === "identifier" || showSuggestions) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
+                text={draft.text} units={offsets.units} copy={copy} busy={busy}
+                identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
+                onChoose={(decision) => {
+                  saveMapEdit();
+                  setMapping(mapReanchor(mapping.filter(edit => spanKey(edit.span) !== spanKey(current))));
+                  const next = { ...decisions, [current.index]: decision };
+                  for (const item of sameIdentifier) next[item.index] = decision;
+                  resolve(next);
+                }}
+                onLinkAll={(id) => {
+                  saveMapEdit();
+                  const next = { ...decisions };
+                  const affectedKeys = new Set([current, ...compatible].map(spanKey));
+                  setMapping(mapReanchor(mapping.filter(edit => !affectedKeys.has(spanKey(edit.span)))));
+                  for (const item of [current, ...compatible]) {
+                    next[item.index] = { action: "link", candidate: item.candidates.findIndex((candidate) => candidate.id === id) };
+                  }
+                  resolve(next);
+                }} />}</>} />
+          </div>
+        </ReviewSplit>}
       </div>
     </div>
 
     <footer className="review-footer">
       <div className="review-frame">
-        <ReviewError text={localError ? copy[localError] : errorText} />
+        <ReviewError text={sourceChoice ? errorText : localError ? copy[localError] : aliasError ?? errorText} />
+        {busy && <p className="review-meta" role="status">{exporting ? copy.exporting : copy.checking}</p>}
         {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
         {showIssue && <div className="feedback error" role="alert">
           <p>{conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
@@ -581,8 +1201,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy, exporting, er
             <p className="review-meta">{copy.experimental}</p>
             {approved ? <button key="export" className="button primary" type="submit" form="review-export" disabled={busy || !filename.trim()}>
               {exporting ? copy.exporting : markdownOutput
-                ? (language === "fr" ? "Exporter le Markdown" : "Export Markdown")
-                : pdfOutput ? copy.exportPdf : copy.export}
+                ? copy.exportMarkdown : pdfOutput ? copy.exportPdf : copy.export}
             </button> : null}
           </div>
         </div>

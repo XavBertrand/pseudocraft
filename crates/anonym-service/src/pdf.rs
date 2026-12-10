@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use pdfcraft_render::{PageRenderer, RenderConfig, text::TextFilter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod preflight;
 
@@ -42,7 +42,7 @@ pub struct Projection {
     pub native_rules: Vec<PageRules>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -51,7 +51,7 @@ pub struct Span {
     pub origin: Origin,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Origin {
     Glyph { quad: [[f32; 2]; 4] },
@@ -62,7 +62,7 @@ pub enum Origin {
     PageBreak,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Warning {
     VisibleTextOnly,

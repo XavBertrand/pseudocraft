@@ -22,6 +22,7 @@ on:
       - 'tools/m2/local-model.sha256'
       - 'tools/m3b/**'
       - 'scripts/run-m7-pdf-e2e.ps1'
+      - 'scripts/windows-webview-e2e/**'
       - 'benchmarks/m7/prepare_pdf_e2e.py'
       - 'docs/milestones/C01-tasks.md'
       - 'docs/milestones/M3B-tasks.md'
@@ -133,6 +134,36 @@ jobs:
           cargo clippy --locked -p anonymapp -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked -p anonymapp -p anonym-core -p anonym-service --features anonymapp/experimental --target x86_64-pc-windows-msvc
+      - name: PR 33 · Prove the historical-review failure before the fix (Windows DPAPI)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 33 }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $audited = '9560f848337fd30d3ad4676ceecdd88e51cf851e'
+          $file = 'apps/desktop/src-tauri/src/experimental/workspace.rs'
+          $regression = 'historical_markdown_replays_pending_recategorization_and_mapping_after_restart'
+          git fetch --no-tags --depth=1 origin $audited
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD) -ne $audited) { throw 'Audited commit not available' }
+          if (git status --porcelain -- $file) { throw 'Expected an unchanged candidate workspace file' }
+          try {
+            # Keep the new test, but restore the audited production code in this CI checkout.
+            git restore --source=$audited --worktree -- $file
+            if ($LASTEXITCODE -ne 0) { throw 'Could not load audited workspace file' }
+            $evidence = & cargo test --locked -p anonymapp --features experimental --target x86_64-pc-windows-msvc $regression 2>&1
+            $exitCode = $LASTEXITCODE
+            $evidence | ForEach-Object { Write-Host "$_" }
+            $log = $evidence | Out-String
+            if ($exitCode -ne 101 -or $log -notmatch 'HistoricalReviewConflict' -or
+                $log -notmatch '0 passed; 1 failed') {
+              throw 'The baseline did not reproduce the expected review conflict'
+            }
+            'DPAPI : le nouveau test passe sur le candidat et reproduit HistoricalReviewConflict sur le code audité.' |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } finally {
+            git restore --source=HEAD --worktree -- $file
+            if ($LASTEXITCODE -ne 0) { throw 'Could not restore the candidate workspace file' }
+          }
       - name: Check opt-in PDF raster bridge on Windows
         run: |
           cargo clippy --locked -p anonym-service --features pdf-compat-research --target x86_64-pc-windows-msvc --example pdf_compat_ocr -- -D warnings
@@ -194,6 +225,15 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Qualify the actual Windows Tauri UI and native WebView2 (synthetic only)
+        id: webview-qualification
+        if: ${{ github.event.repository.private == false }}
+        # Preserve packaging and evidence on a UI failure. The explicit
+        # verification step at the end converts the raw outcome into a failure.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
       - name: Verify the actual Windows PE dependency inventory
         run: ./tools/m3b/inspect-windows-imports.ps1 -Stage target/experimental-package -Evidence target/windows-pe-imports.json
       - name: Create the portable ZIP
@@ -237,3 +277,18 @@ jobs:
             target/windows-package-measurements.json
             target/prerequisites/prerequisite-verification.json
           if-no-files-found: error
+
+      - name: Require native Windows WebView2 qualification
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          NATIVE_UI_STATUS: ${{ steps.webview-qualification.outcome }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          "### Interface Windows native (WebView2) · $env:NATIVE_UI_STATUS" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($env:REPOSITORY_PRIVATE -eq 'true' -and $env:NATIVE_UI_STATUS -eq 'skipped') {
+            'Non exécutée : les actifs publics ne sont pas téléchargés sur un dépôt privé.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } elseif ($env:NATIVE_UI_STATUS -ne 'success') {
+            'Non qualifiée. Les autres contrôles Windows ne remplacent pas ce parcours.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+            throw "Native Windows WebView2 did not qualify ($env:NATIVE_UI_STATUS)."
+          }
