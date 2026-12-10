@@ -43,7 +43,7 @@ jobs:
           uv pip check --python "$upstream/.venv/bin/python"
           (cd tools/nemo-compatible && "$upstream/.venv/bin/python" -B -m unittest -v test_gliner2_ab.UnfoldLoweringTests)
           python -B tools/nemo-compatible/provision_assets.py "$RUNNER_TEMP/nemo-assets" --only gliner2 --fetch
-      - name: Compare official PyTorch with Python ONNX Runtime offline
+      - name: Compare offline and localize encoder differences by attention-mask region
         shell: bash
         run: |
           set -euo pipefail

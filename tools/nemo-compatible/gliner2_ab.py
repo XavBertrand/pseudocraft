@@ -284,7 +284,23 @@ def run(args, report):
         (value,) = session("encoder", Encoder(), (batch.input_ids, batch.attention_mask),
                            ["ids", "mask"], ["hidden"],
                            {"ids": {0: "B", 1: "T"}, "mask": {0: "B", 1: "T"}, "hidden": {0: "B", 1: "T"}})
+        prior = len(report["tensor_diffs"])
         tensor_diff("encoder", reference, value)
+        if len(report["tensor_diffs"]) > prior and report["tensor_diffs"][-1]["error"] == "numeric":
+            diff = report["tensor_diffs"][-1]
+            diff.update(
+                case_index=len(report["cases"]) - 1, batch_index=enc_index - 1,
+                shape=list(reference.shape),
+                profile=encoder_error_profile(torch, reference, value, batch.attention_mask),
+            )
+            if "first_encoder_wrapper_check" not in report:
+                # The exact inputs and the same weights, before any ONNX conversion.
+                eager = Encoder().eval()(batch.input_ids, batch.attention_mask)
+                report["first_encoder_wrapper_check"] = {
+                    "case_index": diff["case_index"], "batch_index": diff["batch_index"],
+                    "bit_exact": torch.equal(reference, eager),
+                    "max_abs": float((reference - eager).abs().max().item()),
+                }
         return value
 
     def head_b(_self, batch, tokens, schemas):
@@ -373,6 +389,36 @@ def run(args, report):
         case["differences"] for case in report["cases"]
     )
     report["stage"] = "completed"
+
+
+def encoder_error_profile(torch, reference, converted, attention_mask):
+    """Describe exceeded tolerances without changing the strict A/B decision."""
+    if reference.shape != converted.shape or reference.ndim != 3:
+        raise ValueError("encoder diagnostic expects matching [batch, token, hidden] tensors")
+    if attention_mask.shape != reference.shape[:2]:
+        raise ValueError("attention mask must match encoder token dimensions")
+    valid = attention_mask.to(torch.bool).unsqueeze(-1).expand_as(reference)
+    finite = torch.isfinite(reference) & torch.isfinite(converted)
+    abs_error = (reference - converted).abs()
+    # torch.allclose uses its second (converted) argument for the relative term.
+    bound = LOGIT_ATOL + LOGIT_RTOL * converted.abs()
+    exceeds = finite & (abs_error > bound)
+    result = {}
+    for key, group in (("visible", valid), ("padding", ~valid)):
+        scope = group & finite
+        group_abs = abs_error.masked_fill(~scope, -1)
+        numeric = int(scope.sum().item())
+        stats = {"finite_values": numeric, "out_of_tolerance": int((exceeds & scope).sum().item())}
+        if numeric:
+            largest = tuple(x.item() for x in torch.unravel_index(group_abs.argmax(), reference.shape))
+            stats.update(
+                max_abs=float(group_abs[largest].item()), max_abs_at=largest,
+                reference_at_max=float(reference[largest].item()),
+                converted_at_max=float(converted[largest].item()),
+                max_tolerance_ratio=float((abs_error / bound).masked_fill(~scope, -1).max().item()),
+            )
+        result[key] = stats
+    return result
 
 
 def save_report(output, report):

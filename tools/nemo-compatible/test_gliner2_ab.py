@@ -54,6 +54,18 @@ class ReportingTests(unittest.TestCase):
     "conversion-only probe requires Torch, ONNX and ONNX Runtime",
 )
 class UnfoldLoweringTests(unittest.TestCase):
+    def test_encoder_diagnostic_keeps_visible_and_padding_separate(self):
+        import torch
+
+        reference = torch.tensor([[[0.0, 0.0], [1.0, 1.0]]])
+        converted = torch.tensor([[[0.0, 0.00015], [1.0001, 1.001]]])
+        mask = torch.tensor([[1, 0]])
+        result = ab.encoder_error_profile(torch, reference, converted, mask)
+        self.assertEqual(result["visible"]["out_of_tolerance"], 1)
+        self.assertEqual(result["visible"]["max_abs_at"], (0, 0, 1))
+        self.assertEqual(result["padding"]["out_of_tolerance"], 1)
+        self.assertEqual(result["padding"]["max_abs_at"], (0, 1, 1))
+
     def test_dynamic_pad_and_unfold_matches_torch_exactly(self):
         import numpy as np
         import onnx
