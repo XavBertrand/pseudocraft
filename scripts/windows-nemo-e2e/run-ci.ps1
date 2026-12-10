@@ -26,20 +26,6 @@ foreach ($file in $runtime.files.Keys) {
     }
     if ($file.EndsWith('.dll')) { Copy-Item -LiteralPath $part -Destination $appAssets.FullName }
 }
-$webview = @(Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter msedgewebview2.exe -Recurse -File |
-    Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-    Sort-Object { [Version]$_.Directory.Name } -Descending)
-if (!$webview.Count) { throw 'Installed Evergreen WebView2 not found.' }
-$version = $webview[0].Directory.Name
-$zip = Join-Path $root 'edgedriver.zip'
-Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip -TimeoutSec 60
-Expand-Archive -LiteralPath $zip -DestinationPath $root
-$driver = Join-Path $root 'msedgedriver.exe'
-$signature = Get-AuthenticodeSignature -LiteralPath $driver
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)' -or
-    (& $driver --version) -notmatch [Regex]::Escape($version)) {
-    throw 'EdgeDriver signature or native WebView2 version is wrong.'
-}
 $probe = Join-Path $PSScriptRoot 'run.py'
 $build = & cargo test --locked -p anonymapp --features experimental --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run --message-format json
 $testBinaries = @($build | ForEach-Object {
@@ -80,17 +66,6 @@ try {
         $saved = $true
     }
     $isolated = $true
-    # Prove M8 works by default on the same binary before touching its preferences.
-    python -B $probe --scenario m8 --application $app --driver $driver --work $root --evidence $evidence
-    $graphCache = New-Item -ItemType Directory -Path (Join-Path $models 'gliner2/fp32-v1') -Force
-    foreach ($file in 'encoder.onnx', 'head.onnx', 'tokenizer.json') {
-        Copy-Item -LiteralPath (Join-Path $root ('graphs/' + $file)) -Destination $graphCache.FullName
-    }
-    $qwenPin = Get-Content -LiteralPath 'tools/m8/contextual-model.json' -Raw | ConvertFrom-Json
-    $qwen = New-Item -ItemType Directory -Path (Join-Path $models $qwenPin.version) -Force
-    Copy-Item -LiteralPath (Join-Path $root ('assets/' + $qwenPin.file)) -Destination $qwen.FullName
-    $settings = New-Item -ItemType Directory -Force -Path (Join-Path $models 'settings')
-
     # Safe hosted probe: scope the rule to the exact staged app, never host-wide.
     $networkProfiles = @(Get-NetConnectionProfile | ForEach-Object {
         if ($_.NetworkCategory -eq 'DomainAuthenticated') { 'Domain' } else { [string]$_.NetworkCategory }
@@ -100,52 +75,92 @@ try {
         @($activeFirewall | Where-Object { $_.Enabled -ne 'True' }).Count) {
         throw 'The active Windows Firewall profiles cannot establish an offline app run.'
     }
-    New-NetFirewallRule -Name $networkRule -DisplayName 'PseudoCraft N7/N8 synthetic qualification' -Program $app -Direction Outbound -Action Block -Profile Any | Out-Null
-    $rule = Get-NetFirewallRule -Name $networkRule -PolicyStore ActiveStore
-    if ($rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or
-        ($rule | Get-NetFirewallApplicationFilter).Program -ine $app) {
-        throw 'The staged application is not covered by the offline rule.'
+    $qwenPin = Get-Content -LiteralPath 'tools/m8/contextual-model.json' -Raw | ConvertFrom-Json
+    $failed = [Collections.Generic.List[string]]::new()
+    # Independent of the renderer, picker, EdgeDriver, and application model cache.
+    try {
+        New-NetFirewallRule -Name $testRule -DisplayName 'PseudoCraft N7/N8 native tests' -Program $testExe -Direction Outbound -Action Block -Profile Any | Out-Null
+        $rule = Get-NetFirewallRule -Name $testRule -PolicyStore ActiveStore
+        if ($rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or
+            ($rule | Get-NetFirewallApplicationFilter).Program -ine $testExe) {
+            throw 'The test executable is not covered by the offline rule.'
+        }
+        $env:PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR = Join-Path $root 'graphs'
+        $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $root ('assets/' + $qwenPin.file)
+        $env:PSEUDOCRAFT_NEMO_TEST_ORT_DLL = Join-Path $appAssets.FullName 'onnxruntime.dll'
+        $testName = 'experimental::nemo_engine::tests::native_nemo_export_restores_exactly'
+        # Keep libtest's streams open until the native process has really exited.
+        $stdout = Join-Path $root 'nemo-test.stdout'
+        $stderr = Join-Path $root 'nemo-test.stderr'
+        $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+        $result = Get-Content -LiteralPath $stdout -Raw
+        Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
+        Write-Host $result
+        if ($process.ExitCode -ne 0 -or
+            $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
+            $result -notmatch 'native_nemo_export_restores_exactly: preview, write, reopen and restore checked') {
+            throw 'The exact native Windows round-trip test did not pass.'
+        }
+        [ordered]@{
+            candidate = $env:GITHUB_SHA
+            exact_test = $testName
+            native_export_and_restoration = $true
+            offline_outbound_test_rule = $true
+            test_sha256 = $testHash.ToLowerInvariant()
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'native-round-trip.json') -Encoding utf8NoBOM
+    } catch {
+        $failed.Add('native NeMo export and restoration')
+        Write-Host "Native NeMo qualification failed: $_"
     }
-    New-NetFirewallRule -Name $testRule -DisplayName 'PseudoCraft N7/N8 native tests' -Program $testExe -Direction Outbound -Action Block -Profile Any | Out-Null
-    $rule = Get-NetFirewallRule -Name $testRule -PolicyStore ActiveStore
-    if ($rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or
-        ($rule | Get-NetFirewallApplicationFilter).Program -ine $testExe) {
-        throw 'The test executable is not covered by the offline rule.'
+
+    try {
+        $webview = @(Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter msedgewebview2.exe -Recurse -File |
+            Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [Version]$_.Directory.Name } -Descending)
+        if (!$webview.Count) { throw 'Installed Evergreen WebView2 not found.' }
+        $version = $webview[0].Directory.Name
+        $zip = Join-Path $root 'edgedriver.zip'
+        Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip -TimeoutSec 60
+        Expand-Archive -LiteralPath $zip -DestinationPath $root
+        $driver = Join-Path $root 'msedgedriver.exe'
+        $signature = Get-AuthenticodeSignature -LiteralPath $driver
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)' -or
+            (& $driver --version) -notmatch [Regex]::Escape($version)) {
+            throw 'EdgeDriver signature or native WebView2 version is wrong.'
+        }
+        # Prove M8 works by default on the same binary before touching its preferences.
+        python -B $probe --scenario m8 --application $app --driver $driver --work $root --evidence $evidence
+        $graphCache = New-Item -ItemType Directory -Path (Join-Path $models 'gliner2/fp32-v1') -Force
+        foreach ($file in 'encoder.onnx', 'head.onnx', 'tokenizer.json') {
+            Copy-Item -LiteralPath (Join-Path $root ('graphs/' + $file)) -Destination $graphCache.FullName
+        }
+        $qwen = New-Item -ItemType Directory -Path (Join-Path $models $qwenPin.version) -Force
+        Copy-Item -LiteralPath (Join-Path $root ('assets/' + $qwenPin.file)) -Destination $qwen.FullName
+        $settings = New-Item -ItemType Directory -Force -Path (Join-Path $models 'settings')
+        New-NetFirewallRule -Name $networkRule -DisplayName 'PseudoCraft N7/N8 synthetic qualification' -Program $app -Direction Outbound -Action Block -Profile Any | Out-Null
+        $rule = Get-NetFirewallRule -Name $networkRule -PolicyStore ActiveStore
+        if ($rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or
+            ($rule | Get-NetFirewallApplicationFilter).Program -ine $app) {
+            throw 'The staged application is not covered by the offline rule.'
+        }
+        foreach ($profile in 'reference', 'legal_fr') {
+            @{
+                automatic_downloads = $false
+                contextual_enabled = $false
+                detection_engine = 'nemo'
+                nemo_profile = $profile
+                nemo_llm = 'qwen_2_5_1_5b'
+            } | ConvertTo-Json -Compress |
+                Set-Content -LiteralPath (Join-Path $settings.FullName 'models.json') -Encoding utf8NoBOM
+            python -B $probe --scenario $profile --application $app --driver $driver --work $root --evidence $evidence
+        }
+    } catch {
+        $failed.Add('native WebView2')
+        Write-Host "WebView2 qualification failed: $_"
     }
-    $env:PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR = $graphCache.FullName
-    $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $qwen.FullName $qwenPin.file
-    $env:PSEUDOCRAFT_NEMO_TEST_ORT_DLL = Join-Path $appAssets.FullName 'onnxruntime.dll'
-    $testName = 'experimental::nemo_engine::tests::native_nemo_export_restores_exactly'
-    # Keep libtest's streams open until the native process has really exited.
-    $stdout = Join-Path $root 'nemo-test.stdout'
-    $stderr = Join-Path $root 'nemo-test.stderr'
-    $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
-    $result = Get-Content -LiteralPath $stdout -Raw
-    Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
-    Write-Host $result
-    if ($process.ExitCode -ne 0 -or
-        $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
-        $result -notmatch 'native_nemo_export_restores_exactly: preview, write, reopen and restore checked') {
-        throw 'The exact native Windows round-trip test did not pass.'
-    }
-    [ordered]@{
-        candidate = $env:GITHUB_SHA
-        exact_test = $testName
-        native_export_and_restoration = $true
-        offline_outbound_test_rule = $true
-        test_sha256 = $testHash.ToLowerInvariant()
-    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'native-round-trip.json') -Encoding utf8NoBOM
-    foreach ($profile in 'reference', 'legal_fr') {
-        @{
-            automatic_downloads = $false
-            contextual_enabled = $false
-            detection_engine = 'nemo'
-            nemo_profile = $profile
-            nemo_llm = 'qwen_2_5_1_5b'
-        } | ConvertTo-Json -Compress |
-            Set-Content -LiteralPath (Join-Path $settings.FullName 'models.json') -Encoding utf8NoBOM
-        python -B $probe --scenario $profile --application $app --driver $driver --work $root --evidence $evidence
+    if ($failed.Count) {
+        throw ('Required Windows qualifications failed: ' + ($failed -join '; '))
     }
 } finally {
     Remove-NetFirewallRule -Name $testRule -ErrorAction SilentlyContinue

@@ -1,4 +1,4 @@
-"""WebView2 host assertions for a released-mode local build; never runs inference."""
+"""Drive the Windows WebView2 application; inference runs only in native Rust."""
 from __future__ import annotations
 
 import argparse
@@ -48,6 +48,52 @@ def model_ready(driver, scenario):
     return status if status["state"] in ("ready", "idle") and status["ocr"]["state"] == "ready" else None
 
 
+CREATE_CASE = "//button[normalize-space(.)='Créer un dossier']"
+TAURI_ORIGINS = {("http:", "", "tauri.localhost"), ("https:", "", "tauri.localhost"),
+                 ("tauri:", "", "localhost")}
+
+
+def startup_state(driver):
+    state = {}
+    try:
+        # Startup only: no document has been opened. Trim URL query/fragment.
+        url = driver.cmd(driver.session + "/url", timeout=5)
+        state["url"] = url.split("?", 1)[0].split("#", 1)[0]
+    except (Failure, OSError) as exc:
+        state["url_error"] = type(exc).__name__
+    try:
+        snapshot = driver.cmd(driver.session + "/execute/sync", {"script": """
+            return {
+              ready_state: document.readyState,
+              invoke: typeof window.__TAURI_INTERNALS__?.invoke === 'function',
+              transform_callback: typeof window.__TAURI_INTERNALS__?.transformCallback === 'function',
+            };
+        """, "args": []}, timeout=5)
+        if isinstance(snapshot, dict):
+            state.update(snapshot)
+        else:
+            state["state_error"] = "missing_document_state"
+    except (Failure, OSError) as exc:
+        state["state_error"] = type(exc).__name__
+    return state
+
+
+def wait_for_tauri(driver):
+    initial = startup_state(driver)
+    try:
+        # Same visible, enabled readiness control as the qualified M8 harness.
+        driver.locate(CREATE_CASE)
+        ready = startup_state(driver)
+        check("unexpected non-Tauri origin",
+              tuple(ready.get("url", "").split("/", 3)[:3]) in TAURI_ORIGINS)
+        check("native Tauri IPC not ready", ready.get("invoke") and ready.get("transform_callback"))
+        return {"initial": initial, "ready": ready}
+    except (Failure, OSError):
+        print("WebView2 startup: " + json.dumps(
+            {"initial": initial, "failure": startup_state(driver)}, sort_keys=True), flush=True)
+        raise
+
+
 # Signed EdgeDriver loads the real executable. Python is just the hosted
 # WebDriver controller. All model calls, policy and preparation are native Rust.
 def exercise(args, driver):
@@ -57,12 +103,10 @@ def exercise(args, driver):
         stream.write(fixture)
     driver.step("opening the staged application")
     driver.start(args.application)
-    url = driver.cmd(driver.session + "/url")
-    check("not the native Tauri bridge", url.split("/", 3)[:3] in
-          (["http:", "", "tauri.localhost"], ["https:", "", "tauri.localhost"], ["tauri:", "", "localhost"]))
+    startup = wait_for_tauri(driver)
     status = eventually(360, lambda: model_ready(driver, args.scenario), "model cache did not become ready")
     case_name = f"Windows synthétique N78 {args.scenario}"
-    driver.button("Créer un dossier")
+    driver.click(CREATE_CASE)
     driver.type("//label[normalize-space(text())='Nom du dossier']/input", case_name)
     driver.button("Créer le dossier")
     driver.locate(f"//h1[normalize-space(.)='{case_name}']")
@@ -104,6 +148,7 @@ def exercise(args, driver):
         "stages": review,
         "critical_email_reaches_review": True,
         "native_webview2_review": True,
+        "startup": startup,
     }
 
 
