@@ -1,0 +1,317 @@
+{
+  "schema": 1,
+  "disposition": "audit_only_not_qualified_for_redistribution",
+  "archives": [
+    {
+      "filename": "ort.zip",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.3/onnxruntime-win-x64-gpu-1.24.3.zip",
+      "version": "1.24.3",
+      "bytes": 311219580,
+      "sha256": "f2af33fea71f477027961b8027e7496ab01c6b962ae4f596bf8163192b03b326",
+      "members": [
+        "LICENSE",
+        "ThirdPartyNotices.txt",
+        "onnxruntime.dll",
+        "onnxruntime_providers_cuda.dll",
+        "onnxruntime_providers_shared.dll"
+      ],
+      "files": [
+        {
+          "file": "LICENSE",
+          "member": "onnxruntime-win-x64-gpu-1.24.3/LICENSE",
+          "bytes": 1094,
+          "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+        },
+        {
+          "file": "ThirdPartyNotices.txt",
+          "member": "onnxruntime-win-x64-gpu-1.24.3/ThirdPartyNotices.txt",
+          "bytes": 331175,
+          "sha256": "fb0af774b4d7cffc5b9d046f2aaeade2f37df2f80abf8033c95dfffcc77a8866"
+        },
+        {
+          "file": "onnxruntime.dll",
+          "member": "onnxruntime-win-x64-gpu-1.24.3/lib/onnxruntime.dll",
+          "bytes": 14431304,
+          "sha256": "7814ffc2de24d66777237adc25ebaa35304331ea55aa9ede7fafe356a32fc294",
+          "direct_imports": [
+            "ADVAPI32.dll",
+            "api-ms-win-core-path-l1-1-0.dll",
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "api-ms-win-crt-time-l1-1-0.dll",
+            "dbghelp.dll",
+            "dxgi.dll",
+            "KERNEL32.dll",
+            "MSVCP140.dll",
+            "MSVCP140_1.dll",
+            "SETUPAPI.dll",
+            "VCRUNTIME140.dll",
+            "VCRUNTIME140_1.dll"
+          ]
+        },
+        {
+          "file": "onnxruntime_providers_cuda.dll",
+          "member": "onnxruntime-win-x64-gpu-1.24.3/lib/onnxruntime_providers_cuda.dll",
+          "bytes": 275607072,
+          "sha256": "1b69aae69ea36c19a85ad48f175eef5169320f020436b685871a937cb091a4bd",
+          "direct_imports": [
+            "api-ms-win-crt-convert-l1-1-0.dll",
+            "api-ms-win-crt-environment-l1-1-0.dll",
+            "api-ms-win-crt-filesystem-l1-1-0.dll",
+            "api-ms-win-crt-heap-l1-1-0.dll",
+            "api-ms-win-crt-locale-l1-1-0.dll",
+            "api-ms-win-crt-math-l1-1-0.dll",
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "api-ms-win-crt-stdio-l1-1-0.dll",
+            "api-ms-win-crt-string-l1-1-0.dll",
+            "cublas64_12.dll",
+            "cublasLt64_12.dll",
+            "cudart64_12.dll",
+            "cudnn64_9.dll",
+            "cufft64_11.dll",
+            "KERNEL32.dll",
+            "MSVCP140.dll",
+            "onnxruntime_providers_shared.dll",
+            "VCRUNTIME140.dll",
+            "VCRUNTIME140_1.dll"
+          ]
+        },
+        {
+          "file": "onnxruntime_providers_shared.dll",
+          "member": "onnxruntime-win-x64-gpu-1.24.3/lib/onnxruntime_providers_shared.dll",
+          "bytes": 22040,
+          "sha256": "dded319c25b193c85a355d86c89c2a312250eadc2a8c643839b104e3564c1f93",
+          "direct_imports": [
+            "api-ms-win-crt-runtime-l1-1-0.dll",
+            "KERNEL32.dll",
+            "VCRUNTIME140.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "filename": "cuda_cudart.zip",
+      "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.8.90-archive.zip",
+      "version": "12.8.90",
+      "bytes": 3037735,
+      "sha256": "4a39058fd8519444a81cfc7ae055d136f48d1a31ffa41ae255b35b2edd61e13b",
+      "members": [
+        "LICENSE",
+        "cudart64_12.dll"
+      ],
+      "files": [
+        {
+          "file": "LICENSE",
+          "member": "cuda_cudart-windows-x86_64-12.8.90-archive/LICENSE",
+          "bytes": 63021,
+          "sha256": "e2c71babfd18a8e69542dd7e9ca018f9caa438094001a58e6bc4d8c999bf0d07"
+        },
+        {
+          "file": "cudart64_12.dll",
+          "member": "cuda_cudart-windows-x86_64-12.8.90-archive/bin/cudart64_12.dll",
+          "bytes": 573952,
+          "sha256": "c2c9a9c22a9bcba90e261825968836787b331038047a26770cffb7a583c28344",
+          "direct_imports": [
+            "api-ms-win-core-console-l1-1-0.dll",
+            "api-ms-win-core-debug-l1-1-0.dll",
+            "api-ms-win-core-errorhandling-l1-1-0.dll",
+            "api-ms-win-core-file-l1-1-0.dll",
+            "api-ms-win-core-handle-l1-1-0.dll",
+            "api-ms-win-core-heap-l1-1-0.dll",
+            "api-ms-win-core-interlocked-l1-1-0.dll",
+            "api-ms-win-core-libraryloader-l1-2-0.dll",
+            "api-ms-win-core-localization-l1-2-0.dll",
+            "api-ms-win-core-processenvironment-l1-1-0.dll",
+            "api-ms-win-core-processthreads-l1-1-0.dll",
+            "api-ms-win-core-processthreads-l1-1-1.dll",
+            "api-ms-win-core-profile-l1-1-0.dll",
+            "api-ms-win-core-rtlsupport-l1-1-0.dll",
+            "api-ms-win-core-string-l1-1-0.dll",
+            "api-ms-win-core-synch-l1-1-0.dll",
+            "api-ms-win-core-sysinfo-l1-1-0.dll",
+            "api-ms-win-security-systemfunctions-l1-1-0.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "filename": "libcublas.zip",
+      "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.8.4.1-archive.zip",
+      "version": "12.8.4.1",
+      "bytes": 563660944,
+      "sha256": "57a470112cec7e112c95253dde8b3c7184d795dbd92b0bde77a4cb7f8c94c8aa",
+      "members": [
+        "LICENSE",
+        "cublas64_12.dll",
+        "cublasLt64_12.dll"
+      ],
+      "files": [
+        {
+          "file": "LICENSE",
+          "member": "libcublas-windows-x86_64-12.8.4.1-archive/LICENSE",
+          "bytes": 63021,
+          "sha256": "e2c71babfd18a8e69542dd7e9ca018f9caa438094001a58e6bc4d8c999bf0d07"
+        },
+        {
+          "file": "cublas64_12.dll",
+          "member": "libcublas-windows-x86_64-12.8.4.1-archive/bin/cublas64_12.dll",
+          "bytes": 113716224,
+          "sha256": "9513540e4ec4c51ee9e7304138c2cc255c29a8c181f9e80c38efa25738becd99",
+          "direct_imports": [
+            "cublasLt64_12.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cublasLt64_12.dll",
+          "member": "libcublas-windows-x86_64-12.8.4.1-archive/bin/cublasLt64_12.dll",
+          "bytes": 674667520,
+          "sha256": "b199d1ff892a81b7fd3d57ba1781549609b41500b36008fef326038393ad46c7",
+          "direct_imports": [
+            "KERNEL32.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "filename": "libcufft.zip",
+      "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-11.3.3.83-archive.zip",
+      "version": "11.3.3.83",
+      "bytes": 190568498,
+      "sha256": "cc6e0ba958cf23387b462017a24464c72bd901549046133f3d1ebcc3d7444c90",
+      "members": [
+        "LICENSE",
+        "cufft64_11.dll"
+      ],
+      "files": [
+        {
+          "file": "LICENSE",
+          "member": "libcufft-windows-x86_64-11.3.3.83-archive/LICENSE",
+          "bytes": 63021,
+          "sha256": "e2c71babfd18a8e69542dd7e9ca018f9caa438094001a58e6bc4d8c999bf0d07"
+        },
+        {
+          "file": "cufft64_11.dll",
+          "member": "libcufft-windows-x86_64-11.3.3.83-archive/bin/cufft64_11.dll",
+          "bytes": 276121600,
+          "sha256": "f4fea9227b14843894ad5436725f9638b172171142c95291fc6ae7a493248221",
+          "direct_imports": [
+            "KERNEL32.dll"
+          ]
+        }
+      ]
+    },
+    {
+      "filename": "cudnn.zip",
+      "url": "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.10.2.21_cuda12-archive.zip",
+      "version": "9.10.2.21",
+      "bytes": 683336095,
+      "sha256": "c1a4567d822ebda7373fa1f19255dff4942302de741f830160b6c7d1fb31af23",
+      "members": [
+        "LICENSE",
+        "cudnn64_9.dll",
+        "cudnn_adv64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_ops64_9.dll"
+      ],
+      "files": [
+        {
+          "file": "LICENSE",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/LICENSE",
+          "bytes": 29574,
+          "sha256": "295a1b7118d3417f5d6a943e5f87b59e2a0631fb277129c3b15dee6248adc7cf"
+        },
+        {
+          "file": "cudnn64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn64_9.dll",
+          "bytes": 266288,
+          "sha256": "9edbcdff73b0af070eb160b2ce66e59feca04aa017351d8eedcc5e8e149967d2",
+          "direct_imports": [
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_adv64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_adv64_9.dll",
+          "bytes": 282445872,
+          "sha256": "f202e8ff36209ac4292fe2ef79d4539487495b3b948f0c978cc63298f43a1850",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "cudnn_ops64_9.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_cnn64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_cnn64_9.dll",
+          "bytes": 4618272,
+          "sha256": "3f03dec3b81f137f049e1d1c06ff469248eef54ff9424b3b9045fc0f69559d1a",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "cudnn_ops64_9.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_engines_precompiled64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_engines_precompiled64_9.dll",
+          "bytes": 513926688,
+          "sha256": "ebc2c1f74366b029a4350f7f9a3b109ccd5aa9b4ae02527950793dd29f7b74fb",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_engines_runtime_compiled64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_engines_runtime_compiled64_9.dll",
+          "bytes": 20201008,
+          "sha256": "93ab6351ca0f2b6ca842f83d284e56c427525778c14657229801a13cf8121bd8",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_graph64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_graph64_9.dll",
+          "bytes": 2420256,
+          "sha256": "a933efeb280a3252297f92d79f7e83003bcbc6f665872d11645d1dbbab9cb598",
+          "direct_imports": [
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_heuristic64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_heuristic64_9.dll",
+          "bytes": 56823328,
+          "sha256": "458175f12771a35de0ea39c04250d727c2424d42a7ffe0bc987ae81204748fba",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "KERNEL32.dll"
+          ]
+        },
+        {
+          "file": "cudnn_ops64_9.dll",
+          "member": "cudnn-windows-x86_64-9.10.2.21_cuda12-archive/bin/cudnn_ops64_9.dll",
+          "bytes": 126508576,
+          "sha256": "851d8f4191a24b322b0be738d191a3159455f0da4db47a19f5cc7ad6e55edf61",
+          "direct_imports": [
+            "cudnn_graph64_9.dll",
+            "KERNEL32.dll"
+          ]
+        }
+      ]
+    }
+  ]
+}
