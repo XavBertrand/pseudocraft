@@ -17,7 +17,38 @@ struct Case {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [tokenizer, input, output, inference @ ..] = args.as_slice() else {
+    if let [mode, input, output] = args.as_slice()
+        && mode == "nemo-replay"
+    {
+        use nemo_gliner2_qualification::nemo_pipeline::{Dataset, replay_dataset};
+        let tape = Dataset::from_bytes(&std::fs::read(input)?)?;
+        let report = replay_dataset(&tape)?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(output)?;
+        serde_json::to_writer_pretty(file, &report)?;
+        let rows = report["documents"]
+            .as_array()
+            .ok_or("missing replay report rows")?;
+        if rows
+            .iter()
+            .any(|r| r["differences"].as_array().is_none_or(|d| !d.is_empty()))
+        {
+            return Err("NeMo replay differs from the reference; see report".into());
+        }
+        Ok(())
+    } else if let [mode, input, output, tokenizer, graphs, ort, port] = args.as_slice()
+        && mode == "nemo-live"
+    {
+        run_live(input, output, tokenizer, graphs, ort, port.parse()?)
+    } else {
+        run_detector(&args)
+    }
+}
+
+fn run_detector(args: &[String]) -> Result<()> {
+    let [tokenizer, input, output, inference @ ..] = args else {
         return Err(
             "usage: nemo-gliner2-qualification TOKENIZER INPUT OUTPUT [GRAPH_DIR ORT_LIB]".into(),
         );
@@ -57,5 +88,95 @@ fn main() -> Result<()> {
         std::fs::File::create(output)?,
         &serde_json::json!({"windows":windows,"cases":cases}),
     )?;
+    Ok(())
+}
+
+fn run_live(
+    input: &str,
+    output: &str,
+    tokenizer: &str,
+    graphs: &str,
+    ort: &str,
+    port: u16,
+) -> Result<()> {
+    use nemo_gliner2_qualification::{
+        nemo_pipeline::{Dataset, full_view, run_document, source_ref},
+        nemo_wire::LocalQwen,
+    };
+    use serde_json::json;
+    let suite = Dataset::from_bytes(&std::fs::read(input)?)?;
+    let qwen = LocalQwen::connect(port)?;
+    let native = infer::Runtime::from_paths(graphs, ort)?;
+    let mut processor = Processor::from_path(tokenizer)?;
+    let mut rows = Vec::new();
+    for doc in &suite.documents {
+        let docs = std::slice::from_ref(&doc.text);
+        let windows = windows(docs);
+        let model_labels = labels(&doc.detector.labels);
+        let mut detections = vec![infer::EntityMap::new()];
+        for group in windows.chunks(32) {
+            let group_rows = group
+                .iter()
+                .map(|w| processor.row(&doc.text[w.byte[0]..w.byte[1]], &model_labels))
+                .collect::<Result<Vec<_>>>()?;
+            native.execute(
+                &batch(&group_rows),
+                &group_rows,
+                group,
+                &model_labels,
+                &mut detections,
+            )?;
+        }
+        let reference = source_ref(&doc.id);
+        let mut observations = Vec::new();
+        for (i, entity) in detections[0].values().enumerate() {
+            let value = doc
+                .text
+                .get(entity.utf8[0]..entity.utf8[1])
+                .ok_or("native GLiNER source offset invalid")?;
+            observations.push(json!({
+                "detection_result_id":"r1","observation_id":format!("o{}",i+1),
+                "source_text_ref":reference,"value":value,"label":entity.label,
+                "start_position":entity.char[0],"end_position":entity.char[1],"source_kind":"initial_detector",
+                "source_instance":"gliner-pii-detector","admission_route":"llm_validation",
+                "native_score": f64::from(entity.score),
+            }));
+        }
+        let seed = json!({
+            "detection_result_id":"r1","observations":observations,
+            "source_view":full_view(doc),"source_instance":"gliner-pii-detector","source_kind":"initial_detector",
+        });
+        let result = run_document(
+            doc,
+            &seed,
+            &suite.data_summary,
+            &suite.recipe_suffixes,
+            |_, prompt| qwen.complete(prompt),
+        )?;
+        let reference_responses = &doc.llm_responses;
+        let actual = result["completions"]
+            .as_array()
+            .ok_or("missing native LLM trace")?;
+        let comparison = actual.iter().zip(reference_responses).map(|(entry, n1)| {
+            let generation = &entry["completion"];
+            json!({
+                "stage":entry["stage"],
+                "same_prompt":generation["wire_prompt_sha256"] == n1.wire_prompt_sha256,
+                "same_rendered_template":generation["rendered_prompt_sha256"] == n1.rendered_prompt_sha256,
+                "same_reply":generation["reply"] == n1.reply,
+                "N1_finish_reason":n1.finish_reason,"rust_finish_reason":generation["finish_reason"],
+            })
+        }).collect::<Vec<_>>();
+        rows.push(json!({
+            "id":doc.id,"native_seed_detection_result":seed,"result":result,
+            "comparison_to_n1_generation":comparison,
+            "N1_call_count":reference_responses.len(),"rust_call_count":actual.len(),
+        }));
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    serde_json::to_writer_pretty(file, &json!({"synthetic":true,"documents":rows}))?;
     Ok(())
 }
