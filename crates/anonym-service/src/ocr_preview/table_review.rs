@@ -1448,7 +1448,7 @@ mod tests {
         let data = asset(Path::new(&get("M6D_MODEL")), SLANET_SHA256, SLANET_BYTES).unwrap();
         let im = image::open(get("M6D_CROP")).unwrap().into_luma8();
         let (w, h) = im.dimensions();
-        let mut session = load(&data).unwrap();
+        let mut session = load(data).unwrap();
         let grid = recognize(&mut session, im.as_raw(), [w, h], &mut Attempt::default()).unwrap();
         assert_eq!((grid.grid.rows, grid.grid.cols), (5, 4));
         assert!(grid.boxes.iter().flatten().count() >= 16);
@@ -1460,7 +1460,7 @@ mod tests {
         anonym_core::inference::direct::initialize_pinned_runtime(Path::new(&get("M6D_ORT")))
             .unwrap();
         let data = asset(Path::new(&get("M6D_MODEL")), SLANET_SHA256, SLANET_BYTES).unwrap();
-        let mut session = load(&data).unwrap();
+        let mut session = load(data).unwrap();
         for (name, count, spans) in [
             ("native_salary_borderless", 20, 0), // two cells without printed text
             ("native_bank_multipage", 20, 0),    // uneven heights
@@ -1529,7 +1529,7 @@ mod tests {
                 bounds: s.bounds,
             })
             .collect::<Vec<_>>();
-        let mut session = load(&data).unwrap();
+        let mut session = load(data).unwrap();
         let (hint, report) = solve(
             &page,
             &native,
