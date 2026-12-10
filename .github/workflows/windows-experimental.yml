@@ -225,11 +225,6 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
-      - name: Qualify automatic model provisioning and offline restart on a clean Windows cache
-        if: ${{ github.event.repository.private == false && (github.event.pull_request.number == 40 || github.event_name == 'workflow_dispatch') }}
-        timeout-minutes: 15
-        shell: pwsh
-        run: ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
       - name: Qualify the actual Windows Tauri UI and native WebView2 (synthetic only)
         id: webview-qualification
         if: ${{ github.event.repository.private == false }}
@@ -239,6 +234,11 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
+      - name: Qualify all pinned model downloads on a clean Windows cache and both Qwen features offline
+        if: ${{ github.event.repository.private == false && (github.event.pull_request.number == 40 || github.event_name == 'workflow_dispatch') }}
+        timeout-minutes: 15
+        shell: pwsh
+        run: ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe -AllModels
       - name: Verify the actual Windows PE dependency inventory
         run: ./tools/m3b/inspect-windows-imports.ps1 -Stage target/experimental-package -Evidence target/windows-pe-imports.json
       - name: Create the portable ZIP

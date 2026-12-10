@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Application)
+param([Parameter(Mandatory)][string]$Application, [switch]$AllModels)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -45,7 +45,23 @@ try {
 
     $probe = Join-Path $PSScriptRoot 'run.py'
     $evidence = Join-Path $work 'cache-times.json'
-    py -3 $probe --phase cold --application $app --driver $driver --models $models --evidence $evidence
+    $probeOptions = @()
+    if ($AllModels) {
+        # Configure opt-ins before first launch; never copy any weights into this cache.
+        $settings = Join-Path $models 'settings'
+        New-Item -ItemType Directory -Path $settings -Force | Out-Null
+        $preferences = @{
+            automatic_downloads = $true
+            provision_orientation = $true
+            provision_tables = $true
+            contextual_enabled = $true
+            augmentation_enabled = $true
+        }
+        $preferences | ConvertTo-Json -Compress |
+            Set-Content -LiteralPath (Join-Path $settings 'models.json') -Encoding utf8NoBOM
+        $probeOptions += '--all-models'
+    }
+    py -3 $probe --phase cold --application $app --driver $driver --models $models --evidence $evidence @probeOptions
     if ($LASTEXITCODE -ne 0) { throw 'Cold startup did not provision the pinned models.' }
 
     # Constrain only this exact staged executable, and never disable host-wide networking.
@@ -63,7 +79,7 @@ try {
         ($rule | Get-NetFirewallApplicationFilter).Program -ine $app) {
         throw 'The staged application is not covered by the offline rule.'
     }
-    py -3 $probe --phase offline --application $app --driver $driver --models $models --evidence $evidence
+    py -3 $probe --phase offline --application $app --driver $driver --models $models --evidence $evidence @probeOptions
     if ($LASTEXITCODE -ne 0) { throw 'Offline restart did not reuse the model cache.' }
 } finally {
     Remove-NetFirewallRule -Name $networkRule -ErrorAction SilentlyContinue

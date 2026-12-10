@@ -40,7 +40,7 @@
       "license_evidence": "https://huggingface.co/PaddlePaddle/SLANet_plus",
       "source": "https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx",
       "attribution": "PaddlePaddle / PaddleOCR; existing official ONNX export",
-      "release_status": "planned"
+      "release_status": "published"
     },
     {
       "kind": "contextual",
