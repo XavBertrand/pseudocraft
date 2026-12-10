@@ -1,11 +1,12 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import io
 
-from provision_assets import materialize
+from provision_assets import materialize, materialize_hub_tree
 
 
 class Response(io.BytesIO):
@@ -47,6 +48,23 @@ class AssetTest(unittest.TestCase):
                         self.call(fetch=True)
                 self.assertEqual(self.path.read_bytes(), b"old")
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+
+    def test_explicit_revision_cache_metadata(self):
+        cache = self.path.parent
+        pins = {"revision": "abc", "files": {"asset": [len(self.data), self.digest]},
+                "hub_tree": {"asset": {"size": len(self.data), "blob_id": "def",
+                                       "lfs_sha256": self.digest, "lfs_size": len(self.data)}}}
+        target = cache / "trees/abc.json"
+        with self.assertRaises(ValueError):
+            materialize_hub_tree(cache, pins, False)
+        materialize_hub_tree(cache, pins, True)
+        self.assertEqual(json.loads(target.read_text()), {"format_version": 1, "files": pins["hub_tree"]})
+        materialize_hub_tree(cache, pins, False)
+        pins["hub_tree"]["asset"]["size"] += 1
+        with self.assertRaises(ValueError):
+            materialize_hub_tree(cache, pins, True)
+
 
 
 if __name__ == "__main__":

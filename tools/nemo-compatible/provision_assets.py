@@ -47,6 +47,38 @@ def materialize(path: Path, url: str, size: int, digest: str, fetch: bool) -> No
             staging.unlink(missing_ok=True)
 
 
+def materialize_hub_tree(cache: Path, manifest: dict, fetch: bool) -> None:
+    # Hub 1.33 requires this exact tree for an offline snapshot_download by SHA.
+    expected = {"format_version": 1, "files": manifest["hub_tree"]}
+    pins = manifest["files"]
+    if set(expected["files"]) != set(pins) or any(
+        entry["size"] != pins[name][0] or entry.get("lfs_sha256", pins[name][1]) != pins[name][1]
+        for name, entry in expected["files"].items()
+    ):
+        raise ValueError("Hub tree and asset pins disagree")
+    target = cache / "trees" / (manifest["revision"] + ".json")
+    if target.is_file():
+        try:
+            if json.loads(target.read_text(encoding="utf-8")) == expected:
+                return
+        except (ValueError, UnicodeError):
+            pass
+    if not fetch:
+        raise ValueError("missing or invalid offline Hugging Face tree; provision separately with --fetch")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as temp:
+        staging = Path(temp.name)
+        try:
+            json.dump(expected, temp, sort_keys=True, separators=(",", ":"))
+            temp.flush()
+            os.fsync(temp.fileno())
+            temp.close()
+            os.replace(staging, target)
+        finally:
+            temp.close()
+            staging.unlink(missing_ok=True)
+
+
 def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("destination", type=Path)
@@ -56,11 +88,13 @@ def main() -> None:
     base = options.destination.resolve()
     manifest = json.loads(Path(__file__).with_name("assets.json").read_text(encoding="utf-8"))
     g, q = manifest["gliner2"], manifest["qwen"]
-    snapshot = base / "hf" / ("models--" + g["repo"].replace("/", "--")) / "snapshots" / g["revision"]
+    cache = base / "hf" / ("models--" + g["repo"].replace("/", "--"))
+    snapshot = cache / "snapshots" / g["revision"]
     if options.only in ("all", "gliner2"):
         for filename, (size, digest) in g["files"].items():
             materialize(snapshot / filename, f"https://huggingface.co/{g['repo']}/resolve/{g['revision']}/{filename}", size, digest, options.fetch)
-        print(f"GLiNER2 exact snapshot verified: {snapshot}")
+        materialize_hub_tree(cache, g, options.fetch)
+        print(f"GLiNER2 exact snapshot and offline Hub tree verified: {snapshot}")
     if options.only in ("all", "qwen"):
         path = base / q["filename"]
         url = f"https://github.com/XavBertrand/pseudocraft/releases/download/{q['release']}/{q['filename']}"
