@@ -823,3 +823,54 @@ fn the_guard_reports_a_contextual_disagreement_without_waiving_protection() {
         source
     );
 }
+
+#[cfg(feature = "local-llm")]
+#[test]
+#[ignore = "requires the exact pinned local GGUF model"]
+fn real_contextual_model_advice_does_not_authorize_review_or_change_restoration() {
+    use anonym_core::txt::contextual::{
+        LocalContextualValidator, Sensitivity, SuggestedDecision, advise_review,
+    };
+    let path = std::env::var_os("PSEUDOCRAFT_CONTEXTUAL_GGUF").expect("pin the local test asset");
+    let validator = LocalContextualValidator::load(std::path::Path::new(&path)).unwrap();
+    let source = "M. Alex Bredon confirme. Mme Alex Bredon signe. 36,40 €.";
+    let mut session = TxtSession::with_seed([41; 32]);
+    let mut report = session
+        .detect(
+            source.as_bytes(),
+            &mut AllOccurrences(&[("Alex Bredon", 0.97)]),
+        )
+        .unwrap();
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 2);
+
+    let advice = advise_review(&validator, source, &plan);
+    assert_eq!(advice.len(), 2);
+    assert!(advice.iter().all(|advice| {
+        advice.sensitivity == Sensitivity::Sensitive
+            && advice.category == Some(Category::Person)
+            && advice.suggestion == SuggestedDecision::Protect
+            && source.get(advice.span.start..advice.span.end) == Some("Alex Bredon")
+    }));
+    assert!(matches!(
+        session.rewrite(source.as_bytes(), report.clone()),
+        Err(TxtError::ReviewRequired)
+    ));
+
+    let known = report.clone();
+    report
+        .resolve_export_review(
+            source.as_bytes(),
+            &plan,
+            &[ReviewDecision::MaskAmbiguousPerson; 2],
+            &known,
+        )
+        .unwrap();
+    let output = session.rewrite(source.as_bytes(), report).unwrap();
+    let output = std::str::from_utf8(&output.bytes).unwrap();
+    assert!(!output.contains("Alex Bredon"));
+    assert!(output.contains("36,40 €"));
+    assert_eq!(session.restore(output).plain_text, source);
+}

@@ -5,7 +5,7 @@ import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import type {
-  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias,
+  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewAdvisory, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -183,7 +183,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias, onAdvise,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -201,6 +201,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   onClose(): void;
   onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
   onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
+  onAdvise?(): Promise<ReviewAdvisory[]>;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -217,6 +218,19 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const busy = workBusy || suggesting;
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
+  const [localHints, setLocalHints] = useState<ReviewAdvisory[]>([]);
+  const [localHintState, setLocalHintState] = useState<"idle" | "pending" | "done" | "unavailable">("idle");
+  async function askForLocalHints() {
+    if (!onAdvise || localHintState === "pending") return;
+    setLocalHintState("pending");
+    try {
+      setLocalHints(await onAdvise());
+      setLocalHintState("done");
+    } catch {
+      setLocalHints([]);
+      setLocalHintState("unavailable");
+    }
+  }
   const source = useRef<HTMLPreElement>(null);
   const savedSelection = useRef<readonly [number, number] | null>(null);
   const [expandedPane, setExpandedPane] = useState<"source" | "map" | null>(null);
@@ -924,6 +938,24 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const ocrGaps = draft.ocrReviewed
     ? [...draft.text.matchAll(/\[(?:PASSAGE ILLISIBLE NON TRANSCRIT|ZONE MANUSCRITE NON TRANSCRITE|PAGE NON TRANSCRITE(?: \/ PAGE NOT TRANSCRIBED)?)\]/g)].length : 0;
 
+  const contextualAdvice = current && current.reason !== "identifier" && onAdvise && !decisions[current.index] && <Fragment>
+    {localHintState === "idle" || localHintState === "unavailable"
+      ? <button type="button" className="text-button" disabled={busy} onClick={() => void askForLocalHints()}>
+        {tr("Solliciter l’avis local", "Request local advice")}
+      </button> : null}
+    {localHintState === "pending" && <span role="status">{tr("Avis local en cours…", "Local advice running…")}</span>}
+    {localHintState === "unavailable" && <small role="status">{tr("Avis local indisponible. La revue reste inchangée.", "Local advice unavailable. Review is unchanged.")}</small>}
+    {localHintState === "done" && (() => {
+      const hint = localHints.find(item => spanKey(item.span) === spanKey(current));
+      const suggestion = hint?.suggestion;
+      return <small role="status">{tr("Avis local, à vérifier : ", "Local advice, verify it: ")}
+        {suggestion === "protect" ? tr("masquer", "protect") + (hint?.category ? " · " + copy.categories[hint.category] : "")
+          : suggestion === "keep" ? tr("conserver", "keep")
+          : tr("pas de recommandation", "no recommendation")}.
+        {" "}{tr("Aucune décision n’a été appliquée.", "No decision was applied.")}</small>;
+    })()}
+  </Fragment>;
+
   return <main className={approved ? "review-workspace" : "review-workspace review-with-action"} aria-labelledby={approved ? "review-title" : "review-workspace-label"} lang={language}
     onDragOver={(event) => event.preventDefault()} onDrop={(event) => event.preventDefault()}>
     {!approved && <span id="review-workspace-label" className="sr-only">{copy.review}</span>}
@@ -1143,6 +1175,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }
               }}
               decisionKey={current && spanKey(current)}
+              decisionAdvice={contextualAdvice}
               decisionCard={current && <>
                 {onPrepare && current.reason !== "identifier" && <div className="review-controls">
                   <button type="button" className="text-button" aria-expanded={showSuggestions}

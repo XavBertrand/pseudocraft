@@ -672,6 +672,22 @@ impl Workspace {
         }
     }
 
+    #[cfg(feature = "local-llm")]
+    pub fn contextual_review(
+        &self,
+        selection: &Selection,
+        token: &str,
+    ) -> Result<(zeroize::Zeroizing<String>, ReviewPlan), Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() {
+            return Err(Error::ReviewExpired);
+        }
+        Ok((
+            zeroize::Zeroizing::new(operation.draft.text().to_owned()),
+            operation.plan.clone(),
+        ))
+    }
+
     pub fn cancel(&mut self, selection: &Selection, token: &str) -> Result<(), Error> {
         self.operation(selection, token)?;
         self.operation = None;

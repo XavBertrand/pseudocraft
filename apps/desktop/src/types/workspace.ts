@@ -64,8 +64,12 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet";
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual";
+export interface ModelPreferences {
+  contextual_enabled: boolean;
+  automatic_downloads: boolean;
+}
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
@@ -168,6 +172,13 @@ export interface WorkspaceBackend {
   reveal(sessionId: string): Promise<void>;
   copyFile(sessionId: string): Promise<void>;
   copyText(sessionId: string, input: string): Promise<void>;
+}
+
+export interface ReviewAdvisory {
+  span: { start: number; end: number };
+  sensitivity: "sensitive" | "not_sensitive" | "uncertain";
+  category: "person" | "organization" | "location" | null;
+  suggestion: "protect" | "keep" | "review" | "abstain";
 }
 
 export interface CaseSelection {
@@ -326,6 +337,7 @@ export interface CaseBackend {
   history(selection: CaseSelection): Promise<CaseView>;
   reopenMappings?(selection: CaseSelection, operationId: string): Promise<CaseReview>;
   modelStatus(): Promise<ModelStatus>;
+  setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
@@ -335,6 +347,7 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
+  adviseReview?(selection: CaseSelection, token: string): Promise<ReviewAdvisory[]>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;

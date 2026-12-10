@@ -125,6 +125,7 @@ export async function connectBackend(): Promise<BackendConnection> {
             invoke("set_experimental_export_history_hidden", { selection, operationId, hidden }),
           reopenMappings: (selection, operationId) => invoke("reopen_case_mappings", { selection, operationId }),
           modelStatus: () => invoke("get_model_status"),
+          setModelPreferences: (preferences) => invoke("set_model_preferences", { preferences }),
           downloadModels: (kind) => invoke("download_models", { kind }),
           importModelPack: (kind) => invoke("import_model_pack", { kind }),
           ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
@@ -135,6 +136,7 @@ export async function connectBackend(): Promise<BackendConnection> {
           cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
           onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),
           review: (selection, token) => invoke("get_txt_review", { selection, token }),
+          adviseReview: (selection, token) => invoke("advise_txt_review", { selection, token }),
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),

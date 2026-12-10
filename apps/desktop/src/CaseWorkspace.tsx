@@ -13,7 +13,7 @@ import { useRestoration } from "./hooks/useRestoration";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
+  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -251,7 +251,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading" || status.orientation?.state === "loading") {
+        if (modelWorking || status.state === "loading" || status.state === "downloading" || status.ocr.state === "loading" || status.orientation?.state === "loading" || (status.contextual?.runtime_available !== false && (status.contextual?.cache.state === "loading" || status.contextual?.cache.state === "downloading"))) {
           timer = setTimeout(readModel, 200);
         }
       } catch {
@@ -263,7 +263,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady]);
+  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
@@ -604,6 +604,16 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     });
   }
 
+  async function saveModelPreferences(preferences: ModelPreferences) {
+    if (!backend.setModelPreferences) return;
+    try {
+      await backend.setModelPreferences(preferences);
+      setModel(await backend.modelStatus());
+    } catch (error) {
+      failure(error, "Impossible d’enregistrer les préférences de modèles.");
+    }
+  }
+
   const importInProgress = dropping || work === "import";
   const stageLabel = cancellingImport ? "Annulation en cours…"
     : importStage?.stage === "ocr" ? "Lecture du document…"
@@ -628,6 +638,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
+    onAdvise={backend.adviseReview && model.contextual?.runtime_available
+      && model.contextual.contextual_enabled && model.contextual.cache.state === "ready"
+      ? () => backend.adviseReview!(draft.selection, draft.token) : undefined}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
@@ -643,7 +656,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 </select>
               </label>
               <p>Les documents et le dictionnaire du dossier restent sur cet ordinateur.</p>
-              {storageReady && <ModelTools model={model} disabled={blocked}
+              {storageReady && <ModelTools model={model} disabled={blocked} onPreferences={backend.setModelPreferences ? saveModelPreferences : undefined}
                 onDownload={(kind) => void provision(kind, "download")}
                 onImport={(kind) => void provision(kind, "local")} />}
               <button className="button" disabled={caseNavigationBlocked}

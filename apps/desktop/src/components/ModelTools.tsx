@@ -1,5 +1,6 @@
 import { messageFor } from "../lib/backend";
-import type { ModelKind, ModelStatus } from "../types/workspace";
+import { useState } from "react";
+import type { ModelKind, ModelPreferences, ModelStatus } from "../types/workspace";
 
 type Status = ModelStatus["ocr"];
 
@@ -30,15 +31,53 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
   },
 ];
 
-export function ModelTools({ model, disabled, onDownload, onImport }: {
+export function ModelTools({ model, disabled, onDownload, onImport, onPreferences }: {
   model: ModelStatus;
   disabled: boolean;
   onDownload: (kind: ModelKind) => void;
   onImport: (kind: ModelKind) => void;
+  onPreferences?: (preferences: ModelPreferences) => Promise<void>;
 }) {
+  const [saving, setSaving] = useState(false);
+  const contextual = model.contextual;
+  async function changePreferences(patch: Partial<ModelPreferences>) {
+    if (!contextual || !onPreferences) return;
+    setSaving(true);
+    try {
+      await onPreferences({
+        contextual_enabled: contextual.contextual_enabled,
+        automatic_downloads: contextual.automatic_downloads,
+        ...patch,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
-    <p>Aucun téléchargement au lancement. Après installation, les modèles fonctionnent hors ligne.</p>
+    <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
+      <legend>Assistance contextuelle facultative</legend>
+      <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
+        onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
+        Activer l’assistance contextuelle locale
+      </label>
+      <label><input type="checkbox" checked={contextual.automatic_downloads}
+        onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
+        Autoriser les téléchargements automatiques de modèles
+      </label>
+      <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
+        : !contextual.contextual_enabled ? "Désactivée"
+        : contextual.cache.state === "ready" ? "Modèle local vérifié"
+        : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
+        : "Assistance indisponible : la revue déterministe reste disponible."}</p>
+      {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
+        <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
+      {contextual.contextual_enabled && contextual.cache.state === "failed" &&
+        <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
+      <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
+        onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>
+    </fieldset>}
     {tools.map(({ kind, name, note, source }) => {
       const status: Status = kind === "gliner" ? model
         : kind === "ocr" ? model.ocr

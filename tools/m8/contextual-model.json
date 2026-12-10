@@ -1,0 +1,14 @@
+{
+  "role": "contextual_review_assistance",
+  "essential": false,
+  "version": "contextual-qwen2.5-1.5b-instruct-q4-k-m-v1",
+  "source": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+  "source_revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+  "license": "Apache-2.0",
+  "license_source": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE",
+  "repository": "XavBertrand/pseudocraft",
+  "tag": "model-contextual-qwen2.5-1.5b-instruct-q4-k-m-v1",
+  "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "bytes": 1117320736,
+  "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+}

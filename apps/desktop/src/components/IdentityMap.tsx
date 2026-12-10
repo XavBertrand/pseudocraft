@@ -43,7 +43,7 @@ const rowHeight = 34;
 
 export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo, onUndo, onRedo,
   onLink, onExclude, onRestore, onAdd, onAddBatch, onOriginal, onAlias,
-  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending }: {
+  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending }: {
   rows: MapRow[]; aliases: MapAlias[]; text: string; disabled: boolean; english: boolean;
   undo: boolean; redo: boolean; onUndo(): void; onRedo(): void;
   onLink(rows: MapRow[], target: MappingTarget): void;
@@ -65,6 +65,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   onDecision?(row: MapRow): void;
   decisionKey?: string;
   decisionCard?: ReactNode;
+  decisionAdvice?: ReactNode;
   categoryLabels?: Readonly<Record<ManualSpan["category"], string>>;
   onAdd(value: string, category: ManualSpan["category"], start: number, end: number): void;
   onOriginal(): void;
@@ -710,7 +711,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       </div>}
       {group.some(({ row }) => row.key === decisionKey) && (() => {
         const row = group.find(({ row }) => row.key === decisionKey)!.row;
-        if (!onResolvePending || !row.canLink || row.status !== "pending") return decisionCard;
+        if (!onResolvePending || !row.canLink || row.status !== "pending") return <>{decisionCard}{decisionAdvice}</>;
         const included = picked.has(row.key) ? selected : [row];
         const compatible = included.filter(item => item.decision && item.status === "pending" && item.category === row.category);
         const masked = compatible.filter(item => item.canMaskPending);
@@ -746,6 +747,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
             </select>
           </label>}
           {choosingTarget && pendingPickerKey === row.key && destinationPicker()}
+          {decisionAdvice}
         </div>;
       })()}</Fragment>;
     })}

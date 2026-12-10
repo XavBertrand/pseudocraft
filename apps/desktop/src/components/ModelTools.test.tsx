@@ -40,3 +40,35 @@ it("imports SLANet+ offline without requesting a download or changing the base O
   expect(slanet.getByRole("status").textContent).toBe("Installé");
   expect(slanet.queryByRole("alert")).toBeNull();
 });
+
+it("keeps local GLiNER available when optional assistance has no cached model", () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const onImport = vi.fn();
+  const onDownload = vi.fn();
+  render(<ModelTools
+    model={{
+      state: "ready",
+      ocr: { state: "ready" },
+      contextual: {
+        cache: { state: "failed", error: "model_missing" },
+        contextual_enabled: true,
+        automatic_downloads: true,
+      },
+    }}
+    disabled={false}
+    onDownload={onDownload}
+    onImport={onImport}
+    onPreferences={onPreferences}
+  />);
+  expect(within(screen.getByLabelText("GLiNER")).getByRole("status").textContent).toBe("Installé");
+  const contextual = within(screen.getByRole("group", { name: "Assistance contextuelle" }));
+  expect(contextual.getByRole("status").textContent).toContain("revue déterministe reste disponible");
+  fireEvent.click(contextual.getByRole("button", { name: "Importer le modèle contextuel" }));
+  expect(onImport).toHaveBeenCalledExactlyOnceWith("contextual");
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.click(contextual.getByRole("checkbox", { name: /Autoriser les téléchargements automatiques/ }));
+  expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
+    contextual_enabled: true,
+    automatic_downloads: false,
+  });
+});

@@ -1830,3 +1830,34 @@ it("opens a decision from its status and excludes only a Rust-qualified false po
   expect(button("Exporter le TXT").disabled).toBe(true);
   expect(service.approve).not.toHaveBeenCalled();
 });
+
+it("shows optional local advice without choosing an action or authorizing export", async () => {
+  const service = backend();
+  const surface = "Juge aux affaires familiales";
+  const span = { start: 0, end: surface.length };
+  vi.mocked(service.modelStatus).mockResolvedValue({
+    state: "ready", ocr: { state: "ready" },
+    contextual: { contextual_enabled: true, automatic_downloads: false, runtime_available: true, cache: { state: "ready" } },
+  });
+  service.adviseReview = vi.fn(async () => [
+    { span, sensitivity: "not_sensitive" as const, category: null, suggestion: "keep" as const },
+  ]);
+  service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "review", replacements: [] } }));
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text: surface, entities: [],
+    identifierReviews: [
+      { ...span, category: "person", reason: "ambiguous_identity", candidates: [], canExcludeAsFalsePositive: true },
+    ],
+  }));
+
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  fireEvent.click(map.getByRole("button", { name: "À décider" }));
+  fireEvent.click(await map.findByRole("button", { name: "Solliciter l’avis local" }));
+  expect(await map.findByText(/Avis local, à vérifier : conserver/)).toBeTruthy();
+  expect(service.adviseReview).toHaveBeenCalledWith(selection, draft.token);
+  expect(map.getByRole("button", { name: "À décider" })).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+});
