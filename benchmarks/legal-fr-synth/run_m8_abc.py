@@ -258,6 +258,7 @@ def measure(corpus, checkout, target, out, proof, model_files, pins):
         for arm, tree in (("A", checkout[0]), ("B", checkout[1]), ("C", checkout[1])):
             model, runtime, qwen = files
             env = dict(os.environ, CARGO_TARGET_DIR=str(target))
+            env.pop("GH_TOKEN", None)
             args = [arm, str(public_input), model, runtime, str(out / f"{arm}.json"), str(written)]
             features = "native,local-llm" if arm == "C" else "native"
             checked(["cargo", "run", "--release", "--locked", "-p", "anonym-core", "--features",
@@ -303,7 +304,7 @@ def hosted():
     write(out / "windows-gate.json", proof)
     paths = assets(root / "m8-abc-models")
     pins = dict(paths[3], campaign=plan["campaign"], image=os.environ.get("ImageOS"), image_version=os.environ.get("ImageVersion"),
-                logical_cpu=os.cpu_count(), rustc=checked(["rustc", "-V"], capture=True).strip())
+                logical_cpu=os.cpu_count(), cpu=os.environ.get("PROCESSOR_IDENTIFIER"), rustc=checked(["rustc", "-V"], capture=True).strip())
     write(out / "provenance.json", pins)
     with tempfile.TemporaryDirectory(prefix="m8-abc-trees-") as tmp:
         trees = [Path(tmp) / name for name in ("baseline", "candidate")]
