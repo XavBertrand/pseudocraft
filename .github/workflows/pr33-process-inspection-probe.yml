@@ -1,0 +1,17 @@
+name: PR 33 · Isolated process inspection proof
+on:
+  push:
+    branches: ['ci/pr33-process-inspection-probe']
+permissions:
+  contents: read
+jobs:
+  process:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe the exact Windows PowerShell process inspection
+        shell: pwsh
+        run: |
+          py -3 scripts/windows-process-inspection-probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
