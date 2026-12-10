@@ -1,0 +1,62 @@
+# Candidat Windows NeMo-compatible : compilation et qualification technique
+
+M8 reste le moteur par défaut. NeMo est expérimental. La qualification ne
+consomme ni le lot indépendant final ni des documents privés. Les preuves
+Windows sont à rattacher au SHA exact du candidat : la présence du script ne
+signifie pas qu'un essai Windows a réussi.
+
+## Compiler localement sous Windows 11 x64
+
+Depuis un clone sur un disque Windows local : PowerShell 7.4+, Node.js 24 x64,
+Rust MSVC 1.95, Visual Studio Build Tools 2022 avec C++ et Windows SDK, et
+Microsoft Edge WebView2 Evergreen. Python 3.11+ sert à la **préparation de
+distribution**, jamais à l'exécution du moteur.
+
+    git fetch origin feat/nemo-compatible-engine
+    git switch --detach origin/feat/nemo-compatible-engine
+    git rev-parse HEAD
+    rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+    pwsh -NoProfile -File ./scripts/build-portable-windows.ps1 -AllowPythonLauncherFallback
+
+Pour tester un candidat déjà qualifié, substituer son SHA exact à
+`origin/feat/nemo-compatible-engine`. Le script existant assemble
+l'application, ONNX Runtime vérifié et PDFium confiné ; le ZIP portable ne
+contient pas de poids. Lire le chemin exact affiché par le script en fin de
+build, extraire intégralement le ZIP et lancer son `PseudoCraft.exe`.
+
+## Modèles privés, sans publier un pack GLiNER2
+
+Qwen 1.5B Q4_K_M utilise la release d'actif déjà autorisée et le cache de M8 ;
+ne pas héberger une seconde copie. Le pack GLiNER2 est un pack distinct :
+aucune URL de téléchargement active ne doit être inventée tant que
+l'autorisation de publication n'a pas été donnée. La qualification préinstalle
+les octets autorisés dans le cache exact, sans contournement de son contrôle
+d'intégrité. Pour une préparation locale, reproduire l'export FP32 avec le
+checkpoint et le convertisseur strictement épinglés dans
+[le processus N2/N3](../../.github/workflows/nemo-gliner2-ab.yml) et les
+empreintes de la qualification ; ne pas utiliser une autre conversion
+uniquement parce que son nom est identique. Un poste qui dispose déjà des
+fichiers validés n'a besoin ni du convertisseur ni d'une connexion pour
+analyser des documents.
+
+## Ce que couvre le workflow Windows
+
+- Build Tauri MSVC avec dépendances verrouillées et moteur M8 par défaut.
+- Provisionnement préalable uniquement : convertisseur Python/PyTorch avec le
+  checkpoint exact, comparaison A/B et empreintes des trois fichiers installés.
+  Si l'exporteur Windows produit des octets différents, arrêt sans modifier les
+  pins ; il faut alors préparer les mêmes octets sur un hôte d'export qualifié.
+- Exécutable Windows lancé dans WebView2 et piloté par EdgeDriver signé : revue
+  TXT historique par défaut sans Qwen, puis revue NeMo dans chacun des deux
+  profils, progression native de détection, validation et augmentation.
+  Le contrôleur d'interface utilise uniquement Python standard et ne réalise
+  aucune inférence. L'environnement Python de conversion est supprimé avant
+  son utilisation.
+- Blocage Windows Firewall du flux sortant du programme exact et du binaire
+  de test natif, sans couper les connexions du runner ni des autres processus.
+  Les modèles sont préinstallés au moment de ce test, sans service d'inférence.
+- Test Rust Windows séparé, nommé explicitement, pour l'export et la
+  restauration avec le véritable moteur, les modèles épinglés et le stockage
+  protégé. Le pilote de dialogue Save historique n'est pas modifié.
+- Noms de scénarios, états, SHA et verdicts uniquement dans l'artéfact ; pas de
+  contenu de document, modèle, DLL, binaire ni fichier d'export.
