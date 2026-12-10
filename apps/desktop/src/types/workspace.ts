@@ -109,13 +109,45 @@ export type ReviewDecision =
   | { action: "link"; candidate: number }
   | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
+export interface AugmentationAdvice {
+  suggestions: { span: { start: number; end: number }; category: "person" | "organization" | "location" }[];
+  windowLimitReached: boolean;
+  unavailable: boolean;
+  withheldConflicts: number;
+}
+
+export type AssistanceKind = "augmentation" | "validator";
+export interface AugmentationProgress {
+  totalWindows: number;
+  examinedWindows: number;
+  failedWindows: number;
+  unexaminedWindows: number;
+  coveredBytes: number;
+  sourceBytes: number;
+  cancelled: boolean;
+}
+export interface ContextualProgress {
+  eligible: number;
+  examined: number;
+  abstentions: number;
+  invalid: number;
+  unexamined: number;
+  cancelled: boolean;
+}
+export interface AssistanceUpdate {
+  status: "running" | "complete" | "cancelled" | "failed";
+  waitingForModel?: boolean;
+  progress?: AugmentationProgress | ContextualProgress;
+  augmentation?: AugmentationAdvice;
+  suggestions?: ReviewAdvisory[];
+}
+export interface ReviewAssistance {
+  start(selection: CaseSelection, token: string, kind: AssistanceKind, budget?: number): Promise<number>;
+  poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
+  cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
+}
 export interface ReviewDraft {
-  augmentation?: {
-    suggestions: { span: { start: number; end: number }; category: "person" | "organization" | "location" }[];
-    windowLimitReached: boolean;
-    unavailable: boolean;
-    withheldConflicts: number;
-  };
+  augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
   format?: "txt" | "pdf";
@@ -356,7 +388,7 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
-  adviseReview?(selection: CaseSelection, token: string): Promise<ReviewAdvisory[]>;
+  assistance?: ReviewAssistance;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;

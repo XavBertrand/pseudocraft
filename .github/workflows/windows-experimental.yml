@@ -23,6 +23,7 @@ on:
       - 'tools/m3b/**'
       - 'scripts/run-m7-pdf-e2e.ps1'
       - 'scripts/windows-webview-e2e/**'
+      - 'scripts/windows-model-cache-e2e/**'
       - 'benchmarks/m7/prepare_pdf_e2e.py'
       - 'docs/milestones/C01-tasks.md'
       - 'docs/milestones/M3B-tasks.md'
@@ -234,8 +235,19 @@ jobs:
         timeout-minutes: 10
         shell: pwsh
         run: ./scripts/windows-webview-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
-      - name: Qualify all pinned model downloads on a clean Windows cache and both Qwen features offline
+      - name: Qualify default Windows provisioning and offline review without Qwen
+        id: model-cache-default
         if: ${{ github.event.repository.private == false && (github.event.pull_request.number == 40 || github.event_name == 'workflow_dispatch') }}
+        # Each probe has an independent cold start. Keep its failure visible and
+        # run the other probe and packaging before the explicit outcome gate.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe
+      - name: Qualify all pinned model downloads on a clean Windows cache and both Qwen features offline
+        id: model-cache-all
+        if: ${{ github.event.repository.private == false && (github.event.pull_request.number == 40 || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
         timeout-minutes: 15
         shell: pwsh
         run: ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application target/experimental-package/PseudoCraft-TXT-EXPERIMENTAL.exe -AllModels
@@ -296,4 +308,18 @@ jobs:
           } elseif ($env:NATIVE_UI_STATUS -ne 'success') {
             'Non qualifiée. Les autres contrôles Windows ne remplacent pas ce parcours.' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
             throw "Native Windows WebView2 did not qualify ($env:NATIVE_UI_STATUS)."
+          }
+
+      - name: Require independent Windows model cache scenarios
+        if: ${{ !cancelled() && github.event.repository.private == false && (github.event.pull_request.number == 40 || github.event_name == 'workflow_dispatch') }}
+        shell: pwsh
+        env:
+          DEFAULT_CACHE_OUTCOME: ${{ steps.model-cache-default.outcome }}
+          ALL_MODELS_OUTCOME: ${{ steps.model-cache-all.outcome }}
+        run: |
+          '### Cache des modèles Windows' | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          "- Par défaut, sans LLM : $env:DEFAULT_CACHE_OUTCOME" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          "- Tous les modèles activés, avec Qwen hors ligne : $env:ALL_MODELS_OUTCOME" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          if ($env:DEFAULT_CACHE_OUTCOME -ne 'success' -or $env:ALL_MODELS_OUTCOME -ne 'success') {
+            throw "Model cache qualification did not pass both scenarios (default=$env:DEFAULT_CACHE_OUTCOME, all=$env:ALL_MODELS_OUTCOME)."
           }

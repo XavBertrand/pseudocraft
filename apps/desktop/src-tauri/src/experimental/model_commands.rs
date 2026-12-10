@@ -322,29 +322,18 @@ impl State {
         }
     }
 
-    /// The inference bridge only receives a verified path for an enabled model.
     #[cfg(feature = "local-llm")]
-    pub(super) fn contextual_model_path(&self) -> Option<PathBuf> {
-        let model = self
-            .contextual_model
-            .lock()
-            .expect("contextual model mutex");
-        if !model.preferences.contextual_enabled || !contextual_runtime_available() {
+    pub(super) fn assistance_model(&self, augmentation: bool) -> Option<(u64, PathBuf)> {
+        let model = self.contextual_model.lock().ok()?;
+        let enabled = if augmentation {
+            model.preferences.augmentation_enabled
+        } else {
+            model.preferences.contextual_enabled
+        };
+        if !enabled || !contextual_runtime_available() {
             return None;
         }
-        model.cache.clone()
-    }
-
-    #[cfg(feature = "local-llm")]
-    pub(super) fn augmentation_path(&self) -> Option<Option<PathBuf>> {
-        let model = self.contextual_model.lock().ok()?;
-        model.preferences.augmentation_enabled.then(|| {
-            if contextual_runtime_available() {
-                model.cache.clone()
-            } else {
-                None
-            }
-        })
+        Some((model.generation, model.cache.clone()?))
     }
 
     fn begin_contextual(&self, preferences: Option<ModelPreferences>) -> Result<u64, Error> {

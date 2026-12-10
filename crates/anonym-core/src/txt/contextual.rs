@@ -18,6 +18,18 @@ pub struct Unavailable;
 pub trait ContextualValidator {
     /// Complete a bounded batch prompt; output is untrusted until validated.
     fn complete(&self, prompt: &str) -> Result<String, Unavailable>;
+
+    fn complete_cancellable(
+        &self,
+        prompt: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, Unavailable> {
+        if cancelled() {
+            Err(Unavailable)
+        } else {
+            self.complete(prompt)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -87,16 +99,52 @@ Un prénom ou un nom de personne est toujours une donnée personnelle à protég
 Un nom de personne : sensitive, person, protect. Un nom propre d'organisation ou de lieu : sensitive, organization ou location, protect. Un rôle générique ou mot commun clairement sans usage nominatif : not_sensitive, null, keep. Si l'usage est incertain : uncertain, null, abstain.
 Réponds uniquement en JSON : {"suggestions":[{"id":1,"sensitivity":"sensitive","category":"person","decision":"protect"}]}. Un objet par id, sans en ajouter ni en omettre."#;
 
-/// Returns only validated, transient suggestions for exact pending ranges.
-/// If unavailable, invalid, or in doubt, keep the existing deterministic review.
-/// Decisions, guards, aliases, and history are never changed here.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextualProgress {
+    pub eligible: usize,
+    /// Occurrences for which a coherent response was obtained, including abstentions.
+    pub examined: usize,
+    pub abstentions: usize,
+    /// Occurrences affected by malformed or unavailable model responses.
+    pub invalid: usize,
+    pub unexamined: usize,
+    pub cancelled: bool,
+    pub processed_batches: usize,
+    pub budget_reached: bool,
+}
+
+#[derive(Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextualAdvice {
+    pub suggestions: Vec<ReviewAdvisory>,
+    #[serde(flatten)]
+    pub progress: ContextualProgress,
+}
+
+/// Legacy scope for callers not opting into a configurable progressive run.
 pub fn advise_review(
     validator: &(impl ContextualValidator + ?Sized),
     source: &str,
     plan: &ReviewPlan,
 ) -> Vec<ReviewAdvisory> {
+    advise_review_progressive(validator, source, plan, MAX_BATCHES, &|| false, &mut |_| {})
+        .suggestions
+}
+
+/// Examine exact, eligible pending ranges in document order without authorizing
+/// any action. Recover from isolated malformed replies; cancellation leaves
+/// already completed batches and counts intact.
+pub fn advise_review_progressive(
+    validator: &(impl ContextualValidator + ?Sized),
+    source: &str,
+    plan: &ReviewPlan,
+    max_batches: usize,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(ContextualProgress),
+) -> ContextualAdvice {
     if !matches_review_source(source, plan.source_digest) {
-        return Vec::new();
+        return ContextualAdvice::default();
     }
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let spans: BTreeSet<_> = plan
@@ -110,25 +158,57 @@ pub fn advise_review(
         })
         .map(|item| item.span)
         .collect();
-    let mut choices: Vec<_> = spans
+    let mut result = ContextualAdvice {
+        progress: ContextualProgress {
+            eligible: spans.len(),
+            unexamined: spans.len(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    progress(result.progress);
+    let mut choices = spans
         .into_iter()
-        .filter_map(|span| query(source, span).map(|query| (span, query)))
-        .take(ITEMS_PER_BATCH * MAX_BATCHES)
-        .collect();
-    for (index, (_, query)) in choices.iter_mut().enumerate() {
-        query.id = index + 1;
-    }
-    let mut advisory = Vec::new();
-    for batch in choices.chunks(ITEMS_PER_BATCH) {
-        let prompt = prompt(batch.iter().map(|(_, item)| item));
-        if let Ok(output) = validator.complete(&prompt) {
-            advisory.extend(parse(&output, batch).unwrap_or_default());
-        } else {
-            // Do not repeatedly invoke an unavailable model.
+        .filter_map(|span| query(source, span).map(|query| (span, query)));
+    loop {
+        if cancelled() {
+            result.progress.cancelled = true;
+            progress(result.progress);
             break;
         }
+        let mut batch: Vec<_> = choices.by_ref().take(ITEMS_PER_BATCH).collect();
+        if batch.is_empty() {
+            break;
+        }
+        if result.progress.processed_batches == max_batches {
+            result.progress.budget_reached = true;
+            progress(result.progress);
+            break;
+        }
+        // IDs are private to each batch, and remain within the grammar even
+        // after inspecting hundreds of occurrences.
+        for (index, (_, query)) in batch.iter_mut().enumerate() {
+            query.id = index + 1;
+        }
+        let prompt = prompt(batch.iter().map(|(_, item)| item));
+        let answer = validator.complete_cancellable(&prompt, cancelled);
+        if cancelled() {
+            result.progress.cancelled = true;
+            progress(result.progress);
+            break;
+        }
+        result.progress.unexamined -= batch.len();
+        result.progress.processed_batches += 1;
+        if let Some(advice) = answer.ok().and_then(|output| parse(&output, &batch)) {
+            result.progress.examined += batch.len();
+            result.progress.abstentions += batch.len() - advice.len();
+            result.suggestions.extend(advice);
+        } else {
+            result.progress.invalid += batch.len();
+        }
+        progress(result.progress);
     }
-    advisory
+    result
 }
 
 pub(super) fn matches_review_source(source: &str, digest: [u8; 32]) -> bool {
@@ -339,6 +419,118 @@ mod tests {
         let critical = plan(source, &[(10, 13, ReviewReason::Identifier)]);
         assert!(advise_review(&duplicate, source, &critical).is_empty());
         assert_eq!(duplicate.calls.get(), 1);
+    }
+
+    struct BatchFake {
+        calls: Cell<usize>,
+        fail_second: bool,
+    }
+
+    impl ContextualValidator for BatchFake {
+        fn complete(&self, prompt: &str) -> Result<String, Unavailable> {
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            if self.fail_second && call == 1 {
+                return Ok("malformed".to_owned());
+            }
+            let (_, payload) = prompt.split_once("<|im_start|>user\n").unwrap();
+            let (payload, _) = payload.split_once("<|im_end|>").unwrap();
+            let requests: Vec<serde_json::Value> = serde_json::from_str(payload).unwrap();
+            let suggestions: Vec<_> = requests.iter().enumerate().map(|(index, query)| {
+                let id = query["id"].as_u64().unwrap();
+                assert_eq!(id, (index + 1) as u64);
+                if index == 0 {
+                    serde_json::json!({"id":id,"sensitivity":"uncertain","category":null,"decision":"abstain"})
+                } else {
+                    serde_json::json!({"id":id,"sensitivity":"sensitive","category":"person","decision":"protect"})
+                }
+            }).collect();
+            Ok(serde_json::json!({"suggestions":suggestions}).to_string())
+        }
+    }
+
+    fn many_reviews() -> (String, Vec<(usize, usize, ReviewReason)>) {
+        let mut source = String::new();
+        let mut ranges = Vec::new();
+        for i in 0..31 {
+            let start = source.len();
+            source.push_str(&format!("Élodie Numéro {i}"));
+            ranges.push((start, source.len(), ReviewReason::AmbiguousIdentity));
+            source.push_str(". ");
+        }
+        let start = source.len();
+        source.push_str(&"A".repeat(MAX_OCCURRENCE_BYTES + 1));
+        ranges.push((start, source.len(), ReviewReason::AmbiguousIdentity));
+        (source, ranges)
+    }
+
+    #[test]
+    fn progressive_review_examines_beyond_24_and_preserves_partial_evidence() {
+        let (source, ranges) = many_reviews();
+        let plan = plan(&source, &ranges);
+        let validator = BatchFake {
+            calls: Cell::new(0),
+            fail_second: true,
+        };
+        let mut events = Vec::new();
+        let advice = advise_review_progressive(
+            &validator,
+            &source,
+            &plan,
+            usize::MAX,
+            &|| false,
+            &mut |event| events.push(event),
+        );
+        assert_eq!(advice.progress.eligible, 32);
+        assert_eq!(advice.progress.examined, 28);
+        assert_eq!(advice.progress.invalid, 3);
+        assert_eq!(advice.progress.abstentions, 10);
+        assert_eq!(
+            advice.progress.unexamined, 1,
+            "overlength occurrence is not examined"
+        );
+        assert_eq!(advice.suggestions.len(), 18);
+        assert!(
+            advice
+                .suggestions
+                .iter()
+                .any(|item| item.span.start == ranges[29].0)
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| event.invalid == 3 && event.processed_batches == 2)
+        );
+        assert!(!advice.progress.budget_reached && !advice.progress.cancelled);
+    }
+
+    #[test]
+    fn progressive_validation_marks_cancelled_or_budgeted_occurrences_unexamined() {
+        let (source, ranges) = many_reviews();
+        let plan = plan(&source, &ranges);
+        let validator = BatchFake {
+            calls: Cell::new(0),
+            fail_second: false,
+        };
+        let result = advise_review_progressive(
+            &validator,
+            &source,
+            &plan,
+            usize::MAX,
+            &|| validator.calls.get() >= 2,
+            &mut |_| {},
+        );
+        assert!(result.progress.cancelled && !result.progress.budget_reached);
+        assert_eq!(result.progress.examined, 3);
+        assert_eq!(result.progress.invalid, 0);
+        assert_eq!(result.progress.unexamined, 29);
+        assert_eq!(result.suggestions.len(), 2);
+
+        let limited =
+            advise_review_progressive(&validator, &source, &plan, 2, &|| false, &mut |_| {});
+        assert!(limited.progress.budget_reached && !limited.progress.cancelled);
+        assert_eq!(limited.progress.examined, 6);
+        assert_eq!(limited.progress.unexamined, 26);
     }
 
     #[test]

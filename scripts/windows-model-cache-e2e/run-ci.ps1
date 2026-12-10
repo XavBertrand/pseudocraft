@@ -6,7 +6,9 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     throw 'The cold-cache probe runs only on an ephemeral hosted Windows runner.'
 }
 $app = (Get-Item -LiteralPath $Application).FullName
-$work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + [Guid]::NewGuid().ToString('N'))
+$scenario = if ($AllModels) { 'all-models' } else { 'default-no-llm' }
+$work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + $scenario + '-' + [Guid]::NewGuid().ToString('N'))
+Write-Host "Native Windows cache qualification scenario: $scenario"
 $profile = [Environment]::GetFolderPath('UserProfile')
 if (![IO.Path]::IsPathRooted($profile)) { throw 'The runner user profile is unavailable.' }
 $root = Join-Path $profile '.pseudocraft'
@@ -62,7 +64,7 @@ try {
         $probeOptions += '--all-models'
     }
     py -3 $probe --phase cold --application $app --driver $driver --models $models --evidence $evidence @probeOptions
-    if ($LASTEXITCODE -ne 0) { throw 'Cold startup did not provision the pinned models.' }
+    if ($LASTEXITCODE -ne 0) { throw "Cold startup did not provision the pinned models ($scenario)." }
 
     # Constrain only this exact staged executable, and never disable host-wide networking.
     $networkProfiles = @(Get-NetConnectionProfile | ForEach-Object {
@@ -80,7 +82,7 @@ try {
         throw 'The staged application is not covered by the offline rule.'
     }
     py -3 $probe --phase offline --application $app --driver $driver --models $models --evidence $evidence @probeOptions
-    if ($LASTEXITCODE -ne 0) { throw 'Offline restart did not reuse the model cache.' }
+    if ($LASTEXITCODE -ne 0) { throw "Offline restart did not reuse the model cache ($scenario)." }
 } finally {
     Remove-NetFirewallRule -Name $networkRule -ErrorAction SilentlyContinue
     if ($isolated -and (Test-Path -LiteralPath $models)) {

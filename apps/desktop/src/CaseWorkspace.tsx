@@ -639,9 +639,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
-    onAdvise={backend.adviseReview && model.contextual?.runtime_available
-      && model.contextual.contextual_enabled && model.contextual.cache.state === "ready"
-      ? () => backend.adviseReview!(draft.selection, draft.token) : undefined}
+    assistance={model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
+    assistanceSelection={draft.selection}
+    augmentationEnabled={model.contextual?.augmentation_enabled === true}
+    validatorEnabled={model.contextual?.contextual_enabled === true}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}

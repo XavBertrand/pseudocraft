@@ -136,7 +136,11 @@ export async function connectBackend(): Promise<BackendConnection> {
           cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
           onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),
           review: (selection, token) => invoke("get_txt_review", { selection, token }),
-          adviseReview: (selection, token) => invoke("advise_txt_review", { selection, token }),
+          assistance: {
+            start: (selection, token, kind, budget) => invoke("start_txt_assistance", { selection, token, kind, budget }),
+            poll: (selection, token, kind, jobId) => invoke("poll_txt_assistance", { selection, token, kind, jobId }),
+            cancel: (selection, token, kind, jobId) => invoke("cancel_txt_assistance", { selection, token, kind, jobId }),
+          },
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),

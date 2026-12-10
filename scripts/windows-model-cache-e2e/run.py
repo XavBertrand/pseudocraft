@@ -33,6 +33,8 @@ def wait_ready(driver, all_models):
             cache.update(orientation=status["orientation"]["state"],
                          SLANet=status["slanet"]["state"],
                          Qwen=preferences["cache"]["state"])
+        else:
+            assert_optional_not_provisioned(status)
         if cache != previous:
             print("Native model states: " + ", ".join(f"{key}={value}" for key, value in cache.items()), flush=True)
             previous = cache
@@ -45,6 +47,14 @@ def wait_ready(driver, all_models):
             return status
         time.sleep(0.35)
     raise Failure("expected models did not become available")
+
+
+def assert_optional_not_provisioned(status):
+    for name in ("orientation", "slanet"):
+        check(f"disabled optional pack appeared in UI state: {name}",
+              status[name]["state"] not in ("downloading", "ready"))
+    check("Qwen cache started without opt-in",
+          status["contextual"]["cache"]["state"] not in ("downloading", "ready"))
 
 
 def verify_cache(models, all_models):
@@ -78,7 +88,7 @@ def qualify_offline_ui(args, driver):
     fixture = "M. Alex Bredon confirme. Mme Alex Bredon signe. 36,40 €.\n"
     if not args.all_models:
         fixture = "Contact fictif : test@exemple.invalid. Montant : 36,40 euros.\n"
-    with source.open("x", encoding="utf-8") as file:
+    with source.open("x", encoding="utf-8", newline="") as file:
         file.write(fixture)
     driver.step("importing only the synthetic TXT with outbound app traffic blocked")
     driver.button("Créer un dossier")
@@ -89,12 +99,29 @@ def qualify_offline_ui(args, driver):
                   "Choisir un document", source)
     driver.locate("//section[contains(@class,'identity-map')]//button[contains(@class,'identity-map-mention')]")
     print("PASS: native analysis reaches the review with app networking blocked", flush=True)
+    panel = "//details[contains(concat(' ',normalize-space(@class),' '),' review-augmentation ')]"
     if args.all_models:
-        driver.step("verifying real offline augmentation did not fall back or skip any window")
-        summary = "//summary[starts-with(normalize-space(.),'Pistes du modèle local à vérifier')]"
-        driver.click(summary)
-        check("offline augmentation reported incomplete, unavailable or limited processing",
-              not driver.optional(summary + "/../p[@role='status']"))
+        driver.step("waiting for real offline augmentation to complete")
+        driver.click(panel + "/summary")
+        driver.locate(panel + "[@data-state='complete' or @data-state='failed' or @data-state='cancelled']")
+        progress = driver.script("""
+            const panel = document.querySelector('.review-augmentation');
+            const fields = ['sourceBytes', 'coveredBytes', 'totalWindows',
+                            'examinedWindows', 'failedWindows', 'unexaminedWindows'];
+            return Object.fromEntries([['state', panel.dataset.state], ...fields.map(key =>
+              [key, panel.dataset[key] ?? null])]);
+        """)
+        print("Native offline augmentation: " + json.dumps(progress, sort_keys=True), flush=True)
+        check("offline augmentation fell back or ended without success", progress["state"] == "complete")
+        counters = ("sourceBytes", "coveredBytes", "totalWindows", "examinedWindows", "failedWindows", "unexaminedWindows")
+        check("offline augmentation coverage evidence is missing or invalid",
+              all(isinstance(progress[key], str) and progress[key].isascii() and progress[key].isdigit()
+                  for key in counters))
+        values = {key: int(progress[key]) for key in counters}
+        check("offline augmentation did not cover the full synthetic TXT",
+              values["sourceBytes"] == source.stat().st_size == values["coveredBytes"]
+              and values["totalWindows"] == values["examinedWindows"] > 0
+              and values["failedWindows"] == values["unexaminedWindows"] == 0)
         print("PASS: local augmentation completed on all synthetic text windows", flush=True)
         driver.step("requesting real offline contextual advice without approving any decision")
         pending = "//button[@data-decision-key and normalize-space(.)='À décider']"
@@ -113,24 +140,26 @@ def qualify_offline_ui(args, driver):
               driver.optional(selector + "[contains(.,'masquer') or contains(.,'conserver')]"))
         check("advisory changed the pending review", driver.script(pending_keys) == before)
         print("PASS: real contextual advice returned without approving any decision", flush=True)
+    else:
+        check("default review unexpectedly exposed local augmentation", not driver.optional(panel))
     driver.button("Annuler la revue")
 
 
 def qualify(args, driver):
+    check("the staged application was already running", not process_ids(args.application))
     driver.start(args.application)
     url = driver.cmd(driver.session + "/url")
     check("not the native Tauri bridge", url.split("/", 3)[:3] in
           (["http:", "", "tauri.localhost"], ["https:", "", "tauri.localhost"], ["tauri:", "", "localhost"]))
     status = wait_ready(driver, args.all_models)
     preferences = status["contextual"]
+    check("automatic provisioning is unexpectedly disabled", preferences["automatic_downloads"])
     expected = args.all_models
     for setting in ("contextual_enabled", "augmentation_enabled", "provision_orientation", "provision_tables"):
         check(f"unexpected preference: {setting}", preferences[setting] == expected)
     files = verify_cache(args.models, args.all_models)
     if not args.all_models:
-        check("optional model downloads started without opt-in",
-              all(status[item]["state"] != "downloading" for item in ("orientation", "slanet"))
-              and preferences["cache"]["state"] != "downloading")
+        assert_optional_not_provisioned(status)
         check("disabled optional model files appeared",
               not list(args.models.rglob("*.gguf"))
               and not (args.models / "ocr" / "slanet-plus.onnx").exists()

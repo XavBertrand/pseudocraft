@@ -26,6 +26,43 @@ Réponds uniquement en JSON : {"candidates":[{"text":"Élodie Varenne","category
 
 pub trait AugmentationValidator {
     fn find_candidates(&self, prompt: &str) -> Result<String, Unavailable>;
+
+    fn find_candidates_cancellable(
+        &self,
+        prompt: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, Unavailable> {
+        if cancelled() {
+            Err(Unavailable)
+        } else {
+            self.find_candidates(prompt)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AugmentationProgress {
+    pub total_windows: usize,
+    /// Window responses validated successfully, including empty responses.
+    pub examined_windows: usize,
+    pub failed_windows: usize,
+    pub unexamined_windows: usize,
+    /// Byte union of successfully analyzed overlapping windows.
+    pub covered_bytes: usize,
+    pub source_bytes: usize,
+    pub cancelled: bool,
+    pub window_limit_reached: bool,
+    pub last_window: Option<AugmentationWindow>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AugmentationWindow {
+    pub index: usize,
+    pub span: ByteSpan,
+    pub valid: bool,
+    pub candidate_count: usize,
 }
 
 /// Scoped, textually validated candidates, not decisions and not identities.
@@ -33,19 +70,18 @@ pub trait AugmentationValidator {
 pub struct Augmentation {
     digest: [u8; 32],
     occurrences: BTreeSet<(ByteSpan, Category)>,
-    window_limit_reached: bool,
-    unavailable: bool,
+    progress: AugmentationProgress,
 }
 
 impl Augmentation {
     /// True if the deterministic window budget did not reach the document end.
     pub fn window_limit_reached(&self) -> bool {
-        self.window_limit_reached
+        self.progress.window_limit_reached
     }
 
     /// True when at least one requested window could not be completed.
     pub fn unavailable(&self) -> bool {
-        self.unavailable
+        self.progress.failed_windows != 0
     }
 }
 
@@ -68,53 +104,97 @@ pub fn augment_text(
     validator: &(impl AugmentationValidator + ?Sized),
     source: &str,
 ) -> Augmentation {
+    augment_text_progressive(validator, source, MAX_WINDOWS, &|| false, &mut |_| {})
+}
+
+fn windows(source: &str) -> impl Iterator<Item = ByteSpan> + '_ {
+    let span_at = move |start: usize| ByteSpan {
+        start,
+        end: source.floor_char_boundary(start.saturating_add(WINDOW_BYTES).min(source.len())),
+    };
+    std::iter::successors((!source.is_empty()).then(|| span_at(0)), move |span| {
+        (span.end < source.len())
+            .then(|| span_at(source.ceil_char_boundary(span.end - OVERLAP_BYTES)))
+    })
+}
+
+/// Visit UTF-8 windows in document order until the full source, budget or
+/// cancellation is reached. A bad response affects only its own window.
+pub fn augment_text_progressive(
+    validator: &(impl AugmentationValidator + ?Sized),
+    source: &str,
+    max_windows: usize,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(AugmentationProgress),
+) -> Augmentation {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let total_windows = windows(source).count();
     let mut result = Augmentation {
         digest: Sha256::digest(source).into(),
         occurrences: BTreeSet::new(),
-        window_limit_reached: false,
-        unavailable: false,
+        progress: AugmentationProgress {
+            total_windows,
+            unexamined_windows: total_windows,
+            source_bytes: source.len(),
+            ..Default::default()
+        },
     };
-    let mut start = 0;
-    for _ in 0..MAX_WINDOWS {
-        if start == source.len() {
-            return result;
+    progress(result.progress);
+    let mut last_covered_end = 0;
+    if max_windows == 0 && total_windows != 0 && cancelled() {
+        result.progress.cancelled = true;
+    }
+    for (index, span) in windows(source).take(max_windows).enumerate() {
+        if cancelled() {
+            result.progress.cancelled = true;
+            break;
         }
-        let end = source.floor_char_boundary(start.saturating_add(WINDOW_BYTES).min(source.len()));
-        let window = &source[start..end];
+        let window = &source[span.start..span.end];
         let payload = serde_json::to_string(window)
             .expect("serialization of a string slice")
             .replace('<', "\\u003c");
         let prompt = format!(
             "<|im_start|>system\n{SYSTEM}<|im_end|>\n<|im_start|>user\n{payload}<|im_end|>\n<|im_start|>assistant\n"
         );
-        let Ok(answer) = validator.find_candidates(&prompt) else {
-            // A runtime failure leaves the deterministic path exactly intact.
-            result.occurrences.clear();
-            result.unavailable = true;
-            return result;
-        };
-        let proposals = (answer.len() <= MAX_ANSWER_BYTES)
-            .then(|| serde_json::from_str::<Response>(&answer).ok())
-            .flatten()
+        let answer = validator.find_candidates_cancellable(&prompt, cancelled);
+        if cancelled() {
+            result.progress.cancelled = true;
+            break;
+        }
+        let proposals = answer
+            .ok()
+            .filter(|reply| reply.len() <= MAX_ANSWER_BYTES)
+            .and_then(|reply| serde_json::from_str::<Response>(&reply).ok())
             .filter(|reply| reply.candidates.len() <= MAX_ITEMS);
+        let mut candidate_count = 0;
+        let valid = proposals.is_some();
         if let Some(reply) = proposals {
+            result.progress.examined_windows += 1;
+            result.progress.covered_bytes += span.end - span.start.max(last_covered_end);
+            last_covered_end = span.end;
             for proposal in reply.candidates {
-                if let Some(span) = locate(source, ByteSpan { start, end }, &proposal) {
-                    result.occurrences.insert((span, proposal.category));
+                if let Some(located) = locate(source, span, &proposal) {
+                    candidate_count +=
+                        usize::from(result.occurrences.insert((located, proposal.category)));
                 }
             }
         } else {
-            result.occurrences.clear();
-            result.unavailable = true;
-            return result;
+            result.progress.failed_windows += 1;
         }
-        if end == source.len() {
-            return result;
-        }
-        start = source.ceil_char_boundary(end - OVERLAP_BYTES);
+        result.progress.unexamined_windows -= 1;
+        result.progress.last_window = Some(AugmentationWindow {
+            index: index + 1,
+            span,
+            valid,
+            candidate_count,
+        });
+        progress(result.progress);
     }
-    result.window_limit_reached = true;
+    result.progress.window_limit_reached =
+        !result.progress.cancelled && result.progress.unexamined_windows != 0;
+    if result.progress.cancelled || result.progress.window_limit_reached {
+        progress(result.progress);
+    }
     result
 }
 
@@ -166,10 +246,11 @@ pub struct AugmentationSuggestion {
 #[serde(rename_all = "camelCase")]
 pub struct AugmentationAdvice {
     pub suggestions: Vec<AugmentationSuggestion>,
-    pub window_limit_reached: bool,
     pub unavailable: bool,
     /// Optional proposals withheld because another exact range conflicts.
     pub withheld_conflicts: usize,
+    #[serde(flatten)]
+    pub progress: AugmentationProgress,
 }
 
 impl DetectionReport {
@@ -189,28 +270,39 @@ impl DetectionReport {
             return Err(TxtError::StaleReport);
         }
         let mut advice = AugmentationAdvice {
-            window_limit_reached: proposals.window_limit_reached,
-            unavailable: proposals.unavailable,
+            unavailable: proposals.unavailable(),
+            progress: proposals.progress,
             ..Default::default()
         };
-        if proposals.occurrences.is_empty() || proposals.unavailable {
+        if proposals.occurrences.is_empty() {
             return Ok(advice);
         }
         let protected = ProtectedRanges::find(source);
+        let mut occupied: Vec<_> = self
+            .entities
+            .iter()
+            .chain(&self.identifier_reviews)
+            .map(Detection::span)
+            .collect();
+        occupied.sort_unstable();
+        let occupied_ends: Vec<_> = occupied
+            .iter()
+            .scan(0, |end, range| {
+                *end = (*end).max(range.end);
+                Some(*end)
+            })
+            .collect();
         let mut new = Vec::new();
         for &(span, category) in &proposals.occurrences {
             let surface = span.slice(source)?;
             if protected.overlaps(span) {
                 continue;
             }
-            let mut covered = false;
-            let mut overlaps = false;
-            for item in self.entities.iter().chain(&self.identifier_reviews) {
-                if item.span.start < span.end && span.start < item.span.end {
-                    overlaps = true;
-                    covered |= item.span.start <= span.start && span.end <= item.span.end;
-                }
-            }
+            let prefix_end = |prefix: usize| prefix.checked_sub(1).map_or(0, |i| occupied_ends[i]);
+            let covered =
+                prefix_end(occupied.partition_point(|item| item.start <= span.start)) >= span.end;
+            let overlaps =
+                prefix_end(occupied.partition_point(|item| item.start < span.end)) > span.start;
             // Never compete with a current review or detection. A partial
             // intersection is not evidence that the suggested span is covered.
             if overlaps {
@@ -247,20 +339,20 @@ impl DetectionReport {
         // A shared range can corroborate an advisory, but conflicting
         // categories or partial intersections between suggestions cannot
         // resolve the user's judgement. Abstain on all involved ranges.
-        let uncertain: BTreeSet<_> = new
-            .iter()
-            .flat_map(|left| {
-                new.iter().filter_map(move |right| {
-                    let intersects =
-                        left.span.start < right.span.end && right.span.start < left.span.end;
-                    let nested = (left.span.start <= right.span.start
-                        && right.span.end <= left.span.end)
-                        || (right.span.start <= left.span.start && left.span.end <= right.span.end);
-                    (intersects && (left.category != right.category || !nested))
-                        .then_some((left.span, left.category))
-                })
-            })
-            .collect();
+        let mut uncertain = BTreeSet::new();
+        for (index, left) in new.iter().enumerate() {
+            for right in &new[index + 1..] {
+                if right.span.start >= left.span.end {
+                    break;
+                }
+                let nested = (left.span.start <= right.span.start
+                    && right.span.end <= left.span.end)
+                    || (right.span.start <= left.span.start && left.span.end <= right.span.end);
+                if left.category != right.category || !nested {
+                    uncertain.extend([(left.span, left.category), (right.span, right.category)]);
+                }
+            }
+        }
         advice.withheld_conflicts += uncertain.len();
         new.retain(|item| !uncertain.contains(&(item.span, item.category)));
         let result = reconcile(new, |_, _| {});
@@ -285,7 +377,7 @@ mod tests {
         txt::TxtSession,
     };
     use serde_json::json;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     struct Fake {
         answer: Result<String, Unavailable>,
@@ -367,6 +459,107 @@ mod tests {
         let prompts = validator.prompts.borrow();
         assert_eq!(prompts.len(), MAX_WINDOWS);
         assert!(prompts[0].contains("Élodie Varenne") && prompts[1].contains("Élodie Varenne"));
+    }
+
+    #[test]
+    fn progressive_scan_reaches_the_end_and_keeps_good_windows_after_failure() {
+        struct Sequence(Cell<usize>);
+        impl AugmentationValidator for Sequence {
+            fn find_candidates(&self, _: &str) -> Result<String, Unavailable> {
+                let index = self.0.get();
+                self.0.set(index + 1);
+                match index {
+                    1 => Err(Unavailable),
+                    _ => Ok(json!({"candidates":[
+                        hit("Alice Début", "person", "", ""),
+                        hit("Élodie Varenne", "person", "", "")
+                    ]})
+                    .to_string()),
+                }
+            }
+        }
+        let text = format!(
+            "Alice Début confirme. {} Ensuite, Élodie Varenne.",
+            "écho ".repeat(950)
+        );
+        let validator = Sequence(Cell::new(0));
+        let mut events = Vec::new();
+        let data =
+            augment_text_progressive(&validator, &text, usize::MAX, &|| false, &mut |event| {
+                events.push(event)
+            });
+        assert!(data.progress.total_windows > 4);
+        assert!(data.unavailable());
+        assert_eq!(data.progress.failed_windows, 1);
+        assert_eq!(data.progress.unexamined_windows, 0);
+        assert_eq!(
+            data.progress.examined_windows + 1,
+            data.progress.total_windows
+        );
+        assert!(!data.window_limit_reached());
+        assert_eq!(data.occurrences.len(), 2);
+        assert!(
+            data.occurrences
+                .iter()
+                .any(|(span, _)| span.start == text.rfind("Élodie").unwrap())
+        );
+        let mut covered = BTreeSet::new();
+        for (index, span) in windows(&text).enumerate() {
+            if index != 1 {
+                covered.extend(span.start..span.end);
+            }
+        }
+        assert_eq!(covered.len(), data.progress.covered_bytes);
+        assert!(data.progress.covered_bytes < text.len());
+        assert!(
+            events
+                .iter()
+                .any(|e| e.last_window.is_some_and(|w| !w.valid && w.index == 2))
+        );
+
+        let session = TxtSession::with_seed([41; 32]);
+        let report = session.detect(text.as_bytes(), &mut Detector(&[])).unwrap();
+        let advise = report
+            .advise_local_augmentation(text.as_bytes(), &data)
+            .unwrap();
+        assert_eq!(advise.suggestions.len(), 2);
+        assert_eq!(advise.progress.covered_bytes, covered.len());
+    }
+
+    #[test]
+    fn cancellation_keeps_first_window_and_explicit_budget_does_not_claim_completion() {
+        let text = format!("Alice Début confirme. {}", "écho ".repeat(700));
+        let validator = fake(json!([hit("Alice Début", "person", "", "")]));
+        let cancelled = Cell::new(false);
+        let result = augment_text_progressive(
+            &validator,
+            &text,
+            usize::MAX,
+            &|| cancelled.get(),
+            &mut |status| {
+                if status.examined_windows == 1 {
+                    cancelled.set(true)
+                }
+            },
+        );
+        assert!(result.progress.cancelled);
+        assert_eq!(result.progress.examined_windows, 1);
+        assert_eq!(result.progress.failed_windows, 0);
+        assert_eq!(
+            result.progress.unexamined_windows + 1,
+            result.progress.total_windows
+        );
+        assert_eq!(result.occurrences.len(), 1);
+        assert_eq!(validator.prompts.borrow().len(), 1);
+        assert!(!result.window_limit_reached());
+
+        let limited = augment_text_progressive(&validator, &text, 1, &|| false, &mut |_| {});
+        assert!(limited.window_limit_reached());
+        assert!(!limited.progress.cancelled);
+        assert_eq!(
+            limited.progress.covered_bytes,
+            windows(&text).next().unwrap().end
+        );
     }
 
     #[test]
@@ -516,7 +709,7 @@ mod tests {
         let advice = report
             .advise_local_augmentation(source.as_bytes(), &proposals)
             .unwrap();
-        assert!(!advice.unavailable && !advice.window_limit_reached);
+        assert!(!advice.unavailable && !advice.progress.window_limit_reached);
         let [suggestion] = advice.suggestions.as_slice() else {
             panic!("expected exactly one synthetic proposal");
         };

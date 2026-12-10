@@ -12,7 +12,8 @@ use std::{
     io::{BufReader, Read},
     num::NonZeroU32,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, TryLockError},
+    time::Duration,
 };
 
 const PINNED_BYTES: u64 = 1_117_320_736;
@@ -127,8 +128,18 @@ impl LocalContextualValidator {
         &self,
         prompt: &str,
         specification: &str,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<String, Unavailable> {
-        let _one_context = INFERENCE.lock().map_err(|_| Unavailable)?;
+        let _one_context = loop {
+            if cancelled() {
+                return Err(Unavailable);
+            }
+            match INFERENCE.try_lock() {
+                Ok(guard) => break guard,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+                Err(TryLockError::Poisoned(_)) => return Err(Unavailable),
+            }
+        };
         let backend = backend()?;
         let vocab = self.model.vocab();
         let tokens = vocab.tokenize(prompt.as_bytes(), false, true);
@@ -150,12 +161,18 @@ impl LocalContextualValidator {
                 .add(token, index as i32, &[0], index + 1 == tokens.len())
                 .map_err(|_| Unavailable)?;
         }
+        if cancelled() {
+            return Err(Unavailable);
+        }
         context.decode(&mut batch).map_err(|_| Unavailable)?;
         let grammar =
             LlamaSampler::grammar(&self.model, specification, "root").map_err(|_| Unavailable)?;
         let mut sampler = LlamaSampler::chain_simple([grammar, LlamaSampler::greedy()]);
         let mut result = Vec::new();
         for index in tokens.len()..tokens.len() + MAX_TOKENS {
+            if cancelled() {
+                return Err(Unavailable);
+            }
             let token = sampler.sample(&context, -1);
             if vocab.is_eog(token) {
                 break;
@@ -179,12 +196,28 @@ impl LocalContextualValidator {
 
 impl ContextualValidator for LocalContextualValidator {
     fn complete(&self, prompt: &str) -> Result<String, Unavailable> {
-        self.generate::<Response>(prompt, GRAMMAR)
+        self.complete_cancellable(prompt, &|| false)
+    }
+
+    fn complete_cancellable(
+        &self,
+        prompt: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, Unavailable> {
+        self.generate::<Response>(prompt, GRAMMAR, cancelled)
     }
 }
 
 impl crate::txt::augmentation::AugmentationValidator for LocalContextualValidator {
     fn find_candidates(&self, prompt: &str) -> Result<String, Unavailable> {
-        self.generate::<crate::txt::augmentation::Response>(prompt, AUGMENT_GRAMMAR)
+        self.find_candidates_cancellable(prompt, &|| false)
+    }
+
+    fn find_candidates_cancellable(
+        &self,
+        prompt: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, Unavailable> {
+        self.generate::<crate::txt::augmentation::Response>(prompt, AUGMENT_GRAMMAR, cancelled)
     }
 }

@@ -1,5 +1,6 @@
 mod files;
 mod import_document;
+mod llm_assistance;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
@@ -162,6 +163,8 @@ struct State {
     slanet_status: Mutex<ModelStatus>,
     contextual_model: Mutex<model_commands::ContextualModel>,
     #[cfg(feature = "local-llm")]
+    assistance: llm_assistance::Assistance,
+    #[cfg(feature = "local-llm")]
     contextual_validator: Mutex<Option<anonym_core::txt::contextual::LocalContextualValidator>>,
 }
 
@@ -270,46 +273,6 @@ impl State {
                 Err(error)
             }
         }
-    }
-
-    #[cfg(feature = "local-llm")]
-    fn augment_document(
-        &self,
-        draft: &anonym_service::TxtDraft,
-    ) -> Option<anonym_core::txt::augmentation::AugmentationAdvice> {
-        use anonym_core::txt::{
-            augmentation::{AugmentationAdvice, augment_text},
-            contextual::LocalContextualValidator,
-        };
-
-        let path = self.augmentation_path()?;
-        let unavailable = || {
-            Some(AugmentationAdvice {
-                unavailable: true,
-                ..AugmentationAdvice::default()
-            })
-        };
-        let Some(path) = path else {
-            return unavailable();
-        };
-        let Ok(mut slot) = self.contextual_validator.try_lock() else {
-            return unavailable();
-        };
-        if slot.is_none() {
-            *slot = LocalContextualValidator::load(&path).ok();
-        }
-        let Some(model) = slot.as_ref() else {
-            return unavailable();
-        };
-        let result = augment_text(model, draft.text());
-        // A setting change during inference cannot create a proposal after opt-out.
-        if self.augmentation_path().flatten().is_none() {
-            return unavailable();
-        }
-        draft
-            .advise_local_augmentation(&result)
-            .ok()
-            .or_else(unavailable)
     }
 
     fn workspace(&self) -> Result<MutexGuard<'_, Workspace>, Error> {
@@ -597,10 +560,10 @@ async fn advise_txt_review(
         worker(app, move |state| {
             use anonym_core::txt::contextual::{LocalContextualValidator, advise_review};
 
-            let path = state
-                .contextual_model_path()
+            let (generation, path) = state
+                .assistance_model(false)
                 .ok_or(Error::OperationUnavailable)?;
-            let (source, plan) = state.workspace()?.contextual_review(&selection, &token)?;
+            let request = state.workspace()?.assistance_request(&selection, &token)?;
             // Keep inference outside the Workspace lock. Review/edit/export
             // remain available while this optional advisory is computed.
             let mut slot = state
@@ -613,10 +576,19 @@ async fn advise_txt_review(
                         .map_err(|_| Error::OperationUnavailable)?,
                 );
             }
-            let hints = advise_review(slot.as_ref().expect("local model loaded"), &source, &plan);
+            let hints = advise_review(
+                slot.as_ref().expect("local model loaded"),
+                &request.source,
+                &request.plan,
+            );
             // Do not return old suggestions to a closed or approved review.
-            state.workspace()?.review(&selection, Some(&token))?;
-            if state.contextual_model_path().is_none() {
+            if state.workspace()?.assistance_stamp(&selection, &token)? != request.stamp {
+                return Err(Error::ReviewExpired);
+            }
+            if !state
+                .assistance_model(false)
+                .is_some_and(|(current, _)| current == generation)
+            {
                 return Err(Error::OperationUnavailable);
             }
             Ok(hints)
@@ -954,6 +926,9 @@ pub fn run() {
             get_txt_review,
             approve_txt_review,
             advise_txt_review,
+            llm_assistance::start_txt_assistance,
+            llm_assistance::poll_txt_assistance,
+            llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
             export_txt,
