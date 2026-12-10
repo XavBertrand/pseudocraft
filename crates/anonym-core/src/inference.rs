@@ -29,6 +29,8 @@ pub enum InferenceError {
     InputLimit,
     Execution,
     InvalidOutput,
+    IncompleteAnalysis,
+    Cancelled,
 }
 
 impl std::fmt::Display for InferenceError {
@@ -41,6 +43,8 @@ impl std::fmt::Display for InferenceError {
             Self::InputLimit => "input exceeds the supported inference window",
             Self::Execution => "mandatory inference failed",
             Self::InvalidOutput => "invalid inference output",
+            Self::IncompleteAnalysis => "incomplete alternative analysis",
+            Self::Cancelled => "inference cancelled",
         };
         formatter.write_str(message)
     }
@@ -57,7 +61,37 @@ pub struct DetectionInference {
     pub recovery_observations_limited: bool,
 }
 
+/// A complete alternative detector result, after native reconciliation and
+/// before any PseudoCraft business mapping. Not a GLiNER-v1 prediction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoProfile {
+    #[default]
+    Reference,
+    LegalFr,
+}
+
+#[derive(Clone, Debug)]
+pub struct NemoEntity {
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+    pub source: String,
+    pub score: Option<f64>,
+}
+
+pub struct NemoOutput {
+    pub profile: NemoProfile,
+    pub entities: Vec<NemoEntity>,
+}
+
 pub trait InferenceEngine {
+    /// The default path is M8, unchanged. An alternative runtime may only
+    /// return a result after checking full coverage; failure is not M8 fallback.
+    fn final_nemo_entities(&mut self, _text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        Ok(None)
+    }
+
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError>;
 
     fn infer_for_detection(

@@ -10,6 +10,8 @@ mod identity;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
 mod name_recovery;
+mod nemo_adapter;
+pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
 pub mod observations;
 mod protected;
 mod pseudonyms;
@@ -59,6 +61,7 @@ pub enum Category {
     StudentId,
     DrivingLicence,
     IdentityCard,
+    SensitiveData,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -68,6 +71,7 @@ pub enum DetectionSource {
     Propagation,
     Rule,
     Manual,
+    Nemo,
     /// Internal overlap scoring for read-only advice only. A persisted
     /// detection or a manual review can never claim this provenance.
     #[serde(skip)]
@@ -167,6 +171,10 @@ pub struct DetectionReport {
     observations: std::sync::Arc<[observations::Observation]>,
     #[serde(skip)]
     recovery_budget: RecoveryBudget,
+    #[serde(skip)]
+    nemo_profile: Option<crate::inference::NemoProfile>,
+    #[serde(skip)]
+    nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
@@ -193,6 +201,16 @@ pub struct DetectionReport {
 }
 
 impl DetectionReport {
+    pub fn nemo_profile(&self) -> Option<crate::inference::NemoProfile> {
+        self.nemo_profile
+    }
+
+    /// The reconciled NeMo output and each product-level disposition remain
+    /// separately inspectable in memory; neither is written to application logs.
+    pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {
+        &self.nemo_product_observations
+    }
+
     /// Original analysis evidence stays available for local, in-memory review.
     /// Historical snapshots created without the register do not recreate it.
     pub fn observations(&self) -> &[observations::Observation] {
