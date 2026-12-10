@@ -1,0 +1,85 @@
+name: Publish pinned M8 model assets (no application binaries)
+
+on:
+  push:
+    branches: [distribution/m8-model-assets-v1]
+    paths: [.github/workflows/publish-m8-model-assets-v1.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m8-model-assets-v1
+  cancel-in-progress: false
+
+jobs:
+  publish-models:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/distribution/m8-model-assets-v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the two upstream artifacts and their licence material
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          fetch() { curl --fail --silent --show-error --location --retry 3 --connect-timeout 20 --max-time 1200 --proto '=https' --proto-redir '=https' --output "$2" "$1"; }
+          pack() {
+            local dir="$1" repo="$2" rev="$3" upstream="$4" file="$5" bytes="$6" sha="$7" publisher="$8" tag="$9"
+            mkdir "$dir"
+            fetch "https://huggingface.co/api/models/$repo/revision/$rev" "$dir/upstream.json"
+            jq -e --arg rev "$rev" --arg repo "$repo" --arg model "$upstream" \
+              '.sha == $rev and .id == $repo and .cardData.license == "apache-2.0" and ([.siblings[].rfilename] | index($model) != null)' "$dir/upstream.json" >/dev/null
+            # A new upstream NOTICE is not silently discarded: inspect it before publishing.
+            jq -e '[.siblings[].rfilename | select(test("(^|/)(notice|copyright|third[_-]party)[^/]*$"; "i"))] | length == 0' "$dir/upstream.json" >/dev/null
+            fetch "https://huggingface.co/$repo/resolve/$rev/$upstream" "$dir/$file"
+            test "$(stat -c '%s' "$dir/$file")" = "$bytes"
+            (cd "$dir"; printf '%s  %s\n' "$sha" "$file" > SHA256SUMS; sha256sum --strict -c SHA256SUMS)
+            fetch "https://huggingface.co/$repo/resolve/$rev/README.md" "$dir/UPSTREAM-MODEL-CARD.md"
+            grep -Eiq '^license:[[:space:]]*apache-2\.0[[:space:]]*$' "$dir/UPSTREAM-MODEL-CARD.md"
+            jq -n --arg repo "$repo" --arg rev "$rev" --arg upstream "$upstream" --arg file "$file" --arg sha "$sha" --arg publisher "$publisher" --arg tag "$tag" --argjson bytes "$bytes" \
+              '{source_repository:$repo,source_revision:$rev,source_file:$upstream,asset:$file,bytes:$bytes,sha256:$sha,upstream_publisher:$publisher,licence:"Apache-2.0",release_tag:$tag,weight_bytes_modified:false}' > "$dir/manifest.json"
+            printf 'Apache-2.0. Upstream: %s (%s), revision %s.\nThe upstream weight bytes are unchanged (local filename may differ).\nUpstream file: %s. See upstream model card, LICENSE, and SHA256SUMS.\nThis release contains one model only, not the PseudoCraft application or a runtime.\n' \
+              "$publisher" "$repo" "$rev" "$upstream" > "$dir/NOTICE"
+          }
+          pack qwen Qwen/Qwen2.5-1.5B-Instruct-GGUF 91cad51170dc346986eccefdc2dd33a9da36ead9 qwen2.5-1.5b-instruct-q4_k_m.gguf qwen2.5-1.5b-instruct-q4_k_m.gguf 1117320736 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e 'Qwen team (Alibaba Cloud)' model-contextual-qwen2.5-1.5b-instruct-q4-k-m-v1
+          fetch https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE qwen/LICENSE
+          test "$(git hash-object qwen/LICENSE)" = 6634c8cc3133b3848ec74b9f275acaaa1ea618ab
+          pack slanet PaddlePaddle/SLANet_plus_onnx 7dbe640e127602bf506815e822c09758de73c482 inference.onnx slanet-plus.onnx 7782138 7790c0c13ce064782c9d22ebeb16b4da8216f83d3ba576da962c106ef58386da 'PaddlePaddle / PaddleOCR' models-slanet-plus-v1
+          if jq -e 'any(.siblings[]; .rfilename == "LICENSE")' slanet/upstream.json >/dev/null; then
+            fetch https://huggingface.co/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/LICENSE slanet/LICENSE
+          else
+            fetch https://www.apache.org/licenses/LICENSE-2.0.txt slanet/LICENSE
+          fi
+          grep -Fq 'Version 2.0, January 2004' slanet/LICENSE
+          grep -Fq 'END OF TERMS AND CONDITIONS' slanet/LICENSE
+      - name: Publish only the verified model packs and validate GitHub asset metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for tag in model-contextual-qwen2.5-1.5b-instruct-q4-k-m-v1 models-slanet-plus-v1; do
+            if gh release view "$tag" --repo XavBertrand/pseudocraft >/dev/null 2>&1 || gh api "repos/XavBertrand/pseudocraft/git/ref/tags/$tag" >/dev/null 2>&1; then
+              echo "::error::Existing release or tag $tag will not be overwritten"
+              exit 1
+            fi
+          done
+          publish() {
+            local dir="$1" title="$2" tag file sha bytes
+            tag="$(jq -er .release_tag "$dir/manifest.json")"
+            file="$(jq -er .asset "$dir/manifest.json")"
+            sha="$(jq -er .sha256 "$dir/manifest.json")"
+            bytes="$(jq -er .bytes "$dir/manifest.json")"
+            (cd "$dir"; sha256sum --strict -c SHA256SUMS)
+            gh release create "$tag" --repo XavBertrand/pseudocraft --target "$GITHUB_SHA" --latest=false --prerelease --title "$title" --notes-file "$dir/NOTICE" \
+              "$dir/$file" "$dir/LICENSE" "$dir/NOTICE" "$dir/SHA256SUMS" "$dir/manifest.json" "$dir/UPSTREAM-MODEL-CARD.md"
+            gh api "repos/XavBertrand/pseudocraft/releases/tags/$tag" | \
+              jq -er --arg file "$file" --arg digest "sha256:$sha" --argjson bytes "$bytes" \
+                'select(.draft == false and (.assets | length) == 6 and any(.assets[]; .name == $file and .digest == $digest and .size == $bytes)) | .html_url'
+          }
+          publish qwen 'Model assets: Qwen2.5 1.5B Instruct Q4_K_M v1'
+          publish slanet 'Model assets: SLANet+ ONNX v1'
