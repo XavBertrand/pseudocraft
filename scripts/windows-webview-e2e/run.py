@@ -740,7 +740,8 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         '''return document.querySelector('pre[aria-label="Texte original du document"]').textContent;'''
     )
     expand_map_occurrences(driver)
-    producing_map_snapshot = driver.script(MAP_OCCURRENCE_STATE)
+    producing_map_snapshot = driver.script(MAP_OCCURRENCE_STATE + "return result;")
+    check("diagnostic: producing identity map unavailable", producing_map_snapshot is not None)
     producing_map_neutral = neutral_markers_by_occurrence(producing_map_snapshot["active"])
     print("Native neutral map evidence: " + json.dumps({
         "before_later_edits": len(expected_neutral),
@@ -749,6 +750,10 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
         "extra_keys": len(producing_map_neutral.keys() - expected_neutral.keys()),
         "changed_values_at_same_keys": sum(expected_neutral[k] != producing_map_neutral[k]
             for k in expected_neutral.keys() & producing_map_neutral.keys()),
+        "missing_source_keys": sorted(expected_neutral.keys() - producing_map_neutral.keys()),
+        "extra_source_keys": sorted(producing_map_neutral.keys() - expected_neutral.keys()),
+        "changed_source_keys": sorted(k for k in expected_neutral.keys() & producing_map_neutral.keys()
+            if expected_neutral[k] != producing_map_neutral[k]),
     }, sort_keys=True), flush=True)
     output, projection = save(driver, exe, export)
     output_text = output.decode("utf-8-sig")
@@ -772,6 +777,9 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
             "missing_expected": len(set(expected_order) - set(actual)),
             "unexpected": len(set(actual) - set(expected_order)),
             "same_order": actual == expected_order, "same_multiset": sorted(actual) == sorted(expected_order),
+            "absent_prepared_keys": sorted(k for k, v in producing_map_neutral.items() if v not in actual),
+            "actual_source_key_order": [{v: k for k, v in producing_map_neutral.items()}.get(v, "extra")
+                for v in actual],
             "same_as_producing_map_order": actual == [v for k, v in
                 sorted(producing_map_neutral.items(), key=lambda item: int(item[0].split(":")[0]))],
         }, sort_keys=True), flush=True)
@@ -1147,18 +1155,33 @@ def verify_export(source, emitted):
 
 def process_ids(exe):
     env = dict(os.environ, PSEUDOCRAFT_TEST_EXACT_EXE=str(exe))
-    try:
-        out = subprocess.check_output(
-            ["powershell.exe", "-NoProfile", "-Command",
-             "Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:PSEUDOCRAFT_TEST_EXACT_EXE)) -ErrorAction SilentlyContinue | Where-Object Path -eq $env:PSEUDOCRAFT_TEST_EXACT_EXE | Select-Object -ExpandProperty Id"],
-            env=env, stderr=subprocess.DEVNULL, timeout=10,
-        )
-    except subprocess.CalledProcessError as e:
-        print("Native process enumeration evidence: " + json.dumps({
-            "exit": e.returncode, "nonempty_stdout": bool(e.output and e.output.strip()),
-            "stage": "enumerating the exact executable",
-        }, sort_keys=True), flush=True)
-        raise
+    # No matching process is a successful empty enumeration. An inspection
+    # error must still fail; it is not evidence that the old process closed.
+    out = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+$target = $env:PSEUDOCRAFT_TEST_EXACT_EXE
+if ([string]::IsNullOrWhiteSpace($target) -or ![IO.Path]::IsPathRooted($target) -or
+    ![IO.File]::Exists($target)) { throw 'Exact executable is unavailable for inspection' }
+$name = [IO.Path]::GetFileNameWithoutExtension($target)
+foreach ($p in [Diagnostics.Process]::GetProcessesByName($name)) {
+    try {
+        try {
+            $actual = $p.MainModule.FileName
+        } catch {
+            if ($p.HasExited) { continue }
+            throw
+        }
+        if ([string]::IsNullOrWhiteSpace($actual)) {
+            if ($p.HasExited) { continue }
+            throw 'Live process executable path cannot be inspected'
+        }
+        if ($actual -ieq $target) { $p.Id }
+    } finally { $p.Dispose() }
+}
+"""],
+        env=env, stderr=subprocess.DEVNULL, timeout=10,
+    )
     return {int(line) for line in out.decode("ascii").splitlines() if line.strip()}
 
 
