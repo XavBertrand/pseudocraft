@@ -184,27 +184,6 @@ mod native {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn forced_cpu_never_needs_a_driver() {
-        assert_eq!(probe(DevicePreference::Cpu), ProbeStatus::ForcedCpu);
-    }
-
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    #[test]
-    fn no_cuda_probe_exists_on_other_targets() {
-        assert_eq!(
-            probe(DevicePreference::Auto),
-            ProbeStatus::Unavailable {
-                reason: CpuFallback::Unsupported
-            }
-        );
-    }
-}
-
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Option<LoadedDlls> {
     use std::os::windows::ffi::OsStrExt as _;
@@ -285,5 +264,26 @@ impl Drop for LoadedDlls {
                 FreeLibrary(handle as _);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_cpu_never_needs_a_driver() {
+        assert_eq!(probe(DevicePreference::Cpu), ProbeStatus::ForcedCpu);
+    }
+
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[test]
+    fn no_cuda_probe_exists_on_other_targets() {
+        assert_eq!(
+            probe(DevicePreference::Auto),
+            ProbeStatus::Unavailable {
+                reason: CpuFallback::Unsupported
+            }
+        );
     }
 }

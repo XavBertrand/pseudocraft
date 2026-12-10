@@ -84,9 +84,8 @@ impl Runtime {
                 }
                 Ok((libs, pack))
             })()
-            .map_err(|reason| {
+            .inspect_err(|&reason| {
                 ort_session::configure_cpu(settings.inference_device, Some(reason));
-                reason
             })
             .ok();
             Self { _onnx: onnx, qwen }
