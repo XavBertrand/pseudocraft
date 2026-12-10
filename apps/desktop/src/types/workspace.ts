@@ -71,8 +71,15 @@ export interface ModelPreferences {
   automatic_downloads: boolean;
   provision_orientation?: boolean;
   provision_tables?: boolean;
+  inference_device?: "auto" | "cpu";
 }
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
+type AcceleratorProbe = { state: "checking" | "forced_cpu" | "available" | "unavailable" };
+export type InferenceDeviceStatus = {
+  requested: "auto" | "cpu";
+  used: "cpu" | "cuda" | "metal" | "core_ml" | null;
+  fallback: string | null;
+};
+export type ModelStatus = ModelState & { accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
 
 export const categories = {
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",

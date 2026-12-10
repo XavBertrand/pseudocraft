@@ -8,7 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "local-llm")]
 mod local;
 #[cfg(feature = "local-llm")]
+mod worker;
+#[cfg(feature = "local-llm")]
 pub use local::LocalContextualValidator;
+#[cfg(feature = "local-llm")]
+#[doc(hidden)]
+pub use local::run_cuda_worker;
 
 /// All model failures are intentionally opaque: prompts and generated strings
 /// must not leave the local validation process, including through error logs.

@@ -23,8 +23,7 @@ mod native {
         workspace::{AssistanceRequest, AssistanceStamp},
     };
     use anonym_core::txt::{
-        augmentation::augment_text_progressive,
-        contextual::{LocalContextualValidator, advise_review_progressive},
+        augmentation::augment_text_progressive, contextual::advise_review_progressive,
     };
     use serde_json::json;
     use std::{
@@ -144,7 +143,7 @@ mod native {
                 return Status::Cancelled;
             }
             if slot.is_none() {
-                match LocalContextualValidator::load(path) {
+                match state.load_contextual_model(path) {
                     Ok(model) => *slot = Some(model),
                     Err(_) => return Status::Failed(Error::OperationUnavailable),
                 }

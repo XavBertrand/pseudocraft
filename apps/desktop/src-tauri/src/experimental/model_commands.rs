@@ -11,6 +11,13 @@ use tauri::{AppHandle, Manager, WebviewWindow, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
 impl State {
+    pub(super) fn model_preferences(&self) -> Option<ModelPreferences> {
+        self.contextual_model
+            .lock()
+            .ok()
+            .map(|model| model.preferences)
+    }
+
     pub(super) fn orientation_status(&self) -> ModelStatus {
         *self
             .orientation_status
@@ -108,7 +115,7 @@ fn cache_error(error: cache::Error) -> Error {
 
 /// Read preferences once, then verify or provision each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
-    let generation = {
+    let (generation, preferences) = {
         let state = app.state::<State>();
         let mut model = state
             .contextual_model
@@ -119,15 +126,34 @@ pub(super) fn initialize_models(app: AppHandle) {
             Err(error) => {
                 // A broken local policy must never become permission to fetch.
                 model.preferences.automatic_downloads = false;
+                model.preferences.inference_device =
+                    anonym_core::inference::device::DevicePreference::Cpu;
                 model.status = ModelStatus::Failed { error };
             }
         }
-        reset_generation(&mut model)
+        (reset_generation(&mut model), model.preferences)
     };
+    let state = app.state::<State>();
+    let probe = super::cuda_driver::probe(preferences.inference_device);
+    let _ = state.accelerator_probe.set(probe);
+    let _ = state
+        .accelerators
+        .set(super::accelerators::Runtime::select(probe, preferences));
     start_provisioning(&app, generation);
 }
 
 fn start_provisioning(app: &AppHandle, generation: u64) {
+    if let Some(&probe) = app.state::<State>().accelerator_probe.get() {
+        for role in [
+            model_cache::AcceleratorPack::CudaOnnx,
+            model_cache::AcceleratorPack::CudaQwen,
+        ] {
+            let handle = app.clone();
+            let _task = async_runtime::spawn_blocking(move || {
+                super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
+            });
+        }
+    }
     for entry in model_registry::entries() {
         let handle = app.clone();
         let kind = entry.kind;

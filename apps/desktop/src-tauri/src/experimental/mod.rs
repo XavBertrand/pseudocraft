@@ -1,3 +1,5 @@
+mod accelerators;
+mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
@@ -146,6 +148,8 @@ struct ModelsStatus {
     orientation: ModelStatus,
     slanet: ModelStatus,
     contextual: model_commands::ContextualStatus,
+    accelerator_probe: cuda_driver::ProbeStatus,
+    inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
 }
 
 #[derive(Default)]
@@ -162,6 +166,8 @@ struct State {
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
     contextual_model: Mutex<model_commands::ContextualModel>,
+    accelerator_probe: OnceLock<cuda_driver::ProbeStatus>,
+    accelerators: OnceLock<accelerators::Runtime>,
     #[cfg(feature = "local-llm")]
     assistance: llm_assistance::Assistance,
     #[cfg(feature = "local-llm")]
@@ -350,6 +356,8 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
         contextual: state.contextual_status(),
+        accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
+        inference_devices: state.device_reports(),
     }
 }
 
@@ -558,7 +566,7 @@ async fn advise_txt_review(
     #[cfg(feature = "local-llm")]
     {
         worker(app, move |state| {
-            use anonym_core::txt::contextual::{LocalContextualValidator, advise_review};
+            use anonym_core::txt::contextual::advise_review;
 
             let (generation, path) = state
                 .assistance_model(false)
@@ -572,7 +580,8 @@ async fn advise_txt_review(
                 .map_err(|_| Error::Busy)?;
             if slot.is_none() {
                 *slot = Some(
-                    LocalContextualValidator::load(&path)
+                    state
+                        .load_contextual_model(&path)
                         .map_err(|_| Error::OperationUnavailable)?,
                 );
             }
@@ -977,6 +986,8 @@ mod tests {
                 error: Error::ModelMissing,
             },
             contextual: State::default().contextual_status(),
+            accelerator_probe: cuda_driver::ProbeStatus::Checking,
+            inference_devices: State::default().device_reports(),
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -987,7 +998,15 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "accelerator_probe": { "state": "checking" },
+                "inference_devices": [
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"auto", "used":null, "fallback":null}
+                ],
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

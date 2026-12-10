@@ -42,6 +42,18 @@ export function ModelPreparation({ model }: { model: ModelStatus }) {
   </div>;
 }
 
+function usedDevice(status: NonNullable<ModelStatus["inference_devices"]>[number] | undefined) {
+  if (!status || (!status.used && !status.fallback)) return null;
+  const labels = { cpu: "CPU", cuda: "CUDA (certaines opérations peuvent rester sur CPU)", metal: "Metal", core_ml: "CoreML" };
+  const causes: Record<string, string> = {
+    unsupported: "configuration non compatible", driver_unavailable: "pilote CUDA absent ou incompatible",
+    missing_libraries: "pack CUDA non disponible", insufficient_memory: "mémoire GPU insuffisante",
+    initialization_failed: "échec de l’initialisation CUDA", execution_failed: "échec de l’exécution CUDA",
+  };
+  return <p>{status.used ? `Périphérique utilisé : ${labels[status.used]}` : "Périphérique non encore utilisé"}
+    {status.fallback ? ` · ${status.used === "cpu" ? "Repli CPU : " : ""}${causes[status.fallback] ?? "accélération indisponible"}` : ""}</p>;
+}
+
 export function ModelTools({ model, disabled, onDownload, onImport, onPreferences }: {
   model: ModelStatus;
   disabled: boolean;
@@ -61,6 +73,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         automatic_downloads: contextual.automatic_downloads,
         ...(contextual.provision_orientation !== undefined && { provision_orientation: contextual.provision_orientation }),
         ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
+        ...(contextual.inference_device !== undefined && { inference_device: contextual.inference_device }),
         ...patch,
       });
     } finally {
@@ -70,6 +83,18 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual?.inference_device !== undefined && onPreferences && <fieldset disabled={disabled || saving} aria-label="Périphérique d’inférence">
+      <legend>Périphérique d’inférence</legend>
+      <label>Périphérique demandé
+        <select value={contextual.inference_device}
+          onChange={event => void changePreferences({ inference_device: event.currentTarget.value === "cpu" ? "cpu" : "auto" })}>
+          <option value="auto">Automatique</option><option value="cpu">CPU uniquement</option>
+        </select>
+      </label>
+      <p>Les changements de périphérique s’appliquent après redémarrage.</p>
+      {model.accelerator_probe?.state === "available" && <p>Pilote CUDA détecté. Cela ne confirme pas son utilisation par les modèles.</p>}
+      {model.accelerator_probe?.state === "unavailable" && <p>Accélération CUDA indisponible sur ce démarrage.</p>}
+    </fieldset>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>
       <label><input type="checkbox" checked={contextual.automatic_downloads}
@@ -101,6 +126,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
+      {usedDevice(model.inference_devices?.[4])}
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
         <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
       {(contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
@@ -118,6 +144,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
       return <div key={kind} aria-label={name}>
         <h3>{name}</h3>
         <p>{note}</p>
+        {usedDevice(model.inference_devices?.[{ gliner: 0, ocr: 1, orientation: 2, slanet: 3, contextual: 4 }[kind]])}
         <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : invalid ? "Fichier non conforme" : "Non installé ou à vérifier"}</p>
         {!ready && !pending && <p>{kind === "gliner" ? "Pseudonymisation indisponible sans ce modèle."
           : kind === "ocr" ? "La lecture des PDF numérisés est indisponible ; les PDF textuels restent pris en charge."

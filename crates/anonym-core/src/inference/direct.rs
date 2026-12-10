@@ -1,10 +1,8 @@
+use super::ort_session::ModelSession;
 use super::{DetectionInference, EntitySpan, InferenceEngine, InferenceError, InferenceInput};
 #[cfg(feature = "identity-diagnostics")]
 use crate::txt::identity_diagnostics::{Reason, Stage, raw as diagnostics};
-use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
-    value::Tensor,
-};
+use ort::value::Tensor;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ops::Range, path::Path, sync::LazyLock};
@@ -14,7 +12,7 @@ static WORDS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+(?:[-_][\p{L}\p{N}_]+)*|[^\s\x1c-\x1f]").unwrap());
 
 pub struct Direct {
-    session: Session,
+    session: ModelSession,
     tokenizer: Tokenizer,
     max_words: usize,
     width: usize,
@@ -28,11 +26,17 @@ impl Direct {
         max_words: usize,
         width: usize,
     ) -> Result<Self, InferenceError> {
-        let session = Session::builder()
-            .and_then(|builder| builder.with_intra_threads(threads))
-            .and_then(|builder| builder.with_inter_threads(1))
-            .and_then(|builder| builder.with_optimization_level(GraphOptimizationLevel::Level3))
-            .and_then(|builder| builder.commit_from_file(root.join("model.onnx")))
+        Self::load_model(root, threads, max_words, width, None)
+    }
+
+    fn load_model(
+        root: &Path,
+        threads: usize,
+        max_words: usize,
+        width: usize,
+        sha256: Option<&'static str>,
+    ) -> Result<Self, InferenceError> {
+        let session = ModelSession::gliner(root.join("model.onnx"), sha256, threads)
             .map_err(|_| InferenceError::Initialization)?;
         let tokenizer = Tokenizer::from_file(root.join("tokenizer.json"))
             .map_err(|_| InferenceError::InvalidAsset)?;
@@ -198,13 +202,18 @@ impl Direct {
             "span_mask" => Tensor::from_array(([1, count * self.width], span_mask))?,
         }
         .map_err(|_| InferenceError::InvalidInput)?;
-        let outputs = self
-            .session
-            .run(input)
-            .map_err(|_| InferenceError::Execution)?;
-        let logits = outputs
-            .get("logits")
-            .ok_or(InferenceError::InvalidOutput)?
+        let logits = self.session.execute(InferenceError::Execution, |session| {
+            let inputs = input
+                .iter()
+                .map(|(name, value)| (name.clone(), value.view()))
+                .collect::<Vec<_>>();
+            session
+                .run(inputs)
+                .map_err(|_| InferenceError::Execution)?
+                .remove("logits")
+                .ok_or(InferenceError::InvalidOutput)
+        })?;
+        let logits = logits
             .try_extract_tensor::<f32>()
             .map_err(|_| InferenceError::InvalidOutput)?;
         if logits.shape() != [1, count, self.width, request.labels.len()] {
@@ -327,7 +336,8 @@ pub fn initialize_pinned_runtime(runtime: &Path) -> Result<(), InferenceError> {
     static RUNTIME: OnceLock<Result<PathBuf, InferenceError>> = OnceLock::new();
     let loaded = RUNTIME.get_or_init(|| {
         std::panic::catch_unwind(|| {
-            ort::init_from(runtime.to_str().ok_or(InferenceError::InvalidAsset)?)
+            let selected = super::ort_session::select_runtime(&runtime);
+            ort::init_from(selected.to_str().ok_or(InferenceError::InvalidAsset)?)
                 .with_telemetry(false)
                 .commit()
                 .map_err(|_| InferenceError::Initialization)?;
@@ -393,7 +403,8 @@ impl ProductionModel {
             pinned_model_hash("tokenizer.json"),
         )?;
         initialize_pinned_runtime(runtime)?;
-        let mut direct = Direct::load(root, 4, 384, 12)?;
+        let mut direct =
+            Direct::load_model(root, 4, 384, 12, Some(pinned_model_hash("model.onnx")))?;
         direct.max_subtokens = Some(512);
         Ok(Self(direct))
     }
@@ -601,7 +612,7 @@ fn asset_error(error: std::io::Error) -> InferenceError {
     }
 }
 
-fn verify(path: &Path, expected: &str) -> Result<(), InferenceError> {
+pub(super) fn verify(path: &Path, expected: &str) -> Result<(), InferenceError> {
     let mut file = std::fs::File::open(path).map_err(asset_error)?;
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(asset_error)?;
