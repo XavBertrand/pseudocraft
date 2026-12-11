@@ -22,8 +22,14 @@ GLiNER2 window, not the end of the analysis. In particular:
   deterministic rules, which can run after detection and without Qwen.
 - `candidate_contract` is a typed N6 candidate materialization/reconciliation
   error, not proof of an overlap.
-- `independent_rule_overlap` is specifically the existing fail-closed
-  conflict between a native entity and an independent rule at product mapping.
+- Older builds emitted `independent_rule_overlap` for several distinct
+  fail-closed conflicts at product mapping. The first unresolved conflict now
+  reports a pending independent review (`independent_rule_review_pending`),
+  reserved content (`independent_rule_preserved_content`), absence of a
+  verified mandatory mask (`independent_rule_unverified`), or a split with
+  no safe restoration boundary (`independent_rule_unsafe_boundary`). The
+  mapping policy, successful-review counters and fail-closed behavior are
+  unchanged. The displayed progress is an entity count, not a byte offset.
 - `utf8_span`, `final_entity_contract`, or `review_preparation` are different
   paths. A generic `native_pipeline` is reported honestly if the reason is
   not distinguished. A `post_detection` phase through that path only means

@@ -96,7 +96,10 @@ pub struct NemoOutput {
 pub enum NemoProductFailure {
     FinalEntityContract,
     Utf8Span,
-    IndependentRuleOverlap,
+    IndependentRuleReviewPending,
+    IndependentRuleUnverified,
+    IndependentRulePreservedContent,
+    IndependentRuleUnsafeBoundary,
 }
 
 pub trait InferenceEngine {

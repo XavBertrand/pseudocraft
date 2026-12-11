@@ -4,7 +4,7 @@ use super::{
     arbitration::reconcile, observations::ObservationRegistry, protected::ProtectedRanges,
     review::identity_category, surface::restoration_boundary,
 };
-use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProfile};
+use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProductFailure, NemoProfile};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,23 +36,27 @@ fn neutral_gaps(
     span: ByteSpan,
     independent: &[Detection],
     protected: &ProtectedRanges,
-) -> Option<Vec<ByteSpan>> {
+) -> Result<Vec<ByteSpan>, NemoProductFailure> {
+    if protected.overlaps(span) || independent.iter().any(|rule| protected.overlaps(rule.span)) {
+        return Err(NemoProductFailure::IndependentRulePreservedContent);
+    }
     if independent.is_empty()
-        || protected.overlaps(span)
         || independent
             .iter()
-            .any(|rule| !rule.category.requires_masking() || protected.overlaps(rule.span))
+            .any(|rule| !rule.category.requires_masking())
     {
-        return None;
+        return Err(NemoProductFailure::IndependentRuleUnverified);
     }
     let mut gaps = Vec::new();
     let mut cursor = span.start;
     let mut add_gap = |start: usize, end: usize, between_left: bool, between_right: bool| {
-        let surface = text.get(start..end)?;
+        let surface = text
+            .get(start..end)
+            .ok_or(NemoProductFailure::IndependentRuleUnsafeBoundary)?;
         let trimmed_start = surface.trim_start();
         let trimmed = trimmed_start.trim_end();
         if trimmed.is_empty() {
-            return Some(());
+            return Ok(());
         }
         let gap = ByteSpan {
             start: end - trimmed_start.len(),
@@ -62,10 +66,10 @@ fn neutral_gaps(
             || (between_right && gap.end == end)
             || !restoration_boundary(text, gap.start, gap.end)
         {
-            return None;
+            return Err(NemoProductFailure::IndependentRuleUnsafeBoundary);
         }
         gaps.push(gap);
-        Some(())
+        Ok(())
     };
     for (index, rule) in independent.iter().enumerate() {
         if cursor < rule.span.start {
@@ -76,7 +80,7 @@ fn neutral_gaps(
     if cursor < span.end {
         add_gap(cursor, span.end, true, false)?;
     }
-    Some(gaps)
+    Ok(gaps)
 }
 
 fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
@@ -121,9 +125,8 @@ pub(super) fn integrate(
     rules: Vec<Detection>,
     mut pending: Vec<Detection>,
     observations: ObservationRegistry,
-    mut failure: impl FnMut(crate::inference::NemoProductFailure, usize, usize),
+    mut failure: impl FnMut(NemoProductFailure, usize, usize),
 ) -> Result<DetectionReport, TxtError> {
-    use crate::inference::NemoProductFailure;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
@@ -179,21 +182,23 @@ pub(super) fn integrate(
                 // An existing mandatory decision still protects this exact span.
                 NemoDisposition::ReviewRequired
             } else if !independent.is_empty() || needs_independent_review {
-                let Some(gaps) = (!needs_independent_review)
-                    .then(|| {
-                        neutral_gaps(
-                            text,
-                            span,
-                            independent,
-                            protected.get_or_init(|| ProtectedRanges::find(text)),
-                        )
-                    })
-                    .flatten()
-                else {
-                    // Pending or unverified protections are not coverage.
-                    // Continue auditing the rest but never expose this plan.
-                    first_unresolved.get_or_insert(index);
-                    continue;
+                let projection = if needs_independent_review {
+                    Err(NemoProductFailure::IndependentRuleReviewPending)
+                } else {
+                    neutral_gaps(
+                        text,
+                        span,
+                        independent,
+                        protected.get_or_init(|| ProtectedRanges::find(text)),
+                    )
+                };
+                let gaps = match projection {
+                    Ok(gaps) => gaps,
+                    Err(reason) => {
+                        // Continue auditing the rest but never expose this plan.
+                        first_unresolved.get_or_insert((reason, index));
+                        continue;
+                    }
                 };
                 if gaps.is_empty() {
                     NemoDisposition::CoveredByIndependentRule
@@ -239,10 +244,10 @@ pub(super) fn integrate(
             disposition,
         });
     }
-    if let Some(index) = first_unresolved {
+    if let Some((reason, index)) = first_unresolved {
         #[cfg(feature = "nemo-qualification")]
-        eprintln!("Windows NeMo synthetic qualification: product_failure=IndependentRuleOverlap");
-        failure(NemoProductFailure::IndependentRuleOverlap, index, total);
+        eprintln!("Windows NeMo synthetic qualification: product_failure={reason:?}");
+        failure(reason, index, total);
         return Err(bad());
     }
     accepted.extend(independent);
@@ -585,7 +590,10 @@ mod tests {
         use crate::inference::NemoProductFailure;
         for (raw, expected) in [
             (bad, NemoProductFailure::Utf8Span),
-            (conflict, NemoProductFailure::IndependentRuleOverlap),
+            (
+                conflict,
+                NemoProductFailure::IndependentRulePreservedContent,
+            ),
         ] {
             let mut observed = ObservedReplay {
                 replay: Replay(Some(NemoOutput {
@@ -656,7 +664,7 @@ mod tests {
             source: DetectionSource::Rule,
             identity: None,
         };
-        let run = |value, accepted, pending| {
+        let run = |value, accepted, pending, reason| {
             let mut observed = None;
             let result = integrate(
                 text.as_bytes(),
@@ -676,29 +684,25 @@ mod tests {
                 result,
                 Err(TxtError::Inference(InferenceError::IncompleteAnalysis))
             ));
-            assert_eq!(
-                observed,
-                Some((
-                    crate::inference::NemoProductFailure::IndependentRuleOverlap,
-                    0,
-                    1
-                ))
-            );
+            assert_eq!(observed, Some((reason, 0, 1)));
         };
         run(
             "Plaideur associé",
             vec![],
             vec![rule("Plaideur", Category::Email)],
+            NemoProductFailure::IndependentRuleReviewPending,
         );
         run(
             "Plaideur associé",
             vec![rule("Plaideur", Category::Location)],
             vec![],
+            NemoProductFailure::IndependentRuleUnverified,
         );
         run(
             "Plaideur associé",
             vec![rule("Plai", Category::Email)],
             vec![],
+            NemoProductFailure::IndependentRuleUnsafeBoundary,
         );
     }
 }

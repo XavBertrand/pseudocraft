@@ -2001,19 +2001,27 @@ describe("NeMo desktop entry", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
-  it("shows a revision-local, allow-listed NeMo diagnosis without opening another review", async () => {
+  it.each([
+    ["post_detection", "regex_timed_out", "Contrôles après la détection", "délai des règles locales dépassé"],
+    ["mapping", "independent_rule_review_pending", "Conversion des mentions", "une règle indépendante attend elle-même une décision"],
+    ["mapping", "independent_rule_unverified", "Conversion des mentions", "la règle indépendante ne garantit pas un masque obligatoire"],
+    ["mapping", "independent_rule_preserved_content", "Conversion des mentions", "le chevauchement touche une zone réservée à la conservation"],
+    ["mapping", "independent_rule_unsafe_boundary", "Conversion des mentions", "la découpe ne garantit pas une restauration exacte"],
+  ])("shows a local NeMo diagnosis (%s, %s) without opening another review", async (phase, reason, title, explanation) => {
     const service = backend();
     // Even a stale frontend preference cannot turn a typed native failure into a review.
     vi.mocked(service.pickDocument).mockRejectedValueOnce({
       nemo_failure: {
-        phase: "post_detection", reason: "regex_timed_out",
+        phase, reason,
         progress: { phase: "detection", completed: 12, total: 12, retries: 0 },
         raw_error: "secret@example.invalid",
       },
     });
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    expect(await screen.findByText(/Contrôles après la détection.*délai des règles locales dépassé.*12\/12/)).toBeTruthy();
+    const diagnostic = await screen.findByText(new RegExp(`${title}.*${explanation}.*12/12`));
+    expect(diagnostic.textContent).toContain(`[${reason}]`);
+    expect(diagnostic.textContent).toContain("Aucun export n’est possible");
     expect(screen.queryByText(/secret@example.invalid/)).toBeNull();
     expect(service.review).not.toHaveBeenCalled();
     expect(service.approve).not.toHaveBeenCalled();
