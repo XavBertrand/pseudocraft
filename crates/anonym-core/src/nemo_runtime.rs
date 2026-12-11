@@ -2,7 +2,10 @@
 //! here; nothing in this layer maps business labels, assigns aliases, or edits
 //! a document. The application must supply locally verified model paths.
 use crate::{inference::direct::initialize_pinned_runtime, txt::contextual::nemo_qwen::NemoQwen};
-use nemo_gliner2_qualification::{n6, native, nemo_wire::Stage};
+use nemo_gliner2_qualification::{
+    n6, native,
+    nemo_wire::{Completion, Stage},
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,8 +180,9 @@ fn native_pipeline_failure(error: &str) -> NemoFailureContext {
         "invalid augmentation response object" => NemoFailureContext::AugmentationObject,
         "invalid augmentation response schema" => NemoFailureContext::AugmentationSchema,
         "augmentation item has empty value or label" => NemoFailureContext::AugmentationEmptyField,
-        message if message.starts_with("no structured message: ")
-            || message.starts_with("unsupported fenced JSON repair: ") =>
+        message
+            if message.starts_with("no structured message: ")
+                || message.starts_with("unsupported fenced JSON repair: ") =>
         {
             NemoFailureContext::AugmentationJson
         }
@@ -192,8 +196,74 @@ pub fn analyze_with_failure_report(
     models: &NemoModelPaths,
     profile: &NemoLlmProfile,
     cancel: &AtomicBool,
+    progress: impl FnMut(NemoProgress),
+    failure_report: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    let mut model = None;
+    let cancelled = || cancel.load(Ordering::Acquire);
+    analyze_with_completion(
+        source,
+        models,
+        profile,
+        cancel,
+        progress,
+        failure_report,
+        |_, prompt| {
+            if model.is_none() {
+                model = Some(NemoQwen::load(&models.qwen)?);
+            }
+            model
+                .as_ref()
+                .ok_or(NemoRuntimeError::Inference)?
+                .complete(prompt, profile, &cancelled)
+        },
+    )
+}
+
+// Qualification cannot inject arbitrary responses into document analysis. This
+// entry point supplies exactly one intentionally incomplete augmentation, even
+// though its JSON object can be parsed (the item lacks the required label).
+#[cfg(feature = "nemo-qualification")]
+#[doc(hidden)]
+pub fn analyze_truncated_augmentation_witness(
+    source: &str,
+    models: &NemoModelPaths,
+    failure_report: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    use nemo_gliner2_qualification::nemo_wire::digest;
+
+    analyze_with_completion(
+        source,
+        models,
+        &NemoLlmProfile::default(),
+        &AtomicBool::new(false),
+        |_| {},
+        failure_report,
+        |stage, prompt| {
+            let (finish_reason, reply) = match stage {
+                Stage::Validation => ("stop", r#"{"decisions":[]}"#),
+                Stage::Augmentation => ("length", r#"{"entities":[{"value":"Aïcha Lemarrec"}]}"#),
+            };
+            Ok(Completion {
+                wire_prompt_sha256: digest(prompt),
+                rendered_prompt_sha256: String::new(),
+                finish_reason: finish_reason.to_owned(),
+                prompt_tokens: None,
+                reply: reply.to_owned(),
+                usage: None,
+            })
+        },
+    )
+}
+
+fn analyze_with_completion(
+    source: &str,
+    models: &NemoModelPaths,
+    profile: &NemoLlmProfile,
+    cancel: &AtomicBool,
     mut progress: impl FnMut(NemoProgress),
     mut failure_report: impl FnMut(NemoFailureContext),
+    mut complete: impl FnMut(Stage, &str) -> Result<Completion, NemoRuntimeError>,
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     let cancelled = || cancel.load(Ordering::Acquire);
     if cancelled() {
@@ -210,7 +280,6 @@ pub fn analyze_with_failure_report(
     });
     initialize_pinned_runtime(&models.ort_library)
         .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
-    let mut model = None;
     let mut failure = None;
     let mut validation_unfinished = false;
     let mut augmentation_unfinished = false;
@@ -222,19 +291,13 @@ pub fn analyze_with_failure_report(
         &cancelled,
         &mut progress,
         |stage, prompt| {
-            let completion = (|| {
-                if model.is_none() {
-                    model = Some(NemoQwen::load(&models.qwen)?);
-                }
-                model
-                    .as_ref()
-                    .ok_or(NemoRuntimeError::Inference)?
-                    .complete(prompt, profile, &cancelled)
-            })();
+            let completion = complete(stage, prompt);
             match completion.as_ref() {
                 Ok(response) => match stage {
                     Stage::Validation => validation_unfinished |= response.finish_reason != "stop",
-                    Stage::Augmentation => augmentation_unfinished = response.finish_reason != "stop",
+                    Stage::Augmentation => {
+                        augmentation_unfinished = response.finish_reason != "stop"
+                    }
                 },
                 Err(error) => failure = Some(*error),
             }

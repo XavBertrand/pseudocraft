@@ -123,32 +123,41 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             &self.llm,
             self.cancel,
             &mut self.progress,
-            |context| eprintln!("Windows NeMo synthetic qualification: failure_context={context:?}"),
+            |context| {
+                eprintln!("Windows NeMo synthetic qualification: failure_context={context:?}")
+            },
         );
-        let analysis = result.map_err(|error| {
-            #[cfg(test)]
-            eprintln!("Windows NeMo synthetic qualification: runtime_error={error:?}");
-            match error {
-                NemoRuntimeError::Cancelled => InferenceError::Cancelled,
-                NemoRuntimeError::ModelUnavailable => InferenceError::MissingAsset,
-                _ => InferenceError::IncompleteAnalysis,
-            }
-        })?;
-        Ok(Some(NemoOutput {
-            profile: self.profile,
-            entities: analysis
-                .entities
-                .into_iter()
-                .map(|entity| NemoEntity {
-                    start: entity.start,
-                    end: entity.end,
-                    label: entity.label,
-                    source: entity.source,
-                    score: entity.score,
-                })
-                .collect(),
-        }))
+        finish_native_analysis(self.profile, result)
     }
+}
+
+fn finish_native_analysis(
+    profile: NemoProfile,
+    result: Result<nemo_runtime::NemoAnalysis, NemoRuntimeError>,
+) -> Result<Option<NemoOutput>, InferenceError> {
+    let analysis = result.map_err(|error| {
+        #[cfg(test)]
+        eprintln!("Windows NeMo synthetic qualification: runtime_error={error:?}");
+        match error {
+            NemoRuntimeError::Cancelled => InferenceError::Cancelled,
+            NemoRuntimeError::ModelUnavailable => InferenceError::MissingAsset,
+            _ => InferenceError::IncompleteAnalysis,
+        }
+    })?;
+    Ok(Some(NemoOutput {
+        profile,
+        entities: analysis
+            .entities
+            .into_iter()
+            .map(|entity| NemoEntity {
+                start: entity.start,
+                end: entity.end,
+                label: entity.label,
+                source: entity.source,
+                score: entity.score,
+            })
+            .collect(),
+    }))
 }
 
 #[cfg(all(test, windows))]
@@ -157,6 +166,9 @@ mod tests {
     use anonym_core::txt::{Category, ReviewDecision};
     use anonym_service::Store;
     use std::{fs, path::PathBuf};
+
+    #[cfg(feature = "nemo-qualification")]
+    include!("nemo_negative_test.rs");
 
     #[test]
     #[ignore = "requires verified GLiNER2 graphs, ONNX Runtime and real Qwen"]
@@ -173,7 +185,10 @@ mod tests {
         let db = root.path().join("cases.db");
         let mut store = Store::open_test_native(&db).unwrap();
         let case = store.create_case("Synthetic NeMo qualification").unwrap();
-        let input = "FORMULAIRE FICTIF • Demande de communication. La signataire, Mme Aïcha Lemarrec, demande à Maître Émile de Vauclaire une copie du registre de la société Vigie d’Orbe. Une copie est adressée à aicha.lemarrec@example.test. Le délai de recours est de deux mois à compter de la réception. Le prix de la copie est fixé à 6,40 €.";
+        let input = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../scripts/windows-nemo-e2e/short-source.txt"
+        ));
         let source = root.path().join("synthetic.txt");
         fs::write(&source, input).unwrap();
         let cancel = AtomicBool::new(false);
@@ -204,6 +219,7 @@ mod tests {
         assert!(stages.contains(&NemoStage::Detection));
         assert!(stages.contains(&NemoStage::Validation));
         assert!(stages.contains(&NemoStage::Augmentation));
+        assert_eq!(stages.last(), Some(&NemoStage::Complete));
         let known = draft.report().clone();
         let plan = store
             .prepare_txt_review(&case.id, &case.active_revision, &mut draft)
@@ -227,18 +243,22 @@ mod tests {
         let preview = store
             .preview_txt(&case.id, &case.active_revision, &mut draft)
             .unwrap();
-        assert!(!preview.text.contains("aicha.lemarrec@example.test"));
-        assert!(preview.text.contains("6,40 €"));
+        assert!(!preview.text.contains("temoin@example.invalid"));
+        assert!(preview.text.contains("36,40 euros"));
         let destination = root.path().join("export.txt");
         let record = store
             .export_txt(&case.id, &case.active_revision, draft, &destination)
             .unwrap();
-        let written = fs::read_to_string(destination).unwrap();
-        assert_eq!(written, preview.text);
+        let written = fs::read(destination).unwrap();
+        assert_eq!(written, preview.text.as_bytes());
         drop(store);
         let reopened = Store::open_test_native(&db).unwrap();
         let revision = reopened.revision(&case.id, &record.revision_id).unwrap();
-        assert_eq!(revision.dictionary.restore(&written).plain_text, input);
+        let restored = revision
+            .dictionary
+            .restore(std::str::from_utf8(&written).unwrap())
+            .plain_text;
+        assert_eq!(restored.as_bytes(), input.as_bytes());
         println!("native_nemo_export_restores_exactly: preview, write, reopen and restore checked");
     }
 }

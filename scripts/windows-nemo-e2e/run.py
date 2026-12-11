@@ -97,9 +97,9 @@ def wait_for_tauri(driver):
 # Signed EdgeDriver loads the real executable. Python is just the hosted
 # WebDriver controller. All model calls, policy and preparation are native Rust.
 def exercise(args, driver):
-    fixture = "Mme Alice Martin signe. Contact : temoin@example.invalid. Montant : 36,40 euros.\n"
+    fixture = Path(__file__).with_name("short-source.txt").read_bytes()
     source = args.work / f"synthetic-nemo-{args.scenario}.txt"
-    with source.open("x", encoding="utf-8", newline="") as stream:
+    with source.open("xb") as stream:
         stream.write(fixture)
     driver.step("opening the staged application")
     driver.start(args.application)

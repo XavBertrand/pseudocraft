@@ -27,7 +27,7 @@ foreach ($file in $runtime.files.Keys) {
     if ($file.EndsWith('.dll')) { Copy-Item -LiteralPath $part -Destination $appAssets.FullName }
 }
 $probe = Join-Path $PSScriptRoot 'run.py'
-$build = & cargo test --locked -p anonymapp --features experimental --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run --message-format json
+$build = & cargo test --locked -p anonymapp --features experimental,nemo-qualification --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run --message-format json
 $testBinaries = @($build | ForEach-Object {
     $record = $_ | ConvertFrom-Json
     if ($record.reason -eq 'compiler-artifact' -and $record.target.name -eq 'pseudocraft' -and
@@ -88,27 +88,52 @@ try {
         $env:PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR = Join-Path $root 'graphs'
         $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $root ('assets/' + $qwenPin.file)
         $env:PSEUDOCRAFT_NEMO_TEST_ORT_DLL = Join-Path $appAssets.FullName 'onnxruntime.dll'
-        $testName = 'experimental::nemo_engine::tests::native_nemo_export_restores_exactly'
-        # Keep libtest's streams open until the native process has really exited.
-        $stdout = Join-Path $root 'nemo-test.stdout'
-        $stderr = Join-Path $root 'nemo-test.stderr'
-        $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
-        $result = Get-Content -LiteralPath $stdout -Raw
-        Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
-        Write-Host $result
-        if ($process.ExitCode -ne 0 -or
-            $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
-            $result -notmatch 'native_nemo_export_restores_exactly: preview, write, reopen and restore checked') {
-            throw 'The exact native Windows round-trip test did not pass.'
+        $checks = @(
+            @{
+                stem = 'native-round-trip'
+                suffix = 'native_nemo_export_restores_exactly'
+                marker = 'native_nemo_export_restores_exactly: preview, write, reopen and restore checked'
+            },
+            @{
+                stem = 'native-truncation-refusal'
+                suffix = 'native_nemo_truncated_augmentation_refuses_export'
+                marker = 'native_nemo_truncated_augmentation_refuses_export: refused without writing'
+            }
+        )
+        foreach ($check in $checks) {
+            try {
+                $testName = 'experimental::nemo_engine::tests::' + $check.suffix
+                # Keep libtest's streams open until the native process has really exited.
+                $stdout = Join-Path $root ($check.stem + '.stdout')
+                $stderr = Join-Path $root ($check.stem + '.stderr')
+                $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
+                    -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
+                $result = Get-Content -LiteralPath $stdout -Raw
+                Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
+                Write-Host $result
+                if ($process.ExitCode -ne 0 -or
+                    $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
+                    $result -notmatch [Regex]::Escape($check.marker)) {
+                    throw 'The exact native Windows test did not pass.'
+                }
+                $proof = [ordered]@{
+                    candidate = $env:GITHUB_SHA
+                    exact_test = $testName
+                    offline_outbound_test_rule = $true
+                    test_sha256 = $testHash.ToLowerInvariant()
+                }
+                if ($check.stem -eq 'native-round-trip') {
+                    $proof['native_export_and_restoration'] = $true
+                    $proof['fixture_sha256'] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'short-source.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
+                } else {
+                    $proof['truncation_refused_without_writing'] = $true
+                }
+                $proof | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
+            } catch {
+                $failed.Add($check.stem)
+                Write-Host "Native NeMo qualification failed ($($check.stem)): $_"
+            }
         }
-        [ordered]@{
-            candidate = $env:GITHUB_SHA
-            exact_test = $testName
-            native_export_and_restoration = $true
-            offline_outbound_test_rule = $true
-            test_sha256 = $testHash.ToLowerInvariant()
-        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'native-round-trip.json') -Encoding utf8NoBOM
     } catch {
         $failed.Add('native NeMo export and restoration')
         Write-Host "Native NeMo qualification failed: $_"

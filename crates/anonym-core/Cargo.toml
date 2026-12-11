@@ -25,6 +25,7 @@ native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []
 local-llm = ["dep:llama-cpp-2"]
 nemo-runtime = ["native", "local-llm", "dep:nemo-gliner2-qualification"]
+nemo-qualification = ["nemo-runtime"]
 
 [[example]]
 name = "m3a_synthetic"

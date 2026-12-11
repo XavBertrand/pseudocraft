@@ -5,6 +5,29 @@ consomme ni le lot indépendant final ni des documents privés. Les preuves
 Windows sont à rattacher au SHA exact du candidat : la présence du script ne
 signifie pas qu'un essai Windows a réussi.
 
+## Résultat observé sur le témoin natif long
+
+Sur `8a4f5d6`, le [job Windows](https://github.com/XavBertrand/pseudocraft/actions/runs/48678732112/job/149623595702)
+a validé le build, les empreintes des modèles et les trois parcours WebView2 :
+M8 par défaut, NeMo référence et NeMo juridique français. Les
+[preuves synthétiques](https://github.com/XavBertrand/pseudocraft/actions/runs/48678732112/artifacts/16473741109)
+ne contiennent ni données privées ni fichiers de modèles.
+
+**Limite de Qwen 1.5B observée.** Sur le témoin natif long, la détection et
+la validation ont terminé. La génération d’augmentation a été tronquée et
+rejetée par le schéma (`AugmentationTruncated` et `AugmentationSchema`).
+L’analyse est restée incomplète (`InvalidOutput`) et aucun export n’a été
+écrit. Ce résultat n’est ni une qualification de la restauration de ce
+témoin, ni un verdict général sur la couverture métier ou sur d’autres
+modèles.
+
+La qualification native distingue deux preuves : le refus sans écriture sur
+le témoin long avec une réponse tronquée injectée de manière déterministe,
+et l’export puis la restauration octet pour octet du témoin court commun
+avec WebView2, avec GLiNER2 et Qwen réels. Les deux contrôles doivent passer
+sur le SHA candidat. Le succès du témoin court n’efface pas l’échec réel de
+Qwen sur le témoin long.
+
 ## Compiler localement sous Windows 11 x64
 
 Depuis un clone sur un disque Windows local : PowerShell 7.4+, Node.js 24 x64,
@@ -22,7 +45,8 @@ Pour tester un candidat déjà qualifié, substituer son SHA exact à
 `origin/feat/nemo-compatible-engine`. Le script existant assemble
 l'application, ONNX Runtime vérifié et PDFium confiné ; le ZIP portable ne
 contient pas de poids. Lire le chemin exact affiché par le script en fin de
-build, extraire intégralement le ZIP et lancer son `PseudoCraft.exe`.
+build : `PseudoCraft-Windows-x64-Portable-DEV.zip`. Extraire intégralement
+l’archive et lancer son `PseudoCraft.exe`.
 
 ## Modèles privés, sans publier un pack GLiNER2
 
@@ -37,7 +61,12 @@ checkpoint et le convertisseur strictement épinglés dans
 empreintes de la qualification ; ne pas utiliser une autre conversion
 uniquement parce que son nom est identique. Un poste qui dispose déjà des
 fichiers validés n'a besoin ni du convertisseur ni d'une connexion pour
-analyser des documents.
+analyser des documents. Suivre la
+[recette du pack privé](README.models.md#préparer-puis-importer-le-pack-privé),
+décompresser le ZIP éventuel, puis sélectionner le dossier via **Importer GLiNER2**
+dans les options du moteur NeMo. Le GGUF Qwen existant peut être téléchargé
+après sélection explicite du moteur ou importé comme pour M8, avant de couper
+le réseau.
 
 ## Ce que couvre le workflow Windows
 
@@ -58,8 +87,12 @@ analyser des documents.
 - Blocage Windows Firewall du flux sortant du programme exact et du binaire
   de test natif, sans couper les connexions du runner ni des autres processus.
   Les modèles sont préinstallés au moment de ce test, sans service d'inférence.
-- Test Rust Windows séparé, nommé explicitement, pour l'export et la
-  restauration avec le véritable moteur, les modèles épinglés et le stockage
-  protégé. Le pilote de dialogue Save historique n'est pas modifié.
+  Ce blocage vise NeMo ; le témoin M8 par défaut précède le blocage de
+  l’application pour conserver son scénario de démarrage habituel.
+- Deux tests Rust Windows séparés, chacun ciblé par son nom : export écrit,
+  réouverture et restauration exacte via le stockage protégé DPAPI avec les
+  deux modèles réels, et refus sans écriture d’une réponse tronquée injectée.
+  Les trois scénarios WebView2 restent requis. Le pilote de dialogue Save
+  historique n’est pas modifié.
 - Noms de scénarios, états, SHA et verdicts uniquement dans l'artéfact ; pas de
   contenu de document, modèle, DLL, binaire ni fichier d'export.
