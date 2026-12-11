@@ -125,6 +125,20 @@ jobs:
             if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The protected service test did not run exactly once: $case" }
             $proof[$case] = $true
           }
+          foreach ($case in 'long_seeded_overlap_keeps_independent_masks_and_requires_neutral_reviews',
+                            'optional_rule_overlap_through_session_detect_handles_successive_labeled_rules',
+                            'optional_person_group_requires_proof_for_every_original_guard_match') {
+            $log = & cargo test --locked -p anonym-core --lib --release --target $target $case
+            $log | Write-Host
+            if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The synthetic NeMo overlap test did not run exactly once: $case" }
+            $proof[$case] = $true
+          }
+          $case = 'experimental_capture_dpapi_rejects_tampering_and_unrelated_envelopes'
+          $log = & cargo test --locked -p anonym-service --lib --release --features neural-replay --target $target $case
+          $log | Write-Host
+          if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The experimental capture DPAPI test did not run exactly once: $case" }
+          $proof[$case] = $true
+          cargo check --locked -p anonym-service --release --features neural-replay --example nemo_capture_replay --target $target
           $case = 'historical_markdown_replays_pending_recategorization_and_mapping_after_restart'
           $log = & cargo test --locked -p anonymapp --bin pseudocraft --release --features experimental --target $target $case
           $log | Write-Host

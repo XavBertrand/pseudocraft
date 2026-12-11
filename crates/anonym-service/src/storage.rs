@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{path::Path, time::Duration};
 use zeroize::Zeroizing;
 
+#[cfg(all(windows, feature = "neural-replay"))]
+pub(crate) mod experimental_capture;
 #[cfg(windows)]
 mod windows;
 

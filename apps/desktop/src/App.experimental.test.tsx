@@ -2005,6 +2005,7 @@ describe("NeMo desktop entry", () => {
     ["post_detection", "regex_timed_out", "Contrôles après la détection", "délai des règles locales dépassé"],
     ["mapping", "independent_rule_review_pending", "Conversion des mentions", "une règle indépendante attend elle-même une décision"],
     ["mapping", "independent_rule_unverified", "Conversion des mentions", "la règle indépendante ne garantit pas un masque obligatoire"],
+    ["mapping", "independent_rule_guard_anchor", "Conversion des mentions", "le regroupement pourrait retirer une protection ailleurs dans le document"],
     ["mapping", "independent_rule_preserved_content", "Conversion des mentions", "le chevauchement touche une zone réservée à la conservation"],
     ["mapping", "independent_rule_unsafe_boundary", "Conversion des mentions", "la découpe ne garantit pas une restauration exacte"],
   ])("shows a local NeMo diagnosis (%s, %s) without opening another review", async (phase, reason, title, explanation) => {

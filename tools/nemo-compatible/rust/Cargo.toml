@@ -10,6 +10,7 @@ publish = false
 [features]
 default = ["detector-proof", "replay-float-roundtrip"]
 cuda = []
+experimental-capture = []
 detector-proof = []
 replay-float-roundtrip = ["serde_json/float_roundtrip"]
 qualification-diagnostics = []

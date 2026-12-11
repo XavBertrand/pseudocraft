@@ -374,7 +374,7 @@ impl From<InferenceError> for TxtError {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<(&str, bool), TxtError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<(&str, bool), TxtError> {
     let (body, bom) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
         Some(body) => (body, true),
         None => (bytes, false),

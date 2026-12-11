@@ -80,6 +80,15 @@ impl Runtime {
         Self::cpu(dir, 1, false)
     }
 
+    #[cfg(feature = "experimental-capture")]
+    pub(crate) fn from_paths_for_capture(dir: &str, library: &str) -> Result<Self> {
+        ort::init_from(library)
+            .with_name("nemo-experimental-capture-cpu")
+            .with_telemetry(false)
+            .commit()?;
+        Self::from_initialized_path(Path::new(dir))
+    }
+
     /// Reuse the application's verified, process-global ORT runtime.
     pub fn from_initialized_path(dir: &Path) -> Result<Self> {
         Self::cpu(dir, cpu_threads(), true)
@@ -138,6 +147,17 @@ impl Runtime {
         labels: &[(String, Vec<String>)],
         entities: &mut [EntityMap],
     ) -> Result<()> {
+        self.detect_with_heads(rows, windows, labels, entities, |_, _, _, _, _| Ok(()))
+    }
+
+    pub(crate) fn detect_with_heads(
+        &self,
+        rows: &[Row],
+        windows: &[Window],
+        labels: &[(String, Vec<String>)],
+        entities: &mut [EntityMap],
+        head: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]) -> Result<()>,
+    ) -> Result<()> {
         let width = rows
             .iter()
             .map(|row| row.ids.len())
@@ -161,7 +181,7 @@ impl Runtime {
             labels,
             entities,
             |_, _| {},
-            |_, _, _, _, _| {},
+            head,
         )
     }
 
@@ -206,6 +226,7 @@ impl Runtime {
                     span_logits: proof(span_shape, raw),
                     threshold_bytes_sha256: format!("{:x}", selected.finalize()),
                 });
+                Ok(())
             },
         )?;
         Ok((encoder.ok_or("missing encoder proof")?, heads))
@@ -222,7 +243,7 @@ impl Runtime {
         labels: &[(String, Vec<String>)],
         entities: &mut [EntityMap],
         mut encoder_evidence: impl FnMut(&[i64], &[f32]),
-        mut head_evidence: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]),
+        mut head_evidence: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]) -> Result<()>,
     ) -> Result<()> {
         let outputs = self
             .encoder
@@ -258,65 +279,95 @@ impl Runtime {
                 .head
                 .run(ort::inputs! { "tokens" => tokens, "schema" => schema }?)?;
             let (count_shape, scores) = outputs["count_logits"].try_extract_raw_tensor::<f32>()?;
-            if !matches!(count_shape, [1, _])
-                || scores.is_empty()
-                || scores.iter().any(|score| !score.is_finite())
-            {
-                return Err("invalid count logits".into());
-            }
-            let count = scores
-                .iter()
-                .enumerate()
-                .fold(0, |best, (i, &v)| if v > scores[best] { i } else { best });
             let (span_shape, raw) = outputs["span_logits"].try_extract_raw_tensor::<f32>()?;
-            if span_shape
-                != [
-                    i64::try_from(labels.len())?,
-                    i64::try_from(row.words.len())?,
-                    8,
-                ]
-                || raw.len() != labels.len() * row.words.len() * 8
-            {
-                return Err("invalid span logits".into());
-            }
-            head_evidence(count, count_shape, scores, span_shape, raw);
-            if count == 0 {
-                continue;
-            }
-            let word_width = row.words.len() * 8;
-            for (index, &logit) in raw.iter().enumerate() {
-                let score = span_score(logit);
-                if score.is_nan() || score < THRESHOLD {
-                    continue;
-                }
-                let label_index = index / word_width;
-                let start = (index % word_width) / 8;
-                let end = start + (index % 8);
-                if let Some((char, utf8)) = grounded(row, window, start, end)? {
-                    for label in &labels[label_index].1 {
-                        use std::collections::btree_map::Entry;
-                        let entry = entities[window.document].entry((char, label.clone()));
-                        let entity = || Entity {
-                            char,
-                            utf8,
-                            label: label.clone(),
-                            score,
-                        };
-                        match entry {
-                            Entry::Vacant(slot) => {
-                                slot.insert(entity());
-                            }
-                            Entry::Occupied(mut slot) if score > slot.get().score => {
-                                slot.insert(entity());
-                            }
-                            Entry::Occupied(_) => {}
-                        }
-                    }
-                }
-            }
+            let count = validate_heads(row, labels, count_shape, scores, span_shape, raw)?;
+            head_evidence(count, count_shape, scores, span_shape, raw)?;
+            decode_heads(
+                row,
+                window,
+                labels,
+                count,
+                raw,
+                &mut entities[window.document],
+            )?;
         }
         Ok(())
     }
+}
+
+pub(crate) fn validate_heads(
+    row: &Row,
+    labels: &[(String, Vec<String>)],
+    count_shape: &[i64],
+    scores: &[f32],
+    span_shape: &[i64],
+    raw: &[f32],
+) -> Result<usize> {
+    if !matches!(count_shape, [1, _])
+        || scores.is_empty()
+        || scores.iter().any(|score| !score.is_finite())
+    {
+        return Err("invalid count logits".into());
+    }
+    if span_shape
+        != [
+            i64::try_from(labels.len())?,
+            i64::try_from(row.words.len())?,
+            8,
+        ]
+        || raw.len() != labels.len() * row.words.len() * 8
+    {
+        return Err("invalid span logits".into());
+    }
+    Ok(scores
+        .iter()
+        .enumerate()
+        .fold(0, |best, (i, &v)| if v > scores[best] { i } else { best }))
+}
+
+pub(crate) fn decode_heads(
+    row: &Row,
+    window: &Window,
+    labels: &[(String, Vec<String>)],
+    count: usize,
+    raw: &[f32],
+    entities: &mut EntityMap,
+) -> Result<()> {
+    if count == 0 {
+        return Ok(());
+    }
+    let word_width = row.words.len() * 8;
+    for (index, &logit) in raw.iter().enumerate() {
+        let score = span_score(logit);
+        if score.is_nan() || score < THRESHOLD {
+            continue;
+        }
+        let label_index = index / word_width;
+        let start = (index % word_width) / 8;
+        let end = start + (index % 8);
+        if let Some((char, utf8)) = grounded(row, window, start, end)? {
+            for label in &labels[label_index].1 {
+                use std::collections::btree_map::Entry;
+                let entry = entities.entry((char, label.clone()));
+                let entity = || Entity {
+                    char,
+                    utf8,
+                    label: label.clone(),
+                    score,
+                };
+                match entry {
+                    Entry::Vacant(slot) => {
+                        slot.insert(entity());
+                    }
+                    Entry::Occupied(mut slot) if score > slot.get().score => {
+                        slot.insert(entity());
+                    }
+                    Entry::Occupied(_) => {}
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// ORT's CUDA arena and device allocation failures can carry the same

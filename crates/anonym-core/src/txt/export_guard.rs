@@ -99,7 +99,7 @@ fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, 
     Ok(keys)
 }
 
-fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
+pub(super) fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
     let keys = name_keys(text, known)?;
     if keys.is_empty() {
         return Ok(Vec::new());

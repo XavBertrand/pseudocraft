@@ -23,6 +23,7 @@ const reasons = {
   utf8_span: ["bornes UTF-8 invalides", "invalid UTF-8 bounds"],
   independent_rule_overlap: ["chevauchement non résolu avec une règle indépendante", "unresolved overlap with an independent rule"],
   independent_rule_review_pending: ["une règle indépendante attend elle-même une décision", "an independent rule itself requires review"],
+  independent_rule_guard_anchor: ["le regroupement pourrait retirer une protection ailleurs dans le document", "grouping could remove a protection elsewhere in the document"],
   independent_rule_unverified: ["la règle indépendante ne garantit pas un masque obligatoire", "the independent rule does not provide a verified mandatory mask"],
   independent_rule_preserved_content: ["le chevauchement touche une zone réservée à la conservation", "the overlap intersects content reserved for preservation"],
   independent_rule_unsafe_boundary: ["la découpe ne garantit pas une restauration exacte", "splitting at this boundary cannot guarantee exact restoration"],

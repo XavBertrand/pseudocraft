@@ -32,7 +32,7 @@ static WORDS: LazyLock<Regex> = LazyLock::new(|| {
     )).expect("fixed GLiNER2 word regex")
 });
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub struct Window {
     pub document: usize,
     pub byte: [usize; 2],
@@ -177,40 +177,48 @@ impl Processor {
             self.extend(token, &mut ids)?;
         }
         self.extend("[SEP_TEXT]", &mut ids)?;
-        let mut model_text = source.to_owned();
-        if !source.ends_with(['.', '!', '?']) {
-            model_text.push('.');
-        }
-        let to_char = offsets(&model_text);
-        let mut words = Vec::new();
+        let mut row = geometry_row(source);
         let mut text_indices = Vec::new();
-        let mut starts = Vec::new();
-        let mut ends = Vec::new();
-        let mut byte_spans = Vec::new();
-        for word in WORDS.find_iter(&model_text) {
-            let lower = word.as_str().to_lowercase();
-            starts.push(to_char[word.start()]);
-            ends.push(to_char[word.end()]);
-            byte_spans.push([word.start(), word.end()]);
+        for lower in &row.words {
             text_indices.push(ids.len());
-            self.extend(&lower, &mut ids)?;
-            words.push(lower);
+            self.extend(lower, &mut ids)?;
         }
         if text_indices.iter().any(|&i| i >= ids.len()) {
             return Err("word has no accessible first-subtoken representation".into());
         }
-        Ok(Row {
-            ids,
-            schema,
-            markers,
-            text_indices,
-            words,
-            starts,
-            ends,
-            byte_spans,
-            model_text,
-        })
+        row.ids = ids;
+        row.schema = schema;
+        row.markers = markers;
+        row.text_indices = text_indices;
+        Ok(row)
     }
+}
+
+/// Exact source geometry independently of the tokenizer or runtime.
+pub(crate) fn geometry_row(source: &str) -> Row {
+    let mut model_text = source.to_owned();
+    if !source.ends_with(['.', '!', '?']) {
+        model_text.push('.');
+    }
+    let to_char = offsets(&model_text);
+    let mut row = Row {
+        ids: Vec::new(),
+        schema: Vec::new(),
+        markers: Vec::new(),
+        text_indices: Vec::new(),
+        words: Vec::new(),
+        starts: Vec::new(),
+        ends: Vec::new(),
+        byte_spans: Vec::new(),
+        model_text,
+    };
+    for word in WORDS.find_iter(&row.model_text) {
+        row.words.push(word.as_str().to_lowercase());
+        row.starts.push(to_char[word.start()]);
+        row.ends.push(to_char[word.end()]);
+        row.byte_spans.push([word.start(), word.end()]);
+    }
+    row
 }
 
 #[derive(Debug, Serialize)]

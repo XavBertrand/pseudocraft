@@ -29,7 +29,7 @@ fn array(value: &Value) -> Option<&[Value]> {
     Some(value.as_array()?.as_slice())
 }
 
-pub(super) fn project(
+pub(crate) fn project(
     source: &str,
     offsets: &[usize],
     trace: &Value,

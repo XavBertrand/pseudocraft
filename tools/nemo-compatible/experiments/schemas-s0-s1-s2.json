@@ -1,0 +1,1265 @@
+{
+  "schema_version": 1,
+  "status": "proposal-only-not-executed",
+  "pseudocraft_commit": "f57828df0009d6177a8be293cd4aaa2b1ec34ffc",
+  "fastino": {
+    "repo": "fastino/gliner2-privacy-filter-PII-multi",
+    "revision": "59894c087cb2923b01f337d4ee72f6ff84d5bdd6",
+    "card_size": 8517,
+    "card_sha256": "da48a205be5897b34547ed25d2088dfa5e5ca33359fd638c9933663fa38383bd"
+  },
+  "fixed": {
+    "threshold": 0.3,
+    "candidate_analysis_only": true,
+    "retain_baseline_pseudocraft_rules": true,
+    "retain_baseline_nemo_regex_scope": [
+      "email",
+      "credit_debit_card",
+      "ipv4",
+      "ipv6",
+      "mac_address",
+      "url"
+    ],
+    "no_implicit_human_decisions": true
+  },
+  "schemas": {
+    "S0": {
+      "native_order": [
+        "occupation",
+        "certificate_license_number",
+        "first_name",
+        "date_of_birth",
+        "ssn",
+        "medical_record_number",
+        "password",
+        "unique_id",
+        "phone_number",
+        "national_id",
+        "swift_bic",
+        "company_name",
+        "country",
+        "license_plate",
+        "tax_id",
+        "employee_id",
+        "pin",
+        "state",
+        "email",
+        "date_time",
+        "api_key",
+        "biometric_identifier",
+        "credit_debit_card",
+        "coordinate",
+        "device_identifier",
+        "city",
+        "postcode",
+        "bank_routing_number",
+        "vehicle_identifier",
+        "health_plan_beneficiary_number",
+        "url",
+        "ipv4",
+        "last_name",
+        "cvv",
+        "customer_id",
+        "date",
+        "user_name",
+        "street_address",
+        "ipv6",
+        "account_number",
+        "time",
+        "age",
+        "fax_number",
+        "county",
+        "gender",
+        "sexuality",
+        "political_view",
+        "race_ethnicity",
+        "religious_belief",
+        "language",
+        "blood_type",
+        "mac_address",
+        "http_cookie",
+        "employment_status",
+        "education_level",
+        "university",
+        "court_name",
+        "prison_detention_facility",
+        "nationality",
+        "degree",
+        "field_of_study",
+        "place_name",
+        "landmark",
+        "organization_name",
+        "monetary_amount"
+      ],
+      "model_order": [
+        "occupation",
+        "certificate_license_number",
+        "first_name",
+        "date_of_birth",
+        "ssn",
+        "medical_record_number",
+        "password",
+        "unique_id",
+        "phone_number",
+        "national_id",
+        "swift_bic",
+        "company_name",
+        "country",
+        "license_plate",
+        "tax_id",
+        "employee_id",
+        "pin",
+        "state_or_region",
+        "email",
+        "date_time",
+        "api_key",
+        "biometric_identifier",
+        "payment_card",
+        "coordinate",
+        "device_identifier",
+        "city",
+        "postal_code",
+        "routing_number",
+        "vehicle_identifier",
+        "health_plan_beneficiary_number",
+        "url",
+        "ipv4",
+        "last_name",
+        "cvv",
+        "customer_id",
+        "date",
+        "username",
+        "street_address",
+        "ipv6",
+        "account_number",
+        "time",
+        "age",
+        "fax_number",
+        "county",
+        "gender",
+        "sexuality",
+        "political_view",
+        "race_ethnicity",
+        "religious_belief",
+        "language",
+        "blood_type",
+        "mac_address",
+        "http_cookie",
+        "employment_status",
+        "education_level",
+        "university",
+        "court_name",
+        "prison_detention_facility",
+        "nationality",
+        "degree",
+        "field_of_study",
+        "place_name",
+        "landmark",
+        "organization_name",
+        "monetary_amount"
+      ]
+    },
+    "S1": {
+      "native_order": [
+        "occupation",
+        "certificate_license_number",
+        "first_name",
+        "date_of_birth",
+        "ssn",
+        "medical_record_number",
+        "password",
+        "unique_id",
+        "phone_number",
+        "national_id",
+        "swift_bic",
+        "company_name",
+        "country",
+        "license_plate",
+        "tax_id",
+        "employee_id",
+        "pin",
+        "state",
+        "email",
+        "date_time",
+        "api_key",
+        "biometric_identifier",
+        "credit_debit_card",
+        "coordinate",
+        "device_identifier",
+        "city",
+        "postcode",
+        "bank_routing_number",
+        "vehicle_identifier",
+        "health_plan_beneficiary_number",
+        "url",
+        "ipv4",
+        "last_name",
+        "cvv",
+        "customer_id",
+        "date",
+        "user_name",
+        "street_address",
+        "ipv6",
+        "account_number",
+        "time",
+        "age",
+        "fax_number",
+        "county",
+        "gender",
+        "sexuality",
+        "political_view",
+        "race_ethnicity",
+        "religious_belief",
+        "language",
+        "blood_type",
+        "mac_address",
+        "http_cookie",
+        "employment_status",
+        "education_level",
+        "university",
+        "court_name",
+        "prison_detention_facility",
+        "nationality",
+        "degree",
+        "field_of_study",
+        "place_name",
+        "landmark",
+        "organization_name",
+        "monetary_amount",
+        "full_name",
+        "middle_name",
+        "iban"
+      ],
+      "model_order": [
+        "occupation",
+        "certificate_license_number",
+        "first_name",
+        "date_of_birth",
+        "ssn",
+        "medical_record_number",
+        "password",
+        "unique_id",
+        "phone_number",
+        "national_id",
+        "swift_bic",
+        "company_name",
+        "country",
+        "license_plate",
+        "tax_id",
+        "employee_id",
+        "pin",
+        "state_or_region",
+        "email",
+        "date_time",
+        "api_key",
+        "biometric_identifier",
+        "payment_card",
+        "coordinate",
+        "device_identifier",
+        "city",
+        "postal_code",
+        "routing_number",
+        "vehicle_identifier",
+        "health_plan_beneficiary_number",
+        "url",
+        "ipv4",
+        "last_name",
+        "cvv",
+        "customer_id",
+        "date",
+        "username",
+        "street_address",
+        "ipv6",
+        "account_number",
+        "time",
+        "age",
+        "fax_number",
+        "county",
+        "gender",
+        "sexuality",
+        "political_view",
+        "race_ethnicity",
+        "religious_belief",
+        "language",
+        "blood_type",
+        "mac_address",
+        "http_cookie",
+        "employment_status",
+        "education_level",
+        "university",
+        "court_name",
+        "prison_detention_facility",
+        "nationality",
+        "degree",
+        "field_of_study",
+        "place_name",
+        "landmark",
+        "organization_name",
+        "monetary_amount",
+        "full_name",
+        "middle_name",
+        "iban"
+      ]
+    },
+    "S2": {
+      "model_order": [
+        "person",
+        "full_name",
+        "first_name",
+        "middle_name",
+        "last_name",
+        "date_of_birth",
+        "email",
+        "phone_number",
+        "address",
+        "street_address",
+        "city",
+        "state_or_region",
+        "postal_code",
+        "country",
+        "government_id",
+        "national_id_number",
+        "passport_number",
+        "drivers_license_number",
+        "license_number",
+        "tax_id",
+        "tax_number",
+        "bank_account",
+        "account_number",
+        "routing_number",
+        "iban",
+        "payment_card",
+        "card_number",
+        "card_expiry",
+        "card_cvv",
+        "username",
+        "ip_address",
+        "account_id",
+        "sensitive_account_id",
+        "password",
+        "secret",
+        "api_key",
+        "access_token",
+        "recovery_code",
+        "sensitive_date",
+        "document_date",
+        "expiration_date",
+        "transaction_date",
+        "company_name",
+        "organization_name",
+        "court_name",
+        "date",
+        "monetary_amount",
+        "employee_id",
+        "license_plate",
+        "swift_bic",
+        "url",
+        "mac_address",
+        "medical_record_number",
+        "health_plan_beneficiary_number"
+      ],
+      "fastino_card_order": [
+        "person",
+        "full_name",
+        "first_name",
+        "middle_name",
+        "last_name",
+        "date_of_birth",
+        "email",
+        "phone_number",
+        "address",
+        "street_address",
+        "city",
+        "state_or_region",
+        "postal_code",
+        "country",
+        "government_id",
+        "national_id_number",
+        "passport_number",
+        "drivers_license_number",
+        "license_number",
+        "tax_id",
+        "tax_number",
+        "bank_account",
+        "account_number",
+        "routing_number",
+        "iban",
+        "payment_card",
+        "card_number",
+        "card_expiry",
+        "card_cvv",
+        "username",
+        "ip_address",
+        "account_id",
+        "sensitive_account_id",
+        "password",
+        "secret",
+        "api_key",
+        "access_token",
+        "recovery_code",
+        "sensitive_date",
+        "document_date",
+        "expiration_date",
+        "transaction_date"
+      ],
+      "complement_order": [
+        "company_name",
+        "organization_name",
+        "court_name",
+        "date",
+        "monetary_amount",
+        "employee_id",
+        "license_plate",
+        "swift_bic",
+        "url",
+        "mac_address",
+        "medical_record_number",
+        "health_plan_beneficiary_number"
+      ],
+      "existing_route_alias_bridge": {
+        "username": "user_name",
+        "state_or_region": "state",
+        "postal_code": "postcode",
+        "routing_number": "bank_routing_number",
+        "payment_card": "credit_debit_card"
+      },
+      "shadow_business_proposal": [
+        {
+          "label": "person",
+          "origin": "Fastino",
+          "business_family": "Person",
+          "route": "R",
+          "note": "Générique : ne constitue ni preuve nominative ni ancrage."
+        },
+        {
+          "label": "full_name",
+          "origin": "Fastino",
+          "business_family": "Person",
+          "route": "R",
+          "note": "Portée complète ; pas de fusion par proximité."
+        },
+        {
+          "label": "first_name",
+          "origin": "Fastino",
+          "business_family": "Person",
+          "route": "R",
+          "note": "Prénom ; preuve sur l'occurrence, pas sur l'identité."
+        },
+        {
+          "label": "middle_name",
+          "origin": "Fastino",
+          "business_family": "Person",
+          "route": "R",
+          "note": "Prénom intermédiaire ou multiple, à distinguer d'un patronyme."
+        },
+        {
+          "label": "last_name",
+          "origin": "Fastino",
+          "business_family": "Person",
+          "route": "R",
+          "note": "Patronyme ; insuffisant pour lier des homonymes."
+        },
+        {
+          "label": "date_of_birth",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Naissance, distincte d'une date de procédure ; champ/règle historique."
+        },
+        {
+          "label": "email",
+          "origin": "Fastino",
+          "business_family": "Email",
+          "route": "C",
+          "note": "Règle email indépendante et regex NeMo."
+        },
+        {
+          "label": "phone_number",
+          "origin": "Fastino",
+          "business_family": "PhoneNumber",
+          "route": "C",
+          "note": "Corroboration format/contexte ; aucun propriétaire inféré."
+        },
+        {
+          "label": "address",
+          "origin": "Fastino",
+          "business_family": "Address",
+          "route": "K",
+          "note": "Adresse complète, domicile vs institution."
+        },
+        {
+          "label": "street_address",
+          "origin": "Fastino",
+          "business_family": "Address",
+          "route": "K",
+          "note": "Rue, sans absorber automatiquement ville/code postal."
+        },
+        {
+          "label": "city",
+          "origin": "Fastino",
+          "business_family": "Location",
+          "route": "K",
+          "note": "Ville, distincte de personne ou juridiction."
+        },
+        {
+          "label": "state_or_region",
+          "origin": "Fastino",
+          "business_family": "Location",
+          "route": "K",
+          "note": "État/région, préserve le rôle ; pont state."
+        },
+        {
+          "label": "postal_code",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Code postal distinct ; pas de masque d'un nombre seul ; pont postcode."
+        },
+        {
+          "label": "country",
+          "origin": "Fastino",
+          "business_family": "Location",
+          "route": "K",
+          "note": "Pays ; ne prouve pas une nationalité."
+        },
+        {
+          "label": "government_id",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Identifiant administratif ; contexte obligatoire, pas une CNI/NIR par défaut."
+        },
+        {
+          "label": "national_id_number",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "National ID, autres formats que CNI/NIR ; pas d'équivalence forcée."
+        },
+        {
+          "label": "passport_number",
+          "origin": "Fastino",
+          "business_family": "Passport",
+          "route": "C",
+          "note": "Prouver le champ et le format applicable."
+        },
+        {
+          "label": "drivers_license_number",
+          "origin": "Fastino",
+          "business_family": "DrivingLicence",
+          "route": "C",
+          "note": "Règles de permis indépendantes ; localisation du champ."
+        },
+        {
+          "label": "license_number",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Permis/certificat génériques ; références métier concurrentes."
+        },
+        {
+          "label": "tax_id",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Fiscal personnel vs identifiant public d'entreprise."
+        },
+        {
+          "label": "tax_number",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Éventuel doublon de tax_id, à analyser au même span."
+        },
+        {
+          "label": "bank_account",
+          "origin": "Fastino",
+          "business_family": "BankAccount",
+          "route": "C",
+          "note": "Compte bancaire seulement si corroboré, pas automatiquement IBAN."
+        },
+        {
+          "label": "account_number",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Compte/client/référence ; pas de nature financière forcée."
+        },
+        {
+          "label": "routing_number",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Routage distinct de BIC/IBAN ; pont bank_routing_number."
+        },
+        {
+          "label": "iban",
+          "origin": "Fastino",
+          "business_family": "Iban",
+          "route": "C",
+          "note": "Règle FR/registre et checksum selon branche, pas de validation par score."
+        },
+        {
+          "label": "payment_card",
+          "origin": "Fastino",
+          "business_family": "CreditCard",
+          "route": "C",
+          "note": "Regex et Luhn inchangés ; pont credit_debit_card."
+        },
+        {
+          "label": "card_number",
+          "origin": "Fastino",
+          "business_family": "CreditCard",
+          "route": "C",
+          "note": "Concurrent de payment_card ; un seul masque, pas de doublon."
+        },
+        {
+          "label": "card_expiry",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Date de carte, distinguer une échéance ordinaire."
+        },
+        {
+          "label": "card_cvv",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Chiffres courts : preuve de contexte de paiement."
+        },
+        {
+          "label": "username",
+          "origin": "Fastino",
+          "business_family": "Username",
+          "route": "K",
+          "note": "Compte vs nom civil ; pont user_name."
+        },
+        {
+          "label": "ip_address",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Adresse réseau v4/v6, pas adresse postale ; regex v4/v6 distinctes."
+        },
+        {
+          "label": "account_id",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Compte vs référence interne/public ; preuve de type."
+        },
+        {
+          "label": "sensitive_account_id",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Le nom du label ne prouve pas la sensibilité."
+        },
+        {
+          "label": "password",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Secret corroboré ; jamais de journal/pseudonyme ancre sur la valeur."
+        },
+        {
+          "label": "secret",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Secret potentiel ; contexte grammatical et technique nécessaire."
+        },
+        {
+          "label": "api_key",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Clé API, conserver protections et confinement."
+        },
+        {
+          "label": "access_token",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Jeton, distinct d'une référence littérale."
+        },
+        {
+          "label": "recovery_code",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Code court : ne pas masquer une référence sur seul score."
+        },
+        {
+          "label": "sensitive_date",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Type vague : contexte de date réellement personnelle."
+        },
+        {
+          "label": "document_date",
+          "origin": "Fastino",
+          "business_family": "—",
+          "route": "P",
+          "note": "Date de document, préserver sauf preuve indépendante sensible."
+        },
+        {
+          "label": "expiration_date",
+          "origin": "Fastino",
+          "business_family": "SensitiveData",
+          "route": "R",
+          "note": "Expiration de pièce/paiement vs échéance générique."
+        },
+        {
+          "label": "transaction_date",
+          "origin": "Fastino",
+          "business_family": "—",
+          "route": "P",
+          "note": "Date de transaction ; chronologie métier sauf protection indépendante."
+        },
+        {
+          "label": "company_name",
+          "origin": "Complément NeMo",
+          "business_family": "Organization",
+          "route": "R",
+          "note": "Société ; distinguer dénomination, personne embarquée et firme."
+        },
+        {
+          "label": "organization_name",
+          "origin": "Complément NeMo",
+          "business_family": "Organization",
+          "route": "R",
+          "note": "Organisation non déterminée ; ne pas postuler de propriétaire."
+        },
+        {
+          "label": "court_name",
+          "origin": "Complément NeMo",
+          "business_family": "Organization",
+          "route": "P",
+          "note": "Juridiction à préserver en FR ; conserver signe métier même si catégorie large concurrente."
+        },
+        {
+          "label": "date",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "P",
+          "note": "Date générique ; règle de naissance inchangée."
+        },
+        {
+          "label": "monetary_amount",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "P",
+          "note": "Montant métier ; distinguer montant et identifiant."
+        },
+        {
+          "label": "employee_id",
+          "origin": "Complément NeMo",
+          "business_family": "EmployeeId",
+          "route": "C",
+          "note": "Matricule de salarié ; contexte RH, format indéterminé seul."
+        },
+        {
+          "label": "license_plate",
+          "origin": "Complément NeMo",
+          "business_family": "LicensePlate",
+          "route": "C",
+          "note": "Immatriculation ; ne couvre pas automatiquement les VIN."
+        },
+        {
+          "label": "swift_bic",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "K",
+          "note": "BIC : code bancaire parfois public ; différent d'un compte de titulaire."
+        },
+        {
+          "label": "url",
+          "origin": "Complément NeMo",
+          "business_family": "Url",
+          "route": "K",
+          "note": "URL publique vs personnelle ; regex existante inchangée."
+        },
+        {
+          "label": "mac_address",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Vérification MAC existante ; ne recouvre pas tout identifiant d'appareil."
+        },
+        {
+          "label": "medical_record_number",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Identifiant de dossier médical, pas un identifiant juridique."
+        },
+        {
+          "label": "health_plan_beneficiary_number",
+          "origin": "Complément NeMo",
+          "business_family": "SensitiveData",
+          "route": "C",
+          "note": "Identifiant d'affiliation santé, pas un NIR par prédiction."
+        }
+      ],
+      "nemo_dispositions": [
+        {
+          "i": 1,
+          "native": "occupation",
+          "query": "occupation",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 2,
+          "native": "certificate_license_number",
+          "query": "certificate_license_number",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "license_number (conciliation de type nécessaire)"
+        },
+        {
+          "i": 3,
+          "native": "first_name",
+          "query": "first_name",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 4,
+          "native": "date_of_birth",
+          "query": "date_of_birth",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 5,
+          "native": "ssn",
+          "query": "ssn",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "national_id_number (ne prouve pas un NIR)"
+        },
+        {
+          "i": 6,
+          "native": "medical_record_number",
+          "query": "medical_record_number",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 7,
+          "native": "password",
+          "query": "password",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 8,
+          "native": "unique_id",
+          "query": "unique_id",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "account_id (seulement une partie)"
+        },
+        {
+          "i": 9,
+          "native": "phone_number",
+          "query": "phone_number",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 10,
+          "native": "national_id",
+          "query": "national_id",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "national_id_number / government_id"
+        },
+        {
+          "i": 11,
+          "native": "swift_bic",
+          "query": "swift_bic",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 12,
+          "native": "company_name",
+          "query": "company_name",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 13,
+          "native": "country",
+          "query": "country",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 14,
+          "native": "license_plate",
+          "query": "license_plate",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 15,
+          "native": "tax_id",
+          "query": "tax_id",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 16,
+          "native": "employee_id",
+          "query": "employee_id",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 17,
+          "native": "pin",
+          "query": "pin",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "password / recovery_code (PIN distinct, couverture à qualifier)"
+        },
+        {
+          "i": 18,
+          "native": "state",
+          "query": "state_or_region",
+          "disposition": "Pont historique vers Fastino",
+          "explanation": "—"
+        },
+        {
+          "i": 19,
+          "native": "email",
+          "query": "email",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 20,
+          "native": "date_time",
+          "query": "date_time",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "date / dates documentaires (pas des synonymes)"
+        },
+        {
+          "i": 21,
+          "native": "api_key",
+          "query": "api_key",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 22,
+          "native": "biometric_identifier",
+          "query": "biometric_identifier",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "aucune équivalence ; risque hors périmètre à contrôler"
+        },
+        {
+          "i": 23,
+          "native": "credit_debit_card",
+          "query": "payment_card",
+          "disposition": "Pont historique vers Fastino",
+          "explanation": "—"
+        },
+        {
+          "i": 24,
+          "native": "coordinate",
+          "query": "coordinate",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "aucune équivalence ; ville/adresse ne couvre pas des coordonnées GPS"
+        },
+        {
+          "i": 25,
+          "native": "device_identifier",
+          "query": "device_identifier",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "mac_address (sous-ensemble)"
+        },
+        {
+          "i": 26,
+          "native": "city",
+          "query": "city",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 27,
+          "native": "postcode",
+          "query": "postal_code",
+          "disposition": "Pont historique vers Fastino",
+          "explanation": "—"
+        },
+        {
+          "i": 28,
+          "native": "bank_routing_number",
+          "query": "routing_number",
+          "disposition": "Pont historique vers Fastino",
+          "explanation": "—"
+        },
+        {
+          "i": 29,
+          "native": "vehicle_identifier",
+          "query": "vehicle_identifier",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "license_plate (VIN distinct)"
+        },
+        {
+          "i": 30,
+          "native": "health_plan_beneficiary_number",
+          "query": "health_plan_beneficiary_number",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 31,
+          "native": "url",
+          "query": "url",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 32,
+          "native": "ipv4",
+          "query": "ipv4",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "ip_address + regex IPv4 maintenue"
+        },
+        {
+          "i": 33,
+          "native": "last_name",
+          "query": "last_name",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 34,
+          "native": "cvv",
+          "query": "cvv",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "card_cvv"
+        },
+        {
+          "i": 35,
+          "native": "customer_id",
+          "query": "customer_id",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "account_id (couverture partielle)"
+        },
+        {
+          "i": 36,
+          "native": "date",
+          "query": "date",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 37,
+          "native": "user_name",
+          "query": "username",
+          "disposition": "Pont historique vers Fastino",
+          "explanation": "—"
+        },
+        {
+          "i": 38,
+          "native": "street_address",
+          "query": "street_address",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 39,
+          "native": "ipv6",
+          "query": "ipv6",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "ip_address + regex IPv6 maintenue"
+        },
+        {
+          "i": 40,
+          "native": "account_number",
+          "query": "account_number",
+          "disposition": "Socle Fastino conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 41,
+          "native": "time",
+          "query": "time",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "heure seule non demandée ; conservation métier inchangée"
+        },
+        {
+          "i": 42,
+          "native": "age",
+          "query": "age",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 43,
+          "native": "fax_number",
+          "query": "fax_number",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "phone_number (fax spécifique non garanti)"
+        },
+        {
+          "i": 44,
+          "native": "county",
+          "query": "county",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "state_or_region (granularité différente)"
+        },
+        {
+          "i": 45,
+          "native": "gender",
+          "query": "gender",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 46,
+          "native": "sexuality",
+          "query": "sexuality",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 47,
+          "native": "political_view",
+          "query": "political_view",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 48,
+          "native": "race_ethnicity",
+          "query": "race_ethnicity",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 49,
+          "native": "religious_belief",
+          "query": "religious_belief",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 50,
+          "native": "language",
+          "query": "language",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 51,
+          "native": "blood_type",
+          "query": "blood_type",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 52,
+          "native": "mac_address",
+          "query": "mac_address",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 53,
+          "native": "http_cookie",
+          "query": "http_cookie",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "access_token/secret uniquement pour certains cookies"
+        },
+        {
+          "i": 54,
+          "native": "employment_status",
+          "query": "employment_status",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 55,
+          "native": "education_level",
+          "query": "education_level",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 56,
+          "native": "university",
+          "query": "university",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "organization_name, qualification du type perdue"
+        },
+        {
+          "i": 57,
+          "native": "court_name",
+          "query": "court_name",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 58,
+          "native": "prison_detention_facility",
+          "query": "prison_detention_facility",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "organization_name, type distinct"
+        },
+        {
+          "i": 59,
+          "native": "nationality",
+          "query": "nationality",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "country ne démontre pas une nationalité"
+        },
+        {
+          "i": 60,
+          "native": "degree",
+          "query": "degree",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 61,
+          "native": "field_of_study",
+          "query": "field_of_study",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "Aucun équivalent retenu ; éventuelle perte à relever, aucune règle supprimée"
+        },
+        {
+          "i": 62,
+          "native": "place_name",
+          "query": "place_name",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "city/country/state_or_region (couverture partielle)"
+        },
+        {
+          "i": 63,
+          "native": "landmark",
+          "query": "landmark",
+          "disposition": "Exclu du schéma neuronal S2 uniquement",
+          "explanation": "address (seulement si inclus en adresse)"
+        },
+        {
+          "i": 64,
+          "native": "organization_name",
+          "query": "organization_name",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        },
+        {
+          "i": 65,
+          "native": "monetary_amount",
+          "query": "monetary_amount",
+          "disposition": "Complément conservé",
+          "explanation": "—"
+        }
+      ]
+    }
+  }
+}

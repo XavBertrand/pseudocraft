@@ -28,8 +28,16 @@ GLiNER2 window, not the end of the analysis. In particular:
   reserved content (`independent_rule_preserved_content`), absence of a
   verified mandatory mask (`independent_rule_unverified`), or a split with
   no safe restoration boundary (`independent_rule_unsafe_boundary`). The
-  mapping policy, successful-review counters and fail-closed behavior are
-  unchanged. The displayed progress is an entity count, not a byte offset.
+  displayed progress is an entity count, not a byte offset.
+- A conflict with an optional automatic rule can be routed to review: linked
+  overlaps are grouped by their exact source spans, mandatory independent masks
+  remain separate, and the remaining portions require explicit neutral masking.
+  The original native entities and rule observations are not changed. Protected
+  content, unsafe boundaries and unresolved independent reviews remain blocked.
+  When grouping would remove a Person anchor, the existing name search must
+  prove there can be no lost protection outside mandatory masks or preserved
+  content; otherwise the import stops with `independent_rule_guard_anchor`.
+  No additional identifying information is included in this diagnostic.
 - `utf8_span`, `final_entity_contract`, or `review_preparation` are different
   paths. A generic `native_pipeline` is reported honestly if the reason is
   not distinguished. A `post_detection` phase through that path only means

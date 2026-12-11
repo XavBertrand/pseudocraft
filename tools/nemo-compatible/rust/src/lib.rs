@@ -2,6 +2,8 @@ pub mod nemo_regex;
 pub mod nemo_wire;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub mod augmentation;
+#[cfg(feature = "experimental-capture")]
+pub mod capture;
 pub mod infer;
 pub mod n6;
 pub mod native;

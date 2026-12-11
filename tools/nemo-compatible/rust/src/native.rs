@@ -70,6 +70,29 @@ fn reference_profile() -> Result<(Vec<String>, Recipes)> {
     ))
 }
 
+/// The native policy (including built-in regexes and LLM taxonomy) always
+/// uses the pinned reference schema, independently of experimental ONNX queries.
+pub(crate) fn reference_document(source: &str) -> Result<(Document, Recipes)> {
+    let (active, recipes) = reference_profile()?;
+    Ok((Document::native(source, active), recipes))
+}
+
+struct NativeInputs {
+    doc: Document,
+    recipes: Recipes,
+    model_labels: Vec<(String, Vec<String>)>,
+}
+
+fn native_inputs(source: &str, neural_query_labels: Option<&[String]>) -> Result<NativeInputs> {
+    let (doc, recipes) = reference_document(source)?;
+    let model_labels = labels(neural_query_labels.unwrap_or(&doc.detector.labels));
+    Ok(NativeInputs {
+        doc,
+        recipes,
+        model_labels,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DetectionBackend {
     Cpu,
@@ -126,6 +149,7 @@ pub fn analyze_with_backend(
         progress,
         cuda,
         backend,
+        None,
         Some(provider),
     )
 }
@@ -150,6 +174,36 @@ pub fn analyze_without_llm(
         progress,
         cuda,
         backend,
+        None,
+        None::<fn(Stage, &str) -> Result<Completion>>,
+    )
+}
+
+/// Qualification only: override the ordered neural queries without changing
+/// the reference label policy, built-in regexes, or admission constraints.
+#[cfg(feature = "qualification-diagnostics")]
+pub fn analyze_without_llm_with_query_labels(
+    source: &str,
+    graph_dir: &Path,
+    tokenizer: &Path,
+    neural_query_labels: &[String],
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(NemoProgress),
+) -> Result<NativeResult> {
+    if neural_query_labels.is_empty() || neural_query_labels.iter().any(|label| label.is_empty()) {
+        return Err("empty neural query labels".into());
+    }
+    analyze_inner(
+        source,
+        graph_dir,
+        tokenizer,
+        "",
+        PromptProfile::Reference,
+        cancelled,
+        progress,
+        None,
+        &mut |_| {},
+        Some(neural_query_labels),
         None::<fn(Stage, &str) -> Result<Completion>>,
     )
 }
@@ -165,6 +219,7 @@ fn analyze_inner(
     progress: &mut dyn FnMut(NemoProgress),
     cuda: Option<(i32, usize)>,
     backend: &mut dyn FnMut(DetectionBackend),
+    neural_query_labels: Option<&[String]>,
     provider: Option<impl FnMut(Stage, &str) -> Result<Completion>>,
 ) -> Result<NativeResult> {
     let check = || -> Result<()> {
@@ -175,12 +230,14 @@ fn analyze_inner(
         }
     };
     check()?;
-    let (active, recipes) = reference_profile()?;
-    let doc = Document::native(source, active);
+    let NativeInputs {
+        doc,
+        recipes,
+        model_labels,
+    } = native_inputs(source, neural_query_labels)?;
     let docs = std::slice::from_ref(&doc.text);
     let windows = windows(docs);
     let mut processor = Processor::from_path(tokenizer)?;
-    let model_labels = labels(&doc.detector.labels);
     let mut detect = |runtime: infer::Runtime,
                       size: usize,
                       used,
@@ -304,31 +361,13 @@ fn analyze_inner(
             None,
         )?
     };
-    let reference = source_ref(&doc.id);
-    let mut observations = Vec::new();
-    for (i, entity) in entities[0].values().enumerate() {
-        let value = doc
-            .text
-            .get(entity.utf8[0]..entity.utf8[1])
-            .ok_or("native GLiNER source offset invalid")?;
-        observations.push(json!({
-            "detection_result_id":"r1","observation_id":format!("o{}",i+1),
-            "source_text_ref":reference,"value":value,"label":entity.label,
-            "start_position":entity.char[0],"end_position":entity.char[1],"source_kind":"initial_detector",
-            "source_instance":"gliner-pii-detector","admission_route":"llm_validation",
-            "native_score": f64::from(entity.score),
-        }));
-    }
-    let seed = json!({
-        "detection_result_id":"r1","observations":observations,
-        "source_view":full_view(&doc),"source_instance":"gliner-pii-detector","source_kind":"initial_detector",
-    });
+    let seed = seed_from_entities(&doc, &entities[0])?;
     let mut validation_calls = 0;
     let mut augmentation_calls = 0;
     let mut validation_truncated = false;
     let mut augmentation_truncated = false;
     let llm_enabled = provider.is_some();
-    let mut report = if let Some(mut provider) = provider {
+    let report = if let Some(mut provider) = provider {
         run_document_with_progress(
             &doc,
             &seed,
@@ -358,6 +397,59 @@ fn analyze_inner(
         run_document_without_llm(&doc, &seed)?
     };
     check()?;
+    finish_report(
+        report,
+        seed,
+        llm_enabled,
+        windows.len(),
+        validation_calls,
+        augmentation_calls,
+        validation_truncated,
+        augmentation_truncated,
+    )
+}
+
+fn seed_from_entities(doc: &Document, entities: &infer::EntityMap) -> Result<serde_json::Value> {
+    let reference = source_ref(&doc.id);
+    let mut observations = Vec::new();
+    for (i, entity) in entities.values().enumerate() {
+        let value = doc
+            .text
+            .get(entity.utf8[0]..entity.utf8[1])
+            .ok_or("native GLiNER source offset invalid")?;
+        observations.push(json!({
+            "detection_result_id":"r1","observation_id":format!("o{}",i+1),
+            "source_text_ref":reference,"value":value,"label":entity.label,
+            "start_position":entity.char[0],"end_position":entity.char[1],"source_kind":"initial_detector",
+            "source_instance":"gliner-pii-detector","admission_route":"llm_validation",
+            "native_score": f64::from(entity.score),
+        }));
+    }
+    Ok(json!({
+        "detection_result_id":"r1","observations":observations,
+        "source_view":full_view(&doc),"source_instance":"gliner-pii-detector","source_kind":"initial_detector",
+    }))
+}
+
+/// Deterministic reference-policy replay. No tokenizer, ORT, model paths or LLM.
+pub fn replay_without_llm(source: &str, entities: &infer::EntityMap) -> Result<NativeResult> {
+    let (doc, _) = reference_document(source)?;
+    let seed = seed_from_entities(&doc, entities)?;
+    let report = run_document_without_llm(&doc, &seed)?;
+    finish_report(report, seed, false, 0, 0, 0, false, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_report(
+    mut report: serde_json::Value,
+    seed: serde_json::Value,
+    llm_enabled: bool,
+    windows_examined: usize,
+    validation_calls: usize,
+    augmentation_calls: usize,
+    validation_truncated: bool,
+    augmentation_truncated: bool,
+) -> Result<NativeResult> {
     let grounding_rejections = report["_augmentation_attempts"]["attempts"]
         .as_array()
         .ok_or("invalid augmentation outcome")?
@@ -378,7 +470,7 @@ fn analyze_inner(
     Ok(NativeResult {
         final_entities,
         evidence: serde_json::Value::Object(std::mem::take(report)),
-        windows_examined: windows.len(),
+        windows_examined,
         validation_calls,
         augmentation_calls,
         grounding_rejections,
@@ -407,5 +499,77 @@ mod tests {
         }
         // The existing archived N1 proof remains independently replayable.
         assert!(Dataset::from_bytes(b"{}").is_err());
+    }
+}
+
+#[cfg(test)]
+mod regex_scope_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn neural_schema_changes_do_not_change_built_in_regex_results_or_admission() {
+        let source = concat!(
+            "Contact : alpha@example.invalid\n",
+            "Carte de démonstration : 4111111111111111\n",
+            "IPv4 : 192.0.2.23\nIPv6 : 2001:db8::23\n",
+            "Adresse MAC fictive : 02:00:00:00:00:23\n",
+            "URL : https://example.invalid/path\n",
+        );
+        let reference = native_inputs(source, None).unwrap();
+        let alternate = ["first_name".to_owned(), "ip_address".to_owned()];
+        let qualified = native_inputs(source, Some(&alternate)).unwrap();
+        assert_eq!(
+            qualified.model_labels,
+            vec![
+                ("first_name".to_owned(), vec!["first_name".to_owned()]),
+                ("ip_address".to_owned(), vec!["ip_address".to_owned()]),
+            ],
+        );
+        assert_ne!(reference.model_labels, qualified.model_labels);
+        assert!(
+            reference
+                .model_labels
+                .iter()
+                .any(|(label, _)| label == "ipv4")
+        );
+
+        // Empty neural results isolate the deterministic path. Check both raw
+        // rule results and actual final admission, not merely enabled labels.
+        let empty_seed = |doc: &Document| {
+            json!({
+                "detection_result_id": "gliner:initial_detector:document",
+                "source_view": full_view(doc),
+                "source_instance": "gliner-pii-detector",
+                "source_kind": "initial_detector",
+                "observations": [],
+            })
+        };
+        let result = run_document_without_llm(&reference.doc, &empty_seed(&reference.doc)).unwrap();
+        let expected = BTreeSet::from([
+            "credit_debit_card",
+            "email",
+            "ipv4",
+            "ipv6",
+            "mac_address",
+            "url",
+        ]);
+        let rule_results = result["_regex_detection_results"].as_array().unwrap();
+        let labels: BTreeSet<_> = rule_results
+            .iter()
+            .flat_map(|r| r["observations"].as_array().unwrap())
+            .map(|r| r["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, expected);
+
+        let replay = run_document_without_llm(&qualified.doc, &empty_seed(&qualified.doc)).unwrap();
+        assert_eq!(result, replay);
+        let admitted: BTreeSet<_> = replay["final_entities"]["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(admitted, expected);
     }
 }

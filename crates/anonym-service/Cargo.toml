@@ -7,6 +7,7 @@ rust-version.workspace = true
 [features]
 pdf-compat-research = ["ocr-preview"]
 native-test-support = []
+neural-replay = ["anonym-core/nemo-replay"]
 ocr-preview = ["dep:pseudocraft-windows-sandbox-probe", "anonym-core/native", "dep:ort", "dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:image", "dep:base64", "dep:ureq", "dep:rustls", "dep:rustls-native-certs", "dep:webpki-roots"]
 
 [dependencies]
@@ -53,3 +54,7 @@ windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Me
 [[example]]
 name = "pdf_compat_ocr"
 required-features = ["pdf-compat-research"]
+
+[[example]]
+name = "nemo_capture_replay"
+required-features = ["neural-replay"]

@@ -1218,6 +1218,11 @@ fn review_view(
                 NemoDisposition::PartialIndependentCoverage { neutral_fragments } => {
                     Some(neutral_fragments)
                 }
+                NemoDisposition::OptionalRuleConflict { neutral_fragments }
+                    if neutral_fragments > 0 =>
+                {
+                    Some(neutral_fragments)
+                }
                 _ => None,
             })
             .fold((0, 0), |(conflicts, fragments), count| {

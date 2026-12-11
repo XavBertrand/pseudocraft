@@ -9,6 +9,7 @@ use crate::{
         direct::initialize_pinned_runtime,
         ort_session,
     },
+    nemo_projection::{project, source_offsets},
     txt::contextual::nemo_qwen::NemoQwen,
 };
 use nemo_gliner2_qualification::{
@@ -190,8 +191,6 @@ pub struct NemoEntity {
 }
 
 pub type NemoFinalEntities = n6::FinalEntities;
-
-mod evidence;
 
 pub struct NemoAnalysis {
     /// Untouched exact vendor output, including Python-character offsets.
@@ -795,8 +794,7 @@ fn analyze_with_completion(
         retries: 0,
         retry_reason: None,
     });
-    let native_evidence =
-        evidence::project(source, &offsets, &result.evidence, &result.final_entities);
+    let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
     Ok(NemoAnalysis {
         native_evidence,
         raw_final_entities: result.final_entities,
@@ -810,45 +808,24 @@ fn analyze_with_completion(
     })
 }
 
-fn source_offsets(source: &str) -> Vec<usize> {
-    source
-        .char_indices()
-        .map(|(i, _)| i)
-        .chain(std::iter::once(source.len()))
-        .collect()
-}
-
 fn map_offsets(
     source: &str,
     offsets: &[usize],
     final_entities: &NemoFinalEntities,
 ) -> Result<Vec<NemoEntity>, NemoRuntimeError> {
-    final_entities
-        .entities
-        .iter()
-        .map(|entity| {
-            let start = *offsets
-                .get(entity.start_position)
-                .ok_or(NemoRuntimeError::InvalidOutput)?;
-            let end = *offsets
-                .get(entity.end_position)
-                .ok_or(NemoRuntimeError::InvalidOutput)?;
-            if start >= end
-                || source.get(start..end) != Some(entity.value.as_str())
-                || entity.label.is_empty()
-                || !(0.0..=1.0).contains(&entity.score)
-            {
-                return Err(NemoRuntimeError::InvalidOutput);
-            }
-            Ok(NemoEntity {
-                start,
-                end,
-                label: entity.label.clone(),
-                score: Some(entity.score),
-                source: entity.source.clone(),
+    Ok(
+        crate::nemo_projection::map_offsets(source, offsets, final_entities)
+            .ok_or(NemoRuntimeError::InvalidOutput)?
+            .into_iter()
+            .map(|item| NemoEntity {
+                start: item.start,
+                end: item.end,
+                label: item.label,
+                source: item.source,
+                score: item.score,
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 
 #[cfg(test)]

@@ -98,6 +98,7 @@ pub enum NemoProductFailure {
     Utf8Span,
     IndependentRuleReviewPending,
     IndependentRuleUnverified,
+    IndependentRuleGuardAnchor,
     IndependentRulePreservedContent,
     IndependentRuleUnsafeBoundary,
 }

@@ -26,6 +26,7 @@ native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []
 local-llm = ["dep:llama-cpp-2"]
 nemo-runtime = ["native", "local-llm", "dep:nemo-gliner2-qualification"]
+nemo-replay = ["dep:nemo-gliner2-qualification", "nemo-gliner2-qualification/experimental-capture"]
 nemo-qualification = ["nemo-runtime", "nemo-gliner2-qualification/qualification-diagnostics"]
 
 [[example]]
