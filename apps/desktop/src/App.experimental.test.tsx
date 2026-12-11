@@ -2070,11 +2070,16 @@ describe("NeMo desktop entry", () => {
     service.assistance = { start: vi.fn(), poll: vi.fn(), cancel: vi.fn() };
     vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
       ...draft, detectionEngine: "nemo", nemoProfile: "legal_fr",
+      nemoMapping: {
+        nativeEntities: 1075, preservedByProfile: 1, coveredByIndependentRule: 2,
+        partialIndependentConflicts: 3, neutralFragmentsToReview: 5,
+      },
       entities: [{ index: 0, start: 5, end: 13, category: "sensitive_data", source: "model" }],
     }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    expect(await screen.findByText("Moteur NeMo-compatible · Profil juridique français")).toBeTruthy();
+    expect(await screen.findByText(/Moteur NeMo-compatible · Profil juridique français/)).toBeTruthy();
+    expect(screen.getByText(/3 chevauchement\(s\).*5 portion\(s\) en revue obligatoire/)).toBeTruthy();
     expect(screen.queryByText(/Pistes du modèle local à vérifier/)).toBeNull();
     expect(service.assistance.start).not.toHaveBeenCalled();
     expect(service.approve).not.toHaveBeenCalled();

@@ -1,7 +1,8 @@
 //! Explicit product policy, applied only after NeMo final_entities.
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
-    arbitration::reconcile, observations::ObservationRegistry, review::identity_category,
+    arbitration::reconcile, observations::ObservationRegistry, protected::ProtectedRanges,
+    review::identity_category, surface::restoration_boundary,
 };
 use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProfile};
 use sha2::{Digest, Sha256};
@@ -12,6 +13,10 @@ pub enum NemoDisposition {
     PreservedByProfile,
     CoveredByIndependentRule,
     ReviewRequired,
+    /// Only the non-covered parts become neutral, mandatory review items.
+    PartialIndependentCoverage {
+        neutral_fragments: usize,
+    },
     Accepted,
 }
 
@@ -20,6 +25,58 @@ pub struct NemoProductObservation {
     pub raw: NemoEntity,
     pub mapped_category: Option<Category>,
     pub disposition: NemoDisposition,
+}
+
+// Subtract verified independent masks from one final native range. Whitespace
+// at the edges of a gap is layout, not a second mixed-category replacement.
+// Keep the separator between two pseudonyms: the inverse matcher deliberately
+// does not recognize keys glued to another word.
+fn neutral_gaps(
+    text: &str,
+    span: ByteSpan,
+    independent: &[Detection],
+    protected: &ProtectedRanges,
+) -> Option<Vec<ByteSpan>> {
+    if independent.is_empty()
+        || protected.overlaps(span)
+        || independent
+            .iter()
+            .any(|rule| !rule.category.requires_masking() || protected.overlaps(rule.span))
+    {
+        return None;
+    }
+    let mut gaps = Vec::new();
+    let mut cursor = span.start;
+    let mut add_gap = |start: usize, end: usize, between_left: bool, between_right: bool| {
+        let surface = text.get(start..end)?;
+        let trimmed_start = surface.trim_start();
+        let trimmed = trimmed_start.trim_end();
+        if trimmed.is_empty() {
+            return Some(());
+        }
+        let gap = ByteSpan {
+            start: end - trimmed_start.len(),
+            end: end - trimmed_start.len() + trimmed.len(),
+        };
+        if (between_left && gap.start == start)
+            || (between_right && gap.end == end)
+            || !restoration_boundary(text, gap.start, gap.end)
+        {
+            return None;
+        }
+        gaps.push(gap);
+        Some(())
+    };
+    for (index, rule) in independent.iter().enumerate() {
+        if cursor < rule.span.start {
+            add_gap(cursor, rule.span.start, index != 0, true)?;
+        }
+        cursor = rule.span.end;
+    }
+    if cursor < span.end {
+        add_gap(cursor, span.end, true, false)?;
+    }
+    Some(gaps)
 }
 
 fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
@@ -70,11 +127,13 @@ pub(super) fn integrate(
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
-    let mut accepted = common.automatic;
-    let independent_count = accepted.len();
+    let independent = common.automatic;
+    let mut accepted = Vec::new();
     let pending_independent = pending.len();
+    let protected = std::cell::OnceCell::new();
     let mut product_observations = Vec::with_capacity(output.entities.len());
     let mut last_end = 0;
+    let mut first_unresolved = None;
     let total = output.entities.len();
     for (index, raw) in output.entities.into_iter().enumerate() {
         let span = ByteSpan {
@@ -102,14 +161,15 @@ pub(super) fn integrate(
         let disposition = if let Some(category) = mapped_category {
             let intersects = |d: &Detection| d.span.start < span.end && span.start < d.span.end;
             let covers = |d: &Detection| d.span.start <= span.start && span.end <= d.span.end;
-            let independent = &accepted[..independent_count];
+            // Reconciled independent automatic ranges are ordered and disjoint.
+            let begin = independent.partition_point(|d| d.span.end <= span.start);
+            let end = independent.partition_point(|d| d.span.start < span.end);
+            let independent = &independent[begin..end];
             let common_pending = &pending[..pending_independent];
-            // Never replace, reject, or silently truncate an existing critical
-            // obligation. A partial conflict needs a qualified policy before
-            // building a review, rather than a silently incomplete export.
+            let needs_independent_review = common_pending.iter().any(intersects);
             if independent.iter().any(|d| {
                 covers(d) && (!category.requires_masking() || d.category.requires_masking())
-            }) && !common_pending.iter().any(intersects)
+            }) && !needs_independent_review
             {
                 NemoDisposition::CoveredByIndependentRule
             } else if common_pending
@@ -118,13 +178,36 @@ pub(super) fn integrate(
             {
                 // An existing mandatory decision still protects this exact span.
                 NemoDisposition::ReviewRequired
-            } else if independent.iter().any(intersects) || common_pending.iter().any(intersects) {
-                #[cfg(feature = "nemo-qualification")]
-                eprintln!(
-                    "Windows NeMo synthetic qualification: product_failure=IndependentRuleOverlap"
-                );
-                failure(NemoProductFailure::IndependentRuleOverlap, index, total);
-                return Err(bad());
+            } else if !independent.is_empty() || needs_independent_review {
+                let Some(gaps) = (!needs_independent_review)
+                    .then(|| {
+                        neutral_gaps(
+                            text,
+                            span,
+                            independent,
+                            protected.get_or_init(|| ProtectedRanges::find(text)),
+                        )
+                    })
+                    .flatten()
+                else {
+                    // Pending or unverified protections are not coverage.
+                    // Continue auditing the rest but never expose this plan.
+                    first_unresolved.get_or_insert(index);
+                    continue;
+                };
+                if gaps.is_empty() {
+                    NemoDisposition::CoveredByIndependentRule
+                } else {
+                    let neutral_fragments = gaps.len();
+                    pending.extend(gaps.into_iter().map(|span| Detection {
+                        span,
+                        category: Category::SensitiveData,
+                        confidence: Confidence(0.0),
+                        source: DetectionSource::Nemo,
+                        identity: None,
+                    }));
+                    NemoDisposition::PartialIndependentCoverage { neutral_fragments }
+                }
             } else {
                 let item = Detection {
                     span,
@@ -156,6 +239,13 @@ pub(super) fn integrate(
             disposition,
         });
     }
+    if let Some(index) = first_unresolved {
+        #[cfg(feature = "nemo-qualification")]
+        eprintln!("Windows NeMo synthetic qualification: product_failure=IndependentRuleOverlap");
+        failure(NemoProductFailure::IndependentRuleOverlap, index, total);
+        return Err(bad());
+    }
+    accepted.extend(independent);
     accepted.sort_by_key(Detection::span);
     pending.sort_by_key(|item| (item.span, item.category));
     pending.dedup_by_key(|item| (item.span, item.category));
@@ -461,11 +551,11 @@ mod tests {
 
     #[test]
     fn invalid_geometry_and_partial_overlap_do_not_create_a_report() {
-        let text = "Écrire à preuve@example.test.";
+        let text = "Objet : Écrire à preuve@example.test.";
         let session = TxtSession::with_seed([42; 32]);
         let mut bad = entity(text, "Écrire", "person_name");
-        bad.start = 1;
-        let conflict = entity(text, "à preuve@example", "organization_name");
+        bad.start += 1;
+        let conflict = entity(text, "Objet : Écrire à preuve@example", "organization_name");
         struct ObservedReplay {
             replay: Replay,
             failure: Option<(crate::inference::NemoProductFailure, usize, usize)>,
@@ -512,6 +602,328 @@ mod tests {
                 Err(TxtError::Inference(InferenceError::IncompleteAnalysis))
             ));
             assert_eq!(observed.failure, Some((expected, 0, 1)));
+        }
+    }
+
+    #[test]
+    fn nested_and_equal_different_categories_keep_the_original_independent_mask() {
+        let text = "Contacter alpha@example.test.";
+        let email = entity(text, "alpha@example.test", "email");
+        for value in ["alpha", "alpha@example.test"] {
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::LegalFr,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![entity(text, value, "person_name")],
+                    })),
+                )
+                .unwrap();
+            assert!(report.identifier_reviews().is_empty());
+            assert_eq!(
+                report.nemo_product_observations()[0].disposition,
+                NemoDisposition::CoveredByIndependentRule
+            );
+            assert_eq!(report.entities.len(), 1);
+            assert_eq!(report.entities[0].category(), Category::Email);
+            assert_eq!(
+                report.entities[0].span(),
+                ByteSpan {
+                    start: email.start,
+                    end: email.end
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn pending_or_unverified_rule_and_missing_separator_remain_unresolved() {
+        let text = "Sujet : Plaideur associé";
+        let range = |value: &str| {
+            let found = entity(text, value, "person_name");
+            ByteSpan {
+                start: found.start,
+                end: found.end,
+            }
+        };
+        let rule = |value, category| Detection {
+            span: range(value),
+            category,
+            confidence: Confidence(1.0),
+            source: DetectionSource::Rule,
+            identity: None,
+        };
+        let run = |value, accepted, pending| {
+            let mut observed = None;
+            let result = integrate(
+                text.as_bytes(),
+                text,
+                NemoOutput {
+                    profile: NemoProfile::LegalFr,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![entity(text, value, "person_name")],
+                },
+                accepted,
+                pending,
+                ObservationRegistry::default(),
+                |reason, index, total| observed = Some((reason, index, total)),
+            );
+            assert!(matches!(
+                result,
+                Err(TxtError::Inference(InferenceError::IncompleteAnalysis))
+            ));
+            assert_eq!(
+                observed,
+                Some((
+                    crate::inference::NemoProductFailure::IndependentRuleOverlap,
+                    0,
+                    1
+                ))
+            );
+        };
+        run(
+            "Plaideur associé",
+            vec![],
+            vec![rule("Plaideur", Category::Email)],
+        );
+        run(
+            "Plaideur associé",
+            vec![rule("Plaideur", Category::Location)],
+            vec![],
+        );
+        run(
+            "Plaideur associé",
+            vec![rule("Plai", Category::Email)],
+            vec![],
+        );
+    }
+}
+
+#[cfg(test)]
+mod independent_overlap_qualification {
+    use super::*;
+    use crate::inference::{EntitySpan, InferenceEngine, InferenceInput, NemoOutput};
+    use crate::txt::{ReviewDecision, TxtSession};
+    use std::collections::BTreeSet;
+
+    struct Seeded(Option<NemoOutput>);
+    impl InferenceEngine for Seeded {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("no historical-engine fallback or actual inference in this witness")
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(self.0.take())
+        }
+    }
+
+    fn locate(text: &str, source: &str) -> (usize, usize) {
+        assert_eq!(text.match_indices(source).count(), 1);
+        let start = text.find(source).unwrap();
+        (start, start + source.len())
+    }
+
+    #[test]
+    fn long_seeded_overlap_keeps_independent_masks_and_requires_neutral_reviews() {
+        let mut text = String::new();
+        for page in 1..=23 {
+            use std::fmt::Write;
+            if page > 1 {
+                text.push_str("\r\n\x0c\r\n");
+            }
+            write!(text, "Dossier synthétique — page {page:02}\r\n").unwrap();
+            for _ in 0..53 {
+                text.push_str(
+                    "La juridiction examine les demandes contradictoires et détermine la portée des pièces.\r\n",
+                );
+            }
+            if page == 2 {
+                text.push_str("Courriel exact : strict@example.test.\r\n");
+            }
+            if page == 9 {
+                text.push_str("Mise en cause : Éloïse ; alpha@example.test.\r\n");
+            }
+            if page == 15 {
+                text.push_str("Témoin : bravo@example.test ; Mae\u{308}lle.\r\n");
+            }
+            if page == 23 {
+                text.push_str("Autres contacts : Chloé ; charlie@example.test référent 01 99 00 23 45 ; Paul.\r\n");
+            }
+        }
+        assert!((100_000..128 * 1024).contains(&text.len()));
+        let automatic = [
+            "strict@example.test",
+            "alpha@example.test",
+            "bravo@example.test",
+            "charlie@example.test",
+            "01 99 00 23 45",
+        ];
+        let projected = [
+            "Éloïse ;",
+            "; Mae\u{308}lle",
+            "Chloé ;",
+            "référent",
+            "; Paul",
+        ];
+        let expected_automatic: BTreeSet<_> = automatic.map(|s| locate(&text, s)).into();
+        let expected_projected: BTreeSet<_> = projected.iter().map(|s| locate(&text, s)).collect();
+        let source_input = format!("\u{feff}{text}");
+        let mut expected_substitutions = expected_automatic.clone();
+        expected_substitutions.extend(expected_projected.iter().copied());
+
+        for llm_enabled in [false, true] {
+            for profile in [NemoProfile::Reference, NemoProfile::LegalFr] {
+                let entities = [
+                    ("strict@example.test", "email"),
+                    ("Éloïse ; alpha@example", "person_name"),
+                    ("@example.test ; Mae\u{308}lle", "organization_name"),
+                    (
+                        "Chloé ; charlie@example.test référent 01 99 00 23 45 ; Paul",
+                        "person_name",
+                    ),
+                ];
+                // Anchor the suffix overlap to its unique e-mail instead of selecting
+                // the shared domain blindly. All spans are original UTF-8 geometry.
+                let seeds = entities
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (value, label))| {
+                        let (start, end) = if i == 2 {
+                            let anchor = text.find("bravo@example.test ; Mae\u{308}lle").unwrap();
+                            let start = anchor + "bravo".len();
+                            (start, start + value.len())
+                        } else {
+                            locate(&text, value)
+                        };
+                        assert_eq!(text.get(start..end), Some(value));
+                        NemoEntity {
+                            start,
+                            end,
+                            label: label.into(),
+                            source: if llm_enabled { "detector" } else { "fallback" }.into(),
+                            score: Some(0.82),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+
+                let evidence = serde_json::from_value(serde_json::json!({
+                    "availability": "complete",
+                    "observations": seeds.iter().enumerate().map(|(i, entity)| serde_json::json!({
+                        "reference": {"detection_result_id":"r1","observation_id":format!("o{}", i + 1)},
+                        "start": entity.start, "end":entity.end, "proposed_label":entity.label,
+                        "effective_label":entity.label, "native_score":entity.score,
+                        "source":"initial_detector", "source_instance":"gliner-pii-detector",
+                        "route":"llm_validation",
+                        "admission": if llm_enabled { "accepted" } else { "fallback_protected" },
+                        "reason": if llm_enabled { "validator_keep" } else { "llm_disabled_review" },
+                        "arbitration":"published"
+                    })).collect::<Vec<_>>(),
+                })).unwrap();
+                let mut session = TxtSession::with_seed([42; 32]);
+                let report = session
+                    .detect(
+                        source_input.as_bytes(),
+                        &mut Seeded(Some(NemoOutput {
+                            profile,
+                            llm_enabled,
+                            evidence,
+                            entities: seeds.clone(),
+                        })),
+                    )
+                    .unwrap();
+                assert_eq!(report.nemo_product_observations().len(), seeds.len());
+                for (raw, seed) in report.nemo_product_observations().iter().zip(&seeds) {
+                    assert_eq!((raw.raw.start, raw.raw.end), (seed.start, seed.end));
+                    assert_eq!(raw.raw.label, seed.label);
+                }
+                assert_eq!(
+                    report.nemo_product_observations()[0].disposition,
+                    NemoDisposition::CoveredByIndependentRule
+                );
+                assert_eq!(
+                    report.nemo_product_observations()[1..]
+                        .iter()
+                        .map(|o| o.disposition)
+                        .collect::<Vec<_>>(),
+                    [1, 1, 3].map(|neutral_fragments| {
+                        NemoDisposition::PartialIndependentCoverage { neutral_fragments }
+                    })
+                );
+                let evidence = report.nemo_native_evidence().clone();
+                assert_eq!(evidence.observations().unwrap().len(), seeds.len());
+                let review_basis = crate::txt::ReviewBasis::capture(&report).unwrap();
+                let roundtrip = serde_json::from_slice::<crate::txt::ReviewBasis>(
+                    &serde_json::to_vec(&review_basis).unwrap(),
+                )
+                .unwrap();
+                let mut report = roundtrip
+                    .restore(source_input.as_bytes(), &session, &session)
+                    .unwrap();
+                assert!(&evidence == report.nemo_native_evidence());
+                let neutral = report
+                    .identifier_reviews()
+                    .iter()
+                    .map(|review| {
+                        assert_eq!(review.category, Category::SensitiveData);
+                        assert!(review.identity.is_none());
+                        (review.span.start, review.span.end)
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(neutral, expected_projected);
+                assert!(matches!(
+                    session.rewrite(source_input.as_bytes(), report.clone()),
+                    Err(TxtError::ReviewRequired)
+                ));
+                let known = report.clone();
+                let plan = session
+                    .prepare_review(source_input.as_bytes(), &mut report)
+                    .unwrap();
+                assert_eq!(plan.pending.len(), expected_projected.len());
+                assert!(plan.pending.iter().all(|item| item.candidates.is_empty()));
+                let mut rejected = report.clone();
+                let mut with_keep = vec![ReviewDecision::Substitute; plan.pending.len()];
+                with_keep[0] = ReviewDecision::Keep;
+                assert_eq!(
+                    rejected.resolve_export_review(
+                        source_input.as_bytes(),
+                        &plan,
+                        &with_keep,
+                        &known
+                    ),
+                    Err(TxtError::UnmaskedCritical)
+                );
+                // Exception only for synthetic qualification: real review remains
+                // mandatory and is never auto-approved by the product.
+                let decisions = vec![ReviewDecision::Substitute; plan.pending.len()];
+                report
+                    .resolve_export_review(source_input.as_bytes(), &plan, &decisions, &known)
+                    .unwrap();
+                let output = session.rewrite(source_input.as_bytes(), report).unwrap();
+                let source_spans: BTreeSet<_> = output
+                    .replacement_spans()
+                    .iter()
+                    .map(|r| (r.source.start, r.source.end))
+                    .collect();
+                assert_eq!(source_spans, expected_substitutions);
+                assert_eq!(output.substitution_count, expected_substitutions.len());
+                for fixed in automatic {
+                    assert!(session.mappings().any(|m| m.original == fixed
+                        && matches!(m.category, Category::Email | Category::PhoneNumber)));
+                }
+                assert!(
+                    session
+                        .mappings()
+                        .all(|m| !matches!(m.category, Category::Person | Category::Organization))
+                );
+                let written = std::str::from_utf8(&output.bytes).unwrap();
+                assert_eq!(
+                    output.restore(written).plain_text.as_bytes(),
+                    source_input.as_bytes()
+                );
+            }
         }
     }
 }

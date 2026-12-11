@@ -168,7 +168,13 @@ export interface ReviewDraft {
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
   nemoLlmEnabled?: boolean;
-  nemoMapping?: { nativeEntities: number; preservedByProfile: number; coveredByIndependentRule: number };
+  nemoMapping?: {
+    nativeEntities: number;
+    preservedByProfile: number;
+    coveredByIndependentRule: number;
+    partialIndependentConflicts?: number;
+    neutralFragmentsToReview?: number;
+  };
   augmentation?: AugmentationAdvice;
   token: string;
   filename: string;

@@ -1083,6 +1083,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                   ` · ${draft.nemoMapping.nativeEntities} entité(s) NeMo ; ${draft.nemoMapping.preservedByProfile} conservée(s) en clair par le profil ; ${draft.nemoMapping.coveredByIndependentRule} déjà protégée(s) par une règle.`,
                   ` · ${draft.nemoMapping.nativeEntities} NeMo entities; ${draft.nemoMapping.preservedByProfile} preserved by the profile; ${draft.nemoMapping.coveredByIndependentRule} already protected by a rule.`,
                 )}
+                {!!draft.nemoMapping?.partialIndependentConflicts && tr(
+                  ` · ${draft.nemoMapping.partialIndependentConflicts} chevauchement(s) avec une règle indépendante ; ${draft.nemoMapping.neutralFragmentsToReview ?? 0} portion(s) en revue obligatoire, sans rattachement d’identité.`,
+                  ` · ${draft.nemoMapping.partialIndependentConflicts} overlap(s) with an independent rule; ${draft.nemoMapping.neutralFragmentsToReview ?? 0} range(s) require review without identity linking.`,
+                )}
               </p>}
               {draft.format === "pdf" && <details className="review-document-note">
                 <summary>{language === "fr" ? "Format et mise en page" : "Format and layout"}</summary>

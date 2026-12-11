@@ -140,6 +140,8 @@ struct NemoMappingSummary {
     native_entities: usize,
     preserved_by_profile: usize,
     covered_by_independent_rule: usize,
+    partial_independent_conflicts: usize,
+    neutral_fragments_to_review: usize,
 }
 
 #[derive(Serialize)]
@@ -1210,6 +1212,17 @@ fn review_view(
     let native = draft.report().nemo_product_observations();
     let nemo_mapping = (!native.is_empty()).then(|| {
         use anonym_core::txt::NemoDisposition;
+        let (partial_independent_conflicts, neutral_fragments_to_review) = native
+            .iter()
+            .filter_map(|item| match item.disposition {
+                NemoDisposition::PartialIndependentCoverage { neutral_fragments } => {
+                    Some(neutral_fragments)
+                }
+                _ => None,
+            })
+            .fold((0, 0), |(conflicts, fragments), count| {
+                (conflicts + 1, fragments + count)
+            });
         NemoMappingSummary {
             native_entities: native.len(),
             preserved_by_profile: native
@@ -1220,6 +1233,8 @@ fn review_view(
                 .iter()
                 .filter(|item| item.disposition == NemoDisposition::CoveredByIndependentRule)
                 .count(),
+            partial_independent_conflicts,
+            neutral_fragments_to_review,
         }
     });
     Ok(Review {
