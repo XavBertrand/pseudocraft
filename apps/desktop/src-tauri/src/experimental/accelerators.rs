@@ -217,6 +217,7 @@ impl State {
         (requested, reason)
     }
 
+    #[cfg(not(test))]
     pub(super) fn nemo_qwen_backend(&self) -> anonym_core::nemo_runtime::NemoQwenBackend {
         use anonym_core::nemo_runtime::{NemoCudaWorker, NemoQwenBackend};
         let (requested, fallback) = self.qwen_policy();
@@ -238,6 +239,7 @@ impl State {
         }
     }
 
+    #[cfg(not(test))]
     pub(super) fn note_nemo_qwen_backend(&self, status: DeviceStatus) {
         if let Ok(mut report) = self.nemo_qwen_device.lock() {
             *report = Some(status);
