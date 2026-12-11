@@ -1,3 +1,5 @@
+mod accelerators;
+mod cuda_driver;
 mod files;
 mod import_document;
 mod llm_assistance;
@@ -6,6 +8,7 @@ mod model_cache;
 mod model_commands;
 mod model_preferences;
 mod model_registry;
+mod nemo_engine;
 mod ocr_review;
 use ocr_review::OcrSession;
 mod workspace;
@@ -75,6 +78,8 @@ enum Error {
     ModelDownload,
     ModelCache,
     InferenceFailed,
+    NemoAnalysisIncomplete,
+    NemoModelMissing,
     InputLimit,
     Busy,
     ReviewPending,
@@ -116,6 +121,8 @@ impl From<TxtError> for Error {
             TxtError::PseudonymCollision => Self::PseudonymCollision,
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
+            TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
+            TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
             TxtError::Inference(_) => Self::InferenceFailed,
             _ => Self::ProcessingFailed,
         }
@@ -146,6 +153,10 @@ struct ModelsStatus {
     orientation: ModelStatus,
     slanet: ModelStatus,
     contextual: model_commands::ContextualStatus,
+    accelerator_probe: cuda_driver::ProbeStatus,
+    inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
+    nemo_inference_device: anonym_core::inference::device::DeviceStatus,
+    nemo: ModelStatus,
 }
 
 #[derive(Default)]
@@ -162,6 +173,9 @@ struct State {
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
     contextual_model: Mutex<model_commands::ContextualModel>,
+    accelerator_probe: OnceLock<cuda_driver::ProbeStatus>,
+    accelerators: OnceLock<accelerators::Runtime>,
+    nemo_qwen_device: Mutex<Option<anonym_core::inference::device::DeviceStatus>>,
     #[cfg(feature = "local-llm")]
     assistance: llm_assistance::Assistance,
     #[cfg(feature = "local-llm")]
@@ -350,6 +364,10 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
         contextual: state.contextual_status(),
+        accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
+        inference_devices: state.device_reports(),
+        nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
+        nemo: state.nemo_status(),
     }
 }
 
@@ -558,7 +576,7 @@ async fn advise_txt_review(
     #[cfg(feature = "local-llm")]
     {
         worker(app, move |state| {
-            use anonym_core::txt::contextual::{LocalContextualValidator, advise_review};
+            use anonym_core::txt::contextual::advise_review;
 
             let (generation, path) = state
                 .assistance_model(false)
@@ -572,7 +590,8 @@ async fn advise_txt_review(
                 .map_err(|_| Error::Busy)?;
             if slot.is_none() {
                 *slot = Some(
-                    LocalContextualValidator::load(&path)
+                    state
+                        .load_contextual_model(&path)
                         .map_err(|_| Error::OperationUnavailable)?,
                 );
             }
@@ -977,6 +996,12 @@ mod tests {
                 error: Error::ModelMissing,
             },
             contextual: State::default().contextual_status(),
+            accelerator_probe: cuda_driver::ProbeStatus::Checking,
+            inference_devices: State::default().device_reports(),
+            nemo_inference_device: anonym_core::inference::device::DeviceStatus::waiting(
+                anonym_core::inference::device::DevicePreference::Cpu,
+            ),
+            nemo: ModelStatus::Idle,
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -987,7 +1012,17 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
-                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
+                "accelerator_probe": { "state": "checking" },
+                "inference_devices": [
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"auto", "used":null, "fallback":null}
+                ],
+                "nemo": { "state": "idle" },
+                "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
+                "contextual": { "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } }
             })
         );
     }

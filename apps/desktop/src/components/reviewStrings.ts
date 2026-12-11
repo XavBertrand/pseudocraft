@@ -154,6 +154,7 @@ const en: Omit<typeof fr, "categories"> & { categories: Record<keyof typeof cate
   retryPreview: "Correct the selection or try previewing again.",
   retryExport: "Check the filename and try exporting again.",
   categories: {
+    sensitive_data: "Sensitive data",
     person: "Person", organization: "Organization", location: "Place", address: "Postal address",
     email: "Email", phone_number: "Phone", date: "Date", iban: "IBAN", nir: "Social security number",
     siren: "SIREN", siret: "SIRET", username: "Username", case_id: "Case reference",

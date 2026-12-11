@@ -1,0 +1,67 @@
+name: Portable evaluation · Windows
+on:
+  push:
+    branches: [integration/nemo-cuda-evaluation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portable-evaluation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/integration/nemo-cuda-evaluation'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Build the portable archive (never upload binaries)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          ./scripts/build-portable-windows.ps1 -PythonExe (Get-Command python.exe).Source
+      - name: Extract ZIP and launch from the verified portable entry point
+        shell: pwsh
+        run: ./scripts/test-portable-eval-windows.ps1
+      - name: Review, protected TXT export and exact restoration (native test)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($case in 'guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen',
+                            'pending_identifier_blocks_preview_and_publication_until_explicitly_resolved') {
+            $log = & cargo test --locked -p anonym-service --lib --features native-test-support --target x86_64-pc-windows-msvc $case
+            $log | Write-Host
+            if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The native test did not run exactly once: $case" }
+          }
+      - name: Cold-cache and offline model selection (CPU only)
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
+          ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval
+      - name: Archive synthetic proof only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-portable-evaluation-evidence
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            target/eval-windows-*.json
+            target/windows-pe-imports.json

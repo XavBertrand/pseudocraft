@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod inference;
+#[cfg(feature = "nemo-runtime")]
+pub mod nemo_runtime;
 pub mod txt;
 
 use std::{collections::BTreeMap, path::Path, sync::LazyLock};

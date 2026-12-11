@@ -73,6 +73,7 @@ dependencies = [
  "aho-corasick",
  "getrandom 0.3.4",
  "llama-cpp-2",
+ "nemo-gliner2-qualification",
  "ort",
  "regex",
  "serde",
@@ -3251,6 +3252,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nemo-gliner2-qualification"
+version = "0.1.0"
+dependencies = [
+ "idna",
+ "ort",
+ "ort-sys",
+ "pcre2",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "stringprep",
+ "tokenizers 0.22.2",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3721,6 +3739,28 @@ name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
+name = "pcre2"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e970b0fcce0c7ee6ef662744ff711f21ccd6f11b7cf03cd187a80e89797fc67"
+dependencies = [
+ "libc",
+ "log",
+ "pcre2-sys",
+]
+
+[[package]]
+name = "pcre2-sys"
+version = "0.2.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18b9073c1a2549bd409bf4a32c94d903bb1a09bf845bc306ae148897fa0760a4"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+]
 
 [[package]]
 name = "pdfcraft-cos"
@@ -7234,6 +7274,7 @@ checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
 dependencies = [
  "arbitrary",
  "crc32fast",
+ "flate2",
  "indexmap 2.14.2",
  "memchr",
 ]

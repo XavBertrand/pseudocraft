@@ -1,10 +1,10 @@
 import { messageFor } from "../lib/backend";
 import { useState } from "react";
-import type { ModelKind, ModelPreferences, ModelStatus } from "../types/workspace";
+import type { DetectionEngine, ModelKind, ModelPreferences, ModelStatus, NemoLlm, NemoProfile, NemoPromptProfile } from "../types/workspace";
 
 type Status = ModelStatus["ocr"];
 
-const tools: { kind: ModelKind; name: string; note: string; source?: string }[] = [
+const tools: { kind: Extract<ModelKind, "gliner" | "ocr" | "orientation" | "slanet">; name: string; note: string; source?: string }[] = [
   {
     kind: "gliner",
     name: "GLiNER",
@@ -32,7 +32,7 @@ const tools: { kind: ModelKind; name: string; note: string; source?: string }[] 
 ];
 
 export function ModelPreparation({ model }: { model: ModelStatus }) {
-  const all = [model, model.ocr, model.orientation, model.slanet, model.contextual?.cache]
+  const all = [model, model.ocr, model.orientation, model.slanet, model.contextual?.cache, model.contextual?.qwen3_cache, model.nemo]
     .filter((pack) => pack !== undefined);
   const pending = all.filter((pack) => pack.state === "loading" || pack.state === "downloading");
   if (pending.length === 0) return null;
@@ -40,6 +40,18 @@ export function ModelPreparation({ model }: { model: ModelStatus }) {
     <p role="status">Préparation des modèles locaux ({pending.length} en cours). Les fonctions prêtes restent utilisables.</p>
     <progress aria-label="Préparation des modèles locaux" max={all.length} value={all.length - pending.length} />
   </div>;
+}
+
+function usedDevice(status: NonNullable<ModelStatus["inference_devices"]>[number] | undefined) {
+  if (!status || (!status.used && !status.fallback)) return null;
+  const labels = { cpu: "CPU", cuda: "CUDA (certaines opérations peuvent rester sur CPU)", metal: "Metal", core_ml: "CoreML" };
+  const causes: Record<string, string> = {
+    unsupported: "configuration non compatible", driver_unavailable: "pilote CUDA absent ou incompatible",
+    missing_libraries: "pack CUDA non disponible", insufficient_memory: "mémoire GPU insuffisante",
+    initialization_failed: "échec de l’initialisation CUDA", execution_failed: "échec de l’exécution CUDA",
+  };
+  return <p>{status.used ? `Périphérique utilisé : ${labels[status.used]}` : "Périphérique non encore utilisé"}
+    {status.fallback ? ` · ${status.used === "cpu" ? "Repli CPU : " : ""}${causes[status.fallback] ?? "accélération indisponible"}` : ""}</p>;
 }
 
 export function ModelTools({ model, disabled, onDownload, onImport, onPreferences }: {
@@ -51,6 +63,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
 }) {
   const [saving, setSaving] = useState(false);
   const contextual = model.contextual;
+  const nemoSelected = contextual?.detection_engine === "nemo";
+  const qwen3Selected = nemoSelected && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
     if (!contextual || !onPreferences) return;
     setSaving(true);
@@ -61,6 +75,11 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         automatic_downloads: contextual.automatic_downloads,
         ...(contextual.provision_orientation !== undefined && { provision_orientation: contextual.provision_orientation }),
         ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
+        ...(contextual.inference_device !== undefined && { inference_device: contextual.inference_device }),
+        ...(contextual.detection_engine !== undefined && { detection_engine: contextual.detection_engine }),
+        ...(contextual.nemo_profile !== undefined && { nemo_profile: contextual.nemo_profile }),
+        ...(contextual.nemo_llm !== undefined && { nemo_llm: contextual.nemo_llm }),
+        ...(contextual.nemo_prompt_profile !== undefined && { nemo_prompt_profile: contextual.nemo_prompt_profile }),
         ...patch,
       });
     } finally {
@@ -70,6 +89,70 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
+    {contextual?.inference_device !== undefined && onPreferences && <fieldset disabled={disabled || saving} aria-label="Périphérique d’inférence">
+      <legend>Périphérique d’inférence</legend>
+      <label>Périphérique demandé
+        <select value={contextual.inference_device}
+          onChange={event => void changePreferences({ inference_device: event.currentTarget.value as NonNullable<ModelPreferences["inference_device"]> })}>
+          <option value="auto">Automatique</option><option value="cpu">CPU uniquement</option><option value="cuda">CUDA (repli CPU si indisponible)</option>
+        </select>
+      </label>
+      <p>Les changements de périphérique s’appliquent après redémarrage.</p>
+      {model.accelerator_probe?.state === "available" && <p>Pilote CUDA détecté. Cela ne confirme pas son utilisation par les modèles.</p>}
+      {model.accelerator_probe?.state === "unavailable" && <p>Accélération CUDA indisponible sur ce démarrage.</p>}
+    </fieldset>}
+    {contextual && onPreferences && contextual.detection_engine !== undefined && <fieldset disabled={disabled || saving} aria-label="Moteur de détection">
+      <legend>Moteur de détection</legend>
+      <label>Moteur utilisé pour les prochains documents
+        <select value={contextual.detection_engine} onChange={(event) =>
+          void changePreferences({ detection_engine: event.currentTarget.value as DetectionEngine })}>
+          <option value="m8">PseudoCraft M8 (par défaut)</option>
+          <option value="nemo">NeMo-compatible (expérimental)</option>
+        </select>
+      </label>
+      {nemoSelected && <>
+        <label>Profil NeMo
+          <select value={contextual.nemo_profile ?? "reference"} onChange={(event) =>
+            void changePreferences({ nemo_profile: event.currentTarget.value as NemoProfile })}>
+            <option value="reference">NeMo de référence</option>
+            <option value="legal_fr">Juridique français</option>
+          </select>
+        </label>
+        <label>Modèle de langue NeMo
+          <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
+            void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>
+            <option value="qwen_2_5_1_5b">Qwen2.5 1.5B Instruct</option>
+            <option value="qwen_3_4b_instruct_2507">Qwen3 4B Instruct 2507 (GGUF Q4_K_M)</option>
+          </select>
+        </label>
+        {qwen3Selected ? <>
+          {usedDevice(model.inference_devices?.[4])}
+          <p>Qwen3 utilise le profil compact. Le téléchargement est automatique s’il est autorisé.</p>
+          <p role="status">{contextual.qwen3_cache?.state === "ready" ? "Qwen3 installé"
+            : contextual.qwen3_cache?.state === "downloading" ? "Téléchargement de Qwen3…"
+            : contextual.qwen3_cache?.state === "loading" ? "Vérification locale de Qwen3…"
+            : "Qwen3 non installé ou à vérifier"}</p>
+          {contextual.qwen3_cache?.state === "downloading" && <progress aria-label="Téléchargement de Qwen3" max={contextual.qwen3_cache.total} value={contextual.qwen3_cache.received} />}
+          <button type="button" className="button" disabled={contextual.runtime_available === false || contextual.qwen3_cache?.state === "loading" || contextual.qwen3_cache?.state === "downloading"}
+            onClick={() => onImport("qwen3")}>Importer le GGUF local Qwen3</button>
+        </> : <label>Profil de génération NeMo
+          <select value={contextual.nemo_prompt_profile ?? "reference"} onChange={(event) =>
+            void changePreferences({ nemo_prompt_profile: event.currentTarget.value as NemoPromptProfile })}>
+            <option value="reference">Génération NeMo de référence</option>
+            <option value="qwen_compact">Génération optimisée pour Qwen</option>
+          </select>
+        </label>}
+        <p>NeMo nécessite GLiNER2 et le modèle de langue local. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
+      </>}
+    </fieldset>}
+    {model.nemo && <div aria-label="GLiNER2 pour NeMo">
+      <h3>GLiNER2 pour NeMo</h3>
+      {nemoSelected && usedDevice(model.nemo_inference_device)}
+      <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
+      {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
+      <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>
+    </div>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>
       <label><input type="checkbox" checked={contextual.automatic_downloads}
@@ -86,7 +169,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
       </label>
     </fieldset>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
-      <legend>Assistance contextuelle facultative</legend>
+      <legend>{nemoSelected ? "Assistance contextuelle de M8" : "Assistance contextuelle facultative"}</legend>
       <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
         onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
         Activer l’assistance contextuelle locale
@@ -97,13 +180,15 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
-        : !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
+        : (!nemoSelected || qwen3Selected) && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
+        : nemoSelected ? "Modèle de langue NeMo indisponible. Pour continuer sans lui, choisissez M8."
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
+      {!qwen3Selected && usedDevice(model.inference_devices?.[4])}
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
         <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
-      {(contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
+      {((nemoSelected && !qwen3Selected) || contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
         <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
       <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
         onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>
@@ -118,6 +203,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
       return <div key={kind} aria-label={name}>
         <h3>{name}</h3>
         <p>{note}</p>
+        {usedDevice(model.inference_devices?.[{ gliner: 0, ocr: 1, orientation: 2, slanet: 3, contextual: 4 }[kind]])}
         <p role="status">{ready ? "Installé" : pending ? "Préparation locale…" : invalid ? "Fichier non conforme" : "Non installé ou à vérifier"}</p>
         {!ready && !pending && <p>{kind === "gliner" ? "Pseudonymisation indisponible sans ce modèle."
           : kind === "ocr" ? "La lecture des PDF numérisés est indisponible ; les PDF textuels restent pris en charge."

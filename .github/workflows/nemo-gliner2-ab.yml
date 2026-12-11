@@ -1,0 +1,87 @@
+name: NeMo N2/N3 · GLiNER2 FP32 CPU A/B/C
+
+on:
+  push:
+    branches: [feat/nemo-compatible-engine]
+    paths: ['.github/workflows/nemo-gliner2-ab.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exact-checkpoint:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/feat/nemo-compatible-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PINNED_NEMO: 9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9
+      PINNED_CHECKPOINT: 59894c087cb2923b01f337d4ee72f6ff84d5bdd6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - name: Build and verify the isolated Rust qualification tool
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.95.0 fmt --manifest-path tools/nemo-compatible/rust/Cargo.toml -- --check
+          cargo +1.95.0 test --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml
+          cargo +1.95.0 clippy --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml --all-targets -- -D warnings
+          cargo +1.95.0 build --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml
+      - name: Verify the synthetic harness and provision the exact CPU model
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd tools/nemo-compatible && python -B -m unittest -v test_gliner2_ab test_provision_assets)
+          python -m pip install uv==0.13.13
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          git init "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/NVIDIA-NeMo/Anonymizer.git "$PINNED_NEMO"
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          (cd "$upstream" && uv sync --locked --no-dev --python 3.12.16)
+          uv pip install --python "$upstream/.venv/bin/python" --extra-index-url https://download.pytorch.org/whl/cpu \
+            'torch==2.14.1+cpu' 'gliner2==2.1.0' 'transformers==5.8.0' 'tokenizers==0.22.2' \
+            'fastapi==0.141.1' 'uvicorn==0.40.0' 'safetensors==0.8.0' \
+            'sympy==1.14.0' 'mpmath==1.3.0' 'huggingface-hub==1.33.0' \
+            'onnx==1.20.1' 'onnxruntime==1.24.3' 'protobuf==6.33.5' 'ml_dtypes==0.5.4' 'flatbuffers==25.12.19'
+          uv pip check --python "$upstream/.venv/bin/python"
+          (cd tools/nemo-compatible && "$upstream/.venv/bin/python" -B -m unittest -v test_gliner2_ab.UnfoldLoweringTests)
+          python -B tools/nemo-compatible/provision_assets.py "$RUNNER_TEMP/nemo-assets" --only gliner2 --fetch
+      - name: Compare qualified Python and native Rust offline on identical ONNX graphs
+        shell: bash
+        run: |
+          set -euo pipefail
+          hf="$RUNNER_TEMP/nemo-assets/hf"
+          snapshot="$hf/models--fastino--gliner2-privacy-filter-PII-multi/snapshots/$PINNED_CHECKPOINT"
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          evidence="$RUNNER_TEMP/nemo-ab-evidence"
+          mkdir "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/pseudocraft-sha.txt"
+          free -h > "$evidence/host-memory.txt"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" HF_HUB_CACHE="$hf" \
+            python -c "import socket; s=socket.socket(); s.settimeout(1); assert s.connect_ex(('198.51.100.1',443)) in (101,113)" \
+            > "$evidence/offline-probe.log" 2>&1
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" HF_HUB_CACHE="$hf" \
+            "$upstream/.venv/bin/python" -B tools/nemo-compatible/gliner2_ab.py \
+            --nemo-src "$upstream" --snapshot "$snapshot" --output "$RUNNER_TEMP/nemo-ab-models" \
+            --rust-executable "$GITHUB_WORKSPACE/tools/nemo-compatible/rust/target/debug/nemo-gliner2-qualification" \
+            2>&1 | tee "$evidence/inference.log"
+      - name: Preserve synthetic comparison only (never graphs or weights)
+        if: always()
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/nemo-ab-evidence"
+          mkdir -p "$dir"
+          report="$RUNNER_TEMP/nemo-ab-models/ab-report.json"
+          if [[ -f "$report" ]]; then cp "$report" "$dir/ab-report.json"; fi
+          (cd "$dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: nemo-n2-synthetic-ab-proof
+          retention-days: 30
+          path: ${{ runner.temp }}/nemo-ab-evidence
+          if-no-files-found: error

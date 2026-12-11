@@ -138,6 +138,37 @@ try {
     Copy-Item -LiteralPath (Join-Path $workerTarget "$target/release/pseudocraft-pdfium-worker.exe") -Destination $worker
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
+    $step = 'Compilation isolée du worker CUDA facultatif'
+    # Build-only tools: never stage the NVIDIA SDK, DLLs, or its installer.
+    $cudaSdk = Join-Path $out 'cuda-sdk-build-only'
+    $cudaWorkerTarget = Join-Path $out 'cuda-worker-target'
+    Invoke-Checked 'Approvisionnement vérifié des outils de compilation CUDA' $pythonCommand ($pythonPrefix + @(
+        'tools/m8/provision-cuda-build.py', $cudaSdk
+    ))
+    $buildEnv = @{}
+    foreach ($name in 'PATH', 'CUDA_PATH', 'CUDACXX', 'CUDAARCHS', 'CMAKE_GENERATOR', 'CARGO_TARGET_DIR') {
+        $buildEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    try {
+        $env:CUDA_PATH = $cudaSdk
+        $env:CUDACXX = Join-Path $cudaSdk 'bin/nvcc.exe'
+        $env:CUDAARCHS = '75;86;89'
+        $env:CMAKE_GENERATOR = 'Ninja'
+        $env:Path = "$(Join-Path $cudaSdk 'bin');$env:Path"
+        $env:CARGO_TARGET_DIR = $cudaWorkerTarget
+        Invoke-Checked 'Compilation MSVC du worker CUDA' 'cargo.exe' @(
+            'build', '--locked', '--release', '--target', $target, '--manifest-path',
+            'tools/qwen-cuda-worker/Cargo.toml', '-j', '2'
+        )
+    } finally {
+        foreach ($name in $buildEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+        }
+    }
+    $cudaWorker = Join-Path $cudaWorkerTarget "$target/release/pseudocraft-qwen-cuda-worker.exe"
+    $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256 = (Get-FileHash -LiteralPath $cudaWorker).Hash.ToLowerInvariant()
+    $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES = (Get-Item -LiteralPath $cudaWorker).Length.ToString()
+
     $step = "Compilation de l’application Tauri Windows x64"
     Push-Location -LiteralPath $desktop
     try {
@@ -159,7 +190,7 @@ try {
     }
     $notices = Join-Path $out 'distribution-notices'
     Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand ($pythonPrefix + @(
-        'tools/m3b/collect-distribution-notices.py', $notices
+        'tools/m3b/collect-distribution-notices.py', $notices, '--cuda-worker'
     ))
 
     $step = 'Assemblage et contrôle du ZIP portable léger'
@@ -170,10 +201,12 @@ try {
     & ./tools/m3b/assemble-experimental.ps1 `
         -Executable (Join-Path $out "$target/release/pseudocraft.exe") `
         -RuntimeDirectory $ort -Destination $stage -NoticeDirectory $notices `
-        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium
+        -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker
     & ./tools/m3b/inspect-windows-imports.ps1 -Stage $stage -Evidence (Join-Path $out 'windows-pe-imports.json') -Dumpbin $buildTools.Dumpbin
     & ./tools/m3b/pack-windows-portable.ps1 -Stage $stage -Portable $zip
     Test-PortableZip $zip $stage
+    $hash = (Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
+    Write-Output "ZIP SHA-256 : $hash"
 } catch {
     [Console]::Error.WriteLine("Échec — ${step} : $($_.Exception.Message)")
     exit 1

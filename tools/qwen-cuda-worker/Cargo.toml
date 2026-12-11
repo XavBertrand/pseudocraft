@@ -1,0 +1,15 @@
+[package]
+name = "pseudocraft-qwen-cuda-worker"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# A separate resolution/build is intentional: no feature unification may add
+# CUDA imports to the desktop executable or the ordinary CPU test workspace.
+[workspace]
+resolver = "3"
+
+[dependencies]
+anonym-core = { path = "../../crates/anonym-core", features = ["nemo-runtime"] }
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["cuda"] }

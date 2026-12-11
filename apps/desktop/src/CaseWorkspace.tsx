@@ -51,6 +51,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const running = useRef(false);
   const [dropping, setDropping] = useState(false);
   const [importStage, setImportStage] = useState<ImportProgress | null>(null);
+  const latestImportProgress = useRef<ImportProgress | null>(null);
+  const completedImportId = useRef<number | null>(null);
   const [cancellingImport, setCancellingImport] = useState(false);
   const dropRunning = useRef(false);
   const [model, setModel] = useState<ModelStatus>({ state: "loading", ocr: { state: "loading" } });
@@ -183,6 +185,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     setReviewRaster(raster?.image ? { token: review.token, image: raster.image, page: raster.page } : null);
   }
 
+  function finishImportProgress() {
+    completedImportId.current = latestImportProgress.current?.importId ?? completedImportId.current;
+    latestImportProgress.current = null;
+    setImportStage(null);
+    setCancellingImport(false);
+  }
+
   const receiveDrop = useEffectEvent(async (event: CaseDropEvent) => {
     if (!sameSelection(selectionRef.current, event.selection)) return;
     if (event.status === "started") {
@@ -206,8 +215,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
       if (sameSelection(selectionRef.current, event.selection)) {
         dropRunning.current = false;
         setDropping(false);
-        setImportStage(null);
-        setCancellingImport(false);
+        finishImportProgress();
       }
     }
   });
@@ -221,7 +229,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   }, [backend]);
 
   const receiveImportProgress = useEffectEvent((event: ImportProgress) => {
-    if (sameSelection(selectionRef.current, event.selection)) setImportStage(event);
+    if (!sameSelection(selectionRef.current, event.selection) || (!running.current && !dropRunning.current)
+      || (completedImportId.current !== null && event.importId <= completedImportId.current)
+      || (latestImportProgress.current !== null && event.importId < latestImportProgress.current.importId)) return;
+    latestImportProgress.current = event;
+    setImportStage(event);
   });
   useEffect(() => {
     let watching = true;
@@ -235,7 +247,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   async function cancelDocumentImport() {
     if (!selection || !importStage || cancellingImport) return;
     try {
-      if (await backend.cancelImport(selection, importStage.importId)) setCancellingImport(true);
+      if (await backend.cancelImport(selection, importStage.importId)
+        && latestImportProgress.current?.importId === importStage.importId
+        && sameSelection(selectionRef.current, selection)) setCancellingImport(true);
     } catch (error) {
       failure(error, "Impossible d’annuler l’import.");
     }
@@ -251,7 +265,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const status = await backend.modelStatus();
         if (!watching) return;
         setModel(status);
-        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache]
+        if (modelWorking || [status, status.ocr, status.orientation, status.slanet, status.contextual?.cache, status.contextual?.qwen3_cache, status.nemo]
           .some((pack) => pack?.state === "loading" || pack?.state === "downloading")) {
           timer = setTimeout(readModel, 200);
         }
@@ -264,7 +278,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.augmentation_enabled]);
+  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;
@@ -372,6 +386,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     const approve = backend.approveOcrReview;
     await run("ocrApprove", async () => {
       try {
+        setImportStage(null);
+        setCancellingImport(false);
         const review = await approve(selection, ocr.sessionId, pages);
         if (!sameSelection(selectionRef.current, selection) || !sameSelection(selection, review.selection)) return;
         setOcr(null);
@@ -380,7 +396,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const page = error && typeof error === "object" && "ocr_page_blocked" in error
           && error.ocr_page_blocked && typeof error.ocr_page_blocked === "object"
           && "page" in error.ocr_page_blocked ? error.ocr_page_blocked.page : undefined;
-        if (typeof page === "number" && Number.isInteger(page) && page >= 0 && page < ocr.pageCount) {
+        if (error === "import_cancelled") {
+          setNotice({ text: "Analyse annulée. Vos corrections sont conservées." });
+        } else if (typeof page === "number" && Number.isInteger(page) && page >= 0 && page < ocr.pageCount) {
           if (page !== ocr.page && backend.ocrPreviewPage) {
             const blockedPage = await backend.ocrPreviewPage(selection, page, undefined, ocr.sessionId).catch(() => null);
             if (blockedPage?.sessionId === ocr.sessionId && sameSelection(selectionRef.current, selection)) setOcr(blockedPage);
@@ -389,6 +407,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         } else {
           failure(error, "Impossible de préparer la pseudonymisation. Vos corrections sont conservées.");
         }
+      } finally {
+        finishImportProgress();
       }
     });
   }
@@ -407,6 +427,9 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         setCancellingImport(false);
         const imported = await backend.pickDocument(selection).catch(async (error: unknown) => {
           if (error === "import_cancelled") return null;
+          // A failed NeMo analysis cannot open another review (including a prior M8 review).
+          if (error === "nemo_analysis_incomplete" || error === "nemo_model_missing"
+            || (model.contextual?.detection_engine === "nemo" && error !== "review_pending")) throw error;
           const pending = await backend.review(selection, null).catch(() => null);
           if (pending) return { kind: "review", review: pending } as const;
           throw error;
@@ -418,8 +441,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         failure(error, "Impossible d’analyser le fichier.");
         if (expired(error)) await refreshAfter(selection);
       } finally {
-        setImportStage(null);
-        setCancellingImport(false);
+        finishImportProgress();
       }
     });
   }
@@ -607,17 +629,28 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
 
   async function saveModelPreferences(preferences: ModelPreferences) {
     if (!backend.setModelPreferences) return;
-    try {
-      await backend.setModelPreferences(preferences);
-      setModel(await backend.modelStatus());
-    } catch (error) {
-      failure(error, "Impossible d’enregistrer les préférences de modèles.");
-    }
+    await run("model", async () => {
+      try {
+        await backend.setModelPreferences!(preferences);
+        setModel(await backend.modelStatus());
+      } catch (error) {
+        failure(error, "Impossible d’enregistrer les préférences de modèles.");
+      }
+    });
   }
 
   const importInProgress = dropping || work === "import";
+  const nemoStage = importStage?.stage === "nemo" || importStage?.stage === "nemo_detect"
+    || importStage?.stage === "nemo_validate" || importStage?.stage === "nemo_augment";
+  const progressValue = nemoStage && importStage && importStage.completed !== undefined && importStage.total !== undefined
+    && Number.isSafeInteger(importStage.completed) && Number.isSafeInteger(importStage.total)
+    && importStage.total > 0 && importStage.completed >= 0 && importStage.completed <= importStage.total
+    ? { max: importStage.total, value: importStage.completed } : undefined;
   const stageLabel = cancellingImport ? "Annulation en cours…"
     : importStage?.stage === "ocr" ? "Lecture du document…"
+    : importStage?.stage === "nemo_validate" ? "Validation locale NeMo…"
+    : importStage?.stage === "nemo_augment" ? "Recherche de mentions manquées avec NeMo…"
+    : nemoStage ? "Détection locale NeMo…"
     : importStage?.stage === "review" ? "Préparation de la revue…"
     : "Ouverture et identification du document…";
 
@@ -639,10 +672,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
-    assistance={model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
+    assistance={draft.detectionEngine !== "nemo" && model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
     assistanceSelection={draft.selection}
-    augmentationEnabled={model.contextual?.augmentation_enabled === true}
-    validatorEnabled={model.contextual?.contextual_enabled === true}
+    augmentationEnabled={draft.detectionEngine !== "nemo" && model.contextual?.augmentation_enabled === true}
+    validatorEnabled={draft.detectionEngine !== "nemo" && model.contextual?.contextual_enabled === true}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
@@ -725,8 +758,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                 {importInProgress ? <><LoaderCircle className="spinner" size={23} aria-hidden="true" /> {stageLabel}</>
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
               </button></>}
-              {importInProgress && importStage && <div role="status" className="feedback">
-                <progress aria-label={stageLabel} /> {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
+              {(importInProgress || (work === "ocrApprove" && nemoStage)) && importStage && <div role="status" className="feedback">
+                <progress aria-label={stageLabel} {...progressValue} /> {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
               </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}

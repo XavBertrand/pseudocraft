@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Application, [switch]$AllModels)
+param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -6,7 +6,8 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     throw 'The cold-cache probe runs only on an ephemeral hosted Windows runner.'
 }
 $app = (Get-Item -LiteralPath $Application).FullName
-$scenario = if ($AllModels) { 'all-models' } else { 'default-no-llm' }
+if ($AllModels -and $NemoEval) { throw 'Qualification modes are mutually exclusive.' }
+$scenario = if ($NemoEval) { 'nemo-evaluation' } elseif ($AllModels) { 'all-models' } else { 'default-no-llm' }
 $work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + $scenario + '-' + [Guid]::NewGuid().ToString('N'))
 Write-Host "Native Windows cache qualification scenario: $scenario"
 $profile = [Environment]::GetFolderPath('UserProfile')
@@ -48,6 +49,7 @@ try {
     $probe = Join-Path $PSScriptRoot 'run.py'
     $evidence = Join-Path $work 'cache-times.json'
     $probeOptions = @()
+    if ($NemoEval) { $probeOptions += '--nemo-eval' }
     if ($AllModels) {
         # Configure opt-ins before first launch; never copy any weights into this cache.
         $settings = Join-Path $models 'settings'
@@ -83,6 +85,20 @@ try {
     }
     py -3 $probe --phase offline --application $app --driver $driver --models $models --evidence $evidence @probeOptions
     if ($LASTEXITCODE -ne 0) { throw "Offline restart did not reuse the model cache ($scenario)." }
+    if ($NemoEval) {
+        # Only statuses and a model-file count, not the paths or mtime inventory.
+        $record = [ordered]@{
+            git_sha = $env:GITHUB_SHA
+            application_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
+            verified_model_files = (Get-Content -Raw -LiteralPath $evidence | ConvertFrom-Json -AsHashtable).Count
+            m8_default_cold = $true
+            actual_auto_to_cpu_fallback = $true
+            nemo_models = @('qwen2.5-1.5b', 'qwen3-4b')
+            online_provisioning = $true
+            offline_cache_reused = $true
+        }
+        $record | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-model-cache.json' -Encoding utf8NoBOM
+    }
 } finally {
     Remove-NetFirewallRule -Name $networkRule -ErrorAction SilentlyContinue
     if ($isolated -and (Test-Path -LiteralPath $models)) {

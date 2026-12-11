@@ -83,22 +83,23 @@ def verify_cache(models, all_models):
 
 
 def qualify_offline_ui(args, driver):
-    source = args.evidence.parent / "m8-synthetic-offline.txt"
+    source = args.evidence.parent / f"m8-synthetic-{args.phase}.txt"
     # Contradictory salutations for the same name must remain a human decision.
     fixture = "M. Alex Bredon confirme. Mme Alex Bredon signe. 36,40 €.\n"
     if not args.all_models:
         fixture = "Contact fictif : test@exemple.invalid. Montant : 36,40 euros.\n"
     with source.open("x", encoding="utf-8", newline="") as file:
         file.write(fixture)
-    driver.step("importing only the synthetic TXT with outbound app traffic blocked")
+    driver.step("importing only the synthetic TXT")
     driver.button("Créer un dossier")
-    driver.type("//label[normalize-space(text())='Nom du dossier']/input", "Test M8 hors ligne")
+    case = "Test M8 hors ligne" if args.phase == "offline" else "Test M8 démarrage réseau"
+    driver.type("//label[normalize-space(text())='Nom du dossier']/input", case)
     driver.button("Créer le dossier")
-    driver.locate("//h1[normalize-space(.)='Test M8 hors ligne']")
+    driver.locate(f"//h1[normalize-space(.)='{case}']")
     driver.dialog(args.application, "//button[contains(@class,'drop-zone')]",
                   "Choisir un document", source)
     driver.locate("//section[contains(@class,'identity-map')]//button[contains(@class,'identity-map-mention')]")
-    print("PASS: native analysis reaches the review with app networking blocked", flush=True)
+    print("PASS: native analysis reaches the review on synthetic input", flush=True)
     panel = "//details[contains(concat(' ',normalize-space(@class),' '),' review-augmentation ')]"
     if args.all_models:
         driver.step("waiting for real offline augmentation to complete")
@@ -149,9 +150,118 @@ def qualify_offline_ui(args, driver):
     driver.button("Annuler la revue")
 
 
+def nemo_eval_cache(args, driver):
+    """Cold M8 -> 1.5B -> 4B, then same selection exercise offline."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    spec = spec_from_file_location(
+        "windows_nemo_readiness", ROOT / "scripts/windows-nemo-e2e/run.py"
+    )
+    readiness = module_from_spec(spec)
+    spec.loader.exec_module(readiness)
+    readiness.wait_for_tauri(driver)
+
+    def verify(path, pin):
+        check("model size differs", path.stat().st_size == pin["bytes"])
+        with path.open("rb") as model:
+            check("model SHA-256 differs", hashlib.file_digest(model, "sha256").hexdigest() == pin["sha256"])
+        return path.stat().st_mtime_ns
+
+    def load(path):
+        return json.loads((ROOT / path).read_text(encoding="utf-8"))
+
+    gliner = load("tools/nemo-compatible/gliner2-native-pack.json")
+    small = load("tools/m8/contextual-model.json")
+    large = load("tools/nemo-compatible/qwen3-4b-2507.json")
+    paths = {}
+    if args.phase == "cold":
+        original = wait_ready(driver, False)
+        check("M8 was not the default engine", original["contextual"]["detection_engine"] == "m8")
+        check("a NeMo file appeared before model selection", not list(args.models.rglob("encoder.onnx")))
+    paths.update(verify_cache(args.models, False))
+
+    def status():
+        return driver.script("return window.__TAURI_INTERNALS__.invoke('get_model_status');")
+
+    if args.phase == "cold":
+        # Standard hosted Windows has no NVIDIA adapter. Exercise actual
+        # inference in Auto, not just the executable's PE import table.
+        check("expected no usable CUDA adapter on this hosted runner",
+              original["accelerator_probe"]["state"] == "unavailable")
+        qualify_offline_ui(args, driver)
+        device = status()["inference_devices"][0]
+        check("native GLiNER did not report Auto → CPU fallback",
+              device["requested"] == "auto" and device["used"] == "cpu"
+              and device["fallback"] in ("unsupported", "driver_unavailable"))
+
+    else:
+        # The previous cold run ends in NeMo 4B. Select M8 for one real
+        # post-restart review while only this application is offline.
+        driver.script("""
+            return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {
+              preferences: {detection_engine: 'm8', inference_device: 'cpu',
+                contextual_enabled: false, augmentation_enabled: false, automatic_downloads: true},
+            });
+        """)
+        wait_ready(driver, False)
+        qualify_offline_ui(args, driver)
+
+    for selection, cache_name, pin in (
+        ("qwen_2_5_1_5b", "cache", small),
+        ("qwen_3_4b_instruct_2507", "qwen3_cache", large),
+    ):
+        preferences = {
+            "automatic_downloads": True,
+            "contextual_enabled": False,
+            "augmentation_enabled": False,
+            "detection_engine": "nemo",
+            "nemo_profile": "legal_fr",
+            "nemo_llm": selection,
+            "nemo_prompt_profile": "qwen_compact",
+            "inference_device": "cpu",
+        }
+        driver.script(
+            "return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {preferences: "
+            + json.dumps(preferences)
+            + "});"
+        )
+        deadline = time.monotonic() + 1200
+        while time.monotonic() < deadline:
+            current = status()
+            # This field is kept independent of both contextual Qwen caches.
+            states = [current["nemo"]["state"], current["contextual"][cache_name]["state"]]
+            if "failed" in states:
+                raise Failure("native NeMo model provisioning failed: " + selection)
+            if states == ["ready", "ready"]:
+                break
+            time.sleep(1.0)
+        else:
+            raise Failure("native NeMo models did not become ready: " + selection)
+        check("native settings did not select NeMo", current["contextual"]["detection_engine"] == "nemo")
+        check("native settings did not select the intended Qwen", current["contextual"]["nemo_llm"] == selection)
+        model = args.models / pin["version"] / pin["file"]
+        paths[model.relative_to(args.models).as_posix()] = verify(model, pin)
+        if args.phase == "cold" and pin is small:
+            check("unselected Qwen3 was downloaded", not (args.models / large["version"] / large["file"]).exists())
+    for file in gliner["files"]:
+        path = args.models / "gliner2" / gliner["version"] / file["name"]
+        paths[path.relative_to(args.models).as_posix()] = verify(path, file)
+    return paths
+
+
 def qualify(args, driver):
     check("the staged application was already running", not process_ids(args.application))
     driver.start(args.application)
+    if args.nemo_eval:
+        files = nemo_eval_cache(args, driver)
+        existing = process_ids(args.application)
+        check("native process not detected", existing)
+        driver.stop()
+        for _ in range(80):
+            if not (existing & process_ids(args.application)):
+                return files
+            time.sleep(0.25)
+        raise Failure("native model probe process did not close")
     url = driver.cmd(driver.session + "/url")
     check("not the native Tauri bridge", url.split("/", 3)[:3] in
           (["http:", "", "tauri.localhost"], ["https:", "", "tauri.localhost"], ["tauri:", "", "localhost"]))
@@ -187,6 +297,7 @@ def main():
     parser.add_argument("--driver", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--all-models", action="store_true")
+    parser.add_argument("--nemo-eval", action="store_true")
     parser.add_argument("--phase", choices=("cold", "offline"), required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()

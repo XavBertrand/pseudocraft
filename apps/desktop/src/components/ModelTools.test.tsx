@@ -87,3 +87,36 @@ it("summarizes background preparation without calling unavailable models ready",
   rerender(<ModelPreparation model={{ state: "ready", ocr: { state: "ready" } }} />);
   expect(screen.queryByRole("progressbar")).toBeNull();
 });
+
+it("imports Qwen3 into its own local cache without altering the Qwen2.5 prompt preference", () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const onImport = vi.fn();
+  const onDownload = vi.fn();
+  const model: ModelStatus = {
+    state: "ready",
+    ocr: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" },
+      qwen3_cache: { state: "failed", error: "model_missing" },
+      contextual_enabled: false,
+      automatic_downloads: false,
+      detection_engine: "nemo",
+      nemo_llm: "qwen_3_4b_instruct_2507",
+      nemo_prompt_profile: "qwen_compact",
+      runtime_available: true,
+    },
+  };
+  render(<ModelTools model={model} disabled={false}
+    onDownload={onDownload} onImport={onImport} onPreferences={onPreferences} />);
+  expect(screen.queryByLabelText("Profil de génération NeMo")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Importer le GGUF local Qwen3" }));
+  expect(onImport).toHaveBeenCalledExactlyOnceWith("qwen3");
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Modèle de langue NeMo"), {
+    target: { value: "qwen_2_5_1_5b" },
+  });
+  expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_llm: "qwen_2_5_1_5b",
+    nemo_prompt_profile: "qwen_compact",
+  }));
+});

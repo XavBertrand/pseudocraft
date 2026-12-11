@@ -8,7 +8,19 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "local-llm")]
 mod local;
 #[cfg(feature = "local-llm")]
+mod worker;
+#[cfg(feature = "local-llm")]
 pub use local::LocalContextualValidator;
+#[cfg(feature = "nemo-runtime")]
+pub(crate) use local::nemo_qwen;
+#[cfg(feature = "local-llm")]
+#[doc(hidden)]
+pub use local::run_cuda_worker;
+#[cfg(feature = "nemo-runtime")]
+#[doc(hidden)]
+pub use local::run_nemo_cuda_worker;
+#[cfg(feature = "nemo-runtime")]
+pub(crate) use worker::CudaWorker;
 
 /// All model failures are intentionally opaque: prompts and generated strings
 /// must not leave the local validation process, including through error logs.

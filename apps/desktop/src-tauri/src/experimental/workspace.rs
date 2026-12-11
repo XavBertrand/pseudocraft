@@ -110,6 +110,12 @@ pub struct Review {
     pub token: String,
     selection: Selection,
     revision_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detection_engine: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nemo_profile: Option<anonym_core::inference::NemoProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nemo_mapping: Option<NemoMappingSummary>,
     filename: String,
     format: &'static str,
     ocr_reviewed: bool,
@@ -124,6 +130,14 @@ pub struct Review {
     historical_edits: Option<HistoricalEdits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) augmentation: Option<anonym_core::txt::augmentation::AugmentationAdvice>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NemoMappingSummary {
+    native_entities: usize,
+    preserved_by_profile: usize,
+    covered_by_independent_rule: usize,
 }
 
 #[derive(Serialize)]
@@ -729,6 +743,9 @@ impl Workspace {
     ) -> Result<AssistanceRequest, Error> {
         let stamp = self.assistance_stamp(selection, token)?;
         let operation = self.operation(selection, token)?;
+        if operation.draft.report().nemo_profile().is_some() {
+            return Err(Error::OperationUnavailable);
+        }
         Ok(AssistanceRequest {
             stamp,
             source: zeroize::Zeroizing::new(operation.draft.text().to_owned()),
@@ -1179,10 +1196,28 @@ fn review_view(
             proposal,
         }
     };
+    let native = draft.report().nemo_product_observations();
+    let nemo_mapping = (!native.is_empty()).then(|| {
+        use anonym_core::txt::NemoDisposition;
+        NemoMappingSummary {
+            native_entities: native.len(),
+            preserved_by_profile: native
+                .iter()
+                .filter(|item| item.disposition == NemoDisposition::PreservedByProfile)
+                .count(),
+            covered_by_independent_rule: native
+                .iter()
+                .filter(|item| item.disposition == NemoDisposition::CoveredByIndependentRule)
+                .count(),
+        }
+    });
     Ok(Review {
         token: draft.operation_id().to_owned(),
         selection: selection.clone(),
         revision_id: revision_id.to_owned(),
+        detection_engine: draft.report().nemo_profile().map(|_| "nemo"),
+        nemo_profile: draft.report().nemo_profile(),
+        nemo_mapping,
         filename,
         format: if page_starts.is_some() { "pdf" } else { "txt" },
         ocr_reviewed: draft.is_ocr(),

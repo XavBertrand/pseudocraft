@@ -46,6 +46,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
+  | "nemo_analysis_incomplete" | "nemo_model_missing"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision" | "review_values_changed"
@@ -64,17 +65,33 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual";
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual" | "gliner2" | "qwen3";
+export type DetectionEngine = "m8" | "nemo";
+export type NemoProfile = "reference" | "legal_fr";
+export type NemoLlm = "qwen_2_5_1_5b" | "qwen_3_4b_instruct_2507";
+export type NemoPromptProfile = "reference" | "qwen_compact";
 export interface ModelPreferences {
   contextual_enabled: boolean;
   augmentation_enabled?: boolean;
   automatic_downloads: boolean;
   provision_orientation?: boolean;
   provision_tables?: boolean;
+  inference_device?: "auto" | "cpu" | "cuda";
+  detection_engine?: DetectionEngine;
+  nemo_profile?: NemoProfile;
+  nemo_llm?: NemoLlm;
+  nemo_prompt_profile?: NemoPromptProfile;
 }
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
+type AcceleratorProbe = { state: "checking" | "forced_cpu" | "available" | "unavailable" };
+export type InferenceDeviceStatus = {
+  requested: "auto" | "cpu" | "cuda";
+  used: "cpu" | "cuda" | "metal" | "core_ml" | null;
+  fallback: string | null;
+};
+export type ModelStatus = ModelState & { accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean } };
 
 export const categories = {
+  sensitive_data: "Donnée sensible",
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
   email: "Courriel", phone_number: "Téléphone", date: "Date", iban: "IBAN", nir: "Numéro de sécurité sociale",
   siren: "SIREN", siret: "SIRET", username: "Identifiant de connexion", case_id: "Référence de dossier",
@@ -147,6 +164,9 @@ export interface ReviewAssistance {
   cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
 }
 export interface ReviewDraft {
+  detectionEngine?: DetectionEngine;
+  nemoProfile?: NemoProfile;
+  nemoMapping?: { nativeEntities: number; preservedByProfile: number; coveredByIndependentRule: number };
   augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
@@ -155,7 +175,7 @@ export interface ReviewDraft {
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
-  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
+  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual" | "nemo"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
   historicalEdits?: {
     excluded: number[];
@@ -297,7 +317,9 @@ export type ImportedDocument =
 export type ImportProgress = {
   selection: CaseSelection;
   importId: number;
-  stage: "identify" | "review" | "ocr";
+  stage: "identify" | "review" | "ocr" | "nemo" | "nemo_detect" | "nemo_validate" | "nemo_augment";
+  completed?: number;
+  total?: number;
 };
 
 export type CaseDropEvent =

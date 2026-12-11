@@ -1,0 +1,50 @@
+{
+  "_AUGMENT_EXAMPLE_TEXT": "Jane Doe lives in Santa Clara. She works full-time.",
+  "_AUGMENT_EXAMPLE_ENTITIES": [
+    {
+      "value": "Jane",
+      "context_before": "",
+      "context_after": " Doe lives in ",
+      "label": "first_name",
+      "reason": "first name"
+    },
+    {
+      "value": "Doe",
+      "context_before": "Jane ",
+      "context_after": " lives in Santa Clara. ",
+      "label": "last_name",
+      "reason": "last name"
+    },
+    {
+      "value": "Santa Clara",
+      "context_before": "Doe lives in ",
+      "context_after": ". She works full-time.",
+      "label": "city",
+      "reason": "city"
+    },
+    {
+      "value": "full-time",
+      "context_before": "in Santa Clara. She works ",
+      "context_after": ".",
+      "label": "employment_status",
+      "reason": "employment status"
+    }
+  ],
+  "_AUGMENT_LABEL_RULES": {
+    "date": [
+      "- date includes complete and partial calendar dates; a day, month, and year are NOT all required. Include named months, calendar years, month/year combinations, and days of the month when context establishes calendar meaning (e.g., \"in March\", \"in 2024\", \"in March 2024\", \"on the 15th\"). Standalone numbers without date context, \"March forward\", \"2024 items\", and vague time words such as \"today\", \"now\", and \"soon\" are not dates."
+    ],
+    "unique_id": [
+      "- unique_id rules: unique_id's are never only one character long (ex: \"6\" is not a unique_id). They are never event names or real words all strung together (ex: \"ProcessManagementEvent\" is NOT a unique_id)."
+    ],
+    "ipv4": [
+      "- ipv4 label: This includes specific IP addresses as well as internal IP subnet ranges (ex: subnet=[224.0.0.0/4, 10.0.0.0/8])."
+    ],
+    "filename": [
+      "- Filename Exclusions: The \"filename\" label should be reserved for user-created documents or data exports (e.g., .pdf, .xlsx, .csv, .txt).",
+      "- Executable Distinction: Do not tag executable binaries (ending in .exe, .dll, or .sys) as filename. Treat these extensions as non-sensitive system identifiers."
+    ]
+  },
+  "sensitivity_with_summary": "\n\nThe data summary may describe the dataset and provide sensitivity rules. Follow its explicit sensitivity rules when they conflict with the generic guidance or examples below. For categories or situations it does not address, use the generic guidance below. Do not infer that a value is non-sensitive merely because the data summary does not mention it. An allowed entity label defines what can be detected; it does not mean every instance of that category is sensitive.\n\nAdd only values that are sensitive in the context shown, applying explicit sensitivity rules from the data summary where provided and otherwise using the generic guidance below. Do not add a value merely because it matches an allowed label, uniquely identifies a technical resource, or is a date, timestamp, location, URL, or organization name.\n\nUse the following categories to guide your search, subject to explicit sensitivity rules in the data summary:",
+  "sensitivity_without_summary": "\n\nFocus on:"
+}

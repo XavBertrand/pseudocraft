@@ -1,6 +1,7 @@
 //! Pinned OCR model loading, line detection and Latin recognition.
 use super::{Error, Line, MAX_RASTER_AREA, MAX_RASTER_SIDE, cache, files, orientation::Classifier};
-use ort::{session::Session, value::Tensor};
+use anonym_core::inference::{device::InferenceRole, ort_session::ModelSession};
+use ort::value::Tensor;
 use sha2::{Digest, Sha256};
 use std::{
     io::{BufReader, Read},
@@ -126,7 +127,7 @@ fn recognize_batches(
 
 pub struct Reader {
     detector: ocrs::OcrEngine,
-    latin: Session,
+    latin: ModelSession,
     alphabet: Vec<String>,
     #[cfg(windows)]
     pub(super) table_fallback: Option<super::table_review::Fallback>,
@@ -180,12 +181,10 @@ impl Reader {
             ..Default::default()
         })
         .map_err(|_| Error::Engine)?;
-        let latin = Session::builder()
-            .and_then(|b| b.with_intra_threads(1))
-            .and_then(|b| b.with_inter_threads(1))
-            .and_then(|b| b.commit_from_memory(&latin))
+        let latin = ModelSession::from_verified_bytes(InferenceRole::Ocr, latin)
             .map_err(|_| Error::Engine)?;
         let mut alphabet = latin
+            .session()
             .metadata()
             .and_then(|m| m.custom("character"))
             .map_err(|_| Error::BadAssets)?
@@ -194,7 +193,10 @@ impl Reader {
             .map(str::to_string)
             .collect::<Vec<_>>();
         alphabet.push(" ".into());
-        if alphabet.len() != 503 || latin.inputs.len() != 1 || latin.outputs.len() != 1 {
+        if alphabet.len() != 503
+            || latin.session().inputs.len() != 1
+            || latin.session().outputs.len() != 1
+        {
             return Err(Error::BadAssets);
         }
         Ok(Self {
@@ -213,7 +215,7 @@ impl Reader {
                 cache::ORIENTATION.bytes,
             )
             .ok()
-            .and_then(|bytes| Classifier::load(&bytes).ok()),
+            .and_then(|bytes| Classifier::load_verified(bytes).ok()),
         })
     }
 
@@ -313,21 +315,22 @@ impl Reader {
             let data = input_tensor(line, cw, ch, active, width).ok_or(Error::Engine)?;
             let tensor = Tensor::from_array(([1usize, 3, HEIGHT, width], data.into_boxed_slice()))
                 .map_err(|_| Error::Engine)?;
-            let outputs = self
-                .latin
-                .run(ort::inputs![tensor].map_err(|_| Error::Engine)?)
-                .map_err(|_| Error::Engine)?;
-            let (shape, scores) = outputs[0]
-                .try_extract_raw_tensor::<f32>()
-                .map_err(|_| Error::Engine)?;
-            if shape.len() != 3
-                || shape[0] != 1
-                || shape[2] != 504
-                || scores.len() > 504 * MAX_WIDTH
-            {
-                return Err(Error::Engine);
-            }
-            decode(scores, &self.alphabet)?
+            self.latin.execute(Error::Engine, |session| {
+                let outputs = session
+                    .run([ort::session::SessionInputValue::from(tensor.view())])
+                    .map_err(|_| Error::Engine)?;
+                let (shape, scores) = outputs[0]
+                    .try_extract_raw_tensor::<f32>()
+                    .map_err(|_| Error::Engine)?;
+                if shape.len() != 3
+                    || shape[0] != 1
+                    || shape[2] != 504
+                    || scores.len() > 504 * MAX_WIDTH
+                {
+                    return Err(Error::Engine);
+                }
+                decode(scores, &self.alphabet)
+            })?
         } else {
             String::new()
         };

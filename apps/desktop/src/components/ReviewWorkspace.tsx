@@ -1073,6 +1073,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             <div><h1 ref={title} tabIndex={-1} id="review-title">{approved ? (previewRequested ? copy.preview : copy.readyToExport) : draft.filename}</h1>
               {(context || approved) && <p className="review-path">{context}
                 {approved && <>{context && <span aria-hidden="true"> / </span>}{draft.filename}</>}</p>}
+              {draft.detectionEngine === "nemo" && <p className="review-path">
+                {tr("Moteur NeMo-compatible", "NeMo-compatible engine")}
+                {draft.nemoProfile === "legal_fr" && tr(" · Profil juridique français", " · French legal profile")}
+                {draft.nemoProfile === "reference" && tr(" · Profil de référence", " · Reference profile")}
+                {draft.nemoMapping && tr(
+                  ` · ${draft.nemoMapping.nativeEntities} entité(s) NeMo ; ${draft.nemoMapping.preservedByProfile} conservée(s) en clair par le profil ; ${draft.nemoMapping.coveredByIndependentRule} déjà protégée(s) par une règle.`,
+                  ` · ${draft.nemoMapping.nativeEntities} NeMo entities; ${draft.nemoMapping.preservedByProfile} preserved by the profile; ${draft.nemoMapping.coveredByIndependentRule} already protected by a rule.`,
+                )}
+              </p>}
               {draft.format === "pdf" && <details className="review-document-note">
                 <summary>{language === "fr" ? "Format et mise en page" : "Format and layout"}</summary>
                 <p>{draft.ocrReviewed ? copy.ocrLayout : copy.pdfLayout}</p>
@@ -1233,7 +1242,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                   {draft.text.slice(savedSelection.current[0], savedSelection.current[1])}</strong>}
                 <label>{copy.selectCategory}<select value={category} disabled={busy}
                   onChange={event => { setCategory(event.target.value as ManualSpan["category"]); setSourceTarget("new"); }}>
-                  {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  {Object.entries(copy.categories).filter(([key]) => key !== "sensitive_data" || draft.detectionEngine === "nemo").map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </select></label>
                 {groupable(category) && <>
                   {onPrepare && <label>{tr("Rechercher une identité", "Find an identity")}
@@ -1272,7 +1281,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               <summary>{language === "fr" ? "Autre ajout manuel" : "Other manual addition"}</summary>
               <label>{copy.selectCategory} <select value={category} disabled={busy}
                 onChange={event => setCategory(event.target.value as ManualSpan["category"])}>
-                {Object.entries(copy.categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {Object.entries(copy.categories).filter(([key]) => key !== "sensitive_data" || draft.detectionEngine === "nemo").map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select></label>
               <button type="button" className="button" disabled={busy}
                 onMouseDown={event => event.preventDefault()} onClick={() => void addSelection(true)}>{copy.add}</button>

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 
 use super::{
-    Error, ModelStatus, State, exclusive,
+    Error, State, exclusive,
     workspace::{Review, Selection},
 };
 
@@ -299,6 +299,7 @@ enum Resolution {
 #[tauri::command]
 pub(super) async fn approve_ocr_review(
     app: AppHandle,
+    window: tauri::Window,
     selection: Selection,
     session_id: u32,
     pages: Vec<PageApproval>,
@@ -333,19 +334,19 @@ pub(super) async fn approve_ocr_review(
                 text, &page,
             )))
         })?;
-        match state.status() {
-            ModelStatus::Idle => state.prepare_model()?,
-            ModelStatus::Failed { error } => return Err(error),
-            ModelStatus::Loading | ModelStatus::Downloading { .. } => {
-                return Err(Error::ModelLoading);
-            }
-            ModelStatus::Ready => {}
-        }
-        let model = state.model.get().ok_or(Error::ModelLoading)?;
-        let draft = {
-            let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-            inspection.inspect_ocr(session.original.clone(), pages, &mut *model)?
+        let mut job = if state.model_preferences().detection_engine
+            == super::model_preferences::DetectionEngine::Nemo
+        {
+            Some(super::import_document::Job::start(state, &selection)?)
+        } else {
+            None
         };
+        let draft = super::nemo_engine::inspect(state, &window, job.as_ref(), |model| {
+            inspection.inspect_ocr(session.original.clone(), pages, model)
+        })?;
+        if let Some(job) = job.as_mut() {
+            job.finish()?;
+        }
         let review = state.workspace()?.begin(&selection, revision, draft)?;
         current.take();
         Ok(review)

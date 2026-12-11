@@ -1,9 +1,36 @@
 use super::{Error, files::validate_local, model_cache};
+use anonym_core::inference::device::DevicePreference;
+use anonym_core::nemo_runtime::NemoPromptProfile;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read},
     path::Path,
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DetectionEngine {
+    #[default]
+    M8,
+    Nemo,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum NemoProfile {
+    #[default]
+    Reference,
+    LegalFr,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub(super) enum NemoLlm {
+    #[default]
+    #[serde(rename = "qwen_2_5_1_5b")]
+    Qwen2515b,
+    #[serde(rename = "qwen_3_4b_instruct_2507")]
+    Qwen34bInstruct2507,
+}
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +43,20 @@ pub(super) struct ModelPreferences {
     pub provision_orientation: bool,
     #[serde(default)]
     pub provision_tables: bool,
+    #[serde(default)]
+    pub inference_device: DevicePreference,
+    #[serde(default)]
+    pub detection_engine: DetectionEngine,
+    #[serde(default)]
+    pub nemo_profile: NemoProfile,
+    #[serde(default)]
+    pub nemo_llm: NemoLlm,
+    #[serde(default, skip_serializing_if = "reference_prompt")]
+    pub nemo_prompt_profile: NemoPromptProfile,
+}
+
+fn reference_prompt(profile: &NemoPromptProfile) -> bool {
+    *profile == NemoPromptProfile::Reference
 }
 
 impl Default for ModelPreferences {
@@ -26,13 +67,28 @@ impl Default for ModelPreferences {
             automatic_downloads: true,
             provision_orientation: false,
             provision_tables: false,
+            inference_device: DevicePreference::Auto,
+            detection_engine: DetectionEngine::M8,
+            nemo_profile: NemoProfile::Reference,
+            nemo_llm: NemoLlm::Qwen2515b,
+            nemo_prompt_profile: NemoPromptProfile::Reference,
         }
     }
 }
 
 impl ModelPreferences {
     pub(super) fn needs_contextual_model(self) -> bool {
-        self.contextual_enabled || self.augmentation_enabled
+        self.contextual_enabled
+            || self.augmentation_enabled
+            || (self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen2515b)
+    }
+
+    pub(super) fn needs_nemo_model(self) -> bool {
+        self.detection_engine == DetectionEngine::Nemo
+    }
+
+    pub(super) fn needs_qwen3(self) -> bool {
+        self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen34bInstruct2507
     }
 
     pub(super) fn read() -> Result<Self, Error> {
@@ -87,6 +143,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_defaults_to_m8_and_nemo_profile_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("models.json"),
+            br#"{"contextual_enabled":false,"automatic_downloads":false}"#,
+        )
+        .unwrap();
+        let legacy = ModelPreferences::read_at(dir.path()).unwrap();
+        assert_eq!(legacy.detection_engine, DetectionEngine::M8);
+        assert_eq!(legacy.nemo_prompt_profile, NemoPromptProfile::Reference);
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("nemo_prompt_profile")
+                .is_none()
+        );
+        assert!(!legacy.needs_contextual_model());
+        ModelPreferences {
+            detection_engine: DetectionEngine::Nemo,
+            nemo_profile: NemoProfile::LegalFr,
+            nemo_prompt_profile: NemoPromptProfile::QwenCompact,
+            ..legacy
+        }
+        .write_at(dir.path())
+        .unwrap();
+        let reopened = ModelPreferences::read_at(dir.path()).unwrap();
+        assert_eq!(reopened.detection_engine, DetectionEngine::Nemo);
+        assert_eq!(reopened.nemo_profile, NemoProfile::LegalFr);
+        assert_eq!(reopened.nemo_prompt_profile, NemoPromptProfile::QwenCompact);
+        assert_eq!(reopened.nemo_llm, NemoLlm::Qwen2515b);
+        assert!(reopened.needs_contextual_model());
+        assert!(!reopened.contextual_enabled);
+        assert!(!reopened.augmentation_enabled);
+    }
+
+    #[test]
     fn opt_out_reopens_without_falling_back_on_malformed_settings() {
         let dir = tempfile::tempdir().unwrap();
         ModelPreferences {
@@ -95,6 +187,8 @@ mod tests {
             automatic_downloads: false,
             provision_orientation: true,
             provision_tables: false,
+            inference_device: DevicePreference::Cpu,
+            ..ModelPreferences::default()
         }
         .write_at(dir.path())
         .unwrap();
@@ -103,6 +197,7 @@ mod tests {
         assert!(!reopened.automatic_downloads);
         assert!(reopened.provision_orientation);
         assert!(!reopened.provision_tables);
+        assert_eq!(reopened.inference_device, DevicePreference::Cpu);
         std::fs::write(dir.path().join("models.json"), b"broken").unwrap();
         assert!(matches!(
             ModelPreferences::read_at(dir.path()),
