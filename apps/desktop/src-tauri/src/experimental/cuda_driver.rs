@@ -274,7 +274,7 @@ impl Drop for LoadedDlls {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cuda"))]
 mod tests {
     use super::*;
 

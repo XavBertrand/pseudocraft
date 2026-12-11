@@ -50,6 +50,7 @@ jobs:
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
           ./scripts/build-portable-windows.ps1 -Backend $env:PSEUDOCRAFT_EVAL_BACKEND -PythonExe (Get-Command python.exe).Source
       - name: Extract ZIP and launch from the verified portable entry point
+        id: portable_launch
         shell: pwsh
         run: ./scripts/test-portable-eval-windows.ps1 -Backend $env:PSEUDOCRAFT_EVAL_BACKEND
       - name: Review, protected TXT export and exact restoration (native test)
@@ -97,7 +98,7 @@ jobs:
             exe_sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
           } | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-compile-variants.json' -Encoding utf8NoBOM
       - name: Integrated candidate · P1 protected reopen and historical Windows DPAPI
-        if: github.ref == 'refs/heads/integration/nemo-next'
+        if: ${{ !cancelled() && steps.portable_launch.outcome == 'success' && github.ref == 'refs/heads/integration/nemo-next' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -141,6 +142,7 @@ jobs:
           $proof[$case] = $true
           $proof | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-protected-reopen.json' -Encoding utf8NoBOM
       - name: Cold-cache and offline model selection (CPU only)
+        if: ${{ !cancelled() && steps.portable_launch.outcome == 'success' }}
         shell: pwsh
         run: |
           $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'

@@ -58,6 +58,8 @@ fn native_nemo_export_restores_exactly() {
     require_qualification(fs::write(&source, input), "write synthetic source");
     let cancel = AtomicBool::new(false);
     let mut stages = Vec::new();
+    let last_progress = Cell::new(None);
+    let diagnostic = Cell::new(None);
     let inspection = require_qualification(
         store.txt_inspection(&case.id, &case.active_revision),
         "open inspection",
@@ -72,15 +74,22 @@ fn native_nemo_export_restores_exactly() {
                 detection_device: anonym_core::inference::device::DevicePreference::Cpu,
                 cancel: &cancel,
                 progress: |p: NemoProgress| {
+                    last_progress.set(Some(p));
                     eprintln!(
                         "Windows NeMo synthetic qualification: stage={:?} completed={} total={:?}",
                         p.stage, p.completed, p.total
                     );
                     stages.push(p.stage);
                 },
+                last_progress: &last_progress,
+                diagnostic: &diagnostic,
             },
         ),
         "run the genuine NeMo pipeline",
+    );
+    assert!(
+        diagnostic.get().is_none(),
+        "successful witness reported a diagnostic"
     );
     assert_eq!(draft.report().nemo_profile(), Some(NemoProfile::LegalFr));
     use anonym_core::nemo_runtime::NemoStage;
