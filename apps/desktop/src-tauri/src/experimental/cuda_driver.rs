@@ -192,6 +192,9 @@ pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Opt
         LoadLibraryExW,
     };
     let mut loaded = LoadedDlls(Vec::new());
+    // ORT initializes its provider host before loading the CUDA provider from
+    // the runtime directory. Loading the provider here skips that handshake.
+    pack.path("onnxruntime_providers_cuda.dll")?;
     // Preload exact pins for dependencies (including delayed cuDNN submodules).
     // If any fails, release this entire acquisition before selecting ORT.
     for path in pack
@@ -204,14 +207,10 @@ pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Opt
                 .starts_with("onnxruntime")
         })
         .chain(
-            [
-                "onnxruntime_providers_shared.dll",
-                "onnxruntime.dll",
-                "onnxruntime_providers_cuda.dll",
-            ]
-            .into_iter()
-            .map(|name| pack.path(name))
-            .collect::<Option<Vec<_>>>()?,
+            ["onnxruntime_providers_shared.dll", "onnxruntime.dll"]
+                .into_iter()
+                .map(|name| pack.path(name))
+                .collect::<Option<Vec<_>>>()?,
         )
     {
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
@@ -229,7 +228,7 @@ pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Opt
         }
         loaded.0.push(module as usize);
     }
-    let runtime = loaded.0.get(loaded.0.len().checked_sub(2)?)?;
+    let runtime = loaded.0.last()?;
     use std::ffi::{CStr, c_char, c_void};
     #[repr(C)]
     struct OrtApiBase {

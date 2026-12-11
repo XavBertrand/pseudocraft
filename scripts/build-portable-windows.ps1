@@ -66,6 +66,24 @@ try {
         [Environment]::OSVersion.Version.Build -lt 22000 -or $root -notmatch '^[a-z]:\\') {
         throw "Utilisez Windows 11 x64 et PowerShell 7.4+ x64, avec l’instantané sur un lecteur Windows local."
     }
+    if (![string]::IsNullOrWhiteSpace($env:LIBCLANG_PATH)) {
+        $clangPath = $env:LIBCLANG_PATH
+        $clangNames = 'libclang.dll', 'clang.dll'
+        if (Test-Path -LiteralPath $clangPath -PathType Container) {
+            $clangLibraries = $clangNames | ForEach-Object { Join-Path $clangPath $_ }
+            if ((Split-Path -Leaf $clangPath) -eq 'lib') {
+                $clangBin = Join-Path $clangPath '../bin'
+                $clangLibraries += @($clangNames | ForEach-Object { Join-Path $clangBin $_ })
+            }
+        } elseif ((Split-Path -Leaf $clangPath) -in $clangNames) {
+            $clangLibraries = @($clangPath)
+        } else {
+            $clangLibraries = @()
+        }
+        if (!($clangLibraries | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
+            throw "LIBCLANG_PATH pointe vers « $clangPath ». Le worker CUDA requiert libclang.dll ou clang.dll. Installez LLVM pour Windows x64 et indiquez le dossier contenant la DLL."
+        }
+    }
     foreach ($tool in 'node.exe', 'npm.cmd', 'rustup.exe', 'cargo.exe') {
         if (!(Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
             throw "Outil Windows absent du PATH : $tool. Vérifiez Node.js 24 x64 avec npm et Rustup."
@@ -104,7 +122,17 @@ try {
     Invoke-Checked 'Vérification de Cargo MSVC' 'cargo.exe' @('--version')
 
     $buildTools = & (Join-Path $PSScriptRoot 'select-windows-build-tools.ps1')
+    if (!(Get-Command 'ninja.exe' -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'Ninja est introuvable dans le PATH Windows après initialisation du toolset MSVC.'
+    }
 
+    # Keep CMake on the vcvarsall toolset for both llama.cpp builds. The Visual
+    # Studio generator can select a newer default toolset independently of PATH.
+    $env:CMAKE_GENERATOR = 'Ninja'
+    $env:CMAKE_C_COMPILER = $buildTools.Compiler.Replace('\', '/')
+    $env:CMAKE_CXX_COMPILER = $env:CMAKE_C_COMPILER
+    $env:CMAKE_LINKER = $buildTools.Linker.Replace('\', '/')
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $buildTools.Linker
     $env:CARGO_TARGET_DIR = Join-Path $root 'target'
     Remove-Item Env:RUSTFLAGS, Env:CARGO_ENCODED_RUSTFLAGS, Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS -ErrorAction SilentlyContinue
     $out = (New-Item -ItemType Directory -Path $env:CARGO_TARGET_DIR).FullName
@@ -141,19 +169,20 @@ try {
     $step = 'Compilation isolée du worker CUDA facultatif'
     # Build-only tools: never stage the NVIDIA SDK, DLLs, or its installer.
     $cudaSdk = Join-Path $out 'cuda-sdk-build-only'
-    $cudaWorkerTarget = Join-Path $out 'cuda-worker-target'
+    # nvcc needs room for the generated object path and its .d suffix.
+    $cudaWorkerTarget = Join-Path $out 'cu'
     Invoke-Checked 'Approvisionnement vérifié des outils de compilation CUDA' $pythonCommand ($pythonPrefix + @(
         'tools/m8/provision-cuda-build.py', $cudaSdk
     ))
     $buildEnv = @{}
-    foreach ($name in 'PATH', 'CUDA_PATH', 'CUDACXX', 'CUDAARCHS', 'CMAKE_GENERATOR', 'CARGO_TARGET_DIR') {
+    foreach ($name in 'PATH', 'CUDA_PATH', 'CUDACXX', 'CUDAARCHS', 'CMAKE_CUDA_HOST_COMPILER', 'CARGO_TARGET_DIR') {
         $buildEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
     try {
         $env:CUDA_PATH = $cudaSdk
         $env:CUDACXX = Join-Path $cudaSdk 'bin/nvcc.exe'
         $env:CUDAARCHS = '75;86;89'
-        $env:CMAKE_GENERATOR = 'Ninja'
+        $env:CMAKE_CUDA_HOST_COMPILER = $env:CMAKE_CXX_COMPILER
         $env:Path = "$(Join-Path $cudaSdk 'bin');$env:Path"
         $env:CARGO_TARGET_DIR = $cudaWorkerTarget
         Invoke-Checked 'Compilation MSVC du worker CUDA' 'cargo.exe' @(
@@ -162,8 +191,7 @@ try {
         )
     } finally {
         foreach ($name in $buildEnv.Keys) {
-            if ($null -eq $buildEnv[$name] -or
-                ($name -eq 'CMAKE_GENERATOR' -and [string]::IsNullOrWhiteSpace($buildEnv[$name]))) {
+            if ($null -eq $buildEnv[$name]) {
                 Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
             } else {
                 [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')

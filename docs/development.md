@@ -72,7 +72,14 @@ Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office
 Depuis la racine du dépôt, dans le terminal WSL de RustRover, sur un arbre
 qui contient le packaging Windows léger et le worker PDFium de la PR #18 :
 
+Installez LLVM pour Windows x64 sur la machine de build. Le worker CUDA
+utilise la DLL `libclang.dll` à la compilation. Depuis WSL, indiquez son
+dossier Windows dans `LIBCLANG_PATH` et transmettez la variable avec
+`WSLENV`.
+
 ```bash
+export LIBCLANG_PATH='C:\Program Files\LLVM\bin'
+export WSLENV="${WSLENV:+$WSLENV:}LIBCLANG_PATH/w"
 ./scripts/build-portable-windows-from-wsl.sh
 ```
 
@@ -99,7 +106,7 @@ aucun installateur.
 
 - **WSL** avec interopérabilité Windows active, `pwsh.exe` dans le PATH du terminal, Git, rsync et les utilitaires GNU usuels. Rouvrez le terminal WSL si une installation Windows a modifié le PATH.
 - **Hôte de compilation Windows 11 x64** avec PowerShell 7.4+ x64, Node.js 24 x64 avec npm, Rustup avec le toolchain `1.95.0-x86_64-pc-windows-msvc` déjà installé et Python 3.11+.
-- **Outils de compilation Windows** avec MSVC v143 x64/x86, un SDK Windows x64 complet, les DLL VC143 x64 et le compilateur Windows .NET Framework x64 `csc.exe`. Visual Studio Community 2026 peut fournir ces outils via le composant MSVC v143 x64/x86 de Visual Studio Installer. Le script affiche l’installation, le toolset et le SDK sélectionnés, puis initialise cet environnement pour le build. Le lanceur lit les versions des DLL VC143 de l’installation.
+- **Outils de compilation Windows** avec Ninja dans le PATH Windows, MSVC v143 x64/x86, un SDK Windows x64 complet, les DLL VC143 x64 et le compilateur Windows .NET Framework x64 `csc.exe`. Visual Studio Community 2026 peut fournir le toolset via le composant MSVC v143 x64/x86 de Visual Studio Installer. Le script vérifie les chemins des en-têtes et bibliothèques, puis transmet le même toolset aux compilateurs C et C++, à l’hôte CUDA et au linker Rust. Le lanceur lit les versions des DLL VC143 de l’installation.
 - **Espace disque et réseau de build** pour la compilation Rust, les dépendances verrouillées et les actifs HTTPS épinglés. Le dossier temporaire Windows doit être accessible en écriture depuis WSL sur un lecteur Windows local.
 
 Le script copie les fichiers suivis présents et les fichiers non suivis
