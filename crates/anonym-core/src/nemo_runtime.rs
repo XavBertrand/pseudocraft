@@ -2,7 +2,7 @@
 //! here; nothing in this layer maps business labels, assigns aliases, or edits
 //! a document. The application must supply locally verified model paths.
 use crate::{inference::direct::initialize_pinned_runtime, txt::contextual::nemo_qwen::NemoQwen};
-use nemo_gliner2_qualification::{n6, native};
+use nemo_gliner2_qualification::{n6, native, nemo_wire::Stage};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -161,9 +161,29 @@ pub fn analyze(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NemoFailureContext {
     NativePipeline,
+    AugmentationJson,
+    AugmentationObject,
+    AugmentationSchema,
+    AugmentationEmptyField,
+    CandidateContract,
+    NativeReportSchema,
     ValidationTruncated,
     AugmentationTruncated,
     FinalEntityContract,
+}
+
+fn native_pipeline_failure(error: &str) -> NemoFailureContext {
+    match error {
+        "invalid augmentation response object" => NemoFailureContext::AugmentationObject,
+        "invalid augmentation response schema" => NemoFailureContext::AugmentationSchema,
+        "augmentation item has empty value or label" => NemoFailureContext::AugmentationEmptyField,
+        message if message.starts_with("no structured message: ")
+            || message.starts_with("unsupported fenced JSON repair: ") =>
+        {
+            NemoFailureContext::AugmentationJson
+        }
+        _ => NemoFailureContext::NativePipeline,
+    }
 }
 
 #[doc(hidden)]
@@ -192,6 +212,8 @@ pub fn analyze_with_failure_report(
         .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
     let mut model = None;
     let mut failure = None;
+    let mut validation_unfinished = false;
+    let mut augmentation_unfinished = false;
     let result = native::analyze(
         source,
         &models.graph_dir,
@@ -199,7 +221,7 @@ pub fn analyze_with_failure_report(
         "French legal documents",
         &cancelled,
         &mut progress,
-        |_, prompt| {
+        |stage, prompt| {
             let completion = (|| {
                 if model.is_none() {
                     model = Some(NemoQwen::load(&models.qwen)?);
@@ -209,20 +231,37 @@ pub fn analyze_with_failure_report(
                     .ok_or(NemoRuntimeError::Inference)?
                     .complete(prompt, profile, &cancelled)
             })();
-            if let Err(error) = completion.as_ref() {
-                failure = Some(*error);
+            match completion.as_ref() {
+                Ok(response) => match stage {
+                    Stage::Validation => validation_unfinished |= response.finish_reason != "stop",
+                    Stage::Augmentation => augmentation_unfinished = response.finish_reason != "stop",
+                },
+                Err(error) => failure = Some(*error),
             }
             completion.map_err(Into::into)
         },
     )
-    .map_err(|_| {
+    .map_err(|error| {
         if cancelled() {
             NemoRuntimeError::Cancelled
         } else {
-            // Do not leak detailed errors from native libraries, prompts,
-            // validator aliases or source data across the product boundary.
+            // Classify locally. Never forward the inner error text, which
+            // may include model output or source data.
             failure.unwrap_or_else(|| {
-                failure_report(NemoFailureContext::NativePipeline);
+                if validation_unfinished {
+                    failure_report(NemoFailureContext::ValidationTruncated);
+                }
+                if augmentation_unfinished {
+                    failure_report(NemoFailureContext::AugmentationTruncated);
+                }
+                let diagnosis = if error.is::<n6::N6Error>() {
+                    NemoFailureContext::CandidateContract
+                } else if error.is::<serde_json::Error>() {
+                    NemoFailureContext::NativeReportSchema
+                } else {
+                    native_pipeline_failure(&error.to_string())
+                };
+                failure_report(diagnosis);
                 NemoRuntimeError::InvalidOutput
             })
         }
@@ -298,6 +337,22 @@ fn map_offsets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualification_classifies_only_known_pipeline_errors() {
+        assert_eq!(
+            native_pipeline_failure("invalid augmentation response schema"),
+            NemoFailureContext::AugmentationSchema
+        );
+        assert_eq!(
+            native_pipeline_failure("no structured message: example"),
+            NemoFailureContext::AugmentationJson
+        );
+        assert_eq!(
+            native_pipeline_failure("unrecognized error with source data"),
+            NemoFailureContext::NativePipeline
+        );
+    }
 
     #[test]
     fn refuses_bad_budgets_and_nonfinite_sampling() {
