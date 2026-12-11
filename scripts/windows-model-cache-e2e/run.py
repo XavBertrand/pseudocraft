@@ -331,7 +331,16 @@ def nemo_eval_cache(args, driver):
 
 def qualify(args, driver):
     check("the staged application was already running", not process_ids(args.application))
-    driver.start(args.application)
+    try:
+        driver.start(args.application)
+    except Failure:
+        # Count only the exact staged app; never log machine paths or raw errors.
+        try:
+            visible_processes = len(process_ids(args.application))
+        except (Failure, OSError, subprocess.SubprocessError):
+            visible_processes = "unavailable"
+        print(f"Native cache {args.phase}: staged app processes after startup failure: {visible_processes}", flush=True)
+        raise
     if args.nemo_eval:
         files = nemo_eval_cache(args, driver)
         existing = process_ids(args.application)
@@ -396,7 +405,7 @@ def main():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    controller = Driver(f"http://127.0.0.1:{port}")
+    controller = Driver(f"http://127.0.0.1:{port}", diagnose_session_start=True)
     with subprocess.Popen([str(args.driver), f"--port={port}", "--allowed-ips=127.0.0.1"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
         try:

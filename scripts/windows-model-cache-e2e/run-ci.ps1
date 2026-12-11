@@ -36,6 +36,7 @@ try {
         Sort-Object { [Version]$_.Directory.Name } -Descending)
     if (!$runtime.Count) { throw 'Installed Evergreen WebView2 was not found.' }
     $version = $runtime[0].Directory.Name
+    Write-Host "Cold-cache probe Evergreen WebView2 version: $version"
     $zip = Join-Path $work 'edgedriver.zip'
     Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip -TimeoutSec 60
     Expand-Archive -LiteralPath $zip -DestinationPath $work

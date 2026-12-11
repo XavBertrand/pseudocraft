@@ -25,11 +25,32 @@ class Failure(Exception):
     pass
 
 
+def classify_session_start_error(message):
+    """Fixed tags only: never return paths or raw WebDriver error text."""
+    if not isinstance(message, str):
+        return "unclassified"
+    detail = message.casefold()
+    rules = (
+        ("runtime_version_mismatch", ("only supports microsoft edge version", "current browser version is")),
+        ("profile_in_use", ("user data directory is already in use", "user data folder is already in use")),
+        ("profile_access_failed", ("cannot create default profile directory", "cannot create user data directory")),
+        ("binary_not_found", ("no microsoft edge binary", "cannot find edge binary", "cannot find webview2 binary")),
+        ("devtools_port_missing", ("devtoolsactiveport file doesn't exist", "devtoolsactiveport file does not exist")),
+        ("browser_process_exited", ("browser process has exited", "msedge not reachable", "edge failed to start: crashed")),
+        ("devtools_connect_failed", ("unable to discover open pages", "cannot connect to microsoft edge", "cannot connect to webview2")),
+    )
+    for tag, fragments in rules:
+        if any(fragment in detail for fragment in fragments):
+            return tag
+    return "unclassified"
+
+
 class Driver:
-    def __init__(self, base: str):
+    def __init__(self, base: str, *, diagnose_session_start=False):
         self.base, self.session = base, ""
         self.actions = 0
         self.stage = "startup"
+        self.diagnose_session_start = diagnose_session_start
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def cmd(self, endpoint: str, data=None, method=None, timeout=100):
@@ -42,12 +63,23 @@ class Driver:
             with self.opener.open(req, timeout=timeout) as response:
                 return json.load(response)["value"]
         except HTTPError as exc:
-            code = json.load(exc).get("value", {}).get("error") if exc.headers.get("Content-Type", "").startswith("application/json") else None
-            if code not in {"session not created", "no such element", "stale element reference",
+            details = {}
+            if exc.headers.get("Content-Type", "").startswith("application/json"):
+                try:
+                    decoded = json.load(exc)
+                    if isinstance(decoded, dict) and isinstance(decoded.get("value"), dict):
+                        details = decoded["value"]
+                except (ValueError, UnicodeError):
+                    pass
+            code = details.get("error")
+            if code not in ("session not created", "no such element", "stale element reference",
                             "element click intercepted", "invalid argument", "invalid session id",
-                            "unknown error", "element not interactable", "timeout"}:
+                            "unknown error", "element not interactable", "timeout"):
                 code = None
-            raise Failure(f"WebDriver HTTP {exc.code}" + (f": {code}" if code else "")) from None
+            reason = f": {code}" if code else ""
+            if self.diagnose_session_start and endpoint == "/session" and code == "session not created":
+                reason += " (" + classify_session_start_error(details.get("message")) + ")"
+            raise Failure(f"WebDriver HTTP {exc.code}" + reason) from None
 
     def start(self, exe: Path):
         created = self.cmd("/session", {"capabilities": {"alwaysMatch": {
