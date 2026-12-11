@@ -142,6 +142,8 @@ fn compact_metrics(
 struct CompactEngine<'a> {
     models: NemoModelPaths,
     sensitive: ExpectedSensitive<'a>,
+    names: &'a [&'a str],
+    qwen3: bool,
     metrics: Option<Value>,
 }
 
@@ -152,9 +154,13 @@ impl InferenceEngine for CompactEngine<'_> {
 
     fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
         let started = Instant::now();
-        let profile = NemoLlmProfile {
-            prompt_profile: NemoPromptProfile::QwenCompact,
-            ..NemoLlmProfile::default()
+        let profile = if self.qwen3 {
+            NemoLlmProfile::qwen3_compact()
+        } else {
+            NemoLlmProfile {
+                prompt_profile: NemoPromptProfile::QwenCompact,
+                ..NemoLlmProfile::default()
+            }
         };
         let result = nemo_runtime::analyze_with_failure_report(
             source,
@@ -171,10 +177,142 @@ impl InferenceEngine for CompactEngine<'_> {
         if let Ok(ref report) = result {
             let mut metrics = compact_metrics(report, source, self.sensitive);
             metrics["elapsed_ms"] = json!(started.elapsed().as_millis());
+            if self.qwen3 {
+                metrics["mentions"] = mention_stages(report, source, self.names);
+            }
             self.metrics = Some(metrics);
         }
         finish_native_analysis(NemoProfile::LegalFr, result)
     }
+}
+
+// Synthetic test evidence only: report spans and booleans, never strings or
+// raw model completions. A cover means every alphabetic byte of the annotation
+// is covered; non-letter joiners are treated as in the longstanding criterion.
+fn covered_letters(source: &str, span: ByteSpan, covers: &[ByteSpan]) -> bool {
+    source[span.start..span.end]
+        .char_indices()
+        .filter(|&(_, c)| c.is_alphabetic())
+        .all(|(i, c)| {
+            covers
+                .iter()
+                .any(|s| s.start <= span.start + i && span.start + i + c.len_utf8() <= s.end)
+        })
+}
+
+fn mention_stages(report: &nemo_runtime::NemoAnalysis, source: &str, names: &[&str]) -> Value {
+    let offsets: Vec<_> = source
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([source.len()])
+        .collect();
+    let spans = |rows: Vec<&Value>| -> Vec<ByteSpan> {
+        rows.into_iter()
+            .filter_map(|row| {
+                Some(ByteSpan {
+                    start: *offsets.get(row["start_position"].as_u64()? as usize)?,
+                    end: *offsets.get(row["end_position"].as_u64()? as usize)?,
+                })
+            })
+            .collect()
+    };
+    let rows = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let model_rows = rows(&report.evidence["_seed_detection_result"]["observations"]);
+    let inventory_rows: Vec<_> = rows(&report.evidence["_validation_request_inventories"])
+        .iter()
+        .flat_map(|inv| rows(&inv["entries"]))
+        .collect();
+    let admitted_rows = rows(&report.evidence["_admitted_candidates"]["candidates"]);
+    let augmented_rows = rows(&report.evidence["_augmentation_detection_result"]["observations"]);
+    let admitted_aug_rows = rows(&report.evidence["_augmented_candidates"]["candidates"]);
+    let reconciled_rows = rows(&report.evidence["_reconciled_candidates"]["candidates"]);
+    let finals: Vec<_> = report
+        .entities
+        .iter()
+        .map(|e| ByteSpan {
+            start: e.start,
+            end: e.end,
+        })
+        .collect();
+    let coverages = [
+        ("raw_gliner2", spans(model_rows.iter().collect())),
+        (
+            "validation_inventory",
+            spans(inventory_rows.iter().collect()),
+        ),
+        ("admitted_initial", spans(admitted_rows.iter().collect())),
+        (
+            "grounded_augmentation",
+            spans(augmented_rows.iter().collect()),
+        ),
+        (
+            "admitted_augmentation",
+            spans(admitted_aug_rows.iter().collect()),
+        ),
+        ("reconciled", spans(reconciled_rows.iter().collect())),
+        ("final_nemo", finals),
+    ];
+    Value::Array(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, literal)| {
+                let start = source.find(*literal).expect("fixed synthetic annotation");
+                let span = ByteSpan {
+                    start,
+                    end: start + literal.len(),
+                };
+                let mut row = json!({"ordinal": i + 1, "start":span.start, "end":span.end});
+                for (stage, spans) in &coverages {
+                    row[*stage] = json!(covered_letters(source, span, spans));
+                }
+                row
+            })
+            .collect(),
+    )
+}
+
+fn process_usage() -> Option<(u64, u64)> {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::{GetCurrentProcess, GetProcessTimes},
+        },
+    };
+    // These Win32 calls write only into the supplied process accounting structures.
+    unsafe {
+        let process = GetCurrentProcess();
+        let mut creation: FILETIME = std::mem::zeroed();
+        let (mut exit, mut kernel, mut user) = (creation, creation, creation);
+        let micro = |time: FILETIME| {
+            ((u64::from(time.dwHighDateTime) << 32) + u64::from(time.dwLowDateTime)) / 10
+        };
+        let cpu = (GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) != 0)
+            .then(|| micro(kernel) + micro(user))?;
+        let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        (GetProcessMemoryInfo(process, &mut counters, counters.cb) != 0)
+            .then_some((cpu, counters.PeakWorkingSetSize as u64))
+    }
+}
+
+fn run_compact_measured(
+    input: &str,
+    email: &str,
+    amount: &str,
+    names: &[&str],
+    sensitive: ExpectedSensitive<'_>,
+    qwen3: bool,
+) -> Value {
+    let cpu_before = qwen3.then(|| process_usage().expect("Windows process counters").0);
+    let mut result = run_compact(input, email, amount, names, sensitive, qwen3);
+    if let Some(before) = cpu_before {
+        let (after, peak) = process_usage().expect("Windows process counters");
+        result["cpu_ms"] = json!(after.saturating_sub(before) / 1000);
+        result["process_peak_working_set_bytes"] = json!(peak);
+    }
+    result
 }
 
 fn run_compact(
@@ -183,6 +321,7 @@ fn run_compact(
     amount: &str,
     names: &[&str],
     sensitive: ExpectedSensitive<'_>,
+    qwen3: bool,
 ) -> Value {
     let path = |name| PathBuf::from(std::env::var_os(name).expect("qualification asset path"));
     let graph_dir = path("PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR");
@@ -190,7 +329,11 @@ fn run_compact(
         tokenizer: graph_dir.join("tokenizer.json"),
         graph_dir,
         ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
-        qwen: path("PSEUDOCRAFT_NEMO_TEST_QWEN"),
+        qwen: path(if qwen3 {
+            "PSEUDOCRAFT_NEMO_TEST_QWEN3"
+        } else {
+            "PSEUDOCRAFT_NEMO_TEST_QWEN"
+        }),
     };
     let root = require_qualification(tempfile::tempdir(), "temporary directory");
     let db = root.path().join("cases.db");
@@ -202,6 +345,8 @@ fn run_compact(
     let mut engine = CompactEngine {
         models,
         sensitive,
+        names,
+        qwen3,
         metrics: None,
     };
     let started = Instant::now();
@@ -303,6 +448,22 @@ fn run_compact(
     result["amount_preserved"] = json!(amount_preserved);
     result["names_checked"] = json!(names.len());
     result["names_covered"] = json!(covered_names);
+    if let Some(rows) = result["mentions"].as_array_mut() {
+        let mapped: Vec<_> = known
+            .entities
+            .iter()
+            .chain(known.identifier_reviews())
+            .map(|d| d.span())
+            .collect();
+        for row in rows {
+            let span = ByteSpan {
+                start: row["start"].as_u64().expect("expected start") as usize,
+                end: row["end"].as_u64().expect("expected end") as usize,
+            };
+            row["mapped_candidate_or_review"] = json!(covered_letters(input, span, &mapped));
+            row["prepared_preview"] = json!(covered_letters(input, span, &covered));
+        }
+    }
     result["guard_additions"] = json!(guards);
     if !(email_masked && amount_preserved && covered_names == names.len()) {
         result["blocked_stage"] = json!("synthetic_acceptance_before_write");
@@ -323,7 +484,14 @@ fn run_compact(
         "load_dictionary"
     );
     let written_text = stage!(std::str::from_utf8(&written), "utf8_export");
-    result["preview_exact"] = json!(written == preview.text.as_bytes());
+    let exact = written == preview.text.as_bytes();
+    result["preview_exact"] = json!(exact);
+    if let Some(rows) = result["mentions"].as_array_mut() {
+        for row in rows {
+            let covered = exact && row["prepared_preview"] == true;
+            row["written_protection_confirmed"] = json!(covered);
+        }
+    }
     result["restore_exact"] = json!(
         revision
             .dictionary
@@ -344,7 +512,8 @@ fn native_nemo_qwen_compact_qualification() {
     ));
     const FIRST: &[&str] = &["first_name"];
     const LAST: &[&str] = &["last_name"];
-    let short = run_compact(
+    let qwen3 = std::env::var_os("PSEUDOCRAFT_NEMO_TEST_QWEN3").is_some();
+    let short = run_compact_measured(
         SHORT,
         "temoin@example.invalid",
         "36,40 euros",
@@ -354,8 +523,9 @@ fn native_nemo_qwen_compact_qualification() {
             ("Martin", LAST),
             ("temoin@example.invalid", &["email"]),
         ],
+        qwen3,
     );
-    let long = run_compact(
+    let long = run_compact_measured(
         TRUNCATED_AUGMENTATION_WITNESS,
         "aicha.lemarrec@example.test",
         "6,40 €",
@@ -369,6 +539,7 @@ fn native_nemo_qwen_compact_qualification() {
             ("Vigie d’Orbe", &["company_name", "organization_name"]),
             ("aicha.lemarrec@example.test", &["email"]),
         ],
+        qwen3,
     );
     let acceptable = |case: &Value| {
         case["completed"] == true

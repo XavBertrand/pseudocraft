@@ -1,4 +1,6 @@
 # Build-time provisioning only. No weights or graph bodies leave this runner.
+param([switch]$Qwen3)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -26,7 +28,12 @@ python -m uv pip check --python $converter
 git init $upstream
 git -C $upstream fetch --depth=1 https://github.com/NVIDIA-NeMo/Anonymizer.git $env:PINNED_NEMO
 git -C $upstream checkout --detach FETCH_HEAD
-python -B tools/nemo-compatible/provision_assets.py $assets --fetch
+if ($Qwen3) {
+    python -B tools/nemo-compatible/provision_assets.py $assets --only gliner2 --fetch
+    python -B tools/nemo-compatible/provision_assets.py $assets --only qwen3 --fetch
+} else {
+    python -B tools/nemo-compatible/provision_assets.py $assets --fetch
+}
 $hf = Join-Path $assets 'hf'
 $snapshot = Join-Path $hf ('models--fastino--gliner2-privacy-filter-PII-multi/snapshots/' + $env:PINNED_CHECKPOINT)
 $graphs = Join-Path $root 'graphs'

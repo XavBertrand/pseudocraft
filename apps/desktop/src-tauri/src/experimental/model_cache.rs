@@ -437,19 +437,50 @@ impl<R: Read, F: Fn() -> bool> Read for CancelledRead<R, F> {
     }
 }
 
+fn qwen3_local_pin() -> (&'static str, Release<'static>) {
+    let pin = anonym_core::nemo_runtime::qwen3_pin();
+    // Import/cache validation only. No applicable GitHub release or network route.
+    (
+        &pin.version,
+        Release {
+            repository: "",
+            tag: "",
+            file: &pin.file,
+            bytes: pin.bytes,
+            sha256: &pin.sha256,
+        },
+    )
+}
+
+pub(super) fn qwen3() -> Result<PathBuf, Error> {
+    let (version, pin) = qwen3_local_pin();
+    let dir = directory(version)?;
+    let _lock = lock(&dir)?;
+    provision_raw::<File>(&dir, &pin, || Err(Error::ModelMissing), |_, _| {})
+}
+
+pub(super) fn import_qwen3(path: &Path) -> Result<PathBuf, Error> {
+    let (version, pin) = qwen3_local_pin();
+    import_raw(path, version, &pin)
+}
+
 pub(super) fn import_contextual(path: &Path) -> Result<(), Error> {
+    let pin = contextual_pin();
+    import_raw(path, pin.version, &pin.release).map(drop)
+}
+
+fn import_raw(path: &Path, version: &str, pin: &Release<'_>) -> Result<PathBuf, Error> {
     validate_local(path, false).map_err(|_| Error::ModelCache)?;
     let source = File::open(path).map_err(|_| Error::ModelCache)?;
-    let pin = contextual_pin();
     if !source
         .metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == pin.release.bytes)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == pin.bytes)
     {
         return Err(Error::ModelInvalid);
     }
-    let dir = directory(pin.version)?;
+    let dir = directory(version)?;
     let _lock = lock(&dir)?;
-    stage_raw(&dir, &pin.release, source, |_, _| {}).map(drop)
+    stage_raw(&dir, pin, source, |_, _| {})
 }
 
 fn provision_raw<R: Read>(

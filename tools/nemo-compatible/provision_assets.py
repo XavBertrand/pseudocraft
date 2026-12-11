@@ -83,7 +83,7 @@ def main() -> None:
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("destination", type=Path)
     args.add_argument("--fetch", action="store_true", help="permit HTTPS provision; never used during inference")
-    args.add_argument("--only", choices=["all", "gliner2", "qwen"], default="all")
+    args.add_argument("--only", choices=["all", "gliner2", "qwen", "qwen3"], default="all")
     options = args.parse_args()
     base = options.destination.resolve()
     manifest = json.loads(Path(__file__).with_name("assets.json").read_text(encoding="utf-8"))
@@ -100,6 +100,11 @@ def main() -> None:
         url = f"https://github.com/XavBertrand/pseudocraft/releases/download/{q['release']}/{q['filename']}"
         materialize(path, url, q["bytes"], q["sha256"], options.fetch)
         print(f"Qwen exact GGUF verified: {path}")
+    if options.only == "qwen3":
+        q = json.loads(Path(__file__).with_name("qwen3-4b-2507.json").read_text(encoding="utf-8"))
+        path = base / q["file"]
+        materialize(path, f"https://huggingface.co/{q['repo']}/resolve/{q['revision']}/{q['file']}", q["bytes"], q["sha256"], options.fetch)
+        print(f"Qwen3 exact GGUF verified: {path}")
 
 
 if __name__ == "__main__":

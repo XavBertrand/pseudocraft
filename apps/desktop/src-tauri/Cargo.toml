@@ -37,4 +37,5 @@ clipboard-win = "5"
 tauri-plugin-opener = "=2.5.5"
 
 [target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
 anonym-service = { path = "../../../crates/anonym-service", features = ["native-test-support"] }

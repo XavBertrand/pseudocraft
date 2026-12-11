@@ -60,20 +60,28 @@ impl LocalContextualValidator {
     }
 
     pub fn load(path: &Path) -> Result<Self, Unavailable> {
+        Self::load_pinned(path, PINNED_BYTES, PINNED_SHA256)
+    }
+
+    fn load_pinned(
+        path: &Path,
+        pinned_bytes: u64,
+        pinned_sha256: &str,
+    ) -> Result<Self, Unavailable> {
         if !Self::supported() {
             return Err(Unavailable);
         }
-        Self::verify_file(path)?;
+        Self::verify_file(path, pinned_bytes, pinned_sha256)?;
         let backend = backend()?;
         let params = LlamaModelParams::default().with_n_gpu_layers(0);
         let model = LlamaModel::load_from_file(backend, path, &params).map_err(|_| Unavailable)?;
         Ok(Self { model })
     }
 
-    fn verify_file(path: &Path) -> Result<(), Unavailable> {
+    fn verify_file(path: &Path, pinned_bytes: u64, pinned_sha256: &str) -> Result<(), Unavailable> {
         // Require an ordinary single file at the application cache location.
         let metadata = path.symlink_metadata().map_err(|_| Unavailable)?;
-        if !metadata.file_type().is_file() || metadata.len() != PINNED_BYTES {
+        if !metadata.file_type().is_file() || metadata.len() != pinned_bytes {
             return Err(Unavailable);
         }
         let mut reader = BufReader::new(File::open(path).map_err(|_| Unavailable)?);
@@ -86,12 +94,12 @@ impl LocalContextualValidator {
                 break;
             }
             bytes += count as u64;
-            if bytes > PINNED_BYTES {
+            if bytes > pinned_bytes {
                 return Err(Unavailable);
             }
             hasher.update(&buffer[..count]);
         }
-        if bytes != PINNED_BYTES || format!("{:x}", hasher.finalize()) != PINNED_SHA256 {
+        if bytes != pinned_bytes || format!("{:x}", hasher.finalize()) != pinned_sha256 {
             return Err(Unavailable);
         }
         Ok(())

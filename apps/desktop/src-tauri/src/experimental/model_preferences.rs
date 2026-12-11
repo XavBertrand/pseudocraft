@@ -27,6 +27,8 @@ pub(super) enum NemoLlm {
     #[default]
     #[serde(rename = "qwen_2_5_1_5b")]
     Qwen2515b,
+    #[serde(rename = "qwen_3_4b_instruct_2507")]
+    Qwen34bInstruct2507,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -72,11 +74,17 @@ impl Default for ModelPreferences {
 
 impl ModelPreferences {
     pub(super) fn needs_contextual_model(self) -> bool {
-        self.contextual_enabled || self.augmentation_enabled || self.needs_nemo_model()
+        self.contextual_enabled
+            || self.augmentation_enabled
+            || (self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen2515b)
     }
 
     pub(super) fn needs_nemo_model(self) -> bool {
         self.detection_engine == DetectionEngine::Nemo
+    }
+
+    pub(super) fn needs_qwen3(self) -> bool {
+        self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen34bInstruct2507
     }
 
     pub(super) fn read() -> Result<Self, Error> {

@@ -42,6 +42,7 @@ pub(super) fn inspect(
                 prompt_profile: preferences.nemo_prompt_profile,
                 ..NemoLlmProfile::default()
             },
+            model_preferences::NemoLlm::Qwen34bInstruct2507 => NemoLlmProfile::qwen3_compact(),
         };
         let models = NemoModelPaths {
             tokenizer: graph_dir.join("tokenizer.json"),

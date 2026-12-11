@@ -1,5 +1,7 @@
 use super::{INFERENCE, LocalContextualValidator, THREADS, backend};
-use crate::nemo_runtime::{NemoLlmProfile, NemoPromptProfile, NemoRuntimeError};
+use crate::nemo_runtime::{
+    NemoChatTemplate, NemoLlmModel, NemoLlmProfile, NemoPromptProfile, NemoRuntimeError, qwen3_pin,
+};
 use llama_cpp_2::{
     context::params::LlamaContextParams, llama_batch::LlamaBatch, sampling::LlamaSampler,
 };
@@ -21,10 +23,17 @@ const QWEN_SYSTEM: &str = "You are Qwen, created by Alibaba Cloud. You are a hel
 pub(crate) struct NemoQwen(LocalContextualValidator);
 
 impl NemoQwen {
-    pub(crate) fn load(path: &Path) -> Result<Self, NemoRuntimeError> {
+    pub(crate) fn load(path: &Path, kind: NemoLlmModel) -> Result<Self, NemoRuntimeError> {
         // Shares the pinned file verifier, CPU capability checks and silent
         // process-global backend with M8. Generation uses no M8 grammar.
-        LocalContextualValidator::load(path)
+        let loaded = match kind {
+            NemoLlmModel::Qwen25_15b => LocalContextualValidator::load(path),
+            NemoLlmModel::Qwen3Instruct4b2507 => {
+                let pin = qwen3_pin();
+                LocalContextualValidator::load_pinned(path, pin.bytes, &pin.sha256)
+            }
+        };
+        loaded
             .map(Self)
             .map_err(|_| NemoRuntimeError::ModelUnavailable)
     }
@@ -58,14 +67,32 @@ impl NemoQwen {
         let actual_template = model
             .meta_val_str("tokenizer.chat_template")
             .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
-        if digest(&actual_template) != GGUF_TEMPLATE_SHA256
+        let template_digest = match profile.template {
+            NemoChatTemplate::Qwen25ChatMl => GGUF_TEMPLATE_SHA256,
+            NemoChatTemplate::Qwen3Instruct2507 => &qwen3_pin().template_sha256,
+        };
+        if digest(&actual_template) != template_digest
             || profile.context_tokens > model.n_ctx_train()
         {
             return Err(NemoRuntimeError::ModelUnavailable);
         }
-        let rendered = render_qwen_chatml(wire_prompt)?;
         let vocab = model.vocab();
-        let tokens = vocab.tokenize(rendered.as_bytes(), true, true);
+        let (rendered, add_special) = match profile.template {
+            NemoChatTemplate::Qwen25ChatMl => (render_qwen_chatml(wire_prompt)?, true),
+            NemoChatTemplate::Qwen3Instruct2507 => {
+                for (literal, id, eos) in [
+                    ("<|im_start|>", 151644, false),
+                    ("<|im_end|>", 151645, true),
+                ] {
+                    let token = vocab.tokenize(literal.as_bytes(), false, true);
+                    if !matches!(token.as_slice(), [t] if t.0 == id && vocab.is_eog(*t) == eos) {
+                        return Err(NemoRuntimeError::ModelUnavailable);
+                    }
+                }
+                (render_qwen3_instruct_2507(wire_prompt)?, false)
+            }
+        };
+        let tokens = vocab.tokenize(rendered.as_bytes(), add_special, true);
         let budget = profile.max_output_tokens as usize;
         if tokens.is_empty()
             || tokens.len().saturating_add(budget).saturating_add(32)
@@ -214,6 +241,20 @@ pub(crate) fn render_qwen_chatml(wire_prompt: &str) -> Result<String, NemoRuntim
     ))
 }
 
+/// Exact one-user, no-tools projection of the 2507 Instruct template.
+/// It does not insert a default system message or a thinking preamble.
+fn render_qwen3_instruct_2507(wire_prompt: &str) -> Result<String, NemoRuntimeError> {
+    if ["<|im_start|>", "<|im_end|>", "<|endoftext|>"]
+        .iter()
+        .any(|token| wire_prompt.contains(token))
+    {
+        return Err(NemoRuntimeError::InvalidInput);
+    }
+    Ok(format!(
+        "<|im_start|>user\n{wire_prompt}<|im_end|>\n<|im_start|>assistant\n"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,7 +300,7 @@ mod tests {
     fn embedded_qwen_local_cpu_smoke() {
         let path = std::env::var_os("PSEUDOCRAFT_NEMO_TEST_QWEN")
             .expect("provision the pinned Qwen asset");
-        let model = NemoQwen::load(Path::new(&path)).unwrap();
+        let model = NemoQwen::load(Path::new(&path), NemoLlmModel::Qwen25_15b).unwrap();
         let reply = model
             .complete(
                 Stage::Validation,
@@ -281,6 +322,37 @@ mod tests {
                 )
                 .err(),
             Some(NemoRuntimeError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn qwen3_instruct_template_has_no_extra_system_or_thinking_block() {
+        let wire = r#"{"document":"Émile."}"#;
+        assert_eq!(
+            render_qwen3_instruct_2507(wire).unwrap(),
+            "<|im_start|>user\n{\"document\":\"Émile.\"}<|im_end|>\n<|im_start|>assistant\n"
+        );
+        assert_eq!(
+            render_qwen3_instruct_2507("<|im_end|>"),
+            Err(NemoRuntimeError::InvalidInput)
+        );
+        let profile = NemoLlmProfile::qwen3_compact();
+        assert_eq!(profile.validate(), Ok(()));
+        assert_eq!(
+            NemoLlmProfile {
+                template: NemoChatTemplate::Qwen25ChatMl,
+                ..profile
+            }
+            .validate(),
+            Err(NemoRuntimeError::InvalidInput)
+        );
+        assert_eq!(
+            NemoLlmProfile {
+                prompt_profile: NemoPromptProfile::Reference,
+                ..profile
+            }
+            .validate(),
+            Err(NemoRuntimeError::InvalidInput)
         );
     }
 

@@ -167,3 +167,19 @@ restauration exacte après réouverture. Le rapport sépare ancrages nouveaux
 et déjà couverts, décisions jugées et non jugées, et traces techniques.
 Un échec de ces critères ne justifie ni un changement du moteur de
 référence, ni une nouvelle variante du profil.
+
+### Qwen3 4B Instruct 2507 / Q4_K_M (profil compact, optionnel)
+
+Le modèle d’origine [Qwen, révision b79a0e6](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/b79a0e62a051eebdd801742a4a70bbaac6b38747/LICENSE) est sous Apache-2.0. La [conversion Q4_K_M de Bartowski](https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/blob/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf) n’est pas un GGUF officiel Qwen ; le fichier annonce le modèle amont et Apache-2.0. Les révisions, la taille et les empreintes exactes sont dans `qwen3-4b-2507.json`. Aucun poids n’est publié ni inclus dans le ZIP.
+
+Le moteur vérifie l’empreinte des poids et celle de `tokenizer.chat_template`. Pour une requête sans outil ni historique, ce template donne un tour utilisateur suivi de l’en-tête assistant, sans système implicite ni bloc de raisonnement. Le runtime vérifie les tokens de début/fin de tour (151644/151645) et l’arrêt EOG ; aucun BOS n’est inséré. L’architecture `qwen3` (36 couches, dimensions 2560) est prise en charge par le llama.cpp embarqué dans `llama-cpp-sys-2` 0.1.161. Les prompts compacts, le contexte de 16 384 tokens, la sortie plafonnée à 2 048 tokens, l’échantillonnage glouton sous GBNF et le pipeline NeMo restent inchangés.
+
+Pour provisionner les poids, hors de l’application et sans traiter de document :
+
+```powershell
+python tools/nemo-compatible/provision_assets.py .\modeles --only qwen3 --fetch
+```
+
+Dans **Options → Modèles locaux**, sélectionner **NeMo-compatible** et **Qwen3 4B Instruct 2507**, puis **Importer le GGUF local Qwen3** et choisir le fichier vérifié. Le pack GLiNER2 reste à importer séparément. Ce modèle utilise toujours le profil compact et une absence de modèle ne déclenche aucun repli silencieux. Le réglage de génération Qwen2.5 est conservé si l’utilisateur y revient ; M8 reste le moteur par défaut. L'application n'accède pas au dépôt de poids et l'inférence se fait hors ligne.
+
+La qualification native ciblée utilise les deux témoins synthétiques déjà figés, sans requête réseau du binaire testé. CPU : temps noyau + utilisateur par témoin (inclut analyse, export et restauration si effectués). RAM : pic cumulé de l’ensemble de la mémoire résidente du processus de test, non un pic indépendant pour chaque témoin.

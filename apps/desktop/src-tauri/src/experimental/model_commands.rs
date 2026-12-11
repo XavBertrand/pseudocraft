@@ -34,6 +34,7 @@ impl State {
             ModelKind::Slanet => self.slanet_status(),
             ModelKind::Contextual => self.contextual_status().cache,
             ModelKind::Gliner2 => self.nemo_status(),
+            ModelKind::Qwen3 => self.contextual_status().qwen3_cache,
         }
     }
 
@@ -48,7 +49,7 @@ impl State {
                     .expect("orientation status mutex") = status;
             }
             ModelKind::Slanet => self.set_slanet_status(status),
-            ModelKind::Contextual | ModelKind::Gliner2 => {
+            ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
                 unreachable!("assistance provisioning is independent")
             }
         }
@@ -138,6 +139,8 @@ fn start_provisioning(app: &AppHandle, generation: u64) {
             let state = handle.state::<State>();
             if kind == ModelKind::Contextual {
                 refresh_contextual(&state, generation, true);
+            } else if kind == ModelKind::Qwen3 {
+                refresh_qwen3(&state, generation);
             } else if kind == ModelKind::Gliner2 {
                 let _ = refresh_nemo(&state, generation, true);
             } else {
@@ -167,7 +170,7 @@ fn install_local(kind: ModelKind, source: &Path) -> Result<Option<PathBuf>, Erro
         ModelKind::Ocr => cache::import_base,
         ModelKind::Orientation => cache::import_orientation,
         ModelKind::Slanet => cache::import_slanet,
-        ModelKind::Contextual | ModelKind::Gliner2 => {
+        ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
             unreachable!("assistance provisioning is independent")
         }
     };
@@ -187,7 +190,9 @@ fn fetch_selected(
     };
     match kind {
         ModelKind::Gliner => model_cache::prepare(allow_fetch, progress).map(Some),
-        ModelKind::Contextual | ModelKind::Gliner2 => Err(Error::OperationUnavailable),
+        ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
+            Err(Error::OperationUnavailable)
+        }
         ModelKind::Ocr | ModelKind::Orientation | ModelKind::Slanet => {
             let path = ocr_cache()?;
             let _lock = ocr_lock(&path, kind)?;
@@ -216,7 +221,7 @@ fn fetch_selected(
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
-    if kind == ModelKind::Contextual {
+    if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
         return Err(Error::OperationUnavailable);
     }
     exclusive(app, move |state| {
@@ -238,7 +243,9 @@ pub(super) async fn import_model_pack(
     kind: ModelKind,
 ) -> Result<bool, Error> {
     exclusive(app, move |state| {
-        if matches!(kind, ModelKind::Contextual) && !contextual_runtime_available() {
+        if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3)
+            && !contextual_runtime_available()
+        {
             return Err(Error::OperationUnavailable);
         }
         let dialog = window.dialog().file().set_parent(&window);
@@ -261,6 +268,10 @@ pub(super) async fn import_model_pack(
                 .set_title("Choisir le modèle contextuel officiel")
                 .add_filter("Modèle GGUF", &["gguf"])
                 .blocking_pick_file(),
+            ModelKind::Qwen3 => dialog
+                .set_title("Choisir le GGUF Qwen3 4B Instruct 2507 Q4_K_M vérifié")
+                .add_filter("Modèle GGUF", &["gguf"])
+                .blocking_pick_file(),
             ModelKind::Slanet => dialog
                 .set_title("Choisir le fichier ONNX officiel SLANet+")
                 .add_filter("Modèle ONNX", &["onnx"])
@@ -279,6 +290,18 @@ pub(super) async fn import_model_pack(
             if model.preferences.needs_nemo_model() {
                 model.nemo_cache = Some(path);
                 model.nemo_status = ModelStatus::Ready;
+            }
+            return Ok(true);
+        }
+        if kind == ModelKind::Qwen3 {
+            let path = model_cache::import_qwen3(&source)?;
+            let mut model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            if model.preferences.needs_qwen3() {
+                model.qwen3_cache = Some(path);
+                model.qwen3_status = ModelStatus::Ready;
             }
             return Ok(true);
         }
@@ -304,6 +327,8 @@ pub(super) struct ContextualModel {
     cache: Option<PathBuf>,
     nemo_status: ModelStatus,
     nemo_cache: Option<PathBuf>,
+    qwen3_status: ModelStatus,
+    qwen3_cache: Option<PathBuf>,
 }
 
 impl Default for ContextualModel {
@@ -315,6 +340,8 @@ impl Default for ContextualModel {
             cache: None,
             nemo_status: ModelStatus::Idle,
             nemo_cache: None,
+            qwen3_status: ModelStatus::Idle,
+            qwen3_cache: None,
         }
     }
 }
@@ -325,6 +352,7 @@ pub(super) struct ContextualStatus {
     preferences: ModelPreferences,
     runtime_available: bool,
     cache: ModelStatus,
+    qwen3_cache: ModelStatus,
 }
 
 fn contextual_runtime_available() -> bool {
@@ -377,7 +405,11 @@ impl State {
         Ok((
             model.generation,
             cached(&model.nemo_cache, model.nemo_status)?,
-            cached(&model.cache, model.status)?,
+            if model.preferences.needs_qwen3() {
+                cached(&model.qwen3_cache, model.qwen3_status)?
+            } else {
+                cached(&model.cache, model.status)?
+            },
         ))
     }
 
@@ -390,6 +422,7 @@ impl State {
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,
+            qwen3_cache: model.qwen3_status,
         }
     }
 
@@ -443,7 +476,51 @@ fn reset_generation(model: &mut ContextualModel) -> u64 {
     } else {
         ModelStatus::Loading
     };
+    model.qwen3_status = if !model.preferences.needs_qwen3() {
+        model.qwen3_cache = None;
+        ModelStatus::Idle
+    } else if !contextual_runtime_available() {
+        ModelStatus::Failed {
+            error: Error::OperationUnavailable,
+        }
+    } else if model.qwen3_cache.is_some() {
+        ModelStatus::Ready
+    } else {
+        ModelStatus::Loading
+    };
     model.generation
+}
+
+fn refresh_qwen3(state: &State, generation: u64) {
+    if !contextual_runtime_available() {
+        return;
+    }
+    {
+        let model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation != generation
+            || !model.preferences.needs_qwen3()
+            || model.qwen3_cache.is_some()
+        {
+            return;
+        }
+    }
+    let result = model_cache::qwen3();
+    let mut model = state
+        .contextual_model
+        .lock()
+        .expect("contextual model mutex");
+    if model.generation == generation && model.qwen3_cache.is_none() {
+        match result {
+            Ok(path) => {
+                model.qwen3_cache = Some(path);
+                model.qwen3_status = ModelStatus::Ready;
+            }
+            Err(error) => model.qwen3_status = ModelStatus::Failed { error },
+        }
+    }
 }
 
 fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(), Error> {

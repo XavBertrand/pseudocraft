@@ -11,6 +11,7 @@ pub(super) enum ModelKind {
     Orientation,
     Slanet,
     Contextual,
+    Qwen3,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -64,13 +65,14 @@ pub(super) fn automatic(kind: ModelKind, preferences: ModelPreferences) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const KINDS: [ModelKind; 6] = [
+    const KINDS: [ModelKind; 7] = [
         ModelKind::Gliner,
         ModelKind::Gliner2,
         ModelKind::Ocr,
         ModelKind::Orientation,
         ModelKind::Slanet,
         ModelKind::Contextual,
+        ModelKind::Qwen3,
     ];
 
     #[test]

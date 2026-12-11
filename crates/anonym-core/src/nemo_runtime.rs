@@ -30,6 +30,7 @@ pub struct NemoModelPaths {
 pub enum NemoLlmModel {
     #[default]
     Qwen25_15b,
+    Qwen3Instruct4b2507,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -37,6 +38,7 @@ pub enum NemoLlmModel {
 pub enum NemoChatTemplate {
     #[default]
     Qwen25ChatMl,
+    Qwen3Instruct2507,
 }
 
 /// A local profile only; it cannot select a server, accept arbitrary prompts,
@@ -75,10 +77,43 @@ impl Default for NemoLlmProfile {
     }
 }
 
+/// The 4B model is local-import only. One immutable pin is shared by the
+/// runtime, application cache and the synthetic Windows qualification.
+#[derive(Deserialize)]
+pub struct NemoQwen3Pin {
+    pub version: String,
+    pub file: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub template_sha256: String,
+}
+
+pub fn qwen3_pin() -> &'static NemoQwen3Pin {
+    static PIN: std::sync::OnceLock<NemoQwen3Pin> = std::sync::OnceLock::new();
+    PIN.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../tools/nemo-compatible/qwen3-4b-2507.json"
+        ))
+        .expect("embedded 4B model pin")
+    })
+}
+
 impl NemoLlmProfile {
+    pub fn qwen3_compact() -> Self {
+        Self {
+            model: NemoLlmModel::Qwen3Instruct4b2507,
+            template: NemoChatTemplate::Qwen3Instruct2507,
+            prompt_profile: NemoPromptProfile::QwenCompact,
+            ..Self::default()
+        }
+    }
+
     pub fn validate(self) -> Result<(), NemoRuntimeError> {
         match (self.model, self.template) {
             (NemoLlmModel::Qwen25_15b, NemoChatTemplate::Qwen25ChatMl) => {}
+            (NemoLlmModel::Qwen3Instruct4b2507, NemoChatTemplate::Qwen3Instruct2507)
+                if self.prompt_profile == NemoPromptProfile::QwenCompact => {}
+            _ => return Err(NemoRuntimeError::InvalidInput),
         }
         if !matches!(self.context_tokens, 4096 | 8192 | 16384)
             || !(1..=self.context_tokens - 33).contains(&self.max_output_tokens)
@@ -226,7 +261,7 @@ pub fn analyze_with_failure_report(
                 if model.is_none() {
                     #[cfg(feature = "nemo-qualification")]
                     let load_start = std::time::Instant::now();
-                    let loaded = NemoQwen::load(&models.qwen);
+                    let loaded = NemoQwen::load(&models.qwen, profile.model);
                     #[cfg(feature = "nemo-qualification")]
                     eprintln!(
                         "Windows NeMo synthetic qualification: phase={_stage:?} attempt={attempt} model_load_ms={} loaded={}",

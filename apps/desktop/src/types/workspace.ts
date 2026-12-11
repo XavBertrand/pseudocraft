@@ -65,10 +65,10 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual" | "gliner2";
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual" | "gliner2" | "qwen3";
 export type DetectionEngine = "m8" | "nemo";
 export type NemoProfile = "reference" | "legal_fr";
-export type NemoLlm = "qwen_2_5_1_5b";
+export type NemoLlm = "qwen_2_5_1_5b" | "qwen_3_4b_instruct_2507";
 export type NemoPromptProfile = "reference" | "qwen_compact";
 export interface ModelPreferences {
   contextual_enabled: boolean;
@@ -81,7 +81,7 @@ export interface ModelPreferences {
   nemo_llm?: NemoLlm;
   nemo_prompt_profile?: NemoPromptProfile;
 }
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; runtime_available?: boolean } };
+export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",

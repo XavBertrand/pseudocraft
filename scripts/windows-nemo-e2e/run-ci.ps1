@@ -1,4 +1,6 @@
-param([switch]$CompactOnly)
+param([switch]$CompactOnly, [switch]$Qwen3)
+
+if ($Qwen3 -and !$CompactOnly) { throw 'Qwen3 can only run the two compact witnesses.' }
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -88,7 +90,12 @@ try {
             throw 'The test executable is not covered by the offline rule.'
         }
         $env:PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR = Join-Path $root 'graphs'
-        $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $root ('assets/' + $qwenPin.file)
+        if ($Qwen3) {
+            $qwen3Pin = Get-Content -LiteralPath 'tools/nemo-compatible/qwen3-4b-2507.json' -Raw | ConvertFrom-Json
+            $env:PSEUDOCRAFT_NEMO_TEST_QWEN3 = Join-Path $root ('assets/' + $qwen3Pin.file)
+        } else {
+            $env:PSEUDOCRAFT_NEMO_TEST_QWEN = Join-Path $root ('assets/' + $qwenPin.file)
+        }
         $env:PSEUDOCRAFT_NEMO_TEST_ORT_DLL = Join-Path $appAssets.FullName 'onnxruntime.dll'
         $checks = @(
             @{
@@ -170,6 +177,10 @@ try {
                         $_['result']['real_inference'] -ne $true -or $_['result']['strict_json'] -ne $true -or
                         $_['result']['schema_ok'] -ne $true -or $_['result']['finish'] -ne 'stop'
                     }).Count
+                    if ($Qwen3) {
+                        $proof['model'] = $qwen3Pin
+                        $proof['windows_memory_metric'] = 'Cumulative process peak working set; not per allocation or per witness'
+                    }
                     $proof['compact'] = $verdict
                     $proof['all_calls_strict_json'] = $strict
                     $proof['passed'] = ($verdict.go -eq $true) -and $strict
@@ -177,7 +188,7 @@ try {
                 } else {
                     $proof['grounding_diagnostic_only_no_export_requested'] = $true
                 }
-                $proof | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
+                $proof | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
             } catch {
                 $failed.Add($check.stem)
                 Write-Host "Native NeMo qualification failed ($($check.stem)): $_"

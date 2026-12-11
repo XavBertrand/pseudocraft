@@ -56,6 +56,13 @@
       "role": "contextual_review_and_augmentation",
       "release_manifest": "tools/m8/contextual-model.json",
       "required_files": ["qwen2.5-1.5b-instruct-q4_k_m.gguf"]
+    },
+    {
+      "kind": "qwen3",
+      "policy": "optional",
+      "role": "nemo_compatible_compact",
+      "release_manifest": "tools/nemo-compatible/qwen3-4b-2507.json",
+      "release_status": "local_import_only"
     }
   ]
 }

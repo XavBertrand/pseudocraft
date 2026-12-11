@@ -52,6 +52,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const [saving, setSaving] = useState(false);
   const contextual = model.contextual;
   const nemoSelected = contextual?.detection_engine === "nemo";
+  const qwen3Selected = nemoSelected && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
     if (!contextual || !onPreferences) return;
     setSaving(true);
@@ -96,15 +97,23 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
             void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>
             <option value="qwen_2_5_1_5b">Qwen2.5 1.5B Instruct</option>
+            <option value="qwen_3_4b_instruct_2507">Qwen3 4B Instruct 2507 (GGUF Q4_K_M)</option>
           </select>
         </label>
-        <label>Profil de génération NeMo
+        {qwen3Selected ? <>
+          <p>Qwen3 utilise le profil compact. L’import du GGUF vérifié est local uniquement.</p>
+          <p role="status">{contextual.qwen3_cache?.state === "ready" ? "Qwen3 installé"
+            : contextual.qwen3_cache?.state === "loading" ? "Vérification locale de Qwen3…"
+            : "Qwen3 non installé ou à vérifier"}</p>
+          <button type="button" className="button" disabled={contextual.runtime_available === false || contextual.qwen3_cache?.state === "loading"}
+            onClick={() => onImport("qwen3")}>Importer le GGUF local Qwen3</button>
+        </> : <label>Profil de génération NeMo
           <select value={contextual.nemo_prompt_profile ?? "reference"} onChange={(event) =>
             void changePreferences({ nemo_prompt_profile: event.currentTarget.value as NemoPromptProfile })}>
             <option value="reference">Génération NeMo de référence</option>
             <option value="qwen_compact">Génération optimisée pour Qwen</option>
           </select>
-        </label>
+        </label>}
         <p>NeMo nécessite GLiNER2 et le modèle de langue local. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
       </>}
     </fieldset>}
@@ -142,14 +151,14 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
-        : !nemoSelected && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
+        : (!nemoSelected || qwen3Selected) && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
         : nemoSelected ? "Modèle de langue NeMo indisponible. Pour continuer sans lui, choisissez M8."
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&
         <progress aria-label="Téléchargement de l’assistance contextuelle" max={contextual.cache.total} value={contextual.cache.received} />}
-      {(nemoSelected || contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
+      {((nemoSelected && !qwen3Selected) || contextual.contextual_enabled || contextual.augmentation_enabled) && contextual.cache.state === "failed" &&
         <p className="feedback error" role="alert">{messageFor(contextual.cache.error, "Impossible de préparer le modèle contextuel.", true)}</p>}
       <button type="button" className="button" aria-label="Importer le modèle contextuel" disabled={contextual.runtime_available === false}
         onClick={() => onImport("contextual")}>Importer un fichier GGUF</button>
