@@ -29,7 +29,7 @@ foreach ($file in $runtime.files.Keys) {
     if ($file.EndsWith('.dll')) { Copy-Item -LiteralPath $part -Destination $appAssets.FullName }
 }
 $probe = Join-Path $PSScriptRoot 'run.py'
-$build = & cargo test --locked -p anonymapp --features experimental,nemo-qualification --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run --message-format json
+$build = & cargo test --locked -p anonymapp --features experimental,nemo-qualification --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run --message-format json-render-diagnostics
 $testBinaries = @($build | ForEach-Object {
     $record = $_ | ConvertFrom-Json
     if ($record.reason -eq 'compiler-artifact' -and $record.target.name -eq 'pseudocraft' -and

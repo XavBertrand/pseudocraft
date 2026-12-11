@@ -1,7 +1,6 @@
 // Fixed qualification on the two N7/N8 synthetic witnesses. The labels
 // below are used after inference, never supplied to the model.
 use anonym_core::nemo_runtime::NemoPromptProfile;
-use anonym_core::txt::{ByteSpan, DetectionSource};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
