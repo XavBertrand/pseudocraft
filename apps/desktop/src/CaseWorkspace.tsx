@@ -642,6 +642,22 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const importInProgress = dropping || work === "import";
   const nemoStage = importStage?.stage === "nemo" || importStage?.stage === "nemo_detect"
     || importStage?.stage === "nemo_validate" || importStage?.stage === "nemo_augment";
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  useEffect(() => {
+    if (!importStage || importStage.elapsedMs === undefined) return;
+    const started = performance.now() - importStage.elapsedMs;
+    const update = () => setElapsedSeconds(Math.floor((performance.now() - started) / 1000));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [importStage]);
+  const retryLabel = importStage?.retryReason && {
+    cuda_memory: "Mémoire CUDA insuffisante, lot réduit",
+    cuda_fallback: "Repli sur le processeur",
+    invalid_validation_response: "Réponse de validation invalide",
+    duplicate_validation_aliases: "Alias de validation en double",
+    augmentation_grounding: "Recherche des mentions à rattacher au texte",
+  }[importStage.retryReason];
   const progressValue = nemoStage && importStage && importStage.completed !== undefined && importStage.total !== undefined
     && Number.isSafeInteger(importStage.completed) && Number.isSafeInteger(importStage.total)
     && importStage.total > 0 && importStage.completed >= 0 && importStage.completed <= importStage.total
@@ -759,7 +775,12 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
                   : <><FileUp size={27} aria-hidden="true" /><span><strong>Glisser un fichier TXT ou PDF</strong><small>ou cliquer pour choisir un document</small></span><ArrowRight className="drop-arrow" size={20} aria-hidden="true" /></>}
               </button></>}
               {(importInProgress || (work === "ocrApprove" && nemoStage)) && importStage && <div role="status" className="feedback">
-                <progress aria-label={stageLabel} {...progressValue} /> {stageLabel} <button type="button" className="text-button" disabled={cancellingImport}
+                <progress aria-label={stageLabel} {...progressValue} /> {stageLabel}
+                {progressValue && <span> {progressValue.value}/{progressValue.max} {importStage.stage === "nemo_detect" ? "fenêtres" : "lots"}</span>}
+                {importStage.backend && <span> · {importStage.backend === "cuda" ? "GPU (CUDA)" : "CPU"}</span>}
+                {importStage.elapsedMs !== undefined && <span> · {Math.floor(elapsedSeconds / 60)} min {elapsedSeconds % 60} s</span>}
+                {retryLabel && <span> · {importStage.retries ? `Relance ${importStage.retries} · ` : ""}{retryLabel}</span>}
+                {" "}<button type="button" className="text-button" disabled={cancellingImport}
                   onClick={() => void cancelDocumentImport()}>Annuler l’import</button>
               </div>}
               {hasInterrupted && <p className="feedback error">Un export a été interrompu. <button className="text-button" disabled={caseNavigationBlocked}

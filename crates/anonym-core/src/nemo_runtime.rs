@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use nemo_gliner2_qualification::{
-    native::{NemoProgress, NemoStage},
+    native::{Backend as NemoBackend, NemoProgress, NemoStage, RetryReason as NemoRetryReason},
     nemo_wire::PromptProfile as NemoPromptProfile,
 };
 
@@ -310,6 +310,26 @@ fn analyze_optional_device(
     let ort_policy = device.as_ref().map(|backend| backend.requested);
     let mut worker = None;
     let mut model = None;
+    let last_progress = std::cell::Cell::new(None::<NemoProgress>);
+    let qwen_backend = std::cell::Cell::new(None);
+    let progress = std::cell::RefCell::new(progress);
+    let mut report_device = |status: DeviceStatus| {
+        report_device(status);
+        qwen_backend.set(match status.used {
+            Some(InferenceBackend::Cpu) => Some(NemoBackend::Cpu),
+            Some(InferenceBackend::Cuda) => Some(NemoBackend::Cuda),
+            _ => None,
+        });
+        if let Some(mut event) = last_progress.get() {
+            event.backend = qwen_backend.get();
+            if status.fallback == Some(CpuFallback::ExecutionFailed) {
+                event.retries += 1;
+                event.retry_reason = Some(NemoRetryReason::CudaFallback);
+            }
+            last_progress.set(Some(event));
+            (progress.borrow_mut())(event);
+        }
+    };
     let cancelled = || cancel.load(Ordering::Acquire);
     #[cfg(feature = "nemo-qualification")]
     let mut calls = [0usize; 2];
@@ -318,7 +338,13 @@ fn analyze_optional_device(
         models,
         profile,
         cancel,
-        progress,
+        |mut event| {
+            if matches!(event.stage, NemoStage::Validation | NemoStage::Augmentation) {
+                event.backend = qwen_backend.get();
+            }
+            last_progress.set(Some(event));
+            (progress.borrow_mut())(event);
+        },
         failure_report,
         ort_policy,
         |_stage, prompt| {
@@ -328,6 +354,8 @@ fn analyze_optional_device(
                 calls[index] += 1;
                 calls[index]
             };
+            #[cfg(feature = "nemo-qualification")]
+            let call_start = std::time::Instant::now();
             let response = (|| {
                 if let Some(device) = device.as_mut() {
                     if worker.is_none()
@@ -348,6 +376,13 @@ fn analyze_optional_device(
                         }
                     }
                     if let Some(active) = worker.as_mut() {
+                        if qwen_backend.get() != Some(NemoBackend::Cuda) {
+                            report_device(DeviceStatus {
+                                requested: device.requested,
+                                used: Some(InferenceBackend::Cuda),
+                                fallback: None,
+                            });
+                        }
                         match active.generate_nemo(_stage, prompt, profile, &cancelled) {
                             Ok(Err(
                                 NemoRuntimeError::Inference | NemoRuntimeError::ModelUnavailable,
@@ -360,14 +395,7 @@ fn analyze_optional_device(
                                 }
                                 device.fallback = Some(CpuFallback::ExecutionFailed);
                             }
-                            Ok(completion) => {
-                                report_device(DeviceStatus {
-                                    requested: device.requested,
-                                    used: Some(InferenceBackend::Cuda),
-                                    fallback: None,
-                                });
-                                return completion;
-                            }
+                            Ok(completion) => return completion,
                         }
                     }
                 }
@@ -383,14 +411,17 @@ fn analyze_optional_device(
                     );
                     model = Some(loaded?);
                 }
-                let completion = model
+                if qwen_backend.get() != Some(NemoBackend::Cpu) {
+                    let status = device.as_ref().map_or_else(
+                        || DeviceStatus::cpu(DevicePreference::Cpu, None),
+                        |device| DeviceStatus::cpu(device.requested, device.fallback),
+                    );
+                    report_device(status);
+                }
+                model
                     .as_ref()
                     .ok_or(NemoRuntimeError::Inference)?
-                    .complete(_stage, prompt, profile, &cancelled);
-                if let Some(device) = device.as_ref() {
-                    report_device(DeviceStatus::cpu(device.requested, device.fallback));
-                }
-                completion
+                    .complete(_stage, prompt, profile, &cancelled)
             })();
             #[cfg(feature = "nemo-qualification")]
             report_completion(
@@ -399,6 +430,8 @@ fn analyze_optional_device(
                 attempt,
                 profile.max_output_tokens,
                 &response,
+                call_start.elapsed(),
+                last_progress.get(),
             );
             response
         },
@@ -412,6 +445,8 @@ fn report_completion(
     attempt: usize,
     budget: u32,
     response: &Result<Completion, NemoRuntimeError>,
+    elapsed: std::time::Duration,
+    progress: Option<NemoProgress>,
 ) {
     use nemo_gliner2_qualification::{augmentation, validation};
     use serde_json::{Value, json};
@@ -441,6 +476,7 @@ fn report_completion(
                 "prompt_tokens":call.prompt_tokens,
                 "generated_tokens":usage.and_then(|m| m["completion_tokens"].as_u64()),
                 "metrics":usage.and_then(|m| m.get("qualification")),
+                "timing_us":usage.and_then(|m| m.get("timing_us")),
                 "strict_json":strict_json, "decoded_json":decoded_json, "schema_ok":items.is_some(),
                 "items":items, "anchored_items":anchored, "anchored_spans":anchored_spans,
                 "grounding_rejections":items.zip(anchored).map(|(n, anchored)| n - anchored),
@@ -450,7 +486,8 @@ fn report_completion(
     };
     eprintln!(
         "Windows NeMo synthetic qualification: qwen_call={} ",
-        json!({"phase":stage,"attempt":attempt,"budget":budget,"result":row})
+        json!({"phase":stage,"attempt":attempt,"budget":budget,"elapsed_ms":elapsed.as_millis(),
+            "progress":progress,"result":row})
     );
 }
 
@@ -522,6 +559,9 @@ fn analyze_with_completion(
         stage: NemoStage::Preparing,
         completed: 0,
         total: None,
+        backend: None,
+        retries: 0,
+        retry_reason: None,
     });
     initialize_pinned_runtime(&models.ort_library)
         .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
@@ -621,6 +661,9 @@ fn analyze_with_completion(
         stage: NemoStage::Complete,
         completed: 1,
         total: Some(1),
+        backend: None,
+        retries: 0,
+        retry_reason: None,
     });
     Ok(NemoAnalysis {
         raw_final_entities: result.final_entities,

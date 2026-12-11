@@ -131,11 +131,12 @@ impl NemoQwen {
             .with_n_threads(THREADS)
             .with_n_threads_batch(THREADS)
             .with_offload_kqv(false);
+        let context_start = Instant::now();
         let mut context = model
             .new_context(backend().map_err(|_| NemoRuntimeError::Inference)?, params)
             .map_err(|_| NemoRuntimeError::Inference)?;
+        let context_us = context_start.elapsed().as_micros() as u64;
         let mut batch = LlamaBatch::new(PHYSICAL_BATCH, 1);
-        #[cfg(feature = "nemo-qualification")]
         let prefill_start = Instant::now();
         for (i, chunk) in tokens.chunks(PHYSICAL_BATCH).enumerate() {
             checkpoint()?;
@@ -150,8 +151,7 @@ impl NemoQwen {
                 .decode(&mut batch)
                 .map_err(|_| NemoRuntimeError::Inference)?;
         }
-        #[cfg(feature = "nemo-qualification")]
-        let prefill_ms = prefill_start.elapsed().as_millis() as u64;
+        let prefill_us = prefill_start.elapsed().as_micros() as u64;
         let mut sampler = match profile.prompt_profile {
             NemoPromptProfile::Reference => LlamaSampler::chain_simple([
                 LlamaSampler::top_k(profile.top_k),
@@ -180,7 +180,6 @@ impl NemoQwen {
         let mut reply = Vec::new();
         let mut generated = 0;
         let mut finish = "length";
-        #[cfg(feature = "nemo-qualification")]
         let generation_start = Instant::now();
         #[cfg(feature = "nemo-qualification")]
         let mut token_ids = Vec::new();
@@ -207,16 +206,16 @@ impl NemoQwen {
                 .map_err(|_| NemoRuntimeError::Inference)?;
         }
         checkpoint()?;
+        let generation_us = generation_start.elapsed().as_micros() as u64;
         #[cfg(feature = "nemo-qualification")]
         let qualification = {
-            let generation_ms = generation_start.elapsed().as_millis() as u64;
             let mut seen = std::collections::HashSet::new();
             let repeated_8grams = token_ids
                 .windows(8)
                 .filter(|window| !seen.insert(*window))
                 .count();
             serde_json::json!({
-                "prefill_ms":prefill_ms, "generation_ms":generation_ms,
+                "prefill_ms":prefill_us / 1000, "generation_ms":generation_us / 1000,
                 "generated_8grams":token_ids.len().saturating_sub(7), "repeated_8grams":repeated_8grams,
             })
         };
@@ -229,7 +228,10 @@ impl NemoQwen {
             usage: Some({
                 let usage = serde_json::json!({
                     "prompt_tokens": tokens.len(), "completion_tokens": generated,
-                    "total_tokens": tokens.len() + generated
+                    "total_tokens": tokens.len() + generated,
+                    "timing_us": {
+                        "context": context_us, "prefill": prefill_us, "generation": generation_us,
+                    }
                 });
                 #[cfg(feature = "nemo-qualification")]
                 let usage = {

@@ -2,9 +2,9 @@
 //! This adapter does not perform I/O besides loading locally verified model files.
 use super::{
     Result, infer, n6,
-    nemo_pipeline::{Document, full_view, run_document_with_profile, source_ref},
+    nemo_pipeline::{Document, full_view, run_document_with_progress, source_ref},
     nemo_wire::{Completion, PromptProfile, Recipes, Stage},
-    prepare::{Processor, batch, labels, windows},
+    prepare::{Processor, labels, windows},
 };
 use serde::Serialize;
 use serde_json::json;
@@ -26,6 +26,26 @@ pub struct NemoProgress {
     pub stage: NemoStage,
     pub completed: usize,
     pub total: Option<usize>,
+    pub backend: Option<Backend>,
+    pub retries: usize,
+    pub retry_reason: Option<RetryReason>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backend {
+    Cpu,
+    Cuda,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryReason {
+    CudaMemory,
+    CudaFallback,
+    InvalidValidationResponse,
+    DuplicateValidationAliases,
+    AugmentationGrounding,
 }
 
 pub struct NativeResult {
@@ -106,61 +126,112 @@ pub fn analyze_with_backend(
     let doc = Document::native(source, active);
     let docs = std::slice::from_ref(&doc.text);
     let windows = windows(docs);
-    let mut detect = |runtime: infer::Runtime| -> Result<_> {
+    let mut processor = Processor::from_path(tokenizer)?;
+    let model_labels = labels(&doc.detector.labels);
+    let mut detect = |runtime: infer::Runtime,
+                      mut size: usize,
+                      used,
+                      retries: &mut usize,
+                      mut retry_reason|
+     -> Result<_> {
         let mut entities = vec![infer::EntityMap::new()];
-        progress(NemoProgress {
-            stage: NemoStage::Detection,
-            completed: 0,
-            total: Some(windows.len()),
-        });
-        let mut processor = Processor::from_path(tokenizer)?;
-        let model_labels = labels(&doc.detector.labels);
-        for (i, group) in windows.chunks(32).enumerate() {
-            check()?;
-            let rows = group
-                .iter()
-                .map(|w| {
-                    check()?;
-                    processor.row(&doc.text[w.byte[0]..w.byte[1]], &model_labels)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            runtime.execute(&batch(&rows), &rows, group, &model_labels, &mut entities)?;
+        let mut completed = 0;
+        let mut rows = Vec::new();
+        loop {
             check()?;
             progress(NemoProgress {
                 stage: NemoStage::Detection,
-                completed: i * 32 + group.len(),
+                completed,
                 total: Some(windows.len()),
+                backend: Some(used),
+                retries: *retries,
+                retry_reason,
             });
-        }
-        Ok(entities)
-    };
-    let entities = if let Some((device, cap)) = cuda {
-        match infer::Runtime::from_initialized_cuda_path(graph_dir, device, cap) {
-            Ok(runtime) => match detect(runtime) {
-                Ok(entities) => {
-                    backend(DetectionBackend::Cuda);
-                    entities
-                }
-                Err(_) => {
-                    check()?;
-                    // Retry the whole detector before releasing any observations
-                    // or invoking any NeMo LLM step. Do not mix CUDA/CPU spans.
-                    let entities = detect(infer::Runtime::from_initialized_path(graph_dir)?)?;
-                    backend(DetectionBackend::CudaExecutionFailed);
-                    entities
-                }
-            },
-            Err(_) => {
+            if completed == windows.len() {
+                return Ok(entities);
+            }
+            let remaining = &windows[completed..];
+            let group = &remaining[..size.min(remaining.len())];
+            while rows.len() < group.len() {
                 check()?;
-                let entities = detect(infer::Runtime::from_initialized_path(graph_dir)?)?;
-                backend(DetectionBackend::CudaInitializationFailed);
+                let w = &group[rows.len()];
+                rows.push(processor.row(&doc.text[w.byte[0]..w.byte[1]], &model_labels)?);
+            }
+            // A head can fail after earlier rows have emitted spans. Commit
+            // this batch only after every head has completed successfully.
+            let mut batch_entities = [infer::EntityMap::new()];
+            match runtime.detect(
+                &rows[..group.len()],
+                group,
+                &model_labels,
+                &mut batch_entities,
+            ) {
+                Ok(()) => {
+                    for (key, entity) in std::mem::take(&mut batch_entities[0]) {
+                        use std::collections::btree_map::Entry;
+                        match entities[0].entry(key) {
+                            Entry::Vacant(slot) => {
+                                slot.insert(entity);
+                            }
+                            Entry::Occupied(mut slot) if entity.score > slot.get().score => {
+                                slot.insert(entity);
+                            }
+                            Entry::Occupied(_) => {}
+                        }
+                    }
+                    completed += group.len();
+                    rows.drain(..group.len());
+                }
+                Err(error)
+                    if used == Backend::Cuda
+                        && group.len() > 1
+                        && infer::is_out_of_memory(error.as_ref()) =>
+                {
+                    size = group.len() / 2;
+                    *retries += 1;
+                    retry_reason = Some(RetryReason::CudaMemory);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    };
+    let mut retries = 0;
+    let entities = if let Some((device, cap)) = cuda {
+        let fallback = match infer::Runtime::from_initialized_cuda_path(graph_dir, device, cap) {
+            Ok(runtime) => match detect(runtime, 8, Backend::Cuda, &mut retries, None) {
+                Ok(entities) => Ok(entities),
+                Err(_) => Err(DetectionBackend::CudaExecutionFailed),
+            },
+            Err(_) => Err(DetectionBackend::CudaInitializationFailed),
+        };
+        match fallback {
+            Ok(entities) => {
+                backend(DetectionBackend::Cuda);
                 entities
+            }
+            Err(reason) => {
+                check()?;
+                backend(reason);
+                retries += 1;
+                // Discard all CUDA spans and retry the whole detector on CPU.
+                detect(
+                    infer::Runtime::from_initialized_path(graph_dir)?,
+                    32,
+                    Backend::Cpu,
+                    &mut retries,
+                    Some(RetryReason::CudaFallback),
+                )?
             }
         }
     } else {
-        let entities = detect(infer::Runtime::from_initialized_path(graph_dir)?)?;
         backend(DetectionBackend::Cpu);
-        entities
+        detect(
+            infer::Runtime::from_initialized_path(graph_dir)?,
+            32,
+            Backend::Cpu,
+            &mut retries,
+            None,
+        )?
     };
     let reference = source_ref(&doc.id);
     let mut observations = Vec::new();
@@ -185,23 +256,19 @@ pub fn analyze_with_backend(
     let mut augmentation_calls = 0;
     let mut validation_truncated = false;
     let mut augmentation_truncated = false;
-    let mut report = run_document_with_profile(
+    let mut report = run_document_with_progress(
         &doc,
         &seed,
         data_summary,
         &recipes,
         profile,
+        progress,
         |stage, prompt| {
             check()?;
-            let (phase, count) = match stage {
-                Stage::Validation => (NemoStage::Validation, &mut validation_calls),
-                Stage::Augmentation => (NemoStage::Augmentation, &mut augmentation_calls),
+            let count = match stage {
+                Stage::Validation => &mut validation_calls,
+                Stage::Augmentation => &mut augmentation_calls,
             };
-            progress(NemoProgress {
-                stage: phase,
-                completed: *count,
-                total: None,
-            });
             let result = provider(stage, prompt)?;
             check()?;
             *count += 1;
@@ -211,11 +278,6 @@ pub fn analyze_with_backend(
                 // A successful repair can supersede an earlier truncated generation.
                 augmentation_truncated = result.finish_reason != "stop";
             }
-            progress(NemoProgress {
-                stage: phase,
-                completed: *count,
-                total: None,
-            });
             Ok(result)
         },
     )?;

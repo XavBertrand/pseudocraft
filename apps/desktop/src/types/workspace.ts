@@ -320,6 +320,11 @@ export type ImportProgress = {
   stage: "identify" | "review" | "ocr" | "nemo" | "nemo_detect" | "nemo_validate" | "nemo_augment";
   completed?: number;
   total?: number;
+  backend?: "cpu" | "cuda";
+  retries?: number;
+  retryReason?: "cuda_memory" | "cuda_fallback" | "invalid_validation_response"
+    | "duplicate_validation_aliases" | "augmentation_grounding";
+  elapsedMs?: number;
 };
 
 export type CaseDropEvent =

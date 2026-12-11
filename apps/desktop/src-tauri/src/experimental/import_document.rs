@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use anonym_core::nemo_runtime::{NemoBackend, NemoRetryReason};
 use anonym_service::{document, ocr_preview};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
@@ -49,6 +50,13 @@ struct Progress {
     completed: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     total: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<NemoBackend>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retries: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_reason: Option<NemoRetryReason>,
+    elapsed_ms: u64,
 }
 
 pub(super) struct ActiveImport {
@@ -61,6 +69,7 @@ pub(super) struct Job<'a> {
     state: &'a State,
     selection: &'a Selection,
     live: bool,
+    started: std::time::Instant,
     id: u32,
     cancelled: Arc<AtomicBool>,
 }
@@ -88,6 +97,7 @@ impl<'a> Job<'a> {
             state,
             selection,
             live: true,
+            started: std::time::Instant::now(),
             id,
             cancelled,
         })
@@ -134,7 +144,7 @@ impl<'a> Job<'a> {
     }
 
     fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
-        self.progress(window, stage, None, None)
+        self.progress(window, stage, None)
     }
 
     pub(super) fn cancellation(&self) -> &AtomicBool {
@@ -153,15 +163,14 @@ impl<'a> Job<'a> {
             NemoStage::Validation => Stage::NemoValidate,
             NemoStage::Augmentation => Stage::NemoAugment,
         };
-        let _ = self.progress(window, stage, Some(event.completed), event.total);
+        let _ = self.progress(window, stage, Some(event));
     }
 
     fn progress(
         &self,
         window: &Window,
         stage: Stage,
-        completed: Option<usize>,
-        total: Option<usize>,
+        event: Option<anonym_core::nemo_runtime::NemoProgress>,
     ) -> Result<(), Error> {
         self.check()?;
         let _ = window.emit(
@@ -170,8 +179,12 @@ impl<'a> Job<'a> {
                 selection: self.selection.clone(),
                 import_id: self.id,
                 stage,
-                completed,
-                total,
+                completed: event.map(|event| event.completed),
+                total: event.and_then(|event| event.total),
+                backend: event.and_then(|event| event.backend),
+                retries: event.map(|event| event.retries),
+                retry_reason: event.and_then(|event| event.retry_reason),
+                elapsed_ms: self.started.elapsed().as_millis() as u64,
             },
         );
         Ok(())

@@ -1977,10 +1977,17 @@ describe("NeMo desktop entry", () => {
     vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
-    act(() => progress({ selection, importId: 7, stage: "nemo_validate", completed: 2, total: 3 }));
+    act(() => progress({
+      selection, importId: 7, stage: "nemo_validate", completed: 2, total: 3,
+      backend: "cuda", retries: 1, retryReason: "duplicate_validation_aliases", elapsedMs: 65_000,
+    }));
     const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Validation locale NeMo…" });
     expect(bar.max).toBe(3);
     expect(bar.value).toBe(2);
+    expect(screen.getByText("2/3 lots")).toBeTruthy();
+    expect(screen.getByText(/GPU \(CUDA\)/)).toBeTruthy();
+    expect(screen.getByText(/1 min 5 s/)).toBeTruthy();
+    expect(screen.getByText(/Relance 1 · Alias de validation en double/)).toBeTruthy();
 
     act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment" }));
     act(() => progress({ selection, importId: 6, stage: "nemo_augment" }));

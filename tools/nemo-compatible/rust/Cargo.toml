@@ -8,7 +8,8 @@ publish = false
 [workspace]
 
 [features]
-default = ["replay-float-roundtrip"]
+default = ["detector-proof", "replay-float-roundtrip"]
+detector-proof = []
 replay-float-roundtrip = ["serde_json/float_roundtrip"]
 qualification-diagnostics = []
 
@@ -24,3 +25,8 @@ sha2 = "0.10"
 tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
 ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
 ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+
+[[bin]]
+name = "nemo-gliner2-qualification"
+path = "src/main.rs"
+required-features = ["detector-proof"]

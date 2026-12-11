@@ -1,14 +1,18 @@
-use crate::prepare::{Batch, Result, Row, Window};
+#[cfg(feature = "detector-proof")]
+use crate::prepare::Batch;
+use crate::prepare::{Result, Row, Window};
 use ort::execution_providers::CPUExecutionProvider;
 use ort::session::{Session, builder::GraphOptimizationLevel};
 use ort::value::Tensor;
 use serde::Serialize;
+#[cfg(any(test, feature = "detector-proof"))]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const THRESHOLD: f32 = 0.30;
 
+#[cfg(any(test, feature = "detector-proof"))]
 #[derive(Debug, Serialize)]
 pub struct TensorProof {
     shape: Vec<i64>,
@@ -16,6 +20,7 @@ pub struct TensorProof {
     nonfinite: [usize; 3],
 }
 
+#[cfg(any(test, feature = "detector-proof"))]
 fn proof(shape: &[i64], data: &[f32]) -> TensorProof {
     let mut sha = Sha256::new();
     let mut nonfinite = [0; 3]; // NaN, -inf, +inf
@@ -41,6 +46,7 @@ pub struct Runtime {
     head: Session,
 }
 
+#[cfg(feature = "detector-proof")]
 #[derive(Debug, Serialize)]
 pub struct HeadEvidence {
     pub count: usize,
@@ -60,22 +66,32 @@ pub struct Entity {
 pub type EntityMap = BTreeMap<([usize; 2], String), Entity>;
 
 impl Runtime {
+    #[cfg(feature = "detector-proof")]
     pub fn from_paths(dir: &str, library: &str) -> Result<Self> {
         ort::init_from(library)
             .with_name("nemo-qualification-cpu")
             .with_telemetry(false)
             .commit()?;
-        Self::from_initialized_path(Path::new(dir))
+        Self::from_initialized_cpu_reference(Path::new(dir))
+    }
+
+    #[cfg(feature = "detector-proof")]
+    pub fn from_initialized_cpu_reference(dir: &Path) -> Result<Self> {
+        Self::cpu(dir, 1, false)
     }
 
     /// Reuse the application's verified, process-global ORT runtime.
     pub fn from_initialized_path(dir: &Path) -> Result<Self> {
+        Self::cpu(dir, cpu_threads(), true)
+    }
+
+    fn cpu(dir: &Path, threads: usize, optimized: bool) -> Result<Self> {
         let open = |name| -> Result<_> {
             Ok(Session::builder()?
                 .with_execution_providers([CPUExecutionProvider::default().build()])?
-                .with_intra_threads(1)?
+                .with_intra_threads(threads)?
                 .with_inter_threads(1)?
-                .with_optimization_level(GraphOptimizationLevel::Disable)?
+                .with_optimization_level(graph_level(optimized))?
                 .commit_from_file(dir.join(name))?)
         };
         Ok(Self {
@@ -103,9 +119,9 @@ impl Runtime {
                     .with_tf32(false)
                     .build()
                     .error_on_failure()])?
-                .with_intra_threads(1)?
+                .with_intra_threads(cpu_threads())?
                 .with_inter_threads(1)?
-                .with_optimization_level(GraphOptimizationLevel::Disable)?
+                .with_optimization_level(GraphOptimizationLevel::Level1)?
                 .commit_from_file(dir.join(name))?)
         };
         Ok(Self {
@@ -114,6 +130,41 @@ impl Runtime {
         })
     }
 
+    pub fn detect(
+        &self,
+        rows: &[Row],
+        windows: &[Window],
+        labels: &[(String, Vec<String>)],
+        entities: &mut [EntityMap],
+    ) -> Result<()> {
+        let width = rows
+            .iter()
+            .map(|row| row.ids.len())
+            .max()
+            .ok_or("empty batch")?;
+        let mut ids = vec![0; rows.len() * width];
+        let mut mask = vec![0; ids.len()];
+        for (i, row) in rows.iter().enumerate() {
+            let start = i * width;
+            let end = start + row.ids.len();
+            ids[start..end].copy_from_slice(&row.ids);
+            mask[start..end].fill(1);
+        }
+        let shape = [rows.len(), width];
+        self.run(
+            Tensor::from_array((shape, ids))?,
+            Tensor::from_array((shape, mask))?,
+            width,
+            rows,
+            windows,
+            labels,
+            entities,
+            |_, _| {},
+            |_, _, _, _, _| {},
+        )
+    }
+
+    #[cfg(feature = "detector-proof")]
     pub fn execute(
         &self,
         trace: &Batch,
@@ -122,16 +173,56 @@ impl Runtime {
         labels: &[(String, Vec<String>)],
         entities: &mut [EntityMap],
     ) -> Result<(TensorProof, Vec<HeadEvidence>)> {
-        let n = rows.len();
         let width = trace.ids.first().ok_or("unexpected empty batch")?.len();
+        let shape = [rows.len(), width];
         let ids = Tensor::from_array((
-            [n, width],
+            shape,
             trace.ids.iter().flatten().copied().collect::<Vec<_>>(),
         ))?;
         let mask = Tensor::from_array((
-            [n, width],
+            shape,
             trace.mask.iter().flatten().copied().collect::<Vec<_>>(),
         ))?;
+        let mut encoder = None;
+        let mut heads = Vec::new();
+        self.run(
+            ids,
+            mask,
+            width,
+            rows,
+            windows,
+            labels,
+            entities,
+            |shape, hidden| encoder = Some(proof(shape, hidden)),
+            |count, count_shape, scores, span_shape, raw| {
+                let mut selected = Sha256::new();
+                for &logit in raw {
+                    selected.update([u8::from(span_score(logit) >= THRESHOLD)]);
+                }
+                heads.push(HeadEvidence {
+                    count,
+                    count_logits: proof(count_shape, scores),
+                    span_logits: proof(span_shape, raw),
+                    threshold_bytes_sha256: format!("{:x}", selected.finalize()),
+                });
+            },
+        )?;
+        Ok((encoder.ok_or("missing encoder proof")?, heads))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        &self,
+        ids: Tensor<i64>,
+        mask: Tensor<i64>,
+        width: usize,
+        rows: &[Row],
+        windows: &[Window],
+        labels: &[(String, Vec<String>)],
+        entities: &mut [EntityMap],
+        mut encoder_evidence: impl FnMut(&[i64], &[f32]),
+        mut head_evidence: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]),
+    ) -> Result<()> {
         let outputs = self
             .encoder
             .run(ort::inputs! { "ids" => ids, "mask" => mask }?)?;
@@ -140,15 +231,14 @@ impl Runtime {
             return Err("invalid encoder rank".into());
         };
         let features = usize::try_from(h)?;
-        if b != i64::try_from(n)?
+        if b != i64::try_from(rows.len())?
             || w != i64::try_from(width)?
             || features == 0
             || b.checked_mul(w).and_then(|x| x.checked_mul(h)) != Some(i64::try_from(hidden.len())?)
         {
             return Err("invalid encoder dimensions".into());
         }
-        let encoder = proof(shape, hidden);
-        let mut heads = Vec::new();
+        encoder_evidence(shape, hidden);
         for (i, (row, window)) in rows.iter().zip(windows).enumerate() {
             let gather = |indices: &[usize]| -> Result<Tensor<f32>> {
                 let mut data = Vec::with_capacity(indices.len() * features);
@@ -188,43 +278,79 @@ impl Runtime {
             {
                 return Err("invalid span logits".into());
             }
-            let mut selected = Sha256::new();
+            head_evidence(count, count_shape, scores, span_shape, raw);
+            if count == 0 {
+                continue;
+            }
+            let word_width = row.words.len() * 8;
             for (index, &logit) in raw.iter().enumerate() {
-                let score = 1.0 / (1.0 + (-logit).exp());
-                let passes = score >= THRESHOLD;
-                selected.update([u8::from(passes)]);
-                if count == 0 || !passes {
+                let score = span_score(logit);
+                if score.is_nan() || score < THRESHOLD {
                     continue;
                 }
-                let word_width = row.words.len() * 8;
                 let label_index = index / word_width;
                 let start = (index % word_width) / 8;
                 let end = start + (index % 8);
                 if let Some((char, utf8)) = grounded(row, window, start, end)? {
                     for label in &labels[label_index].1 {
-                        let entity = Entity {
+                        use std::collections::btree_map::Entry;
+                        let entry = entities[window.document].entry((char, label.clone()));
+                        let entity = || Entity {
                             char,
                             utf8,
                             label: label.clone(),
                             score,
                         };
-                        let entries = &mut entities[window.document];
-                        let key = (char, label.clone());
-                        if entries.get(&key).is_none_or(|old| score > old.score) {
-                            entries.insert(key, entity);
+                        match entry {
+                            Entry::Vacant(slot) => {
+                                slot.insert(entity());
+                            }
+                            Entry::Occupied(mut slot) if score > slot.get().score => {
+                                slot.insert(entity());
+                            }
+                            Entry::Occupied(_) => {}
                         }
                     }
                 }
             }
-            heads.push(HeadEvidence {
-                count,
-                count_logits: proof(count_shape, scores),
-                span_logits: proof(span_shape, raw),
-                threshold_bytes_sha256: format!("{:x}", selected.finalize()),
-            });
         }
-        Ok((encoder, heads))
+        Ok(())
     }
+}
+
+/// ORT's CUDA arena and device allocation failures can carry the same
+/// generic ORT status code. Inspect the provider message locally only.
+pub(crate) fn is_out_of_memory(error: &(dyn std::error::Error + 'static)) -> bool {
+    let Some(error) = error.downcast_ref::<ort::Error>() else {
+        return false;
+    };
+    let message = error.to_string().to_ascii_lowercase();
+    [
+        "out of memory",
+        "failed to allocate memory",
+        "cuda_error_out_of_memory",
+        "cudaerrormemoryallocation",
+        "cudnn_status_alloc_failed",
+        "cublas_status_alloc_failed",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
+}
+
+fn graph_level(optimized: bool) -> GraphOptimizationLevel {
+    if optimized {
+        GraphOptimizationLevel::Level1
+    } else {
+        GraphOptimizationLevel::Disable
+    }
+}
+
+fn cpu_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |threads| threads.get().min(4))
+}
+
+fn span_score(logit: f32) -> f32 {
+    1.0 / (1.0 + (-logit).exp())
 }
 
 type Ground = ([usize; 2], [usize; 2]);
@@ -283,6 +409,16 @@ mod tests {
         );
         assert_eq!(grounded(&row, &window, 2, 2).unwrap(), None);
         assert_eq!(grounded(&row, &window, 0, 3).unwrap(), None);
+    }
+
+    #[test]
+    fn only_ort_allocation_failures_trigger_smaller_batches() {
+        let failed_arena: crate::prepare::Error =
+            ort::Error::new("Failed to allocate memory for requested buffer").into();
+        let failed_operator: crate::prepare::Error = ort::Error::new("Invalid input shape").into();
+        assert!(is_out_of_memory(failed_arena.as_ref()));
+        assert!(!is_out_of_memory(failed_operator.as_ref()));
+        assert!(!is_out_of_memory(&std::io::Error::other("out of memory")));
     }
 
     #[test]

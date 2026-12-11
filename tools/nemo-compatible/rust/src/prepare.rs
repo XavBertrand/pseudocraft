@@ -94,7 +94,7 @@ pub fn labels(requested: &[String]) -> Vec<(String, Vec<String>)> {
 
 #[derive(Debug)]
 pub struct Row {
-    ids: Vec<i64>,
+    pub(crate) ids: Vec<i64>,
     pub schema: Vec<String>,
     pub markers: Vec<usize>,
     pub text_indices: Vec<usize>,

@@ -145,24 +145,38 @@ pub fn run_document(
     recipes: &Recipes,
     provider: impl FnMut(Stage, &str) -> Result<Completion>,
 ) -> Result<Value> {
-    run_document_with_profile(
+    run_document_with_progress(
         document,
         seed,
         data_summary,
         recipes,
         crate::nemo_wire::PromptProfile::Reference,
+        &mut |_| {},
         provider,
     )
 }
 
-pub(crate) fn run_document_with_profile(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_document_with_progress(
     document: &Document,
     seed: &Value,
     data_summary: &str,
     recipes: &Recipes,
     profile: crate::nemo_wire::PromptProfile,
+    progress: &mut dyn FnMut(crate::native::NemoProgress),
     mut provider: impl FnMut(Stage, &str) -> Result<Completion>,
 ) -> Result<Value> {
+    use crate::native::{NemoProgress, NemoStage, RetryReason};
+    let mut notify = |stage, completed, total, retries, retry_reason| {
+        progress(NemoProgress {
+            stage,
+            completed,
+            total,
+            retries,
+            retry_reason,
+            backend: None,
+        })
+    };
     let source_view = full_view(document);
     let source_ref = &source_view["source_text_ref"];
     let mut active = document
@@ -222,7 +236,9 @@ pub(crate) fn run_document_with_profile(
     let mut inventories = Vec::new();
     let mut decisions = Vec::new();
     let mut completions = Vec::new();
-    for request in requests {
+    let total = Some(requests.len());
+    notify(NemoStage::Validation, 0, total, 0, None);
+    for (index, request) in requests.into_iter().enumerate() {
         let prompt = match profile {
             PromptProfile::Reference => {
                 recipes.render_wire_prompt(Stage::Validation, &request.prompt)
@@ -234,7 +250,14 @@ pub(crate) fn run_document_with_profile(
                 Some(data_summary),
             )?,
         };
-        let bound = bind_with_restarts(doc_validator_restarts(document)?, || {
+        let mut retries = 0;
+        let mut retry_reason = None;
+        let bound = bind_with_restarts(doc_validator_restarts(document)?, |reason| {
+            if let Some(reason) = reason {
+                retries += 1;
+                retry_reason = Some(reason);
+                notify(NemoStage::Validation, index, total, retries, retry_reason);
+            }
             let completion = provider(Stage::Validation, &prompt)?;
             let bound = validation::bind_validation_response(&completion.reply, &request.inventory);
             completions.push(json!({"stage":"validation","completion":completion}));
@@ -242,6 +265,13 @@ pub(crate) fn run_document_with_profile(
         })?;
         inventories.push(request.inventory);
         decisions.push(bound);
+        notify(
+            NemoStage::Validation,
+            index + 1,
+            total,
+            retries,
+            retry_reason,
+        );
     }
     let admissions = validation::apply_validation_admission(
         &observations,
@@ -271,6 +301,8 @@ pub(crate) fn run_document_with_profile(
             Some(data_summary),
         )?,
     };
+    let mut attempts = 0;
+    notify(NemoStage::Augmentation, 0, None, 0, None);
     let augmentation = serde_json::to_value(augmentation::augment_with_prompt_profile(
         &document.text,
         &document.id,
@@ -279,6 +311,16 @@ pub(crate) fn run_document_with_profile(
         !active_model.is_empty(),
         profile,
         |purpose, base| {
+            if attempts > 0 {
+                notify(
+                    NemoStage::Augmentation,
+                    0,
+                    None,
+                    attempts,
+                    Some(RetryReason::AugmentationGrounding),
+                );
+            }
+            attempts += 1;
             let prompt = match profile {
                 PromptProfile::Reference => recipes.render_wire_prompt(Stage::Augmentation, base),
                 PromptProfile::QwenCompact => base.to_owned(),
@@ -290,6 +332,13 @@ pub(crate) fn run_document_with_profile(
             Ok(reply)
         },
     )?)?;
+    notify(
+        NemoStage::Augmentation,
+        1,
+        Some(1),
+        attempts.saturating_sub(1),
+        (attempts > 1).then_some(RetryReason::AugmentationGrounding),
+    );
     let mut augmentation_observations = Vec::new();
     extend_observations(
         &augmentation["_augmentation_detection_result"],
@@ -349,19 +398,25 @@ fn doc_validator_restarts(document: &Document) -> Result<usize> {
 // for a singleton pool. A bad transport is not evidence to drop a mention.
 fn bind_with_restarts(
     max_restarts: usize,
-    mut call: impl FnMut() -> Result<std::result::Result<Value, BindError>>,
+    mut call: impl FnMut(
+        Option<crate::native::RetryReason>,
+    ) -> Result<std::result::Result<Value, BindError>>,
 ) -> Result<Value> {
+    use crate::native::RetryReason;
+    let mut reason = None;
     let mut semantic_retry = false;
     let mut model_restarts = 0;
     loop {
-        match call()? {
+        match call(reason)? {
             Ok(value) => return Ok(value),
             Err(BindError::InvalidResponse(_)) if model_restarts < max_restarts => {
                 model_restarts += 1;
+                reason = Some(RetryReason::InvalidValidationResponse);
             }
             Err(BindError::DuplicateAssignedAliases(_)) if !semantic_retry => {
                 semantic_retry = true;
                 model_restarts = 0;
+                reason = Some(RetryReason::DuplicateValidationAliases);
             }
             Err(error) => return Err(format!("validator request failed: {error:?}").into()),
         }
@@ -429,7 +484,7 @@ mod tests {
             Ok(json!({"request_id":"r","decisions":[]})),
         ]);
         assert_eq!(
-            bind_with_restarts(1, || Ok(script.pop_front().unwrap())).unwrap()["request_id"],
+            bind_with_restarts(1, |_| Ok(script.pop_front().unwrap())).unwrap()["request_id"],
             "r"
         );
         assert!(script.is_empty());
@@ -437,7 +492,7 @@ mod tests {
     #[test]
     fn transport_failure_and_exhausted_restarts_fail_closed() {
         let mut calls = 0;
-        let result = bind_with_restarts(5, || {
+        let result = bind_with_restarts(5, |_| {
             calls += 1;
             Ok(Err(BindError::InvalidResponse("broken".into())))
         });
@@ -445,7 +500,7 @@ mod tests {
         assert_eq!(calls, 6);
         let mut calls = 0;
         assert!(
-            bind_with_restarts(5, || {
+            bind_with_restarts(5, |_| {
                 calls += 1;
                 Err("transport failed".into())
             })
