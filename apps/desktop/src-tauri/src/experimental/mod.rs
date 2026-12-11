@@ -79,6 +79,7 @@ enum Error {
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
     InputLimit,
     Busy,

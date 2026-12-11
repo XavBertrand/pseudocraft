@@ -248,6 +248,7 @@ pub(super) fn detect_with_history(
             candidates,
             identifier_reviews,
             observations,
+            |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         );
     }
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();

@@ -2001,6 +2001,25 @@ describe("NeMo desktop entry", () => {
     expect(service.exportFile).not.toHaveBeenCalled();
   });
 
+  it("shows a revision-local, allow-listed NeMo diagnosis without opening another review", async () => {
+    const service = backend();
+    // Even a stale frontend preference cannot turn a typed native failure into a review.
+    vi.mocked(service.pickDocument).mockRejectedValueOnce({
+      nemo_failure: {
+        phase: "post_detection", reason: "regex_timed_out",
+        progress: { phase: "detection", completed: 12, total: 12, retries: 0 },
+        raw_error: "secret@example.invalid",
+      },
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    expect(await screen.findByText(/Contrôles après la détection.*délai des règles locales dépassé.*12\/12/)).toBeTruthy();
+    expect(screen.queryByText(/secret@example.invalid/)).toBeNull();
+    expect(service.review).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("cancels the exact NeMo import without exposing review or export", async () => {
     const service = backend();
     withEngine(service, "nemo");

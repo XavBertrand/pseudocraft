@@ -91,11 +91,28 @@ pub struct NemoOutput {
     pub entities: Vec<NemoEntity>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoProductFailure {
+    FinalEntityContract,
+    Utf8Span,
+    IndependentRuleOverlap,
+}
+
 pub trait InferenceEngine {
     /// The default path is M8, unchanged. An alternative runtime may only
     /// return a result after checking full coverage; failure is not M8 fallback.
     fn final_nemo_entities(&mut self, _text: &str) -> Result<Option<NemoOutput>, InferenceError> {
         Ok(None)
+    }
+
+    /// Optional local diagnosis only; never alters product admission.
+    fn report_nemo_product_failure(
+        &mut self,
+        _reason: NemoProductFailure,
+        _completed: usize,
+        _total: usize,
+    ) {
     }
 
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError>;

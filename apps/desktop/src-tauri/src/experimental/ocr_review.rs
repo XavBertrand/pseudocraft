@@ -341,13 +341,18 @@ pub(super) async fn approve_ocr_review(
         } else {
             None
         };
-        let draft = super::nemo_engine::inspect(state, &window, job.as_ref(), |model| {
-            inspection.inspect_ocr(session.original.clone(), pages, model)
-        })?;
+        let draft =
+            super::nemo_engine::inspect(state, &window, job.as_ref(), &revision, |model| {
+                inspection.inspect_ocr(session.original.clone(), pages, model)
+            })?;
         if let Some(job) = job.as_mut() {
             job.finish()?;
         }
-        let review = state.workspace()?.begin(&selection, revision, draft)?;
+        let is_nemo = draft.report().nemo_profile().is_some();
+        let review = state
+            .workspace()?
+            .begin(&selection, revision, draft)
+            .map_err(|error| super::nemo_engine::review_error(is_nemo, error))?;
         current.take();
         Ok(review)
     })

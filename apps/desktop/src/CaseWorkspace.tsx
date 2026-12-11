@@ -1,3 +1,4 @@
+import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle, LockKeyhole, Settings2 } from "lucide-react";
 import { OcrPreview } from "./components/OcrPreview";
@@ -428,7 +429,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         const imported = await backend.pickDocument(selection).catch(async (error: unknown) => {
           if (error === "import_cancelled") return null;
           // A failed NeMo analysis cannot open another review (including a prior M8 review).
-          if (error === "nemo_analysis_incomplete" || error === "nemo_model_missing"
+          if (error === "nemo_analysis_incomplete" || error === "nemo_model_missing" || isNemoFailure(error)
             || (model.contextual?.detection_engine === "nemo" && error !== "review_pending")) throw error;
           const pending = await backend.review(selection, null).catch(() => null);
           if (pending) return { kind: "review", review: pending } as const;
@@ -438,6 +439,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         if (imported) showImported(imported, selection);
         else setNotice({ text: "Import annulé." });
       } catch (error) {
+        if (!sameSelection(selectionRef.current, selection)) return;
         failure(error, "Impossible d’analyser le fichier.");
         if (expired(error)) await refreshAfter(selection);
       } finally {

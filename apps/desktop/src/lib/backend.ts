@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { nemoFailureMessage } from "./nemoDiagnostic";
 import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
 const messages: Record<ServiceError, string> = {
@@ -97,6 +98,8 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
 
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (experimental) {
+    const diagnostic = nemoFailureMessage(error, language);
+    if (diagnostic) return diagnostic;
     if (language === "en" && typeof error === "string" && Object.hasOwn(pdfErrorsEn, error)) {
       return pdfErrorsEn[error as ServiceError]!;
     }

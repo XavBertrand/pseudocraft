@@ -331,7 +331,7 @@ export type ImportProgress = {
 
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
-  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError } };
+  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError | { nemo_failure: unknown } } };
 
 export interface RestoreTarget {
   revisionId: string;

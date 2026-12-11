@@ -520,6 +520,15 @@ impl Workspace {
         Ok(())
     }
 
+    pub(super) fn import_revision_is_current(&self, selection: &Selection, revision: &str) -> bool {
+        self.require_selection(selection).is_ok()
+            && self
+                .store()
+                .ok()
+                .and_then(|store| store.case(&selection.case_id).ok())
+                .is_some_and(|case| case.active_revision == revision)
+    }
+
     pub fn import_revision(&self, selection: &Selection) -> Result<TxtInspection, Error> {
         self.require_selection(selection)?;
         if self.operation.is_some() {

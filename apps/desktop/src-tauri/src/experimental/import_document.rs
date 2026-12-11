@@ -151,6 +151,13 @@ impl<'a> Job<'a> {
         &self.cancelled
     }
 
+    pub(super) fn permits_diagnostic(&self, revision: &str) -> bool {
+        self.check().is_ok()
+            && self.state.workspace().is_ok_and(|workspace| {
+                workspace.import_revision_is_current(self.selection, revision)
+            })
+    }
+
     pub(super) fn nemo_progress(
         &self,
         window: &Window,
@@ -247,11 +254,16 @@ fn open_review(
         document::Loaded::Review(input) => {
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
-            let draft = super::nemo_engine::inspect(state, window, Some(&job), |model| {
-                inspection.inspect_loaded(input, model)
-            })?;
+            let draft =
+                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model| {
+                    inspection.inspect_loaded(input, model)
+                })?;
             job.finish()?;
-            let review = state.workspace()?.begin(selection, revision, draft)?;
+            let is_nemo = draft.report().nemo_profile().is_some();
+            let review = state
+                .workspace()?
+                .begin(selection, revision, draft)
+                .map_err(|error| super::nemo_engine::review_error(is_nemo, error))?;
             Ok(Imported::Review {
                 review: Box::new(review),
             })

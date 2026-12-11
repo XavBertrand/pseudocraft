@@ -64,7 +64,9 @@ pub(super) fn integrate(
     rules: Vec<Detection>,
     mut pending: Vec<Detection>,
     observations: ObservationRegistry,
+    mut failure: impl FnMut(crate::inference::NemoProductFailure, usize, usize),
 ) -> Result<DetectionReport, TxtError> {
+    use crate::inference::NemoProductFailure;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
@@ -73,7 +75,8 @@ pub(super) fn integrate(
     let pending_independent = pending.len();
     let mut product_observations = Vec::with_capacity(output.entities.len());
     let mut last_end = 0;
-    for raw in output.entities {
+    let total = output.entities.len();
+    for (index, raw) in output.entities.into_iter().enumerate() {
         let span = ByteSpan {
             start: raw.start,
             end: raw.end,
@@ -85,11 +88,13 @@ pub(super) fn integrate(
         {
             #[cfg(feature = "nemo-qualification")]
             eprintln!("Windows NeMo synthetic qualification: product_failure=FinalEntityContract");
+            failure(NemoProductFailure::FinalEntityContract, index, total);
             return Err(bad());
         }
         span.slice(text).map_err(|_| {
             #[cfg(feature = "nemo-qualification")]
             eprintln!("Windows NeMo synthetic qualification: product_failure=FinalEntityUtf8Span");
+            failure(NemoProductFailure::Utf8Span, index, total);
             bad()
         })?;
         last_end = raw.end;
@@ -118,6 +123,7 @@ pub(super) fn integrate(
                 eprintln!(
                     "Windows NeMo synthetic qualification: product_failure=IndependentRuleOverlap"
                 );
+                failure(NemoProductFailure::IndependentRuleOverlap, index, total);
                 return Err(bad());
             } else {
                 let item = Detection {
@@ -460,20 +466,52 @@ mod tests {
         let mut bad = entity(text, "Écrire", "person_name");
         bad.start = 1;
         let conflict = entity(text, "à preuve@example", "organization_name");
-        for raw in [bad, conflict] {
-            let result = session.detect(
-                text.as_bytes(),
-                &mut Replay(Some(NemoOutput {
+        struct ObservedReplay {
+            replay: Replay,
+            failure: Option<(crate::inference::NemoProductFailure, usize, usize)>,
+        }
+        impl InferenceEngine for ObservedReplay {
+            fn infer(
+                &mut self,
+                input: InferenceInput<'_>,
+            ) -> Result<Vec<EntitySpan>, InferenceError> {
+                self.replay.infer(input)
+            }
+            fn final_nemo_entities(
+                &mut self,
+                input: &str,
+            ) -> Result<Option<NemoOutput>, InferenceError> {
+                self.replay.final_nemo_entities(input)
+            }
+            fn report_nemo_product_failure(
+                &mut self,
+                reason: crate::inference::NemoProductFailure,
+                completed: usize,
+                total: usize,
+            ) {
+                self.failure = Some((reason, completed, total));
+            }
+        }
+        use crate::inference::NemoProductFailure;
+        for (raw, expected) in [
+            (bad, NemoProductFailure::Utf8Span),
+            (conflict, NemoProductFailure::IndependentRuleOverlap),
+        ] {
+            let mut observed = ObservedReplay {
+                replay: Replay(Some(NemoOutput {
                     evidence: Default::default(),
                     llm_enabled: true,
                     profile: NemoProfile::LegalFr,
                     entities: vec![raw],
                 })),
-            );
+                failure: None,
+            };
+            let result = session.detect(text.as_bytes(), &mut observed);
             assert!(matches!(
                 result,
                 Err(TxtError::Inference(InferenceError::IncompleteAnalysis))
             ));
+            assert_eq!(observed.failure, Some((expected, 0, 1)));
         }
     }
 }

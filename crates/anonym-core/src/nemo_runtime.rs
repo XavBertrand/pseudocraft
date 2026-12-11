@@ -224,10 +224,11 @@ pub fn analyze(
     analyze_with_failure_report(source, models, profile, cancel, progress, |_| {})
 }
 
-/// Sanitized qualification evidence. No values, prompts, model output or
+/// Sanitized local failure evidence. No values, prompts, model output or
 /// offsets may cross this interface.
 #[doc(hidden)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NemoFailureContext {
     NativePipeline,
     AugmentationJson,
@@ -239,6 +240,18 @@ pub enum NemoFailureContext {
     ValidationTruncated,
     AugmentationTruncated,
     FinalEntityContract,
+    InvalidProfileOrInput,
+    OrtInitialization,
+    OrtExecution,
+    DetectorContract,
+    LocalModelUnavailable,
+    ContextLimit,
+    TimedOut,
+    LocalInference,
+    LocalResponse,
+    ValidationResponse,
+    RegexMatchLimit,
+    RegexTimedOut,
 }
 
 fn native_pipeline_failure(error: &str) -> NemoFailureContext {
@@ -252,8 +265,41 @@ fn native_pipeline_failure(error: &str) -> NemoFailureContext {
         {
             NemoFailureContext::AugmentationJson
         }
+        "invalid encoder rank"
+        | "invalid encoder dimensions"
+        | "encoder gather outside batch width"
+        | "invalid count logits"
+        | "invalid span logits"
+        | "native GLiNER source offset invalid"
+        | "span extends beyond source other than synthetic terminal period" => {
+            NemoFailureContext::DetectorContract
+        }
+        message if message.starts_with("validator request failed: ") => {
+            NemoFailureContext::ValidationResponse
+        }
+        message
+            if message.starts_with("regex rule ")
+                && message.ends_with(" exceeded the match cap") =>
+        {
+            NemoFailureContext::RegexMatchLimit
+        }
+        message if message.starts_with("regex rule ") && message.ends_with(" timed out") => {
+            NemoFailureContext::RegexTimedOut
+        }
         _ => NemoFailureContext::NativePipeline,
     }
+}
+
+fn local_failure(error: NemoRuntimeError) -> Option<NemoFailureContext> {
+    Some(match error {
+        NemoRuntimeError::Cancelled => return None,
+        NemoRuntimeError::InvalidInput => NemoFailureContext::InvalidProfileOrInput,
+        NemoRuntimeError::ModelUnavailable => NemoFailureContext::LocalModelUnavailable,
+        NemoRuntimeError::ContextLimit => NemoFailureContext::ContextLimit,
+        NemoRuntimeError::TimedOut => NemoFailureContext::TimedOut,
+        NemoRuntimeError::InvalidOutput => NemoFailureContext::LocalResponse,
+        NemoRuntimeError::Inference => NemoFailureContext::LocalInference,
+    })
 }
 
 #[doc(hidden)]
@@ -288,6 +334,7 @@ pub fn analyze_on_device(
     cancel: &AtomicBool,
     progress: impl FnMut(NemoProgress),
     backend: NemoQwenBackend,
+    failure_report: impl FnMut(NemoFailureContext),
     report_device: impl FnMut(DeviceStatus),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     analyze_optional_device(
@@ -296,7 +343,7 @@ pub fn analyze_on_device(
         profile,
         cancel,
         progress,
-        |_| {},
+        failure_report,
         Some(backend),
         report_device,
     )
@@ -310,13 +357,24 @@ pub fn analyze_without_llm(
     progress: impl FnMut(NemoProgress),
     requested: DevicePreference,
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
+    analyze_without_llm_with_failure_report(source, models, cancel, progress, requested, |_| {})
+}
+
+pub fn analyze_without_llm_with_failure_report(
+    source: &str,
+    models: &NemoModelPaths,
+    cancel: &AtomicBool,
+    progress: impl FnMut(NemoProgress),
+    requested: DevicePreference,
+    failure_report: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
     analyze_with_completion(
         source,
         models,
         None,
         cancel,
         progress,
-        |_| {},
+        failure_report,
         Some(requested),
         |_, _| Err(NemoRuntimeError::InvalidInput),
     )
@@ -329,14 +387,14 @@ fn analyze_optional_device(
     profile: &NemoLlmProfile,
     cancel: &AtomicBool,
     progress: impl FnMut(NemoProgress),
-    failure_report: impl FnMut(NemoFailureContext),
+    mut failure_report: impl FnMut(NemoFailureContext),
     device: Option<NemoQwenBackend>,
     mut report_device: impl FnMut(DeviceStatus),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
-    let qwen = models
-        .qwen
-        .as_deref()
-        .ok_or(NemoRuntimeError::ModelUnavailable)?;
+    let qwen = models.qwen.as_deref().ok_or_else(|| {
+        failure_report(NemoFailureContext::LocalModelUnavailable);
+        NemoRuntimeError::ModelUnavailable
+    })?;
     let ort_policy = device.as_ref().map(|backend| backend.requested);
     #[cfg(feature = "cuda")]
     let mut device = device;
@@ -588,9 +646,12 @@ fn analyze_with_completion(
         return Err(NemoRuntimeError::Cancelled);
     }
     if let Some(profile) = profile {
-        profile.validate()?;
+        profile.validate().inspect_err(|_| {
+            failure_report(NemoFailureContext::InvalidProfileOrInput);
+        })?;
     }
     if source.is_empty() || source.contains('\0') {
+        failure_report(NemoFailureContext::InvalidProfileOrInput);
         return Err(NemoRuntimeError::InvalidInput);
     }
     progress(NemoProgress {
@@ -601,8 +662,10 @@ fn analyze_with_completion(
         retries: 0,
         retry_reason: None,
     });
-    initialize_pinned_runtime(&models.ort_library)
-        .map_err(|_| NemoRuntimeError::ModelUnavailable)?;
+    initialize_pinned_runtime(&models.ort_library).map_err(|_| {
+        failure_report(NemoFailureContext::OrtInitialization);
+        NemoRuntimeError::ModelUnavailable
+    })?;
     let mut failure = None;
     let mut validation_unfinished = false;
     let mut augmentation_unfinished = false;
@@ -681,7 +744,13 @@ fn analyze_with_completion(
         } else {
             // Classify locally. Never forward the inner error text, which
             // may include model output or source data.
-            failure.unwrap_or_else(|| {
+            if let Some(local) = failure {
+                if let Some(context) = local_failure(local) {
+                    failure_report(context);
+                }
+                return local;
+            }
+            {
                 if validation_unfinished {
                     failure_report(NemoFailureContext::ValidationTruncated);
                 }
@@ -690,6 +759,8 @@ fn analyze_with_completion(
                 }
                 let diagnosis = if error.is::<n6::N6Error>() {
                     NemoFailureContext::CandidateContract
+                } else if error.is::<ort::Error>() {
+                    NemoFailureContext::OrtExecution
                 } else if error.is::<serde_json::Error>() {
                     NemoFailureContext::NativeReportSchema
                 } else {
@@ -697,7 +768,7 @@ fn analyze_with_completion(
                 };
                 failure_report(diagnosis);
                 NemoRuntimeError::InvalidOutput
-            })
+            }
         }
     })?;
     if cancelled() {
@@ -840,6 +911,32 @@ mod tests {
             ),
             Err(NemoRuntimeError::ModelUnavailable)
         ));
+    }
+
+    #[test]
+    fn local_diagnosis_keeps_only_allowlisted_failure_codes() {
+        assert_eq!(
+            native_pipeline_failure("regex rule synthetic-rule timed out"),
+            NemoFailureContext::RegexTimedOut
+        );
+        assert_eq!(
+            native_pipeline_failure("regex rule synthetic-rule exceeded the match cap"),
+            NemoFailureContext::RegexMatchLimit
+        );
+        assert_eq!(
+            local_failure(NemoRuntimeError::ContextLimit),
+            Some(NemoFailureContext::ContextLimit)
+        );
+        assert_eq!(
+            local_failure(NemoRuntimeError::TimedOut),
+            Some(NemoFailureContext::TimedOut)
+        );
+        assert_eq!(local_failure(NemoRuntimeError::Cancelled), None);
+        let arbitrary_provider_error = "private/model-name/key.txt [test@example.invalid]";
+        assert_eq!(
+            serde_json::to_string(&native_pipeline_failure(arbitrary_provider_error)).unwrap(),
+            "\"native_pipeline\""
+        );
     }
 
     #[test]
