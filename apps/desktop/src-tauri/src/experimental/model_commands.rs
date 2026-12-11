@@ -112,7 +112,7 @@ fn cache_error(error: cache::Error) -> Error {
 
 /// Read preferences once, then verify or provision each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
-    let (generation, preferences) = {
+    let generation = {
         let state = app.state::<State>();
         let mut model = state
             .contextual_model
@@ -128,18 +128,34 @@ pub(super) fn initialize_models(app: AppHandle) {
                 model.status = ModelStatus::Failed { error };
             }
         }
-        (reset_generation(&mut model), model.preferences)
+        reset_generation(&mut model)
     };
-    let state = app.state::<State>();
-    let probe = super::cuda_driver::probe(preferences.inference_device);
-    let _ = state.accelerator_probe.set(probe);
-    let _ = state
-        .accelerators
-        .set(super::accelerators::Runtime::select(probe, preferences));
+    #[cfg(feature = "cuda")]
+    {
+        let state = app.state::<State>();
+        let preferences = state.model_preferences();
+        let probe = super::cuda_driver::probe(preferences.inference_device);
+        let _ = state.accelerator_probe.set(probe);
+        let _ = state
+            .accelerators
+            .set(super::accelerators::Runtime::select(probe, preferences));
+    }
+    #[cfg(not(feature = "cuda"))]
+    {
+        let _ = app
+            .state::<State>()
+            .accelerator_probe
+            .set(super::cuda_driver::ProbeStatus::ForcedCpu);
+        anonym_core::inference::ort_session::configure_cpu(
+            anonym_core::inference::device::DevicePreference::Cpu,
+            None,
+        );
+    }
     start_provisioning(&app, generation);
 }
 
 fn start_provisioning(app: &AppHandle, generation: u64) {
+    #[cfg(feature = "cuda")]
     if let Some(&probe) = app.state::<State>().accelerator_probe.get() {
         for role in [
             model_cache::AcceleratorPack::CudaOnnx,

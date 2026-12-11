@@ -1,13 +1,15 @@
 //! Local NeMo detector with an optional, authenticated CUDA worker. Raw NeMo admission and reconciliation end
 //! here; nothing in this layer maps business labels, assigns aliases, or edits
 //! a document. The application must supply locally verified model paths.
+#[cfg(feature = "cuda")]
+use crate::txt::contextual::CudaWorker;
 use crate::{
     inference::{
         device::{CpuFallback, DevicePreference, DeviceStatus, InferenceBackend},
         direct::initialize_pinned_runtime,
         ort_session,
     },
-    txt::contextual::{CudaWorker, nemo_qwen::NemoQwen},
+    txt::contextual::nemo_qwen::NemoQwen,
 };
 use nemo_gliner2_qualification::{
     n6, native,
@@ -328,7 +330,7 @@ fn analyze_optional_device(
     cancel: &AtomicBool,
     progress: impl FnMut(NemoProgress),
     failure_report: impl FnMut(NemoFailureContext),
-    mut device: Option<NemoQwenBackend>,
+    device: Option<NemoQwenBackend>,
     mut report_device: impl FnMut(DeviceStatus),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     let qwen = models
@@ -336,6 +338,9 @@ fn analyze_optional_device(
         .as_deref()
         .ok_or(NemoRuntimeError::ModelUnavailable)?;
     let ort_policy = device.as_ref().map(|backend| backend.requested);
+    #[cfg(feature = "cuda")]
+    let mut device = device;
+    #[cfg(feature = "cuda")]
     let mut worker = None;
     let mut model = None;
     let last_progress = std::cell::Cell::new(None::<NemoProgress>);
@@ -385,6 +390,7 @@ fn analyze_optional_device(
             #[cfg(feature = "nemo-qualification")]
             let call_start = std::time::Instant::now();
             let response = (|| {
+                #[cfg(feature = "cuda")]
                 if let Some(device) = device.as_mut() {
                     if worker.is_none()
                         && device.requested != DevicePreference::Cpu
@@ -600,6 +606,7 @@ fn analyze_with_completion(
     let mut failure = None;
     let mut validation_unfinished = false;
     let mut augmentation_unfinished = false;
+    #[cfg(feature = "cuda")]
     let (cuda, no_cuda) = if ort_policy.is_some_and(|device| device != DevicePreference::Cpu) {
         match ort_session::nemo_cuda_session_options() {
             Ok(lease) => (Some(lease), None),
@@ -608,6 +615,8 @@ fn analyze_with_completion(
     } else {
         (None, None)
     };
+    #[cfg(not(feature = "cuda"))]
+    let (cuda, no_cuda) = (None::<(i32, usize)>, None);
     let mut report_backend = |used| {
         use native::DetectionBackend;
         if ort_policy.is_none() {
@@ -626,6 +635,7 @@ fn analyze_with_completion(
         };
         ort_session::report_nemo_detection(Some(backend), fallback);
     };
+    #[cfg(feature = "cuda")]
     let cuda = cuda.as_ref().map(|(device, cap, _)| (*device, *cap));
     let result = if let Some(profile) = profile {
         native::analyze_with_backend(
@@ -795,6 +805,11 @@ mod tests {
             DevicePreference::Cpu,
         )
         .unwrap();
+        use sha2::{Digest, Sha256};
+        println!(
+            "synthetic CPU entity digest: {:x}",
+            Sha256::digest(serde_json::to_vec(&report.raw_final_entities).unwrap())
+        );
         assert!(!report.llm_enabled);
         assert!(report.windows_examined > 0);
         assert_eq!((report.validation_calls, report.augmentation_calls), (0, 0));

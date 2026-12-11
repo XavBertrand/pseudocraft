@@ -10,7 +10,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 // CUDA archives follow the exact audited vendor manifests.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 mod cuda_supply;
 
 const MODEL_FILES: [&str; 2] = ["model.onnx", "tokenizer.json"];
@@ -1077,6 +1077,7 @@ mod tests {
 }
 
 /// Only embedded manifests can authorize executable accelerator files.
+#[cfg(feature = "cuda")]
 #[derive(Deserialize)]
 struct AcceleratorRegistry<'a> {
     schema: u8,
@@ -1084,6 +1085,7 @@ struct AcceleratorRegistry<'a> {
     packs: Vec<AcceleratorPin<'a>>,
 }
 
+#[cfg(feature = "cuda")]
 #[derive(Deserialize)]
 struct AcceleratorPin<'a> {
     version: &'a str,
@@ -1094,6 +1096,7 @@ struct AcceleratorPin<'a> {
     files: Vec<AcceleratorFile<'a>>,
 }
 
+#[cfg(feature = "cuda")]
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AcceleratorPack {
@@ -1101,6 +1104,7 @@ pub(super) enum AcceleratorPack {
     CudaQwen,
 }
 
+#[cfg(feature = "cuda")]
 #[derive(Deserialize)]
 struct AcceleratorFile<'a> {
     name: &'a str,
@@ -1108,6 +1112,7 @@ struct AcceleratorFile<'a> {
     sha256: &'a str,
 }
 
+#[cfg(feature = "cuda")]
 pub(super) struct VerifiedAccelerator {
     directory: PathBuf,
     names: Vec<&'static str>,
@@ -1115,6 +1120,7 @@ pub(super) struct VerifiedAccelerator {
     _files: Vec<File>,
 }
 
+#[cfg(feature = "cuda")]
 impl VerifiedAccelerator {
     #[cfg(all(windows, target_arch = "x86_64"))]
     pub(super) fn dll_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
@@ -1131,6 +1137,7 @@ impl VerifiedAccelerator {
     }
 }
 
+#[cfg(feature = "cuda")]
 fn flat_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
@@ -1169,6 +1176,7 @@ fn flat_filename(name: &str) -> bool {
         )
 }
 
+#[cfg(feature = "cuda")]
 fn accelerator_registry() -> Result<AcceleratorRegistry<'static>, Error> {
     let registry: AcceleratorRegistry<'static> = serde_json::from_str(include_str!(
         "../../../../../tools/m8/accelerator-packs.json"
@@ -1198,6 +1206,7 @@ fn accelerator_registry() -> Result<AcceleratorRegistry<'static>, Error> {
     Ok(registry)
 }
 
+#[cfg(feature = "cuda")]
 fn verified_accelerator(
     dir: &Path,
     pin: &AcceleratorPin<'static>,
@@ -1205,6 +1214,7 @@ fn verified_accelerator(
     verified_accelerator_files(dir, &pin.files)
 }
 
+#[cfg(feature = "cuda")]
 fn verified_accelerator_files(
     dir: &Path,
     specs: &[AcceleratorFile<'static>],
@@ -1249,6 +1259,7 @@ fn verified_accelerator_files(
     })
 }
 
+#[cfg(feature = "cuda")]
 pub(super) fn accelerator(
     role: AcceleratorPack,
     active: impl Fn() -> bool,
@@ -1302,6 +1313,7 @@ pub(super) fn accelerator(
     verified_accelerator(&slot, pin)
 }
 
+#[cfg(feature = "cuda")]
 #[cfg(test)]
 mod accelerator_tests {
     use super::*;

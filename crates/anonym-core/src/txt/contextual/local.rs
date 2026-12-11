@@ -110,7 +110,11 @@ impl LocalContextualValidator {
         memory_budget_bytes: u64,
         cuda_ordinal: Option<u32>,
     ) -> Result<Self, Unavailable> {
-        if !Self::supported() || !model.is_absolute() || !verified_worker.is_absolute() {
+        if !cfg!(feature = "cuda")
+            || !Self::supported()
+            || !model.is_absolute()
+            || !verified_worker.is_absolute()
+        {
             return Err(Unavailable);
         }
         Ok(Self {
@@ -564,6 +568,16 @@ mod tests {
 
     fn cuda_layers_for_test(bytes: u64) -> Option<u32> {
         cuda_layers_for(bytes, 64, 29)
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn cpu_only_build_refuses_gpu_worker_before_loading_anything() {
+        let absolute = std::env::temp_dir().join("must-not-be-opened");
+        assert!(
+            LocalContextualValidator::load_cuda_worker_on_device(&absolute, &absolute, 1, Some(0))
+                .is_err()
+        );
     }
 
     #[test]

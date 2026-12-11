@@ -100,6 +100,7 @@ impl Runtime {
         })
     }
 
+    #[cfg(feature = "cuda")]
     pub fn from_initialized_cuda_path(dir: &Path, device: i32, cap: usize) -> Result<Self> {
         use ort::execution_providers::{
             ArenaExtendStrategy, CUDAExecutionProvider,
@@ -320,6 +321,7 @@ impl Runtime {
 
 /// ORT's CUDA arena and device allocation failures can carry the same
 /// generic ORT status code. Inspect the provider message locally only.
+#[cfg(any(test, feature = "cuda"))]
 pub(crate) fn is_out_of_memory(error: &(dyn std::error::Error + 'static)) -> bool {
     let Some(error) = error.downcast_ref::<ort::Error>() else {
         return false;

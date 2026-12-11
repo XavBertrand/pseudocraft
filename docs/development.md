@@ -72,15 +72,15 @@ Use a clean Windows 11 VM snapshot, standard user, no Python, Node, Rust, Office
 Depuis la racine du dépôt, dans le terminal WSL de RustRover, sur un arbre
 qui contient le packaging Windows léger et le worker PDFium de la PR #18 :
 
-Installez LLVM pour Windows x64 sur la machine de build. Le worker CUDA
-utilise la DLL `libclang.dll` à la compilation. Depuis WSL, indiquez son
+Installez LLVM pour Windows x64 sur la machine de build. Le runtime Qwen CPU et, s’il est demandé, le worker CUDA
+utilisent la DLL `libclang.dll` à la compilation. Depuis WSL, indiquez son
 dossier Windows dans `LIBCLANG_PATH` et transmettez la variable avec
 `WSLENV`.
 
 ```bash
 export LIBCLANG_PATH='C:\Program Files\LLVM\bin'
 export WSLENV="${WSLENV:+$WSLENV:}LIBCLANG_PATH/w"
-./scripts/build-portable-windows-from-wsl.sh
+./scripts/build-portable-windows-from-wsl.sh --backend cpu
 ```
 
 Le lanceur transmet par défaut `C:\Users\bertr\miniforge3\envs\py311_llm\python.exe`
@@ -95,9 +95,9 @@ apostrophes dans WSL. Si le fichier indiqué est introuvable, le build s’arrê
 Le build vérifie que l’interpréteur sélectionné est en version 3.11 ou
 supérieure, puis l’utilise pour extraire PDFium et collecter les notices.
 
-Lancez `bash tests/build-portable-windows-from-wsl.sh` pour vérifier, avec un
-PowerShell simulé, les arguments transmis avec et sans `--python-exe`, dont
-la transmission des chemins contenant des espaces.
+Le build est CPU-only par défaut. Utilisez `--backend cuda` pour compiler
+le worker facultatif et autoriser le choix CUDA à l’exécution.
+Voir [les variantes CPU/CUDA et leur qualification](windows-optional-cuda.md).
 
 Le résultat est `target/portable-windows/build-*/PseudoCraft-Windows-x64-Portable-DEV.zip`.
 Git ignore ce dossier. Le script affiche le chemin absolu WSL, la taille en

@@ -1,6 +1,7 @@
 param(
     [string] $PythonExe = 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe',
-    [switch] $AllowPythonLauncherFallback
+    [switch] $AllowPythonLauncherFallback,
+    [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,7 +82,7 @@ try {
             $clangLibraries = @()
         }
         if (!($clangLibraries | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
-            throw "LIBCLANG_PATH pointe vers « $clangPath ». Le worker CUDA requiert libclang.dll ou clang.dll. Installez LLVM pour Windows x64 et indiquez le dossier contenant la DLL."
+            throw "LIBCLANG_PATH pointe vers « $clangPath ». La compilation du runtime Qwen requiert libclang.dll ou clang.dll. Installez LLVM pour Windows x64 et indiquez le dossier contenant la DLL."
         }
     }
     foreach ($tool in 'node.exe', 'npm.cmd', 'rustup.exe', 'cargo.exe') {
@@ -166,47 +167,54 @@ try {
     Copy-Item -LiteralPath (Join-Path $workerTarget "$target/release/pseudocraft-pdfium-worker.exe") -Destination $worker
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
-    $step = 'Compilation isolée du worker CUDA facultatif'
-    # Build-only tools: never stage the NVIDIA SDK, DLLs, or its installer.
-    $cudaSdk = Join-Path $out 'cuda-sdk-build-only'
-    # nvcc needs room for the generated object path and its .d suffix.
-    $cudaWorkerTarget = Join-Path $out 'cu'
-    Invoke-Checked 'Approvisionnement vérifié des outils de compilation CUDA' $pythonCommand ($pythonPrefix + @(
-        'tools/m8/provision-cuda-build.py', $cudaSdk
-    ))
-    $buildEnv = @{}
-    foreach ($name in 'PATH', 'CUDA_PATH', 'CUDACXX', 'CUDAARCHS', 'CMAKE_CUDA_HOST_COMPILER', 'CARGO_TARGET_DIR') {
-        $buildEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-    }
-    try {
-        $env:CUDA_PATH = $cudaSdk
-        $env:CUDACXX = Join-Path $cudaSdk 'bin/nvcc.exe'
-        $env:CUDAARCHS = '75;86;89'
-        $env:CMAKE_CUDA_HOST_COMPILER = $env:CMAKE_CXX_COMPILER
-        $env:Path = "$(Join-Path $cudaSdk 'bin');$env:Path"
-        $env:CARGO_TARGET_DIR = $cudaWorkerTarget
-        Invoke-Checked 'Compilation MSVC du worker CUDA' 'cargo.exe' @(
-            'build', '--locked', '--release', '--target', $target, '--manifest-path',
-            'tools/qwen-cuda-worker/Cargo.toml', '-j', '2'
-        )
-    } finally {
-        foreach ($name in $buildEnv.Keys) {
-            if ($null -eq $buildEnv[$name]) {
-                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
-            } else {
-                [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+    $cudaWorker = $null
+    $features = 'experimental'
+    Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
+    if ($Backend -eq 'cuda') {
+        $features = 'experimental,cuda'
+        $step = 'Compilation isolée du worker CUDA facultatif'
+        # Build-only tools: never stage the NVIDIA SDK, DLLs, or its installer.
+        $cudaSdk = Join-Path $out 'cuda-sdk-build-only'
+        # nvcc needs room for the generated object path and its .d suffix.
+        $cudaWorkerTarget = Join-Path $out 'cu'
+        Invoke-Checked 'Approvisionnement vérifié des outils de compilation CUDA' $pythonCommand ($pythonPrefix + @(
+            'tools/m8/provision-cuda-build.py', $cudaSdk
+        ))
+        $buildEnv = @{}
+        foreach ($name in 'PATH', 'CUDA_PATH', 'CUDACXX', 'CUDAARCHS', 'CMAKE_CUDA_HOST_COMPILER', 'CARGO_TARGET_DIR') {
+            $buildEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        try {
+            $env:CUDA_PATH = $cudaSdk
+            $env:CUDACXX = Join-Path $cudaSdk 'bin/nvcc.exe'
+            $env:CUDAARCHS = '75;86;89'
+            $env:CMAKE_CUDA_HOST_COMPILER = $env:CMAKE_CXX_COMPILER
+            $env:Path = "$(Join-Path $cudaSdk 'bin');$env:Path"
+            $env:CARGO_TARGET_DIR = $cudaWorkerTarget
+            Invoke-Checked 'Compilation MSVC du worker CUDA' 'cargo.exe' @(
+                'build', '--locked', '--release', '--target', $target, '--manifest-path',
+                'tools/qwen-cuda-worker/Cargo.toml', '-j', '2'
+            )
+        } finally {
+            foreach ($name in $buildEnv.Keys) {
+                if ($null -eq $buildEnv[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                } else {
+                    [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+                }
             }
         }
+        $cudaWorker = Join-Path $cudaWorkerTarget "$target/release/pseudocraft-qwen-cuda-worker.exe"
+        $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256 = (Get-FileHash -LiteralPath $cudaWorker).Hash.ToLowerInvariant()
+        $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES = (Get-Item -LiteralPath $cudaWorker).Length.ToString()
+
     }
-    $cudaWorker = Join-Path $cudaWorkerTarget "$target/release/pseudocraft-qwen-cuda-worker.exe"
-    $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256 = (Get-FileHash -LiteralPath $cudaWorker).Hash.ToLowerInvariant()
-    $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES = (Get-Item -LiteralPath $cudaWorker).Length.ToString()
 
     $step = "Compilation de l’application Tauri Windows x64"
     Push-Location -LiteralPath $desktop
     try {
         Invoke-Checked $step 'npm.cmd' @(
-            'run', 'tauri', '--', 'build', '--target', $target, '--features', 'experimental',
+            'run', 'tauri', '--', 'build', '--target', $target, '--features', $features,
             '--config', 'src-tauri/tauri.m3b-experimental.conf.json', '--no-bundle', '--ci', '--', '--locked'
         )
     } finally { Pop-Location }
@@ -222,9 +230,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $ortExpanded $name) -Destination $ort
     }
     $notices = Join-Path $out 'distribution-notices'
-    Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand ($pythonPrefix + @(
-        'tools/m3b/collect-distribution-notices.py', $notices, '--cuda-worker'
-    ))
+    $noticeArgs = $pythonPrefix + @('tools/m3b/collect-distribution-notices.py', $notices)
+    if ($Backend -eq 'cuda') { $noticeArgs += '--cuda-worker' }
+    Invoke-Checked 'Collecte des notices du graphe verrouillé' $pythonCommand $noticeArgs
 
     $step = 'Assemblage et contrôle du ZIP portable léger'
     $prerequisites = Join-Path $out 'prerequisites'
@@ -235,6 +243,11 @@ try {
         -Executable (Join-Path $out "$target/release/pseudocraft.exe") `
         -RuntimeDirectory $ort -Destination $stage -NoticeDirectory $notices `
         -PrerequisiteChecker (Join-Path $prerequisites 'PseudoCraft-Prerequisites.exe') -PdfiumDirectory $pdfium -CudaWorker $cudaWorker
+    if ($Backend -eq 'cpu') {
+        $gpu = Get-ChildItem -LiteralPath $stage -File -Recurse |
+            Where-Object Name -Match '^(?:pseudocraft-qwen-cuda-worker\.exe|(?:nvcuda|cudart|cublas|cufft|cudnn|nvrtc|onnxruntime_providers_cuda).*\.dll)$'
+        if ($gpu) { throw 'Un composant CUDA est présent dans le paquet CPU.' }
+    }
     & ./tools/m3b/inspect-windows-imports.ps1 -Stage $stage -Evidence (Join-Path $out 'windows-pe-imports.json') -Dumpbin $buildTools.Dumpbin
     & ./tools/m3b/pack-windows-portable.ps1 -Stage $stage -Portable $zip
     Test-PortableZip $zip $stage

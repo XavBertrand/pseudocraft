@@ -153,6 +153,7 @@ struct ModelsStatus {
     orientation: ModelStatus,
     slanet: ModelStatus,
     contextual: model_commands::ContextualStatus,
+    cuda_compiled: bool,
     accelerator_probe: cuda_driver::ProbeStatus,
     inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
     nemo_inference_device: anonym_core::inference::device::DeviceStatus,
@@ -364,6 +365,7 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
         contextual: state.contextual_status(),
+        cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
         accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
         inference_devices: state.device_reports(),
         nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
@@ -996,6 +998,7 @@ mod tests {
                 error: Error::ModelMissing,
             },
             contextual: State::default().contextual_status(),
+            cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
             accelerator_probe: cuda_driver::ProbeStatus::Checking,
             inference_devices: State::default().device_reports(),
             nemo_inference_device: anonym_core::inference::device::DeviceStatus::waiting(
@@ -1012,13 +1015,14 @@ mod tests {
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
                 "slanet": { "state": "failed", "error": "model_missing" },
+                "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
                 "accelerator_probe": { "state": "checking" },
                 "inference_devices": [
                     {"requested":"cpu", "used":null, "fallback":null},
                     {"requested":"cpu", "used":null, "fallback":null},
                     {"requested":"cpu", "used":null, "fallback":null},
                     {"requested":"cpu", "used":null, "fallback":null},
-                    {"requested":"auto", "used":null, "fallback":null}
+                    {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
                 ],
                 "nemo": { "state": "idle" },
                 "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},

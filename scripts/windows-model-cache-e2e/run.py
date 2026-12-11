@@ -184,15 +184,20 @@ def nemo_eval_cache(args, driver):
         return driver.script("return window.__TAURI_INTERNALS__.invoke('get_model_status');")
 
     if args.phase == "cold":
-        # Standard hosted Windows has no NVIDIA adapter. Exercise actual
-        # inference in Auto, not just the executable's PE import table.
-        check("expected no usable CUDA adapter on this hosted runner",
-              original["accelerator_probe"]["state"] == "unavailable")
+        # Test the requested build capability separately from the backend
+        # actually serving the real GLiNER request on a GPU-less runner.
+        cuda = args.backend == "cuda"
+        check("incorrect compiled GPU capability", original["cuda_compiled"] is cuda)
+        expected_probe = "unavailable" if cuda else "forced_cpu"
+        check("incorrect hosted runner probe status",
+              original["accelerator_probe"]["state"] == expected_probe)
         qualify_offline_ui(args, driver)
         device = status()["inference_devices"][0]
-        check("native GLiNER did not report Auto → CPU fallback",
-              device["requested"] == "auto" and device["used"] == "cpu"
-              and device["fallback"] in ("unsupported", "driver_unavailable"))
+        check("native GLiNER did not report the expected CPU route",
+              device["used"] == "cpu"
+              and device["requested"] == ("auto" if cuda else "cpu")
+              and (device["fallback"] in ("unsupported", "driver_unavailable")
+                   if cuda else device["fallback"] is None))
 
     else:
         # The previous cold run ends in NeMo 4B. Select M8 for one real
@@ -298,6 +303,7 @@ def main():
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--all-models", action="store_true")
     parser.add_argument("--nemo-eval", action="store_true")
+    parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--phase", choices=("cold", "offline"), required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()

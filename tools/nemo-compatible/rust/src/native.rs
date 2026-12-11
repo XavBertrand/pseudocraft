@@ -182,11 +182,13 @@ fn analyze_inner(
     let mut processor = Processor::from_path(tokenizer)?;
     let model_labels = labels(&doc.detector.labels);
     let mut detect = |runtime: infer::Runtime,
-                      mut size: usize,
+                      size: usize,
                       used,
                       retries: &mut usize,
-                      mut retry_reason|
+                      retry_reason|
      -> Result<_> {
+        #[cfg(feature = "cuda")]
+        let (mut size, mut retry_reason) = (size, retry_reason);
         let mut entities = vec![infer::EntityMap::new()];
         let mut completed = 0;
         let mut rows = Vec::new();
@@ -235,6 +237,7 @@ fn analyze_inner(
                     completed += group.len();
                     rows.drain(..group.len());
                 }
+                #[cfg(feature = "cuda")]
                 Err(error)
                     if used == Backend::Cuda
                         && group.len() > 1
@@ -249,6 +252,7 @@ fn analyze_inner(
         }
     };
     let mut retries = 0;
+    #[cfg(feature = "cuda")]
     let entities = if let Some((device, cap)) = cuda {
         let fallback = match infer::Runtime::from_initialized_cuda_path(graph_dir, device, cap) {
             Ok(runtime) => match detect(runtime, 8, Backend::Cuda, &mut retries, None) {
@@ -277,6 +281,20 @@ fn analyze_inner(
             }
         }
     } else {
+        backend(DetectionBackend::Cpu);
+        detect(
+            infer::Runtime::from_initialized_path(graph_dir)?,
+            32,
+            Backend::Cpu,
+            &mut retries,
+            None,
+        )?
+    };
+    #[cfg(not(feature = "cuda"))]
+    let entities = {
+        if cuda.is_some() {
+            return Err("NeMo built without CUDA".into());
+        }
         backend(DetectionBackend::Cpu);
         detect(
             infer::Runtime::from_initialized_path(graph_dir)?,
