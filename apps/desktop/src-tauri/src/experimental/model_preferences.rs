@@ -1,4 +1,5 @@
 use super::{Error, files::validate_local, model_cache};
+use anonym_core::nemo_runtime::NemoPromptProfile;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read},
@@ -45,6 +46,12 @@ pub(super) struct ModelPreferences {
     pub nemo_profile: NemoProfile,
     #[serde(default)]
     pub nemo_llm: NemoLlm,
+    #[serde(default, skip_serializing_if = "reference_prompt")]
+    pub nemo_prompt_profile: NemoPromptProfile,
+}
+
+fn reference_prompt(profile: &NemoPromptProfile) -> bool {
+    *profile == NemoPromptProfile::Reference
 }
 
 impl Default for ModelPreferences {
@@ -58,6 +65,7 @@ impl Default for ModelPreferences {
             detection_engine: DetectionEngine::M8,
             nemo_profile: NemoProfile::Reference,
             nemo_llm: NemoLlm::Qwen2515b,
+            nemo_prompt_profile: NemoPromptProfile::Reference,
         }
     }
 }
@@ -132,10 +140,18 @@ mod tests {
         .unwrap();
         let legacy = ModelPreferences::read_at(dir.path()).unwrap();
         assert_eq!(legacy.detection_engine, DetectionEngine::M8);
+        assert_eq!(legacy.nemo_prompt_profile, NemoPromptProfile::Reference);
+        assert!(
+            serde_json::to_value(legacy)
+                .unwrap()
+                .get("nemo_prompt_profile")
+                .is_none()
+        );
         assert!(!legacy.needs_contextual_model());
         ModelPreferences {
             detection_engine: DetectionEngine::Nemo,
             nemo_profile: NemoProfile::LegalFr,
+            nemo_prompt_profile: NemoPromptProfile::QwenCompact,
             ..legacy
         }
         .write_at(dir.path())
@@ -143,6 +159,7 @@ mod tests {
         let reopened = ModelPreferences::read_at(dir.path()).unwrap();
         assert_eq!(reopened.detection_engine, DetectionEngine::Nemo);
         assert_eq!(reopened.nemo_profile, NemoProfile::LegalFr);
+        assert_eq!(reopened.nemo_prompt_profile, NemoPromptProfile::QwenCompact);
         assert_eq!(reopened.nemo_llm, NemoLlm::Qwen2515b);
         assert!(reopened.needs_contextual_model());
         assert!(!reopened.contextual_enabled);

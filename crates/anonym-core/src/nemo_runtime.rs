@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub use nemo_gliner2_qualification::native::{NemoProgress, NemoStage};
+pub use nemo_gliner2_qualification::{
+    native::{NemoProgress, NemoStage},
+    nemo_wire::PromptProfile as NemoPromptProfile,
+};
 
 #[derive(Clone, Debug)]
 pub struct NemoModelPaths {
@@ -43,6 +46,7 @@ pub enum NemoChatTemplate {
 pub struct NemoLlmProfile {
     pub model: NemoLlmModel,
     pub template: NemoChatTemplate,
+    pub prompt_profile: NemoPromptProfile,
     pub context_tokens: u32,
     pub max_output_tokens: u32,
     pub timeout_seconds: u16,
@@ -58,6 +62,7 @@ impl Default for NemoLlmProfile {
         Self {
             model: NemoLlmModel::Qwen25_15b,
             template: NemoChatTemplate::Qwen25ChatMl,
+            prompt_profile: NemoPromptProfile::Reference,
             context_tokens: 16384,
             max_output_tokens: 2048,
             timeout_seconds: 300,
@@ -233,7 +238,7 @@ pub fn analyze_with_failure_report(
                 model
                     .as_ref()
                     .ok_or(NemoRuntimeError::Inference)?
-                    .complete(prompt, profile, &cancelled)
+                    .complete(_stage, prompt, profile, &cancelled)
             })();
             #[cfg(feature = "nemo-qualification")]
             report_completion(
@@ -373,6 +378,7 @@ fn analyze_with_completion(
         &models.graph_dir,
         &models.tokenizer,
         "French legal documents",
+        profile.prompt_profile,
         &cancelled,
         &mut progress,
         |stage, prompt| {

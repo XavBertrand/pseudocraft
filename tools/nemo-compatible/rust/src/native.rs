@@ -2,8 +2,8 @@
 //! This adapter does not perform I/O besides loading locally verified model files.
 use super::{
     Result, infer, n6,
-    nemo_pipeline::{Document, full_view, run_document, source_ref},
-    nemo_wire::{Completion, Recipes, Stage},
+    nemo_pipeline::{Document, full_view, run_document_with_profile, source_ref},
+    nemo_wire::{Completion, PromptProfile, Recipes, Stage},
     prepare::{Processor, batch, labels, windows},
 };
 use serde::Serialize;
@@ -48,11 +48,13 @@ fn reference_profile() -> Result<(Vec<String>, Recipes)> {
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn analyze(
     source: &str,
     graph_dir: &Path,
     tokenizer: &Path,
     data_summary: &str,
+    profile: PromptProfile,
     cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(NemoProgress),
     mut provider: impl FnMut(Stage, &str) -> Result<Completion>,
@@ -120,33 +122,40 @@ pub fn analyze(
     let mut augmentation_calls = 0;
     let mut validation_truncated = false;
     let mut augmentation_truncated = false;
-    let mut report = run_document(&doc, &seed, data_summary, &recipes, |stage, prompt| {
-        check()?;
-        let (phase, count) = match stage {
-            Stage::Validation => (NemoStage::Validation, &mut validation_calls),
-            Stage::Augmentation => (NemoStage::Augmentation, &mut augmentation_calls),
-        };
-        progress(NemoProgress {
-            stage: phase,
-            completed: *count,
-            total: None,
-        });
-        let result = provider(stage, prompt)?;
-        check()?;
-        *count += 1;
-        if stage == Stage::Validation {
-            validation_truncated |= result.finish_reason != "stop";
-        } else {
-            // A successful repair can supersede an earlier truncated generation.
-            augmentation_truncated = result.finish_reason != "stop";
-        }
-        progress(NemoProgress {
-            stage: phase,
-            completed: *count,
-            total: None,
-        });
-        Ok(result)
-    })?;
+    let mut report = run_document_with_profile(
+        &doc,
+        &seed,
+        data_summary,
+        &recipes,
+        profile,
+        |stage, prompt| {
+            check()?;
+            let (phase, count) = match stage {
+                Stage::Validation => (NemoStage::Validation, &mut validation_calls),
+                Stage::Augmentation => (NemoStage::Augmentation, &mut augmentation_calls),
+            };
+            progress(NemoProgress {
+                stage: phase,
+                completed: *count,
+                total: None,
+            });
+            let result = provider(stage, prompt)?;
+            check()?;
+            *count += 1;
+            if stage == Stage::Validation {
+                validation_truncated |= result.finish_reason != "stop";
+            } else {
+                // A successful repair can supersede an earlier truncated generation.
+                augmentation_truncated = result.finish_reason != "stop";
+            }
+            progress(NemoProgress {
+                stage: phase,
+                completed: *count,
+                total: None,
+            });
+            Ok(result)
+        },
+    )?;
     check()?;
     let grounding_rejections = report["_augmentation_attempts"]["attempts"]
         .as_array()

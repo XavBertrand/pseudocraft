@@ -143,6 +143,24 @@ pub fn run_document(
     seed: &Value,
     data_summary: &str,
     recipes: &Recipes,
+    provider: impl FnMut(Stage, &str) -> Result<Completion>,
+) -> Result<Value> {
+    run_document_with_profile(
+        document,
+        seed,
+        data_summary,
+        recipes,
+        crate::nemo_wire::PromptProfile::Reference,
+        provider,
+    )
+}
+
+pub(crate) fn run_document_with_profile(
+    document: &Document,
+    seed: &Value,
+    data_summary: &str,
+    recipes: &Recipes,
+    profile: crate::nemo_wire::PromptProfile,
     mut provider: impl FnMut(Stage, &str) -> Result<Completion>,
 ) -> Result<Value> {
     let source_view = full_view(document);
@@ -178,14 +196,18 @@ pub fn run_document(
         extend_observations(result, &source_view, &mut observations)?;
     }
     let notation = validation::choose_tag_notation(&document.text);
-    let template = validation::validation_template(
-        Some(data_summary),
-        &active,
-        None,
-        None,
-        &document.excluded_labels,
-        notation,
-    )?;
+    use crate::{nemo_wire::PromptProfile, qwen_compact};
+    let template = match profile {
+        PromptProfile::Reference => validation::validation_template(
+            Some(data_summary),
+            &active,
+            None,
+            None,
+            &document.excluded_labels,
+            notation,
+        )?,
+        PromptProfile::QwenCompact => String::new(),
+    };
     let requests = validation::prepare_validation_requests(
         &observations,
         &source_view,
@@ -201,7 +223,17 @@ pub fn run_document(
     let mut decisions = Vec::new();
     let mut completions = Vec::new();
     for request in requests {
-        let prompt = recipes.render_wire_prompt(Stage::Validation, &request.prompt);
+        let prompt = match profile {
+            PromptProfile::Reference => {
+                recipes.render_wire_prompt(Stage::Validation, &request.prompt)
+            }
+            PromptProfile::QwenCompact => qwen_compact::validation_prompt(
+                &request.inventory,
+                &active,
+                &document.excluded_labels,
+                Some(data_summary),
+            )?,
+        };
         let bound = bind_with_restarts(doc_validator_restarts(document)?, || {
             let completion = provider(Stage::Validation, &prompt)?;
             let bound = validation::bind_validation_response(&completion.reply, &request.inventory);
@@ -222,22 +254,35 @@ pub fn run_document(
     )?;
     let seeds = materialize(&document.text, &observations, &admissions)?;
     let seed_evidence = serde_json::to_value(&seeds)?;
-    let augmentation_prompt = augmentation::render_prompt(
-        &document.text,
-        Some(data_summary),
-        &active_model,
-        document.allowed_labels.is_some(),
-        &[],
-        &document.excluded_labels,
-    )?;
-    let augmentation = serde_json::to_value(augmentation::augment(
+    let augmentation_prompt = match profile {
+        PromptProfile::Reference => augmentation::render_prompt(
+            &document.text,
+            Some(data_summary),
+            &active_model,
+            document.allowed_labels.is_some(),
+            &[],
+            &document.excluded_labels,
+        )?,
+        PromptProfile::QwenCompact => qwen_compact::augmentation_prompt(
+            &document.text,
+            &active_model,
+            document.allowed_labels.is_some(),
+            &document.excluded_labels,
+            Some(data_summary),
+        )?,
+    };
+    let augmentation = serde_json::to_value(augmentation::augment_with_prompt_profile(
         &document.text,
         &document.id,
         AUG_ALIAS,
         &augmentation_prompt,
         !active_model.is_empty(),
+        profile,
         |purpose, base| {
-            let prompt = recipes.render_wire_prompt(Stage::Augmentation, base);
+            let prompt = match profile {
+                PromptProfile::Reference => recipes.render_wire_prompt(Stage::Augmentation, base),
+                PromptProfile::QwenCompact => base.to_owned(),
+            };
             let result =
                 provider(Stage::Augmentation, &prompt).map_err(|error| error.to_string())?;
             let reply = result.reply.clone();

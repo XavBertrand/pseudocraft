@@ -23,6 +23,15 @@ pub enum Stage {
     Augmentation,
 }
 
+/// Prompt/sampling profile only; never changes the NeMo label or admission policy.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptProfile {
+    #[default]
+    Reference,
+    QwenCompact,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct RecordedCall {
     pub stage: Stage,

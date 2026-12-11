@@ -1,9 +1,12 @@
 use super::{INFERENCE, LocalContextualValidator, THREADS, backend};
-use crate::nemo_runtime::{NemoLlmProfile, NemoRuntimeError};
+use crate::nemo_runtime::{NemoLlmProfile, NemoPromptProfile, NemoRuntimeError};
 use llama_cpp_2::{
     context::params::LlamaContextParams, llama_batch::LlamaBatch, sampling::LlamaSampler,
 };
-use nemo_gliner2_qualification::nemo_wire::{Completion, digest};
+use nemo_gliner2_qualification::{
+    nemo_wire::{Completion, Stage, digest},
+    qwen_compact,
+};
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::TryLockError;
@@ -28,6 +31,7 @@ impl NemoQwen {
 
     pub(crate) fn complete(
         &self,
+        stage: Stage,
         wire_prompt: &str,
         profile: &NemoLlmProfile,
         cancelled: &dyn Fn() -> bool,
@@ -104,13 +108,31 @@ impl NemoQwen {
         }
         #[cfg(feature = "nemo-qualification")]
         let prefill_ms = prefill_start.elapsed().as_millis() as u64;
-        let mut sampler = LlamaSampler::chain_simple([
-            LlamaSampler::top_k(profile.top_k),
-            LlamaSampler::top_p(profile.top_p, 1),
-            LlamaSampler::min_p(profile.min_p, 1),
-            LlamaSampler::temp(profile.temperature),
-            LlamaSampler::dist(profile.seed),
-        ]);
+        let mut sampler = match profile.prompt_profile {
+            NemoPromptProfile::Reference => LlamaSampler::chain_simple([
+                LlamaSampler::top_k(profile.top_k),
+                LlamaSampler::top_p(profile.top_p, 1),
+                LlamaSampler::min_p(profile.min_p, 1),
+                LlamaSampler::temp(profile.temperature),
+                LlamaSampler::dist(profile.seed),
+            ]),
+            NemoPromptProfile::QwenCompact => {
+                let validation_grammar;
+                let grammar = match stage {
+                    Stage::Validation => {
+                        validation_grammar = qwen_compact::validation_grammar(wire_prompt)
+                            .map_err(|_| NemoRuntimeError::InvalidInput)?;
+                        validation_grammar.as_str()
+                    }
+                    Stage::Augmentation => qwen_compact::AUGMENTATION_GRAMMAR,
+                };
+                LlamaSampler::chain_simple([
+                    LlamaSampler::grammar(model, grammar, "root")
+                        .map_err(|_| NemoRuntimeError::InvalidInput)?,
+                    LlamaSampler::greedy(),
+                ])
+            }
+        };
         let mut reply = Vec::new();
         let mut generated = 0;
         let mut finish = "length";
@@ -240,6 +262,7 @@ mod tests {
         let model = NemoQwen::load(Path::new(&path)).unwrap();
         let reply = model
             .complete(
+                Stage::Validation,
                 "Return a tiny JSON object with the key \"status\" and the string \"synthetic\".",
                 &NemoLlmProfile::default(),
                 &|| false,
@@ -250,7 +273,12 @@ mod tests {
         assert!(reply.prompt_tokens.is_some_and(|tokens| tokens > 0));
         assert_eq!(
             model
-                .complete("test", &NemoLlmProfile::default(), &|| true)
+                .complete(
+                    Stage::Validation,
+                    "test",
+                    &NemoLlmProfile::default(),
+                    &|| true
+                )
                 .err(),
             Some(NemoRuntimeError::Cancelled)
         );

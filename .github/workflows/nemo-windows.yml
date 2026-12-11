@@ -2,7 +2,7 @@ name: NeMo N7–N8 · Windows native and offline
 
 on:
   push:
-    branches: [feat/nemo-compatible-engine]
+    branches: [feat/nemo-compatible-engine, feat/nemo-qwen-compact]
     paths:
       - '.github/workflows/nemo-windows.yml'
       - 'scripts/windows-nemo-e2e/**'
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   native:
-    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/feat/nemo-compatible-engine'
+    if: github.repository == 'XavBertrand/pseudocraft' && (github.ref == 'refs/heads/feat/nemo-compatible-engine' || github.ref == 'refs/heads/feat/nemo-qwen-compact')
     runs-on: windows-2022
     timeout-minutes: 90
     env:
@@ -61,7 +61,12 @@ jobs:
         run: ./scripts/windows-nemo-e2e/prepare.ps1
       - name: Qualify native WebView2 with the application offline
         shell: pwsh
-        run: ./scripts/windows-nemo-e2e/run-ci.ps1
+        run: |
+          if ($env:GITHUB_REF -eq 'refs/heads/feat/nemo-qwen-compact') {
+            ./scripts/windows-nemo-e2e/run-ci.ps1 -CompactOnly
+          } else {
+            ./scripts/windows-nemo-e2e/run-ci.ps1
+          }
       - name: Archive synthetic results only (no weights, DLLs or application package)
         uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && hashFiles('target/nemo-windows-evidence/*.json') != '' }}

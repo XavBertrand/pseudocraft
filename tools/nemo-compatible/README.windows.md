@@ -140,3 +140,30 @@ se replie pas sur M8.
   historique n’est pas modifié.
 - Noms de scénarios, états, SHA et verdicts uniquement dans l'artéfact ; pas de
   contenu de document, modèle, DLL, binaire ni fichier d'export.
+
+## Profil Qwen optimisé (qualification ciblée)
+
+La référence N7/N8 reste le commit
+[`a0a32e170073a9de7ef4133cbc1852deb43ab774`](https://github.com/XavBertrand/pseudocraft/actions/runs/48728547540/job/149791975283).
+La branche `feat/nemo-qwen-compact` ne relance pas cette qualification :
+elle utilise une fois les mêmes deux témoins et les vrais modèles dans le
+test natif Windows avec réseau sortant bloqué, sans nouveau corpus.
+
+Dans NeMo, **Profil de génération NeMo** sélectionne soit la référence,
+soit **Génération optimisée pour Qwen**. Ce choix est indépendant du
+profil métier (de référence ou juridique français). M8 et le mode de
+génération NeMo de référence restent les valeurs par défaut. Le modèle,
+les catégories, l’ancrage, l’admission, la réconciliation et les gardes
+sont communs. Le profil optimisé emploie des consignes et exemples courts,
+du JSON, une grammaire dédiée à chaque tâche et le décodage glouton.
+
+Critères fixés avant l’exécution : appels réels de validation et
+d’augmentation sur les deux témoins ; JSON brut conforme et fin normale
+pour chaque appel ; toutes les décisions requises présentes exactement
+une fois ; au moins une proposition sensible correctement ancrée sur le
+témoin long ; conservation des montants et protection des mentions
+annotées dans les exports ; octets écrits conformes à l’aperçu, puis
+restauration exacte après réouverture. Le rapport sépare ancrages nouveaux
+et déjà couverts, décisions jugées et non jugées, et traces techniques.
+Un échec de ces critères ne justifie ni un changement du moteur de
+référence, ni une nouvelle variante du profil.

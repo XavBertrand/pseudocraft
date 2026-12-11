@@ -8,3 +8,5 @@ pub mod native;
 pub mod nemo_pipeline;
 pub mod prepare;
 pub mod validation;
+
+pub mod qwen_compact;

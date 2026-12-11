@@ -38,7 +38,10 @@ pub(super) fn inspect(
             model_preferences::NemoProfile::LegalFr => NemoProfile::LegalFr,
         };
         let llm = match preferences.nemo_llm {
-            model_preferences::NemoLlm::Qwen2515b => NemoLlmProfile::default(),
+            model_preferences::NemoLlm::Qwen2515b => NemoLlmProfile {
+                prompt_profile: preferences.nemo_prompt_profile,
+                ..NemoLlmProfile::default()
+            },
         };
         let models = NemoModelPaths {
             tokenizer: graph_dir.join("tokenizer.json"),
@@ -169,6 +172,9 @@ mod tests {
 
     #[cfg(feature = "nemo-qualification")]
     include!("nemo_negative_test.rs");
+
+    #[cfg(feature = "nemo-qualification")]
+    include!("nemo_compact_test.rs");
 
     include!("nemo_positive_test.rs");
 }

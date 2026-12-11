@@ -1,3 +1,5 @@
+param([switch]$CompactOnly)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -105,6 +107,13 @@ try {
                 marker = 'native_nemo_long_qwen_diagnostic: measured without exporting'
             }
         )
+        if ($CompactOnly) {
+            $checks = @(@{
+                stem = 'native-qwen-compact'
+                suffix = 'native_nemo_qwen_compact_qualification'
+                marker = 'native_nemo_qwen_compact_qualification: measured both witnesses'
+            })
+        }
         foreach ($check in $checks) {
             try {
                 $testName = 'experimental::nemo_engine::tests::' + $check.suffix
@@ -151,6 +160,20 @@ try {
                     $proof['fixture_sha256'] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'short-source.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
                 } elseif ($check.stem -eq 'native-truncation-refusal') {
                     $proof['truncation_refused_without_writing'] = $true
+                } elseif ($check.stem -eq 'native-qwen-compact') {
+                    $rows = @($result -split '\r?\n' | Where-Object { $_.StartsWith('native_nemo_qwen_compact_verdict=') })
+                    if ($rows.Count -ne 1) { throw 'Expected a unique compact Qwen verdict.' }
+                    $verdict = $rows[0].Substring('native_nemo_qwen_compact_verdict='.Length) | ConvertFrom-Json
+                    $calls = @($diagnostics | Where-Object { $_.StartsWith('qwen_call=') } |
+                        ForEach-Object { $_.Substring('qwen_call='.Length) | ConvertFrom-Json -AsHashtable })
+                    $strict = $calls.Count -ge 4 -and !@($calls | Where-Object {
+                        $_['result']['real_inference'] -ne $true -or $_['result']['strict_json'] -ne $true -or
+                        $_['result']['schema_ok'] -ne $true -or $_['result']['finish'] -ne 'stop'
+                    }).Count
+                    $proof['compact'] = $verdict
+                    $proof['all_calls_strict_json'] = $strict
+                    $proof['passed'] = ($verdict.go -eq $true) -and $strict
+                    if (!$proof['passed']) { $failed.Add('compact Qwen business criteria (NO-GO)') }
                 } else {
                     $proof['grounding_diagnostic_only_no_export_requested'] = $true
                 }
@@ -163,6 +186,11 @@ try {
     } catch {
         $failed.Add('native NeMo export and restoration')
         Write-Host "Native NeMo qualification failed: $_"
+    }
+
+    if ($CompactOnly) {
+        if ($failed.Count) { throw ('Focused compact qualification failed: ' + ($failed -join '; ')) }
+        return
     }
 
     try {

@@ -1,6 +1,6 @@
 import { messageFor } from "../lib/backend";
 import { useState } from "react";
-import type { DetectionEngine, ModelKind, ModelPreferences, ModelStatus, NemoLlm, NemoProfile } from "../types/workspace";
+import type { DetectionEngine, ModelKind, ModelPreferences, ModelStatus, NemoLlm, NemoProfile, NemoPromptProfile } from "../types/workspace";
 
 type Status = ModelStatus["ocr"];
 
@@ -65,6 +65,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         ...(contextual.detection_engine !== undefined && { detection_engine: contextual.detection_engine }),
         ...(contextual.nemo_profile !== undefined && { nemo_profile: contextual.nemo_profile }),
         ...(contextual.nemo_llm !== undefined && { nemo_llm: contextual.nemo_llm }),
+        ...(contextual.nemo_prompt_profile !== undefined && { nemo_prompt_profile: contextual.nemo_prompt_profile }),
         ...patch,
       });
     } finally {
@@ -95,6 +96,13 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
             void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>
             <option value="qwen_2_5_1_5b">Qwen2.5 1.5B Instruct</option>
+          </select>
+        </label>
+        <label>Profil de génération NeMo
+          <select value={contextual.nemo_prompt_profile ?? "reference"} onChange={(event) =>
+            void changePreferences({ nemo_prompt_profile: event.currentTarget.value as NemoPromptProfile })}>
+            <option value="reference">Génération NeMo de référence</option>
+            <option value="qwen_compact">Génération optimisée pour Qwen</option>
           </select>
         </label>
         <p>NeMo nécessite GLiNER2 et le modèle de langue local. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
