@@ -16,6 +16,56 @@ $root = Join-Path $profile '.pseudocraft'
 $models = Join-Path $root 'models'
 $backup = Join-Path $root ('models-before-m8-' + [Guid]::NewGuid().ToString('N'))
 $networkRule = 'PseudoCraft-M8-' + [Guid]::NewGuid().ToString('N')
+# WebView2 ignores WebDriver's user-scoped browser flags in elevated
+# processes. Keep the parent privileged for the exact executable firewall
+# rule; only run the synthetic Python/EdgeDriver/app chain as Limited.
+function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
+    $python = (Get-Command python.exe -CommandType Application).Source
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Write-Host "Cold-cache probe phase: $Phase; harness parent elevated: $elevated"
+    if (!$NemoEval -or !$elevated) {
+        & $python @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "Native cache probe failed ($scenario, $Phase)." }
+        return
+    }
+
+    $phaseDirectory = Join-Path $work $Phase
+    New-Item -ItemType Directory -Path $phaseDirectory | Out-Null
+    $spec = Join-Path $phaseDirectory 'spec.json'
+    $done = Join-Path $phaseDirectory 'completed.json'
+    @{
+        user_sid = $identity.User.Value
+        python = $python
+        arguments = $Arguments
+    } | ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
+    $limited = Join-Path $PSScriptRoot 'run-limited.ps1'
+    $pwsh = (Get-Process -Id $PID).Path
+    $command = '-NoLogo -NoProfile -NonInteractive -File "' + $limited + '" -Spec "' + $spec + '"'
+    $action = New-ScheduledTaskAction -Execute $pwsh -Argument $command -WorkingDirectory (Get-Location).Path
+    $account = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 50)
+    $task = 'PseudoCraft-Cache-Probe-' + [Guid]::NewGuid().ToString('N')
+    try {
+        Register-ScheduledTask -TaskName $task -Action $action -Principal $account -Settings $settings | Out-Null
+        Start-ScheduledTask -TaskName $task
+        $deadline = [DateTime]::UtcNow.AddMinutes(50)
+        while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Seconds 1
+        }
+        $log = Join-Path $phaseDirectory 'probe.log'
+        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
+        if (!(Test-Path -LiteralPath $done)) {
+            throw "Limited native cache probe did not return ($scenario, $Phase)."
+        }
+        $result = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
+        if ($result.exit_code -ne 0) { throw "Limited native cache probe failed ($scenario, $Phase)." }
+    } finally {
+        Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
 $saved = $false
 $isolated = $false
 New-Item -ItemType Directory -Path $work | Out-Null
@@ -66,8 +116,8 @@ try {
             Set-Content -LiteralPath (Join-Path $settings 'models.json') -Encoding utf8NoBOM
         $probeOptions += '--all-models'
     }
-    py -3 $probe --phase cold --application $app --driver $driver --models $models --evidence $evidence @probeOptions
-    if ($LASTEXITCODE -ne 0) { throw "Cold startup did not provision the pinned models ($scenario)." }
+    Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'cold', '--application', $app, '--driver', $driver,
+        '--models', $models, '--evidence', $evidence) + $probeOptions) -Phase 'cold'
 
     # Constrain only this exact staged executable, and never disable host-wide networking.
     $networkProfiles = @(Get-NetConnectionProfile | ForEach-Object {
@@ -84,8 +134,8 @@ try {
         ($rule | Get-NetFirewallApplicationFilter).Program -ine $app) {
         throw 'The staged application is not covered by the offline rule.'
     }
-    py -3 $probe --phase offline --application $app --driver $driver --models $models --evidence $evidence @probeOptions
-    if ($LASTEXITCODE -ne 0) { throw "Offline restart did not reuse the model cache ($scenario)." }
+    Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
+        '--models', $models, '--evidence', $evidence) + $probeOptions) -Phase 'offline'
     if ($NemoEval) {
         # Only statuses and a model-file count, not the paths or mtime inventory.
         $record = [ordered]@{
