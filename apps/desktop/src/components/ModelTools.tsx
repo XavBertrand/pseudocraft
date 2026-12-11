@@ -91,7 +91,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   return <section className="model-tools" aria-label="Modèles locaux">
     <h2>Modèles locaux</h2>
     <p>Les modèles installés fonctionnent hors ligne.</p>
-    {contextual?.inference_device !== undefined && onPreferences && <fieldset disabled={disabled || saving} aria-label="Périphérique d’inférence">
+    {model.cuda_compiled === false && <p>Cette version utilise le processeur (CPU). L’accélération CUDA n’est pas disponible.</p>}
+    {model.cuda_compiled !== false && contextual?.inference_device !== undefined && onPreferences && <fieldset disabled={disabled || saving} aria-label="Périphérique d’inférence">
       <legend>Périphérique d’inférence</legend>
       <label>Périphérique demandé
         <select value={contextual.inference_device}

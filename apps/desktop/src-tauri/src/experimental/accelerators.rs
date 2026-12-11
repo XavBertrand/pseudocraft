@@ -1,6 +1,8 @@
-#[cfg(all(windows, target_arch = "x86_64"))]
+use super::State;
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 use super::model_cache::AcceleratorPack;
-use super::{State, cuda_driver, model_cache, model_preferences::ModelPreferences};
+#[cfg(feature = "cuda")]
+use super::{cuda_driver, model_cache, model_preferences::ModelPreferences};
 use anonym_core::inference::{
     device::{CpuFallback, DevicePreference, DeviceStatus, InferenceRole},
     ort_session,
@@ -12,12 +14,14 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Runtime {
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
     _onnx: Option<(cuda_driver::LoadedDlls, model_cache::VerifiedAccelerator)>,
+    #[cfg(feature = "cuda")]
     qwen: Option<Qwen>,
     requested: DevicePreference,
 }
 
+#[cfg(feature = "cuda")]
 struct Qwen {
     pack: model_cache::VerifiedAccelerator,
     budget: u64,
@@ -27,6 +31,7 @@ struct Qwen {
 impl Runtime {
     // Must run before model provisioning or any ORT session. Never downloads:
     // first-time packs are provisioned in the background for the next launch.
+    #[cfg(feature = "cuda")]
     pub(super) fn select(probe: cuda_driver::ProbeStatus, settings: ModelPreferences) -> Self {
         let adapter = match probe {
             cuda_driver::ProbeStatus::Available { adapter } => adapter,
@@ -51,7 +56,7 @@ impl Runtime {
                 ..Self::default()
             }
         }
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
         {
             const GIB: usize = 1024 * 1024 * 1024;
             // Keep at least 2 GiB free for runtime overhead, OS/other programs
@@ -108,6 +113,7 @@ impl Runtime {
         }
     }
 
+    #[cfg(feature = "cuda")]
     pub(super) fn provision(
         state: &State,
         probe: cuda_driver::ProbeStatus,
@@ -137,6 +143,7 @@ impl State {
         &self,
         path: &Path,
     ) -> Result<LocalContextualValidator, Unavailable> {
+        #[cfg(feature = "cuda")]
         if let Some(qwen) = self.accelerators.get().and_then(|gpu| gpu.qwen.as_ref())
             && let Some(worker) = qwen.pack.path("pseudocraft-qwen-cuda-worker.exe")
             && let Ok(model) = LocalContextualValidator::load_cuda_worker_on_device(
@@ -205,11 +212,13 @@ impl State {
     }
 
     fn qwen_policy(&self) -> (DevicePreference, Option<CpuFallback>) {
+        #[cfg(feature = "cuda")]
         let probe = self.accelerator_probe.get().copied().unwrap_or_default();
         let requested = self
             .accelerators
             .get()
-            .map_or(DevicePreference::Auto, |r| r.requested);
+            .map_or(default_device(), |r| r.requested);
+        #[cfg(feature = "cuda")]
         let reason = match probe {
             cuda_driver::ProbeStatus::Unavailable { reason } => Some(reason),
             cuda_driver::ProbeStatus::Available { .. }
@@ -222,6 +231,8 @@ impl State {
             }
             _ => None,
         };
+        #[cfg(not(feature = "cuda"))]
+        let reason = None;
         (requested, reason)
     }
 
@@ -231,8 +242,11 @@ impl State {
 
     #[cfg(not(test))]
     pub(super) fn nemo_qwen_backend(&self) -> anonym_core::nemo_runtime::NemoQwenBackend {
-        use anonym_core::nemo_runtime::{NemoCudaWorker, NemoQwenBackend};
+        #[cfg(feature = "cuda")]
+        use anonym_core::nemo_runtime::NemoCudaWorker;
+        use anonym_core::nemo_runtime::NemoQwenBackend;
         let (requested, fallback) = self.qwen_policy();
+        #[cfg(feature = "cuda")]
         let cuda = self
             .accelerators
             .get()
@@ -246,7 +260,10 @@ impl State {
             });
         NemoQwenBackend {
             requested,
+            #[cfg(feature = "cuda")]
             cuda,
+            #[cfg(not(feature = "cuda"))]
+            cuda: None,
             fallback,
         }
     }
@@ -256,5 +273,13 @@ impl State {
         if let Ok(mut report) = self.nemo_qwen_device.lock() {
             *report = Some(status);
         }
+    }
+}
+
+fn default_device() -> DevicePreference {
+    if cfg!(feature = "cuda") {
+        DevicePreference::Auto
+    } else {
+        DevicePreference::Cpu
     }
 }

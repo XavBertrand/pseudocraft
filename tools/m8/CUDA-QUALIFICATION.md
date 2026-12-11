@@ -20,7 +20,7 @@ révision. Ne fournissez pas de DLL ou d'exécutable téléchargé ailleurs.
 Depuis la branche CUDA intégrée, après vérification des packs et modèles :
 
 ```powershell
-cargo build --locked --release -p anonym-core --features native,local-llm --example m8_cuda_qualification
+cargo build --locked --release -p anonym-core --features native,local-llm,cuda --example m8_cuda_qualification
 python tools/m8/qualify-cuda.py --probe target/release/examples/m8_cuda_qualification.exe --gliner $GlinerDir --ort $OrtCpuDll --cuda-ort $OrtCudaDll --gguf $QwenGguf --qwen-worker $QwenCudaWorker --cuda-manifest $PackManifest --cuda-manifest-sha256 $PackManifestSha256 --out ./qualification-rtx
 ```
 

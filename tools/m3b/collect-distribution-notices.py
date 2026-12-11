@@ -39,6 +39,8 @@ def linked_packages(cuda_worker=False):
     packages = {}
     graphs = list(WINDOWS_GRAPHS)
     if cuda_worker:
+        graphs[0] = (["--features", "anonymapp/experimental,anonymapp/cuda"],
+                     ["-p", "anonymapp", "--features", "experimental,cuda"])
         worker = ["--manifest-path", "tools/qwen-cuda-worker/Cargo.toml"]
         graphs.append((worker, worker))
     for meta_args, tree_args in graphs:

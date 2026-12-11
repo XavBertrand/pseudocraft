@@ -3,6 +3,12 @@ on:
   push:
     branches: [integration/nemo-cuda-evaluation]
   workflow_dispatch:
+    inputs:
+      backend:
+        type: choice
+        description: Build capability
+        options: [cpu, cuda]
+        default: cuda
 
 permissions:
   contents: read
@@ -13,10 +19,15 @@ concurrency:
 
 jobs:
   package:
-    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/integration/nemo-cuda-evaluation'
+    if: >-
+      github.repository == 'XavBertrand/pseudocraft' &&
+      (github.ref == 'refs/heads/integration/nemo-cuda-evaluation' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/optional-cuda-build'))
     runs-on: windows-2025
     # A cold MSVC build includes both the isolated CUDA worker and the CPU app.
     timeout-minutes: 150
+    env:
+      PSEUDOCRAFT_EVAL_BACKEND: ${{ inputs.backend || 'cuda' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,10 +47,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
-          ./scripts/build-portable-windows.ps1 -PythonExe (Get-Command python.exe).Source
+          ./scripts/build-portable-windows.ps1 -Backend $env:PSEUDOCRAFT_EVAL_BACKEND -PythonExe (Get-Command python.exe).Source
       - name: Extract ZIP and launch from the verified portable entry point
         shell: pwsh
-        run: ./scripts/test-portable-eval-windows.ps1
+        run: ./scripts/test-portable-eval-windows.ps1 -Backend $env:PSEUDOCRAFT_EVAL_BACKEND
       - name: Review, protected TXT export and exact restoration (native test)
         shell: pwsh
         run: |
@@ -55,7 +66,7 @@ jobs:
         shell: pwsh
         run: |
           $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
-          ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval
+          ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval -Backend $env:PSEUDOCRAFT_EVAL_BACKEND
       - name: Archive synthetic proof only
         if: always()
         uses: actions/upload-artifact@v7

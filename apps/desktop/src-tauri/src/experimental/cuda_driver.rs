@@ -1,10 +1,14 @@
 //! Driver discovery only. No CUDA import-library linkage, no filesystem search
 //! outside System32, and no document inputs. GPU runtime packs are separate.
 
-use anonym_core::inference::device::{CpuFallback, DevicePreference};
+#[cfg(feature = "cuda")]
+use anonym_core::inference::device::CpuFallback;
+#[cfg(feature = "cuda")]
+use anonym_core::inference::device::DevicePreference;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg(feature = "cuda")]
 pub(super) struct Adapter {
     pub ordinal: i32,
     pub driver_api: i32,
@@ -18,9 +22,11 @@ pub(super) enum ProbeStatus {
     #[default]
     Checking,
     ForcedCpu,
+    #[cfg(feature = "cuda")]
     Available {
         adapter: Adapter,
     },
+    #[cfg(feature = "cuda")]
     Unavailable {
         reason: CpuFallback,
     },
@@ -28,6 +34,7 @@ pub(super) enum ProbeStatus {
 
 /// Compatibility is checked against the selected CUDA user-mode distribution,
 /// not just against whether Windows detects a device.
+#[cfg(feature = "cuda")]
 pub(super) fn probe(preference: DevicePreference) -> ProbeStatus {
     match preference {
         DevicePreference::Cpu => ProbeStatus::ForcedCpu,
@@ -38,8 +45,9 @@ pub(super) fn probe(preference: DevicePreference) -> ProbeStatus {
     }
 }
 
+#[cfg(feature = "cuda")]
 fn best_adapter(min_driver_api: i32) -> Result<Adapter, CpuFallback> {
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
     {
         native::best_adapter(min_driver_api)
     }
@@ -50,7 +58,7 @@ fn best_adapter(min_driver_api: i32) -> Result<Adapter, CpuFallback> {
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 mod native {
     use super::{Adapter, CpuFallback};
     use std::{ffi::c_void, ptr::null_mut};
@@ -184,7 +192,7 @@ mod native {
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Option<LoadedDlls> {
     use std::os::windows::ffi::OsStrExt as _;
     use windows_sys::Win32::System::LibraryLoader::{
@@ -250,10 +258,10 @@ pub(super) fn preload_ort(pack: &super::model_cache::VerifiedAccelerator) -> Opt
     compatible.then_some(loaded)
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 pub(super) struct LoadedDlls(Vec<usize>);
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(feature = "cuda", windows, target_arch = "x86_64"))]
 impl Drop for LoadedDlls {
     fn drop(&mut self) {
         use windows_sys::Win32::Foundation::FreeLibrary;

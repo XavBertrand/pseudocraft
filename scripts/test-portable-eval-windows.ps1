@@ -1,3 +1,5 @@
+param([ValidateSet("cpu", "cuda")] [string] $Backend = "cuda")
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
@@ -16,6 +18,7 @@ $proof = [ordered]@{
     sha256 = $sha
     bytes = $size
     extracted_launcher_started = $false
+    backend = $Backend
     core_without_cuda = $false
     gpu_measured = $false
 }
@@ -23,8 +26,13 @@ try {
     Expand-Archive -LiteralPath $zip -DestinationPath $staged
     $program = (Get-Item -LiteralPath (Join-Path $staged '_application/PseudoCraft-TXT-EXPERIMENTAL.exe')).FullName
     $launcher = (Get-Item -LiteralPath (Join-Path $staged 'PseudoCraft.exe')).FullName
-    $worker = Get-Item -LiteralPath (Join-Path $staged '_application/assets/pseudocraft-qwen-cuda-worker.exe')
-    $proof['worker_sha256'] = (Get-FileHash -LiteralPath $worker.FullName).Hash.ToLowerInvariant()
+    $workerPath = Join-Path $staged '_application/assets/pseudocraft-qwen-cuda-worker.exe'
+    if ($Backend -eq 'cuda') {
+        $worker = Get-Item -LiteralPath $workerPath
+        $proof['worker_sha256'] = (Get-FileHash -LiteralPath $worker.FullName).Hash.ToLowerInvariant()
+    } elseif (Test-Path -LiteralPath $workerPath) {
+        throw 'A CUDA worker is unexpectedly included in the CPU-only ZIP.'
+    }
     $imports = Get-Content -Raw -LiteralPath (Join-Path $root 'target/windows-pe-imports.json') | ConvertFrom-Json
     $proof.core_without_cuda = @($imports.'PseudoCraft-TXT-EXPERIMENTAL.exe' | Where-Object {
         $_ -match '^(nvcuda|cudart|cublas|cufft|cudnn|nvrtc|onnxruntime_providers_cuda).*\.dll$'

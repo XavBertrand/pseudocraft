@@ -21,6 +21,7 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true 
 nemo-gliner2-qualification = { path = "../../tools/nemo-compatible/rust", default-features = false, optional = true }
 
 [features]
+cuda = ["native", "nemo-gliner2-qualification?/cuda"]
 native = ["dep:ort", "dep:tokenizers"]
 identity-diagnostics = []
 local-llm = ["dep:llama-cpp-2"]

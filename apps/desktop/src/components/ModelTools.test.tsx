@@ -153,3 +153,21 @@ it("persists NeMo Qwen opt-out without discarding the chosen model or prompt", a
   fireEvent.click(toggle());
   expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ nemo_llm_enabled: true }));
 });
+
+it("shows only CPU in a CPU-only build without rewriting an older CUDA request", () => {
+  const model: ModelStatus = {
+    state: "ready", cuda_compiled: false, accelerator_probe: { state: "forced_cpu" },
+    ocr: { state: "ready" },
+    contextual: { cache: { state: "idle" }, contextual_enabled: false,
+      automatic_downloads: true, inference_device: "cuda" },
+  };
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const tools = (status: ModelStatus) => <ModelTools model={status} disabled={false}
+    onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences} />;
+  const { rerender } = render(tools(model));
+  expect(screen.getByText(/Cette version utilise le processeur/)).toBeTruthy();
+  expect(screen.queryByLabelText("Périphérique demandé")).toBeNull();
+  expect(onPreferences).not.toHaveBeenCalled();
+  rerender(tools({ ...model, cuda_compiled: true }));
+  expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
+});

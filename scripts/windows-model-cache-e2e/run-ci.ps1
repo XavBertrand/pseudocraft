@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval)
+param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval, [ValidateSet("cpu", "cuda")] [string]$Backend = "cuda")
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -49,7 +49,7 @@ try {
     $probe = Join-Path $PSScriptRoot 'run.py'
     $evidence = Join-Path $work 'cache-times.json'
     $probeOptions = @()
-    if ($NemoEval) { $probeOptions += '--nemo-eval' }
+    if ($NemoEval) { $probeOptions += @('--nemo-eval', '--backend', $Backend) }
     if ($AllModels) {
         # Configure opt-ins before first launch; never copy any weights into this cache.
         $settings = Join-Path $models 'settings'

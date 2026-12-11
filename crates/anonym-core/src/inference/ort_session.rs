@@ -6,20 +6,21 @@ use std::{
     sync::Mutex,
 };
 
-use ort::{
-    execution_providers::{
-        ArenaExtendStrategy, CUDAExecutionProvider, cuda::CUDAExecutionProviderCuDNNConvAlgoSearch,
-    },
-    session::{
-        Session,
-        builder::{GraphOptimizationLevel, SessionBuilder},
-    },
+#[cfg(feature = "cuda")]
+use ort::execution_providers::{
+    ArenaExtendStrategy, CUDAExecutionProvider, cuda::CUDAExecutionProviderCuDNNConvAlgoSearch,
+};
+use ort::session::{
+    Session,
+    builder::{GraphOptimizationLevel, SessionBuilder},
 };
 
 use super::device::{CpuFallback, DevicePreference, DeviceStatus, InferenceBackend, InferenceRole};
 
+#[cfg(feature = "cuda")]
 const MIB: usize = 1024 * 1024;
 
+#[cfg(feature = "cuda")]
 #[derive(Clone)]
 struct Cuda {
     runtime: PathBuf,
@@ -31,7 +32,9 @@ struct Policy {
     selected: bool,
     requested: DevicePreference,
     unavailable: Option<CpuFallback>,
+    #[cfg(feature = "cuda")]
     cuda: Option<Cuda>,
+    #[cfg(feature = "cuda")]
     reserved: usize,
     statuses: [Option<DeviceStatus>; 4],
     nemo_status: Option<DeviceStatus>,
@@ -41,7 +44,9 @@ static POLICY: Mutex<Policy> = Mutex::new(Policy {
     selected: false,
     requested: DevicePreference::Cpu,
     unavailable: None,
+    #[cfg(feature = "cuda")]
     cuda: None,
+    #[cfg(feature = "cuda")]
     reserved: 0,
     statuses: [None; 4],
     nemo_status: None,
@@ -56,6 +61,7 @@ fn policy() -> std::sync::MutexGuard<'static, Policy> {
 /// Before the first ORT call, use a verified GPU build of the same pinned
 /// runtime. CUDA DLLs and the driver must already have been preflighted by
 /// the platform bootstrap. The budget excludes memory reserved for Qwen.
+#[cfg(feature = "cuda")]
 pub fn configure_cuda(
     runtime: PathBuf,
     device: i32,
@@ -92,7 +98,10 @@ pub fn configure_cpu(requested: DevicePreference, fallback: Option<CpuFallback>)
     }
     p.requested = requested;
     p.unavailable = fallback;
-    p.cuda = None;
+    #[cfg(feature = "cuda")]
+    {
+        p.cuda = None;
+    }
     true
 }
 
@@ -101,9 +110,11 @@ pub fn configure_cpu(requested: DevicePreference, fallback: Option<CpuFallback>)
 pub(super) fn select_runtime(cpu_runtime: &Path) -> PathBuf {
     let mut p = policy();
     p.selected = true;
-    p.cuda
-        .as_ref()
-        .map_or_else(|| cpu_runtime.to_owned(), |gpu| gpu.runtime.clone())
+    #[cfg(feature = "cuda")]
+    if let Some(gpu) = &p.cuda {
+        return gpu.runtime.clone();
+    }
+    cpu_runtime.to_owned()
 }
 
 fn role_index(role: InferenceRole) -> Option<usize> {
@@ -142,14 +153,17 @@ fn report(role: InferenceRole, used: Option<InferenceBackend>, fallback: Option<
 
 /// A session arena cap is not a total VRAM cap; the platform bootstrap must
 /// leave headroom for the driver, kernels and library workspaces.
+#[cfg(feature = "cuda")]
 struct Reservation(usize);
 
+#[cfg(feature = "cuda")]
 impl Drop for Reservation {
     fn drop(&mut self) {
         policy().reserved -= self.0;
     }
 }
 
+#[cfg(feature = "cuda")]
 fn reserve(role: InferenceRole) -> Result<(i32, Reservation), Option<CpuFallback>> {
     let preferred = match role {
         InferenceRole::Gliner => 1536,
@@ -161,6 +175,7 @@ fn reserve(role: InferenceRole) -> Result<(i32, Reservation), Option<CpuFallback
     reserve_bytes(preferred)
 }
 
+#[cfg(feature = "cuda")]
 fn reserve_bytes(preferred: usize) -> Result<(i32, Reservation), Option<CpuFallback>> {
     let mut p = policy();
     let cuda = p.cuda.as_ref().ok_or(p.unavailable)?;
@@ -173,6 +188,7 @@ fn reserve_bytes(preferred: usize) -> Result<(i32, Reservation), Option<CpuFallb
 }
 
 /// Preserve the original NeMo session settings while sharing the CUDA budget.
+#[cfg(feature = "cuda")]
 pub fn nemo_cuda_session_options() -> Result<(i32, usize, impl Drop), Option<CpuFallback>> {
     let (device, reservation) = reserve_bytes(3072 * MIB)?;
     Ok((device, reservation.0, reservation))
@@ -237,9 +253,12 @@ impl Source {
 /// Keeps only a GPU session's verified model source for a single cold CPU
 /// retry. CPU-only runs use the original options and retain no extra weights.
 pub struct ModelSession {
+    #[cfg(feature = "cuda")]
     role: InferenceRole,
+    #[cfg(feature = "cuda")]
     options: Options,
     session: Option<Session>,
+    #[cfg(feature = "cuda")]
     retry: Option<(Source, Reservation)>,
 }
 
@@ -256,8 +275,11 @@ impl ModelSession {
         };
         let Some(sha256) = sha256 else {
             return Ok(Self {
+                #[cfg(feature = "cuda")]
                 role,
+                #[cfg(feature = "cuda")]
                 options,
+                #[cfg(feature = "cuda")]
                 retry: None,
                 session: Some(options.builder()?.commit_from_file(path)?),
             });
@@ -278,6 +300,7 @@ impl ModelSession {
     }
 
     fn pinned(role: InferenceRole, options: Options, source: Source) -> ort::Result<Self> {
+        #[cfg(feature = "cuda")]
         let fallback = match reserve(role) {
             Ok((device, lease)) => {
                 let accelerated = options
@@ -309,12 +332,17 @@ impl ModelSession {
             }
             Err(reason) => reason,
         };
+        #[cfg(not(feature = "cuda"))]
+        let fallback = None;
         let session = source.create(options.builder()?)?;
         report(role, Some(InferenceBackend::Cpu), fallback);
         Ok(Self {
+            #[cfg(feature = "cuda")]
             role,
+            #[cfg(feature = "cuda")]
             options,
             session: Some(session),
+            #[cfg(feature = "cuda")]
             retry: None,
         })
     }
@@ -333,23 +361,30 @@ impl ModelSession {
         mut run: impl FnMut(&Session) -> Result<T, E>,
     ) -> Result<T, E> {
         let outcome = run(self.session.as_ref().ok_or(failed)?);
-        if outcome.is_ok() || self.retry.is_none() {
-            return outcome;
+        #[cfg(not(feature = "cuda"))]
+        {
+            outcome
         }
-        let (source, lease) = self.retry.take().expect("GPU source must be retained");
-        self.session = None;
-        drop(lease);
-        let reason = Some(CpuFallback::ExecutionFailed);
-        let session = self
-            .options
-            .builder()
-            .and_then(|b| source.create(b))
-            .map_err(|_| {
-                report(self.role, None, reason);
-                failed
-            })?;
-        self.session = Some(session);
-        report(self.role, Some(InferenceBackend::Cpu), reason);
-        run(self.session())
+        #[cfg(feature = "cuda")]
+        {
+            if outcome.is_ok() || self.retry.is_none() {
+                return outcome;
+            }
+            let (source, lease) = self.retry.take().expect("GPU source must be retained");
+            self.session = None;
+            drop(lease);
+            let reason = Some(CpuFallback::ExecutionFailed);
+            let session = self
+                .options
+                .builder()
+                .and_then(|b| source.create(b))
+                .map_err(|_| {
+                    report(self.role, None, reason);
+                    failed
+                })?;
+            self.session = Some(session);
+            report(self.role, Some(InferenceBackend::Cpu), reason);
+            run(self.session())
+        }
     }
 }

@@ -105,6 +105,7 @@ impl CudaWorker {
     }
 
     #[cfg(feature = "nemo-runtime")]
+    #[cfg(feature = "cuda")]
     pub(crate) fn spawn_nemo(
         path: &Path,
         worker_exe: &Path,
@@ -260,6 +261,7 @@ impl CudaWorker {
     }
 
     #[cfg(feature = "nemo-runtime")]
+    #[cfg(feature = "cuda")]
     pub(crate) fn generate_nemo(
         &mut self,
         stage: nemo_gliner2_qualification::nemo_wire::Stage,

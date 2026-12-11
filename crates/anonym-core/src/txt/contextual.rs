@@ -19,7 +19,7 @@ pub use local::run_cuda_worker;
 #[cfg(feature = "nemo-runtime")]
 #[doc(hidden)]
 pub use local::run_nemo_cuda_worker;
-#[cfg(feature = "nemo-runtime")]
+#[cfg(all(feature = "nemo-runtime", feature = "cuda"))]
 pub(crate) use worker::CudaWorker;
 
 /// All model failures are intentionally opaque: prompts and generated strings
