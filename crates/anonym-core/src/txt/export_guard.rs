@@ -30,6 +30,7 @@ impl Category {
                 | Category::IdentityCard
                 | Category::EmployeeId
                 | Category::LicensePlate
+                | Category::SensitiveData
         )
     }
 }

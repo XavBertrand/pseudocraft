@@ -177,6 +177,22 @@ def main():
         list(pool.map(lambda spec: pinned_bytes(*spec), sorted(downloads)))
     rows = []
     missing = []
+    # The qualified NeMo port is now linked into the native application.
+    # Its first-party path dependency is not returned by linked_packages().
+    if "pcre2-sys-0.2.10" in package_names:
+        nemo_notice_root = ROOT / "tools/nemo-compatible/licenses"
+        for folder, filename, project, license_name, source in (
+            ("nemo-anonymizer", "NeMo-Anonymizer-Apache-2.0.txt", "NeMo Anonymizer port",
+             "Apache-2.0",
+             "https://github.com/NVIDIA-NeMo/Anonymizer/tree/9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9"),
+            ("pcre2-10.46", "PCRE2-10.46-LICENCE.md", "PCRE2 10.46 (vendored by pcre2-sys)",
+             "BSD-3-Clause WITH PCRE2-exception",
+             "https://github.com/PCRE2Project/pcre2/blob/b2bd4254b379b9d7dc9a3dda060a7e27009ccdff/LICENCE.md"),
+        ):
+            dest = out / "native" / folder
+            names = copy_paths(nemo_notice_root, [nemo_notice_root / filename], dest)
+            rows.append({"package": project, "ecosystem": "native", "license": license_name,
+                         "source": source, "notices": [f"native/{folder}/{n}" for n in names]})
     for p in packages:
         name = f"{p['name']}-{p['version']}"
         dest = out / "rust" / name

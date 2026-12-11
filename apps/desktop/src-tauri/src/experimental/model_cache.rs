@@ -279,6 +279,150 @@ pub(super) fn contextual(
     )
 }
 
+#[derive(Deserialize)]
+struct Gliner2File<'a> {
+    name: &'a str,
+    bytes: Option<u64>,
+    max_bytes: u64,
+    sha256: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Gliner2Pin<'a> {
+    schema: u8,
+    version: &'a str,
+    #[serde(borrow)]
+    files: Vec<Gliner2File<'a>>,
+    #[serde(borrow)]
+    release: Option<Release<'a>>,
+}
+
+fn gliner2_pin() -> Gliner2Pin<'static> {
+    let pin: Gliner2Pin<'_> = serde_json::from_str(include_str!(
+        "../../../../../tools/nemo-compatible/gliner2-native-pack.json"
+    ))
+    .expect("embedded GLiNER2 pack manifest");
+    assert_eq!(pin.schema, 1, "unsupported GLiNER2 pack manifest");
+    assert_eq!(
+        pin.files.iter().map(|file| file.name).collect::<Vec<_>>(),
+        ["encoder.onnx", "head.onnx", "tokenizer.json"],
+        "invalid GLiNER2 pack file set"
+    );
+    pin
+}
+
+fn valid_gliner2(dir: &Path, files: &[Gliner2File<'_>]) -> Result<bool, Error> {
+    validate_local(dir, true).map_err(|_| Error::ModelCache)?;
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        _ => return Err(Error::ModelCache),
+    }
+    for file in files {
+        let path = dir.join(file.name);
+        if needs_repair(&path, file.sha256, file.max_bytes)? {
+            return Ok(false);
+        }
+        if let Some(expected) = file.bytes
+            && fs::metadata(path).map_err(|_| Error::ModelCache)?.len() != expected
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn publish_gliner2(
+    cache: &Path,
+    pin: &Gliner2Pin<'_>,
+    stage: impl FnOnce(&Path) -> Result<(), Error>,
+) -> Result<PathBuf, Error> {
+    let _lock = lock(cache)?;
+    let target = cache.join(pin.version);
+    if valid_gliner2(&target, &pin.files)? {
+        return Ok(target);
+    }
+    // Stage under this filesystem. Never publish only one of the model files.
+    let temp = tempfile::tempdir_in(cache).map_err(|_| Error::ModelCache)?;
+    let staged = temp.path().join("pack");
+    fs::create_dir(&staged).map_err(|_| Error::ModelCache)?;
+    stage(&staged)?;
+    if !valid_gliner2(&staged, &pin.files)? {
+        return Err(Error::ModelInvalid);
+    }
+    let old = temp.path().join("previous-invalid");
+    let moved_old = match fs::rename(&target, &old) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => return Err(Error::ModelCache),
+    };
+    if fs::rename(&staged, &target).is_err() {
+        if moved_old {
+            let _ = fs::rename(&old, &target);
+        }
+        return Err(Error::ModelCache);
+    }
+    Ok(target)
+}
+
+pub(super) fn gliner2(
+    active: impl Fn() -> bool,
+    progress: impl FnMut(u64, u64),
+) -> Result<PathBuf, Error> {
+    let pin = gliner2_pin();
+    let cache = directory("gliner2")?;
+    publish_gliner2(&cache, &pin, |staged| {
+        // A release is not a URL guess: no request until an authorized archive
+        // is actually published and pinned. A verified private cache works offline.
+        let release = pin
+            .release
+            .as_ref()
+            .filter(|r| r.repository == "XavBertrand/pseudocraft" && active())
+            .ok_or(Error::ModelMissing)?;
+        let files = pin
+            .files
+            .iter()
+            .map(|file| (file.name, file.sha256))
+            .collect::<Vec<_>>();
+        install_archive(
+            staged,
+            &files,
+            release,
+            || {
+                download(release).map(|reader| CancelledRead {
+                    reader,
+                    active: &active,
+                })
+            },
+            progress,
+        )
+    })
+}
+
+pub(super) fn import_gliner2(source: &Path) -> Result<PathBuf, Error> {
+    let pin = gliner2_pin();
+    if !valid_gliner2(source, &pin.files)? {
+        return Err(Error::ModelInvalid);
+    }
+    let cache = directory("gliner2")?;
+    publish_gliner2(&cache, &pin, |staged| {
+        for file in &pin.files {
+            let path = source.join(file.name);
+            validate_local(&path, false).map_err(|_| Error::ModelCache)?;
+            let mut reader = File::open(path)
+                .map_err(|_| Error::ModelCache)?
+                .take(file.max_bytes + 1);
+            let mut writer = File::create(staged.join(file.name)).map_err(|_| Error::ModelCache)?;
+            let bytes = io::copy(&mut reader, &mut writer).map_err(|_| Error::ModelCache)?;
+            if bytes > file.max_bytes {
+                return Err(Error::ModelInvalid);
+            }
+            writer.sync_all().map_err(|_| Error::ModelCache)?;
+        }
+        Ok(())
+    })
+}
+
 struct CancelledRead<R, F> {
     reader: R,
     active: F,
@@ -368,6 +512,60 @@ mod tests {
     use super::*;
     use std::{cell::Cell, io::Cursor};
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn gliner2_never_publishes_partial_cache_and_skips_fetch_after_verification() {
+        let cache = tempfile::tempdir().unwrap();
+        let digest = hash(b"graph");
+        let pin = Gliner2Pin {
+            schema: 1,
+            version: "exact",
+            files: vec![Gliner2File {
+                name: "test.onnx",
+                bytes: Some(5),
+                max_bytes: 5,
+                sha256: &digest,
+            }],
+            release: None,
+        };
+        let dir = cache.path();
+        assert!(matches!(
+            publish_gliner2(dir, &pin, |stage| {
+                fs::write(stage.join("test.onnx"), b"bad").unwrap();
+                Ok(())
+            }),
+            Err(Error::ModelInvalid)
+        ));
+        assert!(!dir.join("exact").exists());
+        fs::create_dir(dir.join("exact")).unwrap();
+        fs::write(dir.join("exact/test.onnx"), b"invalid").unwrap();
+        assert!(matches!(
+            publish_gliner2(dir, &pin, |_| Err(Error::ModelDownload)),
+            Err(Error::ModelDownload)
+        ));
+        assert_eq!(fs::read(dir.join("exact/test.onnx")).unwrap(), b"invalid");
+        let path = publish_gliner2(dir, &pin, |stage| {
+            fs::write(stage.join("test.onnx"), b"graph").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fs::read(path.join("test.onnx")).unwrap(), b"graph");
+        publish_gliner2(dir, &pin, |_| panic!("valid cache must not fetch")).unwrap();
+    }
+
+    #[test]
+    fn gliner2_pack_pin_is_bound_to_approved_release_host_if_present() {
+        let pin = gliner2_pin();
+        assert!(!pin.version.contains(['/', '\\']));
+        assert!(
+            pin.files
+                .iter()
+                .all(|p| p.sha256.len() == 64 && p.max_bytes > 0)
+        );
+        assert!(pin.release.is_none_or(|release| {
+            release.repository == "XavBertrand/pseudocraft" && release.bytes > 0
+        }));
+    }
 
     #[test]
     fn exact_pin_resolves_the_dedicated_version_without_external_host() {

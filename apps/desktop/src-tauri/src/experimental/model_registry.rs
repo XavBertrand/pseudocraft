@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 #[serde(rename_all = "snake_case")]
 pub(super) enum ModelKind {
     Gliner,
+    Gliner2,
     Ocr,
     Orientation,
     Slanet,
@@ -51,6 +52,7 @@ pub(super) fn automatic(kind: ModelKind, preferences: ModelPreferences) -> bool 
     match entry.policy {
         Policy::Default => true,
         Policy::Optional => match kind {
+            ModelKind::Gliner2 => preferences.needs_nemo_model(),
             ModelKind::Orientation => preferences.provision_orientation,
             ModelKind::Slanet => preferences.provision_tables,
             ModelKind::Contextual => preferences.needs_contextual_model(),
@@ -62,8 +64,9 @@ pub(super) fn automatic(kind: ModelKind, preferences: ModelPreferences) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const KINDS: [ModelKind; 5] = [
+    const KINDS: [ModelKind; 6] = [
         ModelKind::Gliner,
+        ModelKind::Gliner2,
         ModelKind::Ocr,
         ModelKind::Orientation,
         ModelKind::Slanet,
