@@ -1,0 +1,84 @@
+name: NeMo N7–N8 · Windows native and offline
+
+on:
+  push:
+    branches: [feat/nemo-compatible-engine, feat/nemo-qwen-compact, feat/nemo-qwen3-4b]
+    paths:
+      - '.github/workflows/nemo-windows.yml'
+      - 'scripts/windows-nemo-e2e/**'
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/package*.json'
+      - 'apps/desktop/src-tauri/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/nemo-compatible/**'
+      - 'tools/m2/runtime-assets.json'
+      - 'tools/m8/contextual-model.json'
+      - 'scripts/windows-webview-e2e/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'XavBertrand/pseudocraft' && (github.ref == 'refs/heads/feat/nemo-compatible-engine' || github.ref == 'refs/heads/feat/nemo-qwen-compact' || github.ref == 'refs/heads/feat/nemo-qwen3-4b')
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      PINNED_NEMO: 9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9
+      PINNED_CHECKPOINT: 59894c087cb2923b01f337d4ee72f6ff84d5bdd6
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Check and build the native Windows application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+          Push-Location apps/desktop
+          try {
+            npm ci
+            npm run check:tauri
+            npm run test
+            npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
+          } finally { Pop-Location }
+          if ($env:GITHUB_REF -eq 'refs/heads/feat/nemo-qwen3-4b') {
+            # Fail on a test-only compile error before obtaining model weights.
+            cargo test --locked -p anonymapp --features experimental,nemo-qualification --bin pseudocraft --target x86_64-pc-windows-msvc --release --no-run
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Prepare unpublished GLiNER2 graphs in this runner only
+        shell: pwsh
+        run: |
+          ./scripts/windows-nemo-e2e/prepare.ps1 -Qwen3:($env:GITHUB_REF -eq 'refs/heads/feat/nemo-qwen3-4b')
+      - name: Qualify native WebView2 with the application offline
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -eq 'refs/heads/feat/nemo-qwen3-4b') {
+            ./scripts/windows-nemo-e2e/run-ci.ps1 -CompactOnly -Qwen3
+          } elseif ($env:GITHUB_REF -eq 'refs/heads/feat/nemo-qwen-compact') {
+            ./scripts/windows-nemo-e2e/run-ci.ps1 -CompactOnly
+          } else {
+            ./scripts/windows-nemo-e2e/run-ci.ps1
+          }
+      - name: Archive synthetic results only (no weights, DLLs or application package)
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('target/nemo-windows-evidence/*.json') != '' }}
+        with:
+          name: nemo-windows-synthetic-proof
+          retention-days: 30
+          if-no-files-found: error
+          path: target/nemo-windows-evidence/*.json

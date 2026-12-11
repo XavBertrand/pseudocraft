@@ -1,0 +1,26 @@
+[package]
+name = "nemo-gliner2-qualification"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+
+[features]
+default = ["replay-float-roundtrip"]
+replay-float-roundtrip = ["serde_json/float_roundtrip"]
+qualification-diagnostics = []
+
+[dependencies]
+regex = "1.12"
+pcre2 = "0.2"
+stringprep = "0.1"
+unicode-normalization = "0.1"
+idna = "1.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
+ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
+ort-sys = { version = "=2.0.0-rc.9", default-features = false }

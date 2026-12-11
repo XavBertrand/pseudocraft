@@ -33,6 +33,8 @@ impl State {
             ModelKind::Orientation => self.orientation_status(),
             ModelKind::Slanet => self.slanet_status(),
             ModelKind::Contextual => self.contextual_status().cache,
+            ModelKind::Gliner2 => self.nemo_status(),
+            ModelKind::Qwen3 => self.contextual_status().qwen3_cache,
         }
     }
 
@@ -47,7 +49,9 @@ impl State {
                     .expect("orientation status mutex") = status;
             }
             ModelKind::Slanet => self.set_slanet_status(status),
-            ModelKind::Contextual => unreachable!("contextual provisioning is independent"),
+            ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
+                unreachable!("assistance provisioning is independent")
+            }
         }
     }
 
@@ -108,7 +112,7 @@ fn cache_error(error: cache::Error) -> Error {
 
 /// Read preferences once, then verify or provision each model independently.
 pub(super) fn initialize_models(app: AppHandle) {
-    let generation = {
+    let (generation, preferences) = {
         let state = app.state::<State>();
         let mut model = state
             .contextual_model
@@ -119,15 +123,34 @@ pub(super) fn initialize_models(app: AppHandle) {
             Err(error) => {
                 // A broken local policy must never become permission to fetch.
                 model.preferences.automatic_downloads = false;
+                model.preferences.inference_device =
+                    anonym_core::inference::device::DevicePreference::Cpu;
                 model.status = ModelStatus::Failed { error };
             }
         }
-        reset_generation(&mut model)
+        (reset_generation(&mut model), model.preferences)
     };
+    let state = app.state::<State>();
+    let probe = super::cuda_driver::probe(preferences.inference_device);
+    let _ = state.accelerator_probe.set(probe);
+    let _ = state
+        .accelerators
+        .set(super::accelerators::Runtime::select(probe, preferences));
     start_provisioning(&app, generation);
 }
 
 fn start_provisioning(app: &AppHandle, generation: u64) {
+    if let Some(&probe) = app.state::<State>().accelerator_probe.get() {
+        for role in [
+            model_cache::AcceleratorPack::CudaOnnx,
+            model_cache::AcceleratorPack::CudaQwen,
+        ] {
+            let handle = app.clone();
+            let _task = async_runtime::spawn_blocking(move || {
+                super::accelerators::Runtime::provision(&handle.state::<State>(), probe, role);
+            });
+        }
+    }
     for entry in model_registry::entries() {
         let handle = app.clone();
         let kind = entry.kind;
@@ -135,6 +158,10 @@ fn start_provisioning(app: &AppHandle, generation: u64) {
             let state = handle.state::<State>();
             if kind == ModelKind::Contextual {
                 refresh_contextual(&state, generation, true);
+            } else if kind == ModelKind::Qwen3 {
+                refresh_qwen3(&state, generation);
+            } else if kind == ModelKind::Gliner2 {
+                let _ = refresh_nemo(&state, generation, true);
             } else {
                 let previous = state.package_status(kind);
                 if matches!(previous, ModelStatus::Ready)
@@ -162,7 +189,9 @@ fn install_local(kind: ModelKind, source: &Path) -> Result<Option<PathBuf>, Erro
         ModelKind::Ocr => cache::import_base,
         ModelKind::Orientation => cache::import_orientation,
         ModelKind::Slanet => cache::import_slanet,
-        ModelKind::Contextual => unreachable!("contextual provisioning is independent"),
+        ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
+            unreachable!("assistance provisioning is independent")
+        }
     };
     let path = ocr_cache()?;
     let _lock = ocr_lock(&path, kind)?;
@@ -180,7 +209,9 @@ fn fetch_selected(
     };
     match kind {
         ModelKind::Gliner => model_cache::prepare(allow_fetch, progress).map(Some),
-        ModelKind::Contextual => Err(Error::OperationUnavailable),
+        ModelKind::Contextual | ModelKind::Gliner2 | ModelKind::Qwen3 => {
+            Err(Error::OperationUnavailable)
+        }
         ModelKind::Ocr | ModelKind::Orientation | ModelKind::Slanet => {
             let path = ocr_cache()?;
             let _lock = ocr_lock(&path, kind)?;
@@ -209,10 +240,13 @@ fn fetch_selected(
 
 #[tauri::command]
 pub(super) async fn download_models(app: AppHandle, kind: ModelKind) -> Result<(), Error> {
-    if kind == ModelKind::Contextual {
+    if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3) {
         return Err(Error::OperationUnavailable);
     }
     exclusive(app, move |state| {
+        if kind == ModelKind::Gliner2 {
+            return refresh_nemo(state, state.model_generation(), true);
+        }
         let previous = state.package_status(kind);
         state.set_package_status(kind, ModelStatus::Loading);
         let result = fetch_selected(state, kind, || true);
@@ -228,11 +262,16 @@ pub(super) async fn import_model_pack(
     kind: ModelKind,
 ) -> Result<bool, Error> {
     exclusive(app, move |state| {
-        if matches!(kind, ModelKind::Contextual) && !contextual_runtime_available() {
+        if matches!(kind, ModelKind::Contextual | ModelKind::Qwen3)
+            && !contextual_runtime_available()
+        {
             return Err(Error::OperationUnavailable);
         }
         let dialog = window.dialog().file().set_parent(&window);
         let source = match kind {
+            ModelKind::Gliner2 => dialog
+                .set_title("Choisir le dossier du pack GLiNER2 vérifié")
+                .blocking_pick_folder(),
             ModelKind::Gliner => dialog
                 .set_title("Choisir le pack officiel GLiNER")
                 .add_filter("Pack GLiNER", &["zip"])
@@ -248,6 +287,10 @@ pub(super) async fn import_model_pack(
                 .set_title("Choisir le modèle contextuel officiel")
                 .add_filter("Modèle GGUF", &["gguf"])
                 .blocking_pick_file(),
+            ModelKind::Qwen3 => dialog
+                .set_title("Choisir le GGUF Qwen3 4B Instruct 2507 Q4_K_M vérifié")
+                .add_filter("Modèle GGUF", &["gguf"])
+                .blocking_pick_file(),
             ModelKind::Slanet => dialog
                 .set_title("Choisir le fichier ONNX officiel SLANet+")
                 .add_filter("Modèle ONNX", &["onnx"])
@@ -257,6 +300,30 @@ pub(super) async fn import_model_pack(
             return Ok(false);
         };
         let source = source.into_path().map_err(|_| Error::InvalidSelection)?;
+        if kind == ModelKind::Gliner2 {
+            let path = model_cache::import_gliner2(&source)?;
+            let mut model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            if model.preferences.needs_nemo_model() {
+                model.nemo_cache = Some(path);
+                model.nemo_status = ModelStatus::Ready;
+            }
+            return Ok(true);
+        }
+        if kind == ModelKind::Qwen3 {
+            let path = model_cache::import_qwen3(&source)?;
+            let mut model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            if model.preferences.needs_qwen3() {
+                model.qwen3_cache = Some(path);
+                model.qwen3_status = ModelStatus::Ready;
+            }
+            return Ok(true);
+        }
         if matches!(kind, ModelKind::Contextual) {
             model_cache::import_contextual(&source)?;
             let generation = state.begin_contextual(None)?;
@@ -277,6 +344,10 @@ pub(super) struct ContextualModel {
     generation: u64,
     status: ModelStatus,
     cache: Option<PathBuf>,
+    nemo_status: ModelStatus,
+    nemo_cache: Option<PathBuf>,
+    qwen3_status: ModelStatus,
+    qwen3_cache: Option<PathBuf>,
 }
 
 impl Default for ContextualModel {
@@ -286,6 +357,10 @@ impl Default for ContextualModel {
             generation: 0,
             status: ModelStatus::Loading,
             cache: None,
+            nemo_status: ModelStatus::Idle,
+            nemo_cache: None,
+            qwen3_status: ModelStatus::Idle,
+            qwen3_cache: None,
         }
     }
 }
@@ -296,6 +371,7 @@ pub(super) struct ContextualStatus {
     preferences: ModelPreferences,
     runtime_available: bool,
     cache: ModelStatus,
+    qwen3_cache: ModelStatus,
 }
 
 fn contextual_runtime_available() -> bool {
@@ -310,6 +386,52 @@ fn contextual_runtime_available() -> bool {
 }
 
 impl State {
+    pub(super) fn model_preferences(&self) -> ModelPreferences {
+        self.contextual_model
+            .lock()
+            .expect("contextual model mutex")
+            .preferences
+    }
+
+    pub(super) fn model_generation(&self) -> u64 {
+        self.contextual_model
+            .lock()
+            .expect("contextual model mutex")
+            .generation
+    }
+
+    pub(super) fn nemo_status(&self) -> ModelStatus {
+        self.contextual_model
+            .lock()
+            .expect("contextual model mutex")
+            .nemo_status
+    }
+
+    pub(super) fn nemo_models(&self) -> Result<(u64, PathBuf, PathBuf), Error> {
+        let model = self
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if !model.preferences.needs_nemo_model() || !contextual_runtime_available() {
+            return Err(Error::OperationUnavailable);
+        }
+        let cached = |path: &Option<PathBuf>, status| {
+            path.clone().ok_or(match status {
+                ModelStatus::Failed { error } => error,
+                _ => Error::ModelMissing,
+            })
+        };
+        Ok((
+            model.generation,
+            cached(&model.nemo_cache, model.nemo_status)?,
+            if model.preferences.needs_qwen3() {
+                cached(&model.qwen3_cache, model.qwen3_status)?
+            } else {
+                cached(&model.cache, model.status)?
+            },
+        ))
+    }
+
     pub(super) fn contextual_status(&self) -> ContextualStatus {
         let model = self
             .contextual_model
@@ -319,6 +441,7 @@ impl State {
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,
+            qwen3_cache: model.qwen3_status,
         }
     }
 
@@ -360,7 +483,137 @@ fn reset_generation(model: &mut ContextualModel) -> u64 {
     } else {
         ModelStatus::Loading
     };
+    model.nemo_status = if !model.preferences.needs_nemo_model() {
+        model.nemo_cache = None;
+        ModelStatus::Idle
+    } else if !contextual_runtime_available() {
+        ModelStatus::Failed {
+            error: Error::OperationUnavailable,
+        }
+    } else if model.nemo_cache.is_some() {
+        ModelStatus::Ready
+    } else {
+        ModelStatus::Loading
+    };
+    model.qwen3_status = if !model.preferences.needs_qwen3() {
+        model.qwen3_cache = None;
+        ModelStatus::Idle
+    } else if !contextual_runtime_available() {
+        ModelStatus::Failed {
+            error: Error::OperationUnavailable,
+        }
+    } else if model.qwen3_cache.is_some() {
+        ModelStatus::Ready
+    } else {
+        ModelStatus::Loading
+    };
     model.generation
+}
+
+fn refresh_qwen3(state: &State, generation: u64) {
+    if !contextual_runtime_available() {
+        return;
+    }
+    {
+        let model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation != generation
+            || !model.preferences.needs_qwen3()
+            || model.qwen3_cache.is_some()
+        {
+            return;
+        }
+    }
+    let allowed = || {
+        let model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        model.generation == generation
+            && model_registry::automatic(ModelKind::Qwen3, model.preferences)
+    };
+    let result = model_cache::qwen3(allowed(), allowed, |received, total| {
+        let mut model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation == generation {
+            model.qwen3_status = ModelStatus::Downloading { received, total };
+        }
+    });
+    let mut model = state
+        .contextual_model
+        .lock()
+        .expect("contextual model mutex");
+    if model.generation == generation && model.qwen3_cache.is_none() {
+        match result {
+            Ok(path) => {
+                model.qwen3_cache = Some(path);
+                model.qwen3_status = ModelStatus::Ready;
+            }
+            Err(error) => model.qwen3_status = ModelStatus::Failed { error },
+        }
+    }
+}
+
+fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(), Error> {
+    if !contextual_runtime_available() {
+        return Err(Error::OperationUnavailable);
+    }
+    {
+        let model = state
+            .contextual_model
+            .lock()
+            .expect("contextual model mutex");
+        if model.generation != generation || !model.preferences.needs_nemo_model() {
+            return Err(Error::OperationUnavailable);
+        }
+        if model.nemo_cache.is_some() {
+            return Ok(());
+        }
+    }
+    let result = model_cache::gliner2(
+        || {
+            let model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            allow_network
+                && model.generation == generation
+                && model_registry::automatic(ModelKind::Gliner2, model.preferences)
+        },
+        |received, total| {
+            let mut model = state
+                .contextual_model
+                .lock()
+                .expect("contextual model mutex");
+            if model.generation == generation {
+                model.nemo_status = ModelStatus::Downloading { received, total };
+            }
+        },
+    );
+    let mut model = state
+        .contextual_model
+        .lock()
+        .expect("contextual model mutex");
+    if model.generation != generation {
+        return Err(Error::OperationUnavailable);
+    }
+    match result {
+        Ok(path) => {
+            model.nemo_cache = Some(path);
+            model.nemo_status = ModelStatus::Ready;
+            Ok(())
+        }
+        Err(error) => {
+            if model.nemo_cache.is_none() {
+                model.nemo_status = ModelStatus::Failed { error };
+            }
+            Err(error)
+        }
+    }
 }
 
 fn refresh_contextual(state: &State, generation: u64, allow_network: bool) {

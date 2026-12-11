@@ -1,5 +1,26 @@
 # Distribution Windows légère : installation et validation
 
+> **Version d’évaluation NeMo/CUDA** (branche `integration/nemo-cuda-evaluation`).
+> M8 est le moteur par défaut. NeMo est expérimental : NO-GO métier sur
+> la qualification synthétique existante, notamment la couverture incomplète
+> du témoin long. Faites une revue exhaustive de vos sorties et n’envoyez aucun
+> document ni export à un service externe.
+>
+> Dans **Options → Modèles locaux**, choisissez le moteur, puis le modèle de
+> langue. Qwen2.5 1.5B permet le profil de référence ou le profil compact ;
+> Qwen3 4B utilise uniquement le compact. Le profil de génération reste distinct
+> du profil métier NeMo. Attendez la vérification des actifs téléchargés avant
+> d’importer des données privées.
+>
+> **Automatique / CPU uniquement / CUDA** s’applique après redémarrage. Sur un
+> poste NVIDIA compatible, le premier démarrage peut utiliser CPU durant
+> l’approvisionnement CUDA. Redémarrez ensuite, ouvrez un petit témoin synthétique,
+> puis vérifiez le périphérique utilisé et la cause éventuelle de repli dans
+> **Modèles locaux**. La présence du pilote et des packs ne prouve pas l’exécution
+> CUDA. Aucun Toolkit, serveur, DLL copiée à la main ni Python n’est requis
+> pour lancer le ZIP. Les outils de compilation ne servent qu’à produire le ZIP.
+> [Sources officielles et intégrité des composants GPU](../tools/m8/CUDA-EVAL-PROVISIONING.md).
+
 **Cible : Windows 11 x64.** Le ZIP et le Setup utilisent le runtime **Visual C++ x64**
 et **Microsoft Edge WebView2 Evergreen** déjà installés sur Windows. Aucun
 installateur de runtime Microsoft ni DLL Visual C++ app-local ne fait partie de

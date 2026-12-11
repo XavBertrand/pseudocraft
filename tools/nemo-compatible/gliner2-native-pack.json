@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "version": "fp32-v1",
+  "source_repo": "fastino/gliner2-privacy-filter-PII-multi",
+  "source_revision": "59894c087cb2923b01f337d4ee72f6ff84d5bdd6",
+  "source_license": "Apache-2.0",
+  "license_evidence": "https://huggingface.co/fastino/gliner2-privacy-filter-PII-multi/blob/59894c087cb2923b01f337d4ee72f6ff84d5bdd6/README.md",
+  "weights_sha256": "0280f6f39f6012da50b6640bad438d9b7e763a1b0102094115d1b710c4dd79b6",
+  "conversion": {
+    "nemo_revision": "9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9",
+    "proof": "https://github.com/XavBertrand/pseudocraft/actions/runs/48628931183/artifacts/16447647057",
+    "onnx_opset": 17,
+    "external_data": false,
+    "gliner2": "2.1.0",
+    "torch": "2.14.1+cpu",
+    "transformers": "5.8.0",
+    "tokenizers": "0.22.2",
+    "onnx": "1.20.1",
+    "onnxruntime": "1.24.3"
+  },
+  "files": [
+    {
+      "name": "encoder.onnx",
+      "max_bytes": 1610612736,
+      "sha256": "b43a1d1cea66f17f0ffe018e7844c91d387c5d0edad8e92ee28e30cb2ccff6fd",
+      "bytes": 1111055859
+    },
+    {
+      "name": "head.onnx",
+      "max_bytes": 536870912,
+      "sha256": "7ef20d905f9e21e4a10e699c05fa1900e764849aa9737dc8fdf10cebaab5c894",
+      "bytes": 113484429
+    },
+    {
+      "name": "tokenizer.json",
+      "bytes": 16020604,
+      "max_bytes": 16020604,
+      "sha256": "f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5"
+    }
+  ],
+  "release": {
+    "repository": "XavBertrand/pseudocraft",
+    "tag": "models-gliner2-fp32-v1",
+    "file": "gliner2-fp32-v1.zip",
+    "bytes": 1240583988,
+    "sha256": "ac7f91d7d59040ba05a9cb08f400c83d38093e44ce21911940d4bf91c5e2b2aa"
+  },
+  "encoder_lineage": {
+    "source": "microsoft/mdeberta-v3-base",
+    "reference_revision_in_fastino_config": null,
+    "license": "MIT",
+    "license_source": "https://github.com/microsoft/DeBERTa/blob/4d7fe0bd4fb3c7d4f4005a7cafabde9800372098/LICENSE"
+  }
+}

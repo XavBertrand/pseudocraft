@@ -1,6 +1,12 @@
+use super::worker::{self, CudaWorker, Task};
+#[cfg(feature = "nemo-runtime")]
+pub(crate) mod nemo_qwen;
+
 use super::{ContextualValidator, MAX_ANSWER_BYTES, Response, Unavailable};
+use crate::inference::device::{CpuFallback, DevicePreference, DeviceStatus, InferenceBackend};
 use llama_cpp_2::{
     context::params::LlamaContextParams,
+    list_llama_ggml_backend_devices,
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{LlamaModel, params::LlamaModelParams},
@@ -11,7 +17,7 @@ use std::{
     fs::File,
     io::{BufReader, Read},
     num::NonZeroU32,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock, TryLockError},
     time::Duration,
 };
@@ -44,9 +50,30 @@ ws ::= " "?
 static BACKEND: OnceLock<Option<LlamaBackend>> = OnceLock::new();
 static INFERENCE: Mutex<()> = Mutex::new(());
 
-/// CPU-only runtime for the one approved model, loaded from a local verified
-/// cache. No model download, shell execution, server or endpoint is available.
+/// Inference runtime for the same approved GGUF and independent validator roles.
+/// The built-in CPU backend has no CUDA dependency; GPU is an optional,
+/// independently pinned local worker with no sockets or shell execution.
 pub struct LocalContextualValidator {
+    runtime: Runtime,
+    status: Mutex<DeviceStatus>,
+}
+
+enum Runtime {
+    Cpu(NativeModel),
+    Auto(Box<Mutex<AutoRuntime>>),
+}
+
+struct AutoRuntime {
+    model: PathBuf,
+    worker: PathBuf,
+    memory_budget_bytes: u64,
+    cuda_ordinal: Option<u32>,
+    gpu: Option<CudaWorker>,
+    cpu: Option<NativeModel>,
+    fallback: Option<CpuFallback>,
+}
+
+struct NativeModel {
     model: LlamaModel,
 }
 
@@ -57,20 +84,217 @@ impl LocalContextualValidator {
     }
 
     pub fn load(path: &Path) -> Result<Self, Unavailable> {
-        if !Self::supported() {
+        let model = NativeModel::load_cpu(path)?;
+        Ok(Self {
+            runtime: Runtime::Cpu(model),
+            status: Mutex::new(DeviceStatus::cpu(DevicePreference::Cpu, None)),
+        })
+    }
+
+    /// The caller must pass the absolute worker path from the integrity-verified
+    /// optional runtime pack, never from document content, PATH or user input.
+    pub fn load_cuda_worker(
+        model: &Path,
+        verified_worker: &Path,
+        memory_budget_bytes: u64,
+    ) -> Result<Self, Unavailable> {
+        Self::load_cuda_worker_on_device(model, verified_worker, memory_budget_bytes, None)
+    }
+
+    /// Select the driver's zero-based CUDA ordinal when the device is shared
+    /// with other sessions. The caller must not pass a remapped ordinal from
+    /// a different CUDA visibility environment.
+    pub fn load_cuda_worker_on_device(
+        model: &Path,
+        verified_worker: &Path,
+        memory_budget_bytes: u64,
+        cuda_ordinal: Option<u32>,
+    ) -> Result<Self, Unavailable> {
+        if !Self::supported() || !model.is_absolute() || !verified_worker.is_absolute() {
             return Err(Unavailable);
         }
-        Self::verify_file(path)?;
-        let backend = backend()?;
+        Ok(Self {
+            runtime: Runtime::Auto(Box::new(Mutex::new(AutoRuntime {
+                model: model.to_owned(),
+                worker: verified_worker.to_owned(),
+                memory_budget_bytes,
+                cuda_ordinal,
+                gpu: None,
+                cpu: None,
+                fallback: None,
+            }))),
+            status: Mutex::new(DeviceStatus::waiting(DevicePreference::Auto)),
+        })
+    }
+
+    pub fn backend_status(&self) -> DeviceStatus {
+        *self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn set_status(&self, status: DeviceStatus) {
+        *self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+    }
+
+    fn generate<T: serde::de::DeserializeOwned>(
+        &self,
+        task: Task,
+        prompt: &str,
+        specification: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, Unavailable> {
+        let Runtime::Auto(state) = &self.runtime else {
+            let Runtime::Cpu(cpu) = &self.runtime else {
+                unreachable!()
+            };
+            return cpu.generate::<T>(prompt, specification, cancelled);
+        };
+        let mut state = lock_cancellable(state, cancelled)?;
+        if state.gpu.is_none() && state.fallback.is_none() {
+            match CudaWorker::spawn(
+                &state.model,
+                &state.worker,
+                state.memory_budget_bytes,
+                state.cuda_ordinal,
+                cancelled,
+            ) {
+                Ok(worker) => state.gpu = Some(worker),
+                Err(_) if cancelled() => return Err(Unavailable),
+                Err(reason) => state.fallback = Some(reason),
+            }
+        }
+        if let Some(worker) = state.gpu.as_mut() {
+            match worker.generate(task, prompt, cancelled) {
+                Ok(response) if serde_json::from_str::<T>(&response).is_ok() => {
+                    self.set_status(DeviceStatus {
+                        requested: DevicePreference::Auto,
+                        used: Some(InferenceBackend::Cuda),
+                        fallback: None,
+                    });
+                    return Ok(response);
+                }
+                _ => {
+                    // Kill and reap the GPU subprocess before any CPU replay.
+                    state.gpu.take();
+                    if cancelled() {
+                        return Err(Unavailable);
+                    }
+                    state.fallback = Some(CpuFallback::ExecutionFailed);
+                }
+            }
+        }
+        if cancelled() {
+            return Err(Unavailable);
+        }
+        if state.cpu.is_none() {
+            state.cpu = Some(NativeModel::load_cpu(&state.model)?);
+        }
+        self.set_status(DeviceStatus::cpu(DevicePreference::Auto, state.fallback));
+        state
+            .cpu
+            .as_ref()
+            .ok_or(Unavailable)?
+            .generate::<T>(prompt, specification, cancelled)
+    }
+}
+
+impl NativeModel {
+    fn load_cpu(path: &Path) -> Result<Self, Unavailable> {
+        Self::load_pinned(path, PINNED_BYTES, PINNED_SHA256)
+    }
+
+    fn load_pinned(
+        path: &Path,
+        pinned_bytes: u64,
+        pinned_sha256: &str,
+    ) -> Result<Self, Unavailable> {
+        if !supports_bundled_cpu() {
+            return Err(Unavailable);
+        }
+        Self::verify_file(path, pinned_bytes, pinned_sha256)?;
         let params = LlamaModelParams::default().with_n_gpu_layers(0);
-        let model = LlamaModel::load_from_file(backend, path, &params).map_err(|_| Unavailable)?;
+        let model =
+            LlamaModel::load_from_file(backend()?, path, &params).map_err(|_| Unavailable)?;
         Ok(Self { model })
     }
 
-    fn verify_file(path: &Path) -> Result<(), Unavailable> {
+    fn load_cuda(path: &Path, budget: u64, ordinal: Option<u32>) -> Result<Self, CpuFallback> {
+        Self::load_cuda_pinned(path, budget, ordinal, PINNED_BYTES, PINNED_SHA256, 64, 29)
+    }
+
+    fn load_cuda_pinned(
+        path: &Path,
+        budget: u64,
+        ordinal: Option<u32>,
+        pinned_bytes: u64,
+        pinned_sha256: &str,
+        per_layer_mib: u64,
+        max_layers: u64,
+    ) -> Result<Self, CpuFallback> {
+        if !supports_bundled_cpu() {
+            return Err(CpuFallback::Unsupported);
+        }
+        let backend = backend().map_err(|_| CpuFallback::InitializationFailed)?;
+        if !backend.supports_gpu_offload() {
+            return Err(CpuFallback::DriverUnavailable);
+        }
+        let device = list_llama_ggml_backend_devices()
+            .into_iter()
+            .filter(|device| {
+                device.backend == "CUDA"
+                    && ordinal.is_none_or(|id| {
+                        device
+                            .name
+                            .strip_prefix("CUDA")
+                            .and_then(|n| n.parse().ok())
+                            == Some(id)
+                    })
+            })
+            .max_by_key(|device| device.memory_free)
+            .ok_or(CpuFallback::DriverUnavailable)?;
+        let layers = cuda_layers_for(
+            budget.min(device.memory_free as u64),
+            per_layer_mib,
+            max_layers,
+        )
+        .ok_or(CpuFallback::InsufficientMemory)?;
+        Self::verify_file(path, pinned_bytes, pinned_sha256)
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        let params = LlamaModelParams::default()
+            .with_n_gpu_layers(layers)
+            .with_devices(&[device.index])
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        let model = LlamaModel::load_from_file(backend, path, &params)
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        let runtime = Self { model };
+        // Prove the selected device can initialize and decode a small synthetic
+        // prefill with the very same context parameters, before any real input.
+        let mut context = runtime
+            .model
+            .new_context(backend, context_params())
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        let tokens = runtime.model.vocab().tokenize(b"Test", false, true);
+        let token = *tokens.first().ok_or(CpuFallback::InitializationFailed)?;
+        let mut batch = LlamaBatch::new(1, 1);
+        batch
+            .add(token, 0, &[0], true)
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        context
+            .decode(&mut batch)
+            .map_err(|_| CpuFallback::InitializationFailed)?;
+        drop(context);
+        Ok(runtime)
+    }
+
+    fn verify_file(path: &Path, pinned_bytes: u64, pinned_sha256: &str) -> Result<(), Unavailable> {
         // Require an ordinary single file at the application cache location.
         let metadata = path.symlink_metadata().map_err(|_| Unavailable)?;
-        if !metadata.file_type().is_file() || metadata.len() != PINNED_BYTES {
+        if !metadata.file_type().is_file() || metadata.len() != pinned_bytes {
             return Err(Unavailable);
         }
         let mut reader = BufReader::new(File::open(path).map_err(|_| Unavailable)?);
@@ -83,12 +307,12 @@ impl LocalContextualValidator {
                 break;
             }
             bytes += count as u64;
-            if bytes > PINNED_BYTES {
+            if bytes > pinned_bytes {
                 return Err(Unavailable);
             }
             hasher.update(&buffer[..count]);
         }
-        if bytes != PINNED_BYTES || format!("{:x}", hasher.finalize()) != PINNED_SHA256 {
+        if bytes != pinned_bytes || format!("{:x}", hasher.finalize()) != pinned_sha256 {
             return Err(Unavailable);
         }
         Ok(())
@@ -123,37 +347,56 @@ fn backend() -> Result<&'static LlamaBackend, Unavailable> {
         .ok_or(Unavailable)
 }
 
-impl LocalContextualValidator {
+fn lock_cancellable<'a, T>(
+    lock: &'a Mutex<T>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<std::sync::MutexGuard<'a, T>, Unavailable> {
+    loop {
+        if cancelled() {
+            return Err(Unavailable);
+        }
+        match lock.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            Err(TryLockError::Poisoned(_)) => return Err(Unavailable),
+        }
+    }
+}
+
+fn context_params() -> LlamaContextParams {
+    LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS))
+        .with_n_batch(CONTEXT_TOKENS)
+        .with_n_threads(THREADS)
+        .with_n_threads_batch(THREADS)
+}
+
+fn cuda_layers_for(bytes: u64, per_layer_mib: u64, max_layers: u64) -> Option<u32> {
+    // Budget bounded independently by the verified free-memory probe and the
+    // worker's live CUDA free memory. NeMo retains its CPU KV-cache policy.
+    const MIB: u64 = 1024 * 1024;
+    const WORKSPACE: u64 = 768 * MIB;
+    let layers = (bytes.saturating_sub(WORKSPACE) / (per_layer_mib * MIB)).min(max_layers);
+    (layers > 0).then_some(layers as u32)
+}
+
+impl NativeModel {
     fn generate<T: serde::de::DeserializeOwned>(
         &self,
         prompt: &str,
         specification: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, Unavailable> {
-        let _one_context = loop {
-            if cancelled() {
-                return Err(Unavailable);
-            }
-            match INFERENCE.try_lock() {
-                Ok(guard) => break guard,
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
-                Err(TryLockError::Poisoned(_)) => return Err(Unavailable),
-            }
-        };
+        let _one_context = lock_cancellable(&INFERENCE, cancelled)?;
         let backend = backend()?;
         let vocab = self.model.vocab();
         let tokens = vocab.tokenize(prompt.as_bytes(), false, true);
         if tokens.is_empty() || tokens.len() + MAX_TOKENS >= CONTEXT_TOKENS as usize {
             return Err(Unavailable);
         }
-        let params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS))
-            .with_n_batch(CONTEXT_TOKENS)
-            .with_n_threads(THREADS)
-            .with_n_threads_batch(THREADS);
         let mut context = self
             .model
-            .new_context(backend, params)
+            .new_context(backend, context_params())
             .map_err(|_| Unavailable)?;
         let mut batch = LlamaBatch::new(tokens.len(), 1);
         for (index, token) in tokens.iter().copied().enumerate() {
@@ -204,7 +447,7 @@ impl ContextualValidator for LocalContextualValidator {
         prompt: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, Unavailable> {
-        self.generate::<Response>(prompt, GRAMMAR, cancelled)
+        self.generate::<Response>(Task::Validation, prompt, GRAMMAR, cancelled)
     }
 }
 
@@ -218,6 +461,118 @@ impl crate::txt::augmentation::AugmentationValidator for LocalContextualValidato
         prompt: &str,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<String, Unavailable> {
-        self.generate::<crate::txt::augmentation::Response>(prompt, AUGMENT_GRAMMAR, cancelled)
+        self.generate::<crate::txt::augmentation::Response>(
+            Task::Augmentation,
+            prompt,
+            AUGMENT_GRAMMAR,
+            cancelled,
+        )
+    }
+}
+
+/// Entry point of the independently built worker. Protocol is private and
+/// over caller-owned anonymous pipes; do not expose this as a user-facing CLI.
+pub fn run_cuda_worker(
+    model: &Path,
+    memory_budget_bytes: u64,
+    cuda_ordinal: Option<u32>,
+    mut input: impl Read,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    worker::handshake(&mut input)?;
+    let runtime = NativeModel::load_cuda(model, memory_budget_bytes, cuda_ordinal);
+    worker::write_response(
+        &mut output,
+        worker::ready_token(runtime.as_ref().map(|_| ()).map_err(|&e| e)),
+    )?;
+    let Ok(runtime) = runtime else {
+        return Ok(());
+    };
+    loop {
+        let request = match worker::read_request(&mut input) {
+            Ok(payload) => payload,
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let (task, prompt) = request
+            .split_first()
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        let prompt = std::str::from_utf8(prompt).map_err(|_| std::io::ErrorKind::InvalidData)?;
+        let answer = match *task {
+            1 => runtime.generate::<Response>(prompt, GRAMMAR, &|| false),
+            2 => runtime.generate::<crate::txt::augmentation::Response>(
+                prompt,
+                AUGMENT_GRAMMAR,
+                &|| false,
+            ),
+            _ => return Err(std::io::ErrorKind::InvalidData.into()),
+        };
+        let mut payload = vec![0];
+        if let Ok(answer) = answer {
+            payload[0] = 1;
+            payload.extend_from_slice(answer.as_bytes());
+        }
+        worker::write_response(&mut output, &payload)?;
+    }
+}
+
+/// NeMo uses its existing local completion implementation in the isolated
+/// CUDA build itself. Never pass weights, grammars or credentials over IPC.
+#[cfg(feature = "nemo-runtime")]
+#[doc(hidden)]
+pub fn run_nemo_cuda_worker(
+    model: &Path,
+    memory_budget_bytes: u64,
+    cuda_ordinal: Option<u32>,
+    kind: crate::nemo_runtime::NemoLlmModel,
+    mut input: impl Read,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    use crate::nemo_runtime::{NemoLlmProfile, NemoRuntimeError};
+    use nemo_gliner2_qualification::nemo_wire::Stage;
+    worker::handshake(&mut input)?;
+    let runtime = nemo_qwen::NemoQwen::load_cuda(model, kind, memory_budget_bytes, cuda_ordinal);
+    worker::write_response(
+        &mut output,
+        worker::ready_token(runtime.as_ref().map(|_| ()).map_err(|&err| err)),
+    )?;
+    let Ok(runtime) = runtime else {
+        return Ok(());
+    };
+    loop {
+        let request = match worker::read_nemo_request(&mut input) {
+            Ok(request) => request,
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let (stage, profile, prompt): (Stage, NemoLlmProfile, String) =
+            serde_json::from_slice(&request).map_err(|_| std::io::ErrorKind::InvalidData)?;
+        // Request metadata is typed and restricted to the same pinned model.
+        let result = if profile.model != kind || profile.validate().is_err() {
+            Err(NemoRuntimeError::InvalidInput)
+        } else {
+            runtime.complete(stage, &prompt, &profile, &|| false)
+        };
+        let response = serde_json::to_vec(&result).map_err(|_| std::io::ErrorKind::InvalidData)?;
+        worker::write_nemo_response(&mut output, &response)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cuda_layers_for_test(bytes: u64) -> Option<u32> {
+        cuda_layers_for(bytes, 64, 29)
+    }
+
+    #[test]
+    fn memory_budget_keeps_workspace_and_bounds_pinned_layer_count() {
+        let mib = 1024 * 1024;
+        assert_eq!(cuda_layers_for_test(0), None);
+        assert_eq!(cuda_layers_for_test(831 * mib), None);
+        assert_eq!(cuda_layers_for_test(832 * mib), Some(1));
+        assert_eq!(cuda_layers_for_test(1536 * mib), Some(12));
+        assert_eq!(cuda_layers_for_test(u64::MAX), Some(29));
     }
 }

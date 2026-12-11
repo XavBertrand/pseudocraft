@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type {
-  AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, OcrPreviewPage, ReviewEdits,
+  AssistanceUpdate, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseView, DeanonymizeResult, DocumentRecord, ImportProgress, ImportedDocument, ModelPreferences, OcrPreviewPage, ReviewEdits,
 } from "./types/workspace";
 
 const info: BackendInfo = {
@@ -1924,4 +1924,133 @@ it("runs augmentation after the deterministic review opens and lets a reviewer a
   await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].added).toEqual([{ start, end, category: "person" }]));
   expect(screen.getByRole("region", { name: "Carte des identités" })).toBeTruthy();
   expect(service.approve).not.toHaveBeenCalled();
+});
+
+
+describe("NeMo desktop entry", () => {
+  function withEngine(service: CaseBackend, engine: "m8" | "nemo") {
+    let preferences: ModelPreferences = {
+      contextual_enabled: false, automatic_downloads: false, detection_engine: engine,
+      nemo_profile: "reference", nemo_llm: "qwen_2_5_1_5b",
+    };
+    vi.mocked(service.modelStatus).mockImplementation(async () => ({
+      state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+      contextual: { cache: { state: "ready" }, runtime_available: true, ...preferences },
+    }));
+    service.setModelPreferences = vi.fn(async next => { preferences = next; });
+  }
+
+  it("uses M8 by default and persists the explicitly selected NeMo profile when other model settings change", async () => {
+    const service = backend();
+    withEngine(service, "m8");
+    await openFirst(service);
+    fireEvent.click(screen.getByText("Options"));
+    const engine = await screen.findByLabelText<HTMLSelectElement>("Moteur utilisé pour les prochains documents");
+    expect(engine.value).toBe("m8");
+    expect(screen.queryByLabelText("Profil NeMo")).toBeNull();
+    expect(screen.queryByLabelText("Profil de génération NeMo")).toBeNull();
+
+    fireEvent.change(engine, { target: { value: "nemo" } });
+    const profile = await screen.findByLabelText<HTMLSelectElement>("Profil NeMo");
+    expect(profile.value).toBe("reference");
+    expect(screen.getByLabelText<HTMLSelectElement>("Modèle de langue NeMo").value).toBe("qwen_2_5_1_5b");
+
+    fireEvent.change(profile, { target: { value: "legal_fr" } });
+    await waitFor(() => expect(profile.value).toBe("legal_fr"));
+    const generation = screen.getByLabelText<HTMLSelectElement>("Profil de génération NeMo");
+    expect(generation.value).toBe("reference");
+    fireEvent.change(generation, { target: { value: "qwen_compact" } });
+    await waitFor(() => expect(generation.value).toBe("qwen_compact"));
+    fireEvent.click(screen.getByLabelText("Autoriser les téléchargements automatiques de modèles"));
+    await waitFor(() => expect(service.setModelPreferences).toHaveBeenLastCalledWith(expect.objectContaining({
+      automatic_downloads: true, detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm: "qwen_2_5_1_5b",
+      nemo_prompt_profile: "qwen_compact",
+    })));
+    fireEvent.change(generation, { target: { value: "reference" } });
+    await waitFor(() => expect(generation.value).toBe("reference"));
+  });
+
+  it("shows scoped NeMo progress and never opens a prior review after an incomplete analysis", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    let fail!: (error: unknown) => void;
+    vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    act(() => progress({ selection, importId: 7, stage: "nemo_validate", completed: 2, total: 3 }));
+    const bar = await screen.findByRole<HTMLProgressElement>("progressbar", { name: "Validation locale NeMo…" });
+    expect(bar.max).toBe(3);
+    expect(bar.value).toBe(2);
+
+    act(() => progress({ selection: secondView.selection, importId: 9, stage: "nemo_augment" }));
+    act(() => progress({ selection, importId: 6, stage: "nemo_augment" }));
+    expect(screen.queryByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" })).toBeNull();
+    expect(screen.queryByRole("main", { name: "Vérifier le document" })).toBeNull();
+
+    act(() => fail("nemo_analysis_incomplete"));
+    expect(await screen.findByText(/Aucun export n’est possible pour cette analyse/)).toBeTruthy();
+    expect(service.review).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("cancels the exact NeMo import without exposing review or export", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    let fail!: (error: unknown) => void;
+    vi.mocked(service.pickDocument).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    act(() => progress({ selection, importId: 11, stage: "nemo_augment" }));
+    const pending = await screen.findByRole("progressbar", { name: "Recherche de mentions manquées avec NeMo…" });
+    expect(pending.hasAttribute("value")).toBe(false);
+    fireEvent.click(button("Annuler l’import"));
+    await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 11));
+    await screen.findByRole("progressbar", { name: "Annulation en cours…" });
+    act(() => fail("import_cancelled"));
+    expect(await screen.findByText("Import annulé.")).toBeTruthy();
+    expect(service.review).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("cancels a NeMo analysis of approved OCR text without losing the user’s corrections", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    let fail!: (error: unknown) => void;
+    service.approveOcrReview = vi.fn(() => new Promise<CaseReview>((_, reject) => { fail = reject; }));
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(ocrResult({
+      sessionId: 6, pageVersion: 1, page: 0, pageCount: 1, image: "AA==", coverage: "needs_review",
+      lines: [{ text: "Texte synthétique", bounds: [0.1, 0.1, 0.8, 0.2] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const ocr = within(await screen.findByRole("region", { name: "Vérifier le texte du document" }));
+    const editor = ocr.getByRole<HTMLTextAreaElement>("textbox", { name: "Texte reconnu" });
+    fireEvent.change(editor, { target: { value: "Texte synthétique corrigé" } });
+    fireEvent.click(button("Pseudonymiser le document"));
+    await waitFor(() => expect(service.approveOcrReview).toHaveBeenCalled());
+    act(() => progress({ selection, importId: 17, stage: "nemo_detect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler l’import" }));
+    await waitFor(() => expect(service.cancelImport).toHaveBeenCalledWith(selection, 17));
+    act(() => fail("import_cancelled"));
+    expect(await screen.findByText("Analyse annulée. Vos corrections sont conservées.")).toBeTruthy();
+    expect(editor.value).toBe("Texte synthétique corrigé");
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("labels a completed NeMo review with its profile and does not open a second M8 assistance path", async () => {
+    const service = backend();
+    withEngine(service, "nemo");
+    service.assistance = { start: vi.fn(), poll: vi.fn(), cancel: vi.fn() };
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, detectionEngine: "nemo", nemoProfile: "legal_fr",
+      entities: [{ index: 0, start: 5, end: 13, category: "sensitive_data", source: "model" }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    expect(await screen.findByText("Moteur NeMo-compatible · Profil juridique français")).toBeTruthy();
+    expect(screen.queryByText(/Pistes du modèle local à vérifier/)).toBeNull();
+    expect(service.assistance.start).not.toHaveBeenCalled();
+    expect(service.approve).not.toHaveBeenCalled();
+  });
 });

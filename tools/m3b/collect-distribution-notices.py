@@ -35,9 +35,13 @@ def cargo(*args):
     return subprocess.check_output(["cargo", *args], cwd=ROOT, encoding="utf-8")
 
 
-def linked_packages():
+def linked_packages(cuda_worker=False):
     packages = {}
-    for meta_args, tree_args in WINDOWS_GRAPHS:
+    graphs = list(WINDOWS_GRAPHS)
+    if cuda_worker:
+        worker = ["--manifest-path", "tools/qwen-cuda-worker/Cargo.toml"]
+        graphs.append((worker, worker))
+    for meta_args, tree_args in graphs:
         meta = json.loads(cargo("metadata", "--locked", "--format-version", "1",
                                 "--filter-platform", WINDOWS, *meta_args))
         tree = cargo("tree", "--locked", "--target", WINDOWS, "-e", "normal,no-proc-macro",
@@ -161,6 +165,7 @@ def install_webview_loader_notices(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--cuda-worker", action="store_true")
     args = parser.parse_args()
     out = args.destination
     out.mkdir(parents=True)
@@ -168,7 +173,7 @@ def main():
     pins = {name: group["notices"] for group in groups for name in group["packages"]}
     shutil.copyfile(ROOT / "tools/m3b/licenses/windows-upstream-notice-pins.json",
                     out / "windows-upstream-notice-pins.json")
-    packages = linked_packages()
+    packages = linked_packages(args.cuda_worker)
     package_names = {f"{p['name']}-{p['version']}" for p in packages}
     native_notices = {"nsis-3.10", "nsis-tauri-utils-0.6.1"}
     downloads = {(pin["url"], pin["sha256"], 256 * 1024)
@@ -177,6 +182,22 @@ def main():
         list(pool.map(lambda spec: pinned_bytes(*spec), sorted(downloads)))
     rows = []
     missing = []
+    # The qualified NeMo port is now linked into the native application.
+    # Its first-party path dependency is not returned by linked_packages().
+    if "pcre2-sys-0.2.10" in package_names:
+        nemo_notice_root = ROOT / "tools/nemo-compatible/licenses"
+        for folder, filename, project, license_name, source in (
+            ("nemo-anonymizer", "NeMo-Anonymizer-Apache-2.0.txt", "NeMo Anonymizer port",
+             "Apache-2.0",
+             "https://github.com/NVIDIA-NeMo/Anonymizer/tree/9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9"),
+            ("pcre2-10.46", "PCRE2-10.46-LICENCE.md", "PCRE2 10.46 (vendored by pcre2-sys)",
+             "BSD-3-Clause WITH PCRE2-exception",
+             "https://github.com/PCRE2Project/pcre2/blob/b2bd4254b379b9d7dc9a3dda060a7e27009ccdff/LICENCE.md"),
+        ):
+            dest = out / "native" / folder
+            names = copy_paths(nemo_notice_root, [nemo_notice_root / filename], dest)
+            rows.append({"package": project, "ecosystem": "native", "license": license_name,
+                         "source": source, "notices": [f"native/{folder}/{n}" for n in names]})
     for p in packages:
         name = f"{p['name']}-{p['version']}"
         dest = out / "rust" / name
