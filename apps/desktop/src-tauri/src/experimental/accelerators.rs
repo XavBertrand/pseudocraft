@@ -123,7 +123,7 @@ impl Runtime {
                 && settings.automatic_downloads
                 && (role != model_cache::AcceleratorPack::CudaQwen
                     || settings.needs_contextual_model()
-                    || settings.needs_nemo_model())
+                    || settings.needs_nemo_llm())
         };
         if allowed() {
             let _ = model_cache::accelerator(role, allowed, |_, _| {});
@@ -164,7 +164,15 @@ impl State {
 
     fn qwen_device_report(&self) -> DeviceStatus {
         let (requested, reason) = self.qwen_policy();
-        if self.model_preferences().needs_nemo_model()
+        let settings = self.model_preferences();
+        if settings.needs_nemo_model() && !settings.needs_nemo_llm() {
+            return DeviceStatus {
+                requested,
+                used: None,
+                fallback: None,
+            };
+        }
+        if settings.needs_nemo_llm()
             && let Ok(status) = self.nemo_qwen_device.try_lock()
         {
             return status.unwrap_or(DeviceStatus {
@@ -215,6 +223,10 @@ impl State {
             _ => None,
         };
         (requested, reason)
+    }
+
+    pub(super) fn nemo_detection_device(&self) -> DevicePreference {
+        self.qwen_policy().0
     }
 
     #[cfg(not(test))]

@@ -684,6 +684,72 @@ pub fn apply_validation_admission(
     if !responses.is_empty() {
         return Err("validation responses do not match request inventories".into());
     }
+    finish_admission(
+        observations,
+        source_view,
+        policy,
+        constrained_labels,
+        regex_evidence_candidates,
+        |obs| match str_(obs, "admission_route")? {
+            "direct_acceptance" => admit_direct(obs),
+            "llm_validation" => admitted
+                .remove(&key(obs)?)
+                .ok_or("LLM observation did not receive a validation inventory".into()),
+            _ => Err("unknown admission route".into()),
+        },
+    )
+}
+
+fn admit_direct(obs: &Value) -> Result<Value> {
+    let reason = if str_(obs, "source_kind")? == "augmenter" {
+        "augmenter_output"
+    } else {
+        "direct_acceptance"
+    };
+    admission(obs, "accepted", Some(str_(obs, "label")?), reason)
+}
+
+pub(crate) fn apply_without_llm(
+    observations: &[Value],
+    source_view: &Value,
+    policy: &Value,
+    constrained_labels: &[String],
+) -> Result<Vec<Value>> {
+    let source_ref = field(source_view, "source_text_ref")?;
+    let mut keys = BTreeSet::new();
+    for obs in observations {
+        if field(obs, "source_text_ref")? != source_ref || !keys.insert(key(obs)?) {
+            return Err("foreign or duplicate detector observation".into());
+        }
+    }
+    finish_admission(
+        observations,
+        source_view,
+        policy,
+        constrained_labels,
+        &[],
+        |obs| match str_(obs, "admission_route")? {
+            "direct_acceptance" => admit_direct(obs),
+            "llm_validation" => admission(
+                obs,
+                "fallback_protected",
+                Some(str_(obs, "label")?),
+                "llm_disabled_review",
+            ),
+            _ => Err("unknown admission route".into()),
+        },
+    )
+}
+
+fn finish_admission<'a>(
+    observations: &'a [Value],
+    source_view: &Value,
+    policy: &Value,
+    constrained_labels: &[String],
+    regex_evidence_candidates: &[Value],
+    mut admit: impl FnMut(&'a Value) -> Result<Value>,
+) -> Result<Vec<Value>> {
+    let source_ref = field(source_view, "source_text_ref")?;
     let allow = policy
         .get("allowed_labels")
         .filter(|p| !p.is_null())
@@ -696,21 +762,7 @@ pub fn apply_validation_admission(
         .unwrap_or_default();
     let mut results = Vec::new();
     for obs in observations {
-        let route = str_(obs, "admission_route")?;
-        let decision = match route {
-            "direct_acceptance" => {
-                let reason = if str_(obs, "source_kind")? == "augmenter" {
-                    "augmenter_output"
-                } else {
-                    "direct_acceptance"
-                };
-                admission(obs, "accepted", Some(str_(obs, "label")?), reason)?
-            }
-            "llm_validation" => admitted
-                .remove(&key(obs)?)
-                .ok_or("LLM observation did not receive a validation inventory")?,
-            _ => return Err("unknown admission route".into()),
-        };
+        let decision = admit(obs)?;
         results.push(eligible(obs, decision, allow.as_ref(), &deny)?);
     }
     let constrained = label_set(constrained_labels);
@@ -772,6 +824,47 @@ mod tests {
             "label":label,"source_text_ref":source(),"source_kind":kind,"source_instance":"fixture","admission_route":route})
     }
     const L: &str = "llm_validation";
+    #[test]
+    fn disabled_llm_retains_the_regex_gate_and_marks_fallback_without_keep() {
+        let observations = [
+            obs(
+                "critical",
+                (0, 3),
+                "abc",
+                "email",
+                "regex_builtin",
+                "direct_acceptance",
+            ),
+            obs(
+                "unverified",
+                (4, 7),
+                "def",
+                "email",
+                "initial_detector",
+                "llm_validation",
+            ),
+            obs(
+                "name",
+                (8, 11),
+                "Eve",
+                "first_name",
+                "initial_detector",
+                "llm_validation",
+            ),
+        ];
+        let result = apply_without_llm(
+            &observations,
+            &view(11),
+            &json!({"allowed_labels": ["email","first_name"]}),
+            &["email".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(result[0]["status"], "accepted");
+        assert_eq!(result[1]["reason"], "missing_regex_evidence");
+        assert_eq!(result[2]["status"], "fallback_protected");
+        assert_eq!(result[2]["reason"], "llm_disabled_review");
+    }
+
     #[test]
     fn conflict_group_is_not_split_and_view_positions_are_python_chars() {
         let o = vec![

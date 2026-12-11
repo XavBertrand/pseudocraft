@@ -29,7 +29,7 @@ pub struct NemoModelPaths {
     pub tokenizer: PathBuf,
     /// Reuse PseudoCraft's version- and digest-checked ONNX runtime.
     pub ort_library: PathBuf,
-    pub qwen: PathBuf,
+    pub qwen: Option<PathBuf>,
 }
 
 /// Verified, absolute CUDA worker path and the shared native VRAM budget.
@@ -199,6 +199,7 @@ pub struct NemoAnalysis {
     /// Independently checked UTF-8 view. No classification or remapping here.
     pub entities: Vec<NemoEntity>,
     pub windows_examined: usize,
+    pub llm_enabled: bool,
     pub validation_calls: usize,
     pub augmentation_calls: usize,
     /// Unanchored items rejected by the last NeMo repair attempt are not
@@ -296,6 +297,26 @@ pub fn analyze_on_device(
     )
 }
 
+/// Deliberately disable both LLM stages; this is never an error fallback.
+pub fn analyze_without_llm(
+    source: &str,
+    models: &NemoModelPaths,
+    cancel: &AtomicBool,
+    progress: impl FnMut(NemoProgress),
+    requested: DevicePreference,
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    analyze_with_completion(
+        source,
+        models,
+        None,
+        cancel,
+        progress,
+        |_| {},
+        Some(requested),
+        |_, _| Err(NemoRuntimeError::InvalidInput),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_optional_device(
     source: &str,
@@ -307,6 +328,10 @@ fn analyze_optional_device(
     mut device: Option<NemoQwenBackend>,
     mut report_device: impl FnMut(DeviceStatus),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
+    let qwen = models
+        .qwen
+        .as_deref()
+        .ok_or(NemoRuntimeError::ModelUnavailable)?;
     let ort_policy = device.as_ref().map(|backend| backend.requested);
     let mut worker = None;
     let mut model = None;
@@ -336,7 +361,7 @@ fn analyze_optional_device(
     analyze_with_completion(
         source,
         models,
-        profile,
+        Some(profile),
         cancel,
         |mut event| {
             if matches!(event.stage, NemoStage::Validation | NemoStage::Augmentation) {
@@ -363,7 +388,7 @@ fn analyze_optional_device(
                         && let Some(candidate) = device.cuda.take()
                     {
                         match CudaWorker::spawn_nemo(
-                            &models.qwen,
+                            qwen,
                             &candidate.path,
                             candidate.memory_budget_bytes,
                             candidate.cuda_ordinal,
@@ -402,7 +427,7 @@ fn analyze_optional_device(
                 if model.is_none() {
                     #[cfg(feature = "nemo-qualification")]
                     let load_start = std::time::Instant::now();
-                    let loaded = NemoQwen::load(&models.qwen, profile.model);
+                    let loaded = NemoQwen::load(qwen, profile.model);
                     #[cfg(feature = "nemo-qualification")]
                     eprintln!(
                         "Windows NeMo synthetic qualification: phase={_stage:?} attempt={attempt} model_load_ms={} loaded={}",
@@ -506,7 +531,7 @@ pub fn analyze_truncated_augmentation_witness(
     analyze_with_completion(
         source,
         models,
-        &NemoLlmProfile::default(),
+        Some(&NemoLlmProfile::default()),
         &AtomicBool::new(false),
         |_| {},
         failure_report,
@@ -542,7 +567,7 @@ pub fn analyze_truncated_augmentation_witness(
 fn analyze_with_completion(
     source: &str,
     models: &NemoModelPaths,
-    profile: &NemoLlmProfile,
+    profile: Option<&NemoLlmProfile>,
     cancel: &AtomicBool,
     mut progress: impl FnMut(NemoProgress),
     mut failure_report: impl FnMut(NemoFailureContext),
@@ -553,7 +578,9 @@ fn analyze_with_completion(
     if cancelled() {
         return Err(NemoRuntimeError::Cancelled);
     }
-    profile.validate()?;
+    if let Some(profile) = profile {
+        profile.validate()?;
+    }
     if source.is_empty() || source.contains('\0') {
         return Err(NemoRuntimeError::InvalidInput);
     }
@@ -578,47 +605,63 @@ fn analyze_with_completion(
     } else {
         (None, None)
     };
-    let result = native::analyze_with_backend(
-        source,
-        &models.graph_dir,
-        &models.tokenizer,
-        "French legal documents",
-        profile.prompt_profile,
-        &cancelled,
-        &mut progress,
-        cuda.as_ref().map(|(device, cap, _)| (*device, *cap)),
-        &mut |used| {
-            use native::DetectionBackend;
-            if ort_policy.is_none() {
-                return;
+    let mut report_backend = |used| {
+        use native::DetectionBackend;
+        if ort_policy.is_none() {
+            return;
+        }
+        let (backend, fallback) = match used {
+            DetectionBackend::Cuda => (InferenceBackend::Cuda, None),
+            DetectionBackend::CudaInitializationFailed => (
+                InferenceBackend::Cpu,
+                Some(CpuFallback::InitializationFailed),
+            ),
+            DetectionBackend::CudaExecutionFailed => {
+                (InferenceBackend::Cpu, Some(CpuFallback::ExecutionFailed))
             }
-            let (backend, fallback) = match used {
-                DetectionBackend::Cuda => (InferenceBackend::Cuda, None),
-                DetectionBackend::CudaInitializationFailed => (
-                    InferenceBackend::Cpu,
-                    Some(CpuFallback::InitializationFailed),
-                ),
-                DetectionBackend::CudaExecutionFailed => {
-                    (InferenceBackend::Cpu, Some(CpuFallback::ExecutionFailed))
+            DetectionBackend::Cpu => (InferenceBackend::Cpu, no_cuda),
+        };
+        ort_session::report_nemo_detection(Some(backend), fallback);
+    };
+    let cuda = cuda.as_ref().map(|(device, cap, _)| (*device, *cap));
+    let result = if let Some(profile) = profile {
+        native::analyze_with_backend(
+            source,
+            &models.graph_dir,
+            &models.tokenizer,
+            "French legal documents",
+            profile.prompt_profile,
+            &cancelled,
+            &mut progress,
+            cuda,
+            &mut report_backend,
+            |stage, prompt| {
+                let completion = complete(stage, prompt);
+                match completion.as_ref() {
+                    Ok(response) => match stage {
+                        Stage::Validation => {
+                            validation_unfinished |= response.finish_reason != "stop"
+                        }
+                        Stage::Augmentation => {
+                            augmentation_unfinished = response.finish_reason != "stop"
+                        }
+                    },
+                    Err(error) => failure = Some(*error),
                 }
-                DetectionBackend::Cpu => (InferenceBackend::Cpu, no_cuda),
-            };
-            ort_session::report_nemo_detection(Some(backend), fallback);
-        },
-        |stage, prompt| {
-            let completion = complete(stage, prompt);
-            match completion.as_ref() {
-                Ok(response) => match stage {
-                    Stage::Validation => validation_unfinished |= response.finish_reason != "stop",
-                    Stage::Augmentation => {
-                        augmentation_unfinished = response.finish_reason != "stop"
-                    }
-                },
-                Err(error) => failure = Some(*error),
-            }
-            completion.map_err(Into::into)
-        },
-    )
+                completion.map_err(Into::into)
+            },
+        )
+    } else {
+        native::analyze_without_llm(
+            source,
+            &models.graph_dir,
+            &models.tokenizer,
+            &cancelled,
+            &mut progress,
+            cuda,
+            &mut report_backend,
+        )
+    }
     .map_err(|error| {
         if cancelled() {
             NemoRuntimeError::Cancelled
@@ -672,6 +715,7 @@ fn analyze_with_completion(
         evidence: result.evidence,
         entities,
         windows_examined: result.windows_examined,
+        llm_enabled: profile.is_some(),
         validation_calls: result.validation_calls,
         augmentation_calls: result.augmentation_calls,
         grounding_rejections: result.grounding_rejections,
@@ -718,6 +762,52 @@ fn map_offsets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires pinned GLiNER2 graphs and ONNX Runtime; no Qwen asset"]
+    fn native_detector_runs_with_both_llm_stages_disabled_and_no_weights() {
+        let path = |name| PathBuf::from(std::env::var_os(name).expect("qualification asset path"));
+        let graph_dir = path("PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR");
+        let models = NemoModelPaths {
+            tokenizer: graph_dir.join("tokenizer.json"),
+            graph_dir,
+            ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
+            qwen: None,
+        };
+        let mut stages = Vec::new();
+        let text = "Maître Zoé Brune écrit à temoin@example.invalid.";
+        let report = analyze_without_llm(
+            text,
+            &models,
+            &AtomicBool::new(false),
+            |event| stages.push(event.stage),
+            DevicePreference::Cpu,
+        )
+        .unwrap();
+        assert!(!report.llm_enabled);
+        assert!(report.windows_examined > 0);
+        assert_eq!((report.validation_calls, report.augmentation_calls), (0, 0));
+        assert!(stages.contains(&NemoStage::Detection));
+        assert!(!stages.contains(&NemoStage::Validation));
+        assert!(!stages.contains(&NemoStage::Augmentation));
+        assert_eq!(stages.last(), Some(&NemoStage::Complete));
+        assert!(
+            report
+                .entities
+                .iter()
+                .any(|e| e.label == "email" && &text[e.start..e.end] == "temoin@example.invalid")
+        );
+        assert!(matches!(
+            analyze(
+                text,
+                &models,
+                &NemoLlmProfile::default(),
+                &AtomicBool::new(false),
+                |_| {}
+            ),
+            Err(NemoRuntimeError::ModelUnavailable)
+        ));
+    }
 
     #[test]
     fn qualification_classifies_only_known_pipeline_errors() {
@@ -781,7 +871,7 @@ mod tests {
             graph_dir: missing.clone(),
             tokenizer: missing.clone(),
             ort_library: missing.clone(),
-            qwen: missing,
+            qwen: Some(missing),
         };
         let result = analyze(
             "synthetic",

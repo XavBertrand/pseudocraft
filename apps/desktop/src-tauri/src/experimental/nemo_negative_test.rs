@@ -46,7 +46,7 @@ fn native_nemo_truncated_augmentation_refuses_export() {
             tokenizer: graph_dir.join("tokenizer.json"),
             graph_dir,
             ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
-            qwen: root.path().join("must-not-load-qwen.gguf"),
+            qwen: None,
         },
         failure_contexts: Vec::new(),
     };
@@ -90,7 +90,7 @@ fn native_nemo_long_qwen_diagnostic() {
             tokenizer: graph_dir.join("tokenizer.json"),
             graph_dir,
             ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
-            qwen: path("PSEUDOCRAFT_NEMO_TEST_QWEN"),
+            qwen: Some(path("PSEUDOCRAFT_NEMO_TEST_QWEN")),
         },
         &NemoLlmProfile::default(),
         &AtomicBool::new(false),

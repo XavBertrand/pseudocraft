@@ -115,6 +115,8 @@ pub struct Review {
     #[serde(skip_serializing_if = "Option::is_none")]
     nemo_profile: Option<anonym_core::inference::NemoProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    nemo_llm_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     nemo_mapping: Option<NemoMappingSummary>,
     filename: String,
     format: &'static str,
@@ -1217,6 +1219,7 @@ fn review_view(
         revision_id: revision_id.to_owned(),
         detection_engine: draft.report().nemo_profile().map(|_| "nemo"),
         nemo_profile: draft.report().nemo_profile(),
+        nemo_llm_enabled: draft.report().nemo_llm_enabled(),
         nemo_mapping,
         filename,
         format: if page_starts.is_some() { "pdf" } else { "txt" },

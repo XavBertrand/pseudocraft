@@ -93,6 +93,7 @@ impl TxtSession {
             crate::txt::identity::incompatible_full_names(text, &identifier_reviews);
         Ok(DetectionReport {
             nemo_profile: None,
+            nemo_llm_enabled: None,
             nemo_product_observations: Default::default(),
             entities,
             homonym_reviews,

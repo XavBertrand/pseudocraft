@@ -1075,6 +1075,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 {approved && <>{context && <span aria-hidden="true"> / </span>}{draft.filename}</>}</p>}
               {draft.detectionEngine === "nemo" && <p className="review-path">
                 {tr("Moteur NeMo-compatible", "NeMo-compatible engine")}
+                {draft.nemoLlmEnabled === false && tr(" · Sans Qwen", " · Without Qwen")}
+                {draft.nemoLlmEnabled === true && tr(" · Avec Qwen", " · With Qwen")}
                 {draft.nemoProfile === "legal_fr" && tr(" · Profil juridique français", " · French legal profile")}
                 {draft.nemoProfile === "reference" && tr(" · Profil de référence", " · Reference profile")}
                 {draft.nemoMapping && tr(

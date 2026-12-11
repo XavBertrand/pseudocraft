@@ -37,13 +37,15 @@ pub(super) fn inspect(
             model_preferences::NemoProfile::Reference => NemoProfile::Reference,
             model_preferences::NemoProfile::LegalFr => NemoProfile::LegalFr,
         };
-        let llm = match preferences.nemo_llm {
-            model_preferences::NemoLlm::Qwen2515b => NemoLlmProfile {
-                prompt_profile: preferences.nemo_prompt_profile,
-                ..NemoLlmProfile::default()
-            },
-            model_preferences::NemoLlm::Qwen34bInstruct2507 => NemoLlmProfile::qwen3_compact(),
-        };
+        let llm = preferences
+            .nemo_llm_enabled
+            .then(|| match preferences.nemo_llm {
+                model_preferences::NemoLlm::Qwen2515b => NemoLlmProfile {
+                    prompt_profile: preferences.nemo_prompt_profile,
+                    ..NemoLlmProfile::default()
+                },
+                model_preferences::NemoLlm::Qwen34bInstruct2507 => NemoLlmProfile::qwen3_compact(),
+            });
         let models = NemoModelPaths {
             tokenizer: graph_dir.join("tokenizer.json"),
             graph_dir,
@@ -56,6 +58,7 @@ pub(super) fn inspect(
             models,
             profile,
             llm,
+            detection_device: state.nemo_detection_device(),
             cancel: job.cancellation(),
             progress: |p| job.nemo_progress(window, p),
         })
@@ -103,7 +106,8 @@ struct Engine<'a, F> {
     state: &'a State,
     models: NemoModelPaths,
     profile: NemoProfile,
-    llm: NemoLlmProfile,
+    llm: Option<NemoLlmProfile>,
+    detection_device: anonym_core::inference::device::DevicePreference,
     cancel: &'a AtomicBool,
     progress: F,
 }
@@ -116,27 +120,38 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
     }
 
     fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
-        #[cfg(not(test))]
-        let result = nemo_runtime::analyze_on_device(
-            source,
-            &self.models,
-            &self.llm,
-            self.cancel,
-            &mut self.progress,
-            self.state.nemo_qwen_backend(),
-            |status| self.state.note_nemo_qwen_backend(status),
-        );
-        #[cfg(test)]
-        let result = nemo_runtime::analyze_with_failure_report(
-            source,
-            &self.models,
-            &self.llm,
-            self.cancel,
-            &mut self.progress,
-            |context| {
-                eprintln!("Windows NeMo synthetic qualification: failure_context={context:?}")
-            },
-        );
+        let result = if let Some(llm) = &self.llm {
+            #[cfg(not(test))]
+            let configured = nemo_runtime::analyze_on_device(
+                source,
+                &self.models,
+                llm,
+                self.cancel,
+                &mut self.progress,
+                self.state.nemo_qwen_backend(),
+                |status| self.state.note_nemo_qwen_backend(status),
+            );
+            #[cfg(test)]
+            let configured = nemo_runtime::analyze_with_failure_report(
+                source,
+                &self.models,
+                llm,
+                self.cancel,
+                &mut self.progress,
+                |context| {
+                    eprintln!("Windows NeMo synthetic qualification: failure_context={context:?}")
+                },
+            );
+            configured
+        } else {
+            nemo_runtime::analyze_without_llm(
+                source,
+                &self.models,
+                self.cancel,
+                &mut self.progress,
+                self.detection_device,
+            )
+        };
         finish_native_analysis(self.profile, result)
     }
 }
@@ -156,6 +171,7 @@ fn finish_native_analysis(
     })?;
     Ok(Some(NemoOutput {
         profile,
+        llm_enabled: analysis.llm_enabled,
         entities: analysis
             .entities
             .into_iter()

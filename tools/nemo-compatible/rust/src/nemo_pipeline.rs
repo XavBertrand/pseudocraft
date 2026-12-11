@@ -156,6 +156,90 @@ pub fn run_document(
     )
 }
 
+struct Observations {
+    source_view: Value,
+    active: Vec<String>,
+    regex: nemo_regex::RegexResult,
+    policy: Value,
+    observations: Vec<Value>,
+}
+
+fn initial_observations(document: &Document, seed: &Value) -> Result<Observations> {
+    let source_view = full_view(document);
+    let source_ref = &source_view["source_text_ref"];
+    let mut active = document
+        .allowed_labels
+        .clone()
+        .unwrap_or_else(|| document.detector.labels.clone());
+    active.retain(|label| !document.excluded_labels.contains(label));
+    let regex = nemo_regex::detect(
+        &document.text,
+        source_ref,
+        &active,
+        document.builtin_regexes,
+        &document.regex_overrides,
+    )?;
+    let constrained = &regex.constrained_labels;
+    let policy = json!({"allowed_labels":document.allowed_labels,"excluded_labels":document.excluded_labels});
+    let mut observations = Vec::new();
+    extend_observations(seed, &source_view, &mut observations)?;
+    // The pinned detector rejects these labels from its result after allocating observation IDs.
+    observations.retain(|o| {
+        o["label"]
+            .as_str()
+            .is_none_or(|l| !constrained.contains(&n6::normalize_candidate_label(l)))
+    });
+    for result in &regex.detection_results {
+        extend_observations(result, &source_view, &mut observations)?;
+    }
+    Ok(Observations {
+        source_view,
+        active,
+        regex,
+        policy,
+        observations,
+    })
+}
+
+// Explicit alternate mode. No requests, responses, prompts or invented Keep
+// decisions. The same label/regex constraints and final reconciliation apply.
+pub(crate) fn run_document_without_llm(document: &Document, seed: &Value) -> Result<Value> {
+    let Observations {
+        source_view,
+        regex,
+        policy,
+        observations,
+        ..
+    } = initial_observations(document, seed)?;
+    let admissions = validation::apply_without_llm(
+        &observations,
+        &source_view,
+        &policy,
+        &regex.constrained_labels,
+    )?;
+    let seeds = materialize(&document.text, &observations, &admissions)?;
+    let seed_evidence = serde_json::to_value(&seeds)?;
+    let final_result = n6::merge_and_finalize(
+        seeds,
+        Vec::new(),
+        document.allowed_labels.as_deref(),
+        &document.excluded_labels,
+    )?;
+    Ok(json!({
+        "id": document.id,
+        "llm_enabled": false,
+        "_regex_detection_results": regex.detection_results,
+        "_regex_validation_trace": regex.validation_trace,
+        "_validation_request_inventories": [],
+        "validator_responses": [],
+        "_admission_results": { "results": admissions },
+        "_admitted_candidates": { "candidates": seed_evidence },
+        "_augmentation_attempts": { "attempts": [] },
+        "_reconciled_candidates": { "candidates": final_result.reconciled },
+        "final_entities": final_result.final_entities,
+    }))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_document_with_progress(
     document: &Document,
@@ -177,38 +261,19 @@ pub(crate) fn run_document_with_progress(
             backend: None,
         })
     };
-    let source_view = full_view(document);
-    let source_ref = &source_view["source_text_ref"];
-    let mut active = document
-        .allowed_labels
-        .clone()
-        .unwrap_or_else(|| document.detector.labels.clone());
-    active.retain(|label| !document.excluded_labels.contains(label));
-    let regex = nemo_regex::detect(
-        &document.text,
-        source_ref,
-        &active,
-        document.builtin_regexes,
-        &document.regex_overrides,
-    )?;
+    let Observations {
+        source_view,
+        active,
+        regex,
+        policy,
+        observations,
+    } = initial_observations(document, seed)?;
     let constrained = &regex.constrained_labels;
     let active_model: Vec<_> = active
         .iter()
         .filter(|label| !constrained.contains(label))
         .cloned()
         .collect();
-    let policy = json!({"allowed_labels":document.allowed_labels,"excluded_labels":document.excluded_labels});
-    let mut observations = Vec::new();
-    extend_observations(seed, &source_view, &mut observations)?;
-    // The pinned detector rejects these labels from its result after allocating observation IDs.
-    observations.retain(|o| {
-        o["label"]
-            .as_str()
-            .is_none_or(|l| !constrained.contains(&n6::normalize_candidate_label(l)))
-    });
-    for result in &regex.detection_results {
-        extend_observations(result, &source_view, &mut observations)?;
-    }
     let notation = validation::choose_tag_notation(&document.text);
     use crate::{nemo_wire::PromptProfile, qwen_compact};
     let template = match profile {
@@ -475,6 +540,36 @@ pub fn replay_dataset(suite: &Dataset) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabled_llm_preserves_deterministic_admissions_and_marks_unvalidated_observations() {
+        let source = "Émile écrit à test@example.invalid.";
+        let doc = Document::native(source, vec!["first_name".into(), "email".into()]);
+        let seed = json!({
+            "detection_result_id":"r1",
+            "source_view":full_view(&doc),
+            "source_instance":"gliner-pii-detector",
+            "source_kind":"initial_detector",
+            "observations":[{
+                "detection_result_id":"r1","observation_id":"o1",
+                "source_text_ref":source_ref(&doc.id),"value":"Émile","label":"first_name",
+                "start_position":0,"end_position":5,"source_kind":"initial_detector",
+                "source_instance":"gliner-pii-detector","admission_route":"llm_validation",
+                "native_score":0.95
+            }],
+        });
+        let result = run_document_without_llm(&doc, &seed).unwrap();
+        assert_eq!(result["llm_enabled"], false);
+        assert_eq!(result["_validation_request_inventories"], json!([]));
+        assert_eq!(result["_augmentation_attempts"]["attempts"], json!([]));
+        let admissions = result["_admission_results"]["results"].as_array().unwrap();
+        assert_eq!(admissions[0]["status"], "fallback_protected");
+        assert_eq!(admissions[0]["reason"], "llm_disabled_review");
+        let entities = result["final_entities"]["entities"].as_array().unwrap();
+        assert_eq!(entities[0]["value"], "Émile");
+        assert_eq!(entities[0]["source"], "fallback");
+        assert!(entities.iter().any(|e| e["label"] == "email"));
+    }
+
     #[test]
     fn raw_parse_restarts_and_duplicate_alias_retry_are_independent() {
         let mut script = std::collections::VecDeque::from([

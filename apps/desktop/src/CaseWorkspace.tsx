@@ -278,7 +278,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     }
     void readModel();
     return () => { watching = false; clearTimeout(timer); };
-  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm]);
+  }, [backend, modelWorking, storageReady, model.contextual?.automatic_downloads, model.contextual?.contextual_enabled, model.contextual?.augmentation_enabled, model.contextual?.provision_orientation, model.contextual?.provision_tables, model.contextual?.detection_engine, model.contextual?.nemo_llm, model.contextual?.nemo_llm_enabled]);
 
   async function open(id: string | null) {
     if (caseSelectionBlocked || id === selectionRef.current?.caseId) return;

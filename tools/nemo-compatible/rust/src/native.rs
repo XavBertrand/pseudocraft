@@ -2,7 +2,9 @@
 //! This adapter does not perform I/O besides loading locally verified model files.
 use super::{
     Result, infer, n6,
-    nemo_pipeline::{Document, full_view, run_document_with_progress, source_ref},
+    nemo_pipeline::{
+        Document, full_view, run_document_with_progress, run_document_without_llm, source_ref,
+    },
     nemo_wire::{Completion, PromptProfile, Recipes, Stage},
     prepare::{Processor, labels, windows},
 };
@@ -112,7 +114,58 @@ pub fn analyze_with_backend(
     progress: &mut dyn FnMut(NemoProgress),
     cuda: Option<(i32, usize)>,
     backend: &mut dyn FnMut(DetectionBackend),
-    mut provider: impl FnMut(Stage, &str) -> Result<Completion>,
+    provider: impl FnMut(Stage, &str) -> Result<Completion>,
+) -> Result<NativeResult> {
+    analyze_inner(
+        source,
+        graph_dir,
+        tokenizer,
+        data_summary,
+        profile,
+        cancelled,
+        progress,
+        cuda,
+        backend,
+        Some(provider),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_without_llm(
+    source: &str,
+    graph_dir: &Path,
+    tokenizer: &Path,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(NemoProgress),
+    cuda: Option<(i32, usize)>,
+    backend: &mut dyn FnMut(DetectionBackend),
+) -> Result<NativeResult> {
+    analyze_inner(
+        source,
+        graph_dir,
+        tokenizer,
+        "",
+        PromptProfile::Reference,
+        cancelled,
+        progress,
+        cuda,
+        backend,
+        None::<fn(Stage, &str) -> Result<Completion>>,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_inner(
+    source: &str,
+    graph_dir: &Path,
+    tokenizer: &Path,
+    data_summary: &str,
+    profile: PromptProfile,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(NemoProgress),
+    cuda: Option<(i32, usize)>,
+    backend: &mut dyn FnMut(DetectionBackend),
+    provider: Option<impl FnMut(Stage, &str) -> Result<Completion>>,
 ) -> Result<NativeResult> {
     let check = || -> Result<()> {
         if cancelled() {
@@ -256,31 +309,36 @@ pub fn analyze_with_backend(
     let mut augmentation_calls = 0;
     let mut validation_truncated = false;
     let mut augmentation_truncated = false;
-    let mut report = run_document_with_progress(
-        &doc,
-        &seed,
-        data_summary,
-        &recipes,
-        profile,
-        progress,
-        |stage, prompt| {
-            check()?;
-            let count = match stage {
-                Stage::Validation => &mut validation_calls,
-                Stage::Augmentation => &mut augmentation_calls,
-            };
-            let result = provider(stage, prompt)?;
-            check()?;
-            *count += 1;
-            if stage == Stage::Validation {
-                validation_truncated |= result.finish_reason != "stop";
-            } else {
-                // A successful repair can supersede an earlier truncated generation.
-                augmentation_truncated = result.finish_reason != "stop";
-            }
-            Ok(result)
-        },
-    )?;
+    let llm_enabled = provider.is_some();
+    let mut report = if let Some(mut provider) = provider {
+        run_document_with_progress(
+            &doc,
+            &seed,
+            data_summary,
+            &recipes,
+            profile,
+            progress,
+            |stage, prompt| {
+                check()?;
+                let count = match stage {
+                    Stage::Validation => &mut validation_calls,
+                    Stage::Augmentation => &mut augmentation_calls,
+                };
+                let result = provider(stage, prompt)?;
+                check()?;
+                *count += 1;
+                if stage == Stage::Validation {
+                    validation_truncated |= result.finish_reason != "stop";
+                } else {
+                    // A successful repair can supersede an earlier truncated generation.
+                    augmentation_truncated = result.finish_reason != "stop";
+                }
+                Ok(result)
+            },
+        )?
+    } else {
+        run_document_without_llm(&doc, &seed)?
+    };
     check()?;
     let grounding_rejections = report["_augmentation_attempts"]["attempts"]
         .as_array()
@@ -292,6 +350,7 @@ pub fn analyze_with_backend(
     // Keep detector evidence and admission/conflict diagnostics local, but do
     // not retain raw generations at the product boundary.
     report.remove("completions");
+    report.insert("llm_enabled".into(), json!(llm_enabled));
     report.insert("_seed_detection_result".into(), seed);
     let final_entities = serde_json::from_value(
         report

@@ -80,6 +80,7 @@ export interface ModelPreferences {
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
   nemo_llm?: NemoLlm;
+  nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
 }
 type AcceleratorProbe = { state: "checking" | "forced_cpu" | "available" | "unavailable" };
@@ -166,6 +167,7 @@ export interface ReviewAssistance {
 export interface ReviewDraft {
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
+  nemoLlmEnabled?: boolean;
   nemoMapping?: { nativeEntities: number; preservedByProfile: number; coveredByIndependentRule: number };
   augmentation?: AugmentationAdvice;
   token: string;

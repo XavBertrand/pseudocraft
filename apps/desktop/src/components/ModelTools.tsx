@@ -64,7 +64,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const [saving, setSaving] = useState(false);
   const contextual = model.contextual;
   const nemoSelected = contextual?.detection_engine === "nemo";
-  const qwen3Selected = nemoSelected && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
+  const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
+  const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
     if (!contextual || !onPreferences) return;
     setSaving(true);
@@ -78,6 +79,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         ...(contextual.inference_device !== undefined && { inference_device: contextual.inference_device }),
         ...(contextual.detection_engine !== undefined && { detection_engine: contextual.detection_engine }),
         ...(contextual.nemo_profile !== undefined && { nemo_profile: contextual.nemo_profile }),
+        ...(contextual.nemo_llm_enabled !== undefined && { nemo_llm_enabled: contextual.nemo_llm_enabled }),
         ...(contextual.nemo_llm !== undefined && { nemo_llm: contextual.nemo_llm }),
         ...(contextual.nemo_prompt_profile !== undefined && { nemo_prompt_profile: contextual.nemo_prompt_profile }),
         ...patch,
@@ -118,6 +120,11 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             <option value="legal_fr">Juridique français</option>
           </select>
         </label>
+        <label><input type="checkbox" checked={nemoLlmEnabled}
+          onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />
+          Activer la validation et la recherche complémentaire avec Qwen
+        </label>
+        {nemoLlmEnabled && <>
         <label>Modèle de langue NeMo
           <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
             void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>
@@ -142,7 +149,9 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             <option value="qwen_compact">Génération optimisée pour Qwen</option>
           </select>
         </label>}
-        <p>NeMo nécessite GLiNER2 et le modèle de langue local. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
+        </>}
+        {!nemoLlmEnabled && <p>NeMo sans Qwen : détection GLiNER2 et règles locales. Les propositions non validées restent à examiner.</p>}
+        <p>Ce réglage vaut pour les prochains documents. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
       </>}
     </fieldset>}
     {model.nemo && <div aria-label="GLiNER2 pour NeMo">
@@ -168,7 +177,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         Préparer automatiquement l’aide à la lecture des tableaux
       </label>
     </fieldset>}
-    {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
+    {(!nemoSelected || nemoLlmEnabled) && contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
       <legend>{nemoSelected ? "Assistance contextuelle de M8" : "Assistance contextuelle facultative"}</legend>
       <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
         onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
@@ -183,7 +192,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         : (!nemoSelected || qwen3Selected) && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"
         : contextual.cache.state === "ready" ? "Modèle local vérifié"
         : contextual.cache.state === "loading" || contextual.cache.state === "downloading" ? "Préparation du modèle…"
-        : nemoSelected ? "Modèle de langue NeMo indisponible. Pour continuer sans lui, choisissez M8."
+        : nemoSelected ? "Modèle de langue NeMo indisponible. Pour continuer sans lui, désactivez Qwen dans les options NeMo."
         : "Assistance indisponible : la revue déterministe reste disponible."}</p>
       {!qwen3Selected && usedDevice(model.inference_devices?.[4])}
       {contextual.runtime_available !== false && contextual.cache.state === "downloading" &&

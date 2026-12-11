@@ -407,12 +407,14 @@ impl State {
             .nemo_status
     }
 
-    pub(super) fn nemo_models(&self) -> Result<(u64, PathBuf, PathBuf), Error> {
+    pub(super) fn nemo_models(&self) -> Result<(u64, PathBuf, Option<PathBuf>), Error> {
         let model = self
             .contextual_model
             .lock()
             .expect("contextual model mutex");
-        if !model.preferences.needs_nemo_model() || !contextual_runtime_available() {
+        if !model.preferences.needs_nemo_model()
+            || (model.preferences.needs_nemo_llm() && !contextual_runtime_available())
+        {
             return Err(Error::OperationUnavailable);
         }
         let cached = |path: &Option<PathBuf>, status| {
@@ -424,10 +426,12 @@ impl State {
         Ok((
             model.generation,
             cached(&model.nemo_cache, model.nemo_status)?,
-            if model.preferences.needs_qwen3() {
-                cached(&model.qwen3_cache, model.qwen3_status)?
+            if !model.preferences.needs_nemo_llm() {
+                None
+            } else if model.preferences.needs_qwen3() {
+                Some(cached(&model.qwen3_cache, model.qwen3_status)?)
             } else {
-                cached(&model.cache, model.status)?
+                Some(cached(&model.cache, model.status)?)
             },
         ))
     }
@@ -460,15 +464,49 @@ impl State {
     }
 
     fn begin_contextual(&self, preferences: Option<ModelPreferences>) -> Result<u64, Error> {
+        // Preferences are already disabled during import in the UI. Hold the
+        // same slot here so IPC callers cannot change Qwen during an active run.
+        let import = self.import_job.lock().map_err(|_| Error::ModelCache)?;
         let mut model = self
             .contextual_model
             .lock()
             .expect("contextual model mutex");
+        let mut clear_device = false;
+        #[cfg(feature = "local-llm")]
+        let mut unload_assistance = false;
         if let Some(preferences) = preferences {
+            clear_device = model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
+                || model.preferences.detection_engine != preferences.detection_engine
+                || model.preferences.nemo_llm != preferences.nemo_llm;
+            if import.is_some() && clear_device {
+                return Err(Error::Busy);
+            }
             preferences.write()?;
+            #[cfg(feature = "local-llm")]
+            {
+                unload_assistance = preferences.needs_nemo_model() && !preferences.needs_nemo_llm();
+            }
             model.preferences = preferences;
         }
-        Ok(reset_generation(&mut model))
+        let generation = reset_generation(&mut model);
+        drop(model);
+        drop(import);
+        if clear_device {
+            *self
+                .nemo_qwen_device
+                .lock()
+                .map_err(|_| Error::ModelCache)? = None;
+        }
+        #[cfg(feature = "local-llm")]
+        if unload_assistance {
+            // A previous M8 review may have loaded the shared model. Do not
+            // keep it active once the user selects deterministic NeMo.
+            *self
+                .contextual_validator
+                .lock()
+                .map_err(|_| Error::ModelCache)? = None;
+        }
+        Ok(generation)
     }
 }
 
@@ -486,10 +524,6 @@ fn reset_generation(model: &mut ContextualModel) -> u64 {
     model.nemo_status = if !model.preferences.needs_nemo_model() {
         model.nemo_cache = None;
         ModelStatus::Idle
-    } else if !contextual_runtime_available() {
-        ModelStatus::Failed {
-            error: Error::OperationUnavailable,
-        }
     } else if model.nemo_cache.is_some() {
         ModelStatus::Ready
     } else {
@@ -559,9 +593,6 @@ fn refresh_qwen3(state: &State, generation: u64) {
 }
 
 fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(), Error> {
-    if !contextual_runtime_available() {
-        return Err(Error::OperationUnavailable);
-    }
     {
         let model = state
             .contextual_model
@@ -684,4 +715,42 @@ pub(super) async fn set_model_preferences(
     .map_err(|_| Error::ModelCache)??;
     start_provisioning(&app, generation);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model_preferences::{DetectionEngine, NemoLlm};
+    use super::*;
+
+    #[test]
+    fn disabled_ne_mo_drops_qwen_paths_but_retains_verified_detector() {
+        let mut model = ContextualModel {
+            preferences: ModelPreferences {
+                detection_engine: DetectionEngine::Nemo,
+                nemo_llm: NemoLlm::Qwen34bInstruct2507,
+                nemo_llm_enabled: false,
+                ..ModelPreferences::default()
+            },
+            cache: Some(PathBuf::from("qwen25.gguf")),
+            qwen3_cache: Some(PathBuf::from("qwen3.gguf")),
+            nemo_cache: Some(PathBuf::from("verified-gliner2")),
+            ..ContextualModel::default()
+        };
+        let generation = reset_generation(&mut model);
+        assert!(model.cache.is_none() && model.qwen3_cache.is_none());
+        assert!(matches!(model.status, ModelStatus::Idle));
+        assert!(matches!(model.qwen3_status, ModelStatus::Idle));
+        assert!(model.nemo_cache.is_some());
+        assert!(matches!(model.nemo_status, ModelStatus::Ready));
+        model.preferences.nemo_llm_enabled = true;
+        assert!(reset_generation(&mut model) > generation);
+        assert!(matches!(
+            model.qwen3_status,
+            ModelStatus::Loading
+                | ModelStatus::Failed {
+                    error: Error::OperationUnavailable
+                }
+        ));
+        assert!(matches!(model.nemo_status, ModelStatus::Ready));
+    }
 }

@@ -41,7 +41,7 @@ fn native_nemo_export_restores_exactly() {
         tokenizer: graph_dir.join("tokenizer.json"),
         graph_dir,
         ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
-        qwen: path("PSEUDOCRAFT_NEMO_TEST_QWEN"),
+        qwen: Some(path("PSEUDOCRAFT_NEMO_TEST_QWEN")),
     };
     let root = require_qualification(tempfile::tempdir(), "temporary directory");
     let db = root.path().join("cases.db");
@@ -68,7 +68,8 @@ fn native_nemo_export_restores_exactly() {
             &mut Engine {
                 models,
                 profile: NemoProfile::LegalFr,
-                llm: NemoLlmProfile::default(),
+                llm: Some(NemoLlmProfile::default()),
+                detection_device: anonym_core::inference::device::DevicePreference::Cpu,
                 cancel: &cancel,
                 progress: |p: NemoProgress| {
                     eprintln!(

@@ -329,11 +329,11 @@ fn run_compact(
         tokenizer: graph_dir.join("tokenizer.json"),
         graph_dir,
         ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
-        qwen: path(if qwen3 {
+        qwen: Some(path(if qwen3 {
             "PSEUDOCRAFT_NEMO_TEST_QWEN3"
         } else {
             "PSEUDOCRAFT_NEMO_TEST_QWEN"
-        }),
+        })),
     };
     let root = require_qualification(tempfile::tempdir(), "temporary directory");
     let db = root.path().join("cases.db");

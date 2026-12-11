@@ -22,6 +22,8 @@ pub struct ReviewBasis {
     homonym_reviews: Vec<ByteSpan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nemo_profile: Option<crate::inference::NemoProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nemo_llm_enabled: Option<bool>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -58,6 +60,7 @@ impl ReviewBasis {
         Ok(Self {
             source_digest: report.source_digest,
             nemo_profile: report.nemo_profile,
+            nemo_llm_enabled: report.nemo_llm_enabled,
             dictionary_digest: report.dictionary_digest.ok_or(TxtError::StaleReport)?,
             occurrence_scope: report
                 .historical_occurrence_scope
@@ -143,6 +146,7 @@ impl ReviewBasis {
         }
         Ok(DetectionReport {
             nemo_profile: self.nemo_profile,
+            nemo_llm_enabled: self.nemo_llm_enabled,
             nemo_product_observations: Default::default(),
             entities,
             observations: Default::default(),

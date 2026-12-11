@@ -127,10 +127,13 @@ pub(super) fn integrate(
                     source: DetectionSource::Nemo,
                     identity: None,
                 };
-                if identity_category(category) {
-                    // In particular, first_name + last_name are not a linked
-                    // identity, even when adjacent or repeated. Reuse explicit
-                    // review choices (neutral mask / separate / link).
+                if identity_category(category) || (!output.llm_enabled && raw.source == "fallback")
+                {
+                    // Fallback-only output does not become an automatic mask
+                    // in the explicit no-Qwen mode. A coalesced candidate
+                    // with an accepted independent origin cannot have source
+                    // "fallback" (N6 representative_source). First/last name
+                    // still never imply that two spans share an identity.
                     pending.push(item);
                     NemoDisposition::ReviewRequired
                 } else {
@@ -160,6 +163,7 @@ pub(super) fn integrate(
         observations: observations.into_observations(),
         recovery_budget: Default::default(),
         nemo_profile: Some(output.profile),
+        nemo_llm_enabled: Some(output.llm_enabled),
         nemo_product_observations: product_observations.into(),
         identifier_reviews: pending,
         homonym_reviews: Default::default(),
@@ -206,6 +210,46 @@ mod tests {
     }
 
     #[test]
+    fn no_llm_requires_explicit_review_for_fallback_without_discarding_critical_rules() {
+        let text = "Courriel : test@example.invalid. Rendez-vous à Toulouse.";
+        let start = text.find("Toulouse").unwrap();
+        let candidate = NemoEntity {
+            start,
+            end: start + "Toulouse".len(),
+            label: "city".to_owned(),
+            source: "fallback".to_owned(),
+            score: Some(0.9),
+        };
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session
+            .detect(
+                text.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::LegalFr,
+                    llm_enabled: false,
+                    entities: vec![candidate],
+                })),
+            )
+            .unwrap();
+        assert_eq!(report.nemo_llm_enabled(), Some(false));
+        assert!(matches!(
+            session.rewrite(text.as_bytes(), report.clone()),
+            Err(TxtError::ReviewRequired)
+        ));
+        assert_eq!(report.identifier_reviews().len(), 1);
+        assert_eq!(
+            report.identifier_reviews()[0].category(),
+            Category::Location
+        );
+        assert!(
+            report
+                .entities
+                .iter()
+                .any(|item| item.category() == Category::Email)
+        );
+    }
+
+    #[test]
     fn exact_spans_profiles_critical_and_round_trip() {
         let input =
             "État civil : Zoé Brune | 12 rue du Lys | à Laval | 6,40 € | preuve@example.test\r\n";
@@ -224,6 +268,7 @@ mod tests {
                     input.as_bytes(),
                     &mut Replay(Some(NemoOutput {
                         profile,
+                        llm_enabled: true,
                         entities: entities.clone(),
                     })),
                 )
@@ -307,6 +352,7 @@ mod tests {
             .detect(
                 text.as_bytes(),
                 &mut Replay(Some(NemoOutput {
+                    llm_enabled: true,
                     profile: NemoProfile::Reference,
                     entities: vec![a, b],
                 })),
@@ -333,6 +379,7 @@ mod tests {
             let result = session.detect(
                 text.as_bytes(),
                 &mut Replay(Some(NemoOutput {
+                    llm_enabled: true,
                     profile: NemoProfile::LegalFr,
                     entities: vec![raw],
                 })),

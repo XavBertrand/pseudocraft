@@ -98,6 +98,7 @@ pub enum AdmissionReason {
     ValidatorReclass,
     ValidatorDrop,
     MissingDecisionFallback,
+    LlmDisabledReview,
     UnusableReclassFallback,
     DirectAcceptance,
     AugmenterOutput,
@@ -132,7 +133,7 @@ impl AdmissionResult {
                 Some(AdmissionRoute::LlmValidation),
             ),
             IneligibleLabel | MissingRegexEvidence => (AdmissionStatus::Rejected, None),
-            MissingDecisionFallback | UnusableReclassFallback => (
+            MissingDecisionFallback | UnusableReclassFallback | LlmDisabledReview => (
                 AdmissionStatus::FallbackProtected,
                 Some(AdmissionRoute::LlmValidation),
             ),

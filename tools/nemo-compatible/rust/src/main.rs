@@ -41,9 +41,84 @@ fn main() -> Result<()> {
         && mode == "nemo-live"
     {
         run_live(input, output, tokenizer, graphs, ort, port.parse()?)
+    } else if let [mode, input, output, tokenizer, graphs, ort] = args.as_slice()
+        && mode == "nemo-no-llm"
+    {
+        run_native_benchmark(input, output, tokenizer, graphs, ort, None)
+    } else if let [mode, input, output, tokenizer, graphs, ort, port] = args.as_slice()
+        && mode == "nemo-native-llm"
+    {
+        run_native_benchmark(input, output, tokenizer, graphs, ort, Some(port.parse()?))
     } else {
         run_detector(&args)
     }
+}
+
+/// Paired native CPU benchmark. The deterministic arm takes no Qwen path
+/// or server argument; the reference arm can use the existing loopback provider.
+fn run_native_benchmark(
+    input: &str,
+    output: &str,
+    tokenizer: &str,
+    graphs: &str,
+    library: &str,
+    port: Option<u16>,
+) -> Result<()> {
+    use nemo_gliner2_qualification::{
+        native,
+        nemo_pipeline::Dataset,
+        nemo_wire::{LocalQwen, PromptProfile},
+    };
+    use serde_json::json;
+    use std::{path::Path, time::Instant};
+
+    let suite = Dataset::from_bytes(&std::fs::read(input)?)?;
+    let qwen = port.map(LocalQwen::connect).transpose()?;
+    ort::init_from(library)
+        .with_name("nemo-native-benchmark")
+        .with_telemetry(false)
+        .commit()?;
+    let mut rows = Vec::new();
+    for doc in &suite.documents {
+        let start = Instant::now();
+        let result = if let Some(qwen) = &qwen {
+            native::analyze(
+                &doc.text,
+                Path::new(graphs),
+                Path::new(tokenizer),
+                "French legal documents",
+                PromptProfile::Reference,
+                &|| false,
+                &mut |_| {},
+                |_, prompt| qwen.complete(prompt),
+            )
+        } else {
+            native::analyze_without_llm(
+                &doc.text,
+                Path::new(graphs),
+                Path::new(tokenizer),
+                &|| false,
+                &mut |_| {},
+                None,
+                &mut |_| {},
+            )
+        }?;
+        if result.validation_truncated || result.augmentation_truncated {
+            return Err("native benchmark received truncated inference".into());
+        }
+        rows.push(json!({
+            "id": doc.id, "llm_enabled": qwen.is_some(), "windows_examined": result.windows_examined,
+            "validation_calls": result.validation_calls, "augmentation_calls": result.augmentation_calls,
+            "elapsed_ms": start.elapsed().as_millis(), "final_entities": result.final_entities,
+            "native_trace": result.evidence,
+        }));
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)?;
+    serde_json::to_writer_pretty(file, &json!({"documents": rows}))?;
+    Ok(())
 }
 
 fn run_detector(args: &[String]) -> Result<()> {

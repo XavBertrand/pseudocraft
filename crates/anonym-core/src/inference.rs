@@ -85,6 +85,7 @@ pub struct NemoEntity {
 
 pub struct NemoOutput {
     pub profile: NemoProfile,
+    pub llm_enabled: bool,
     pub entities: Vec<NemoEntity>,
 }
 

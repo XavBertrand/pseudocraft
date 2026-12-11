@@ -51,8 +51,18 @@ pub(super) struct ModelPreferences {
     pub nemo_profile: NemoProfile,
     #[serde(default)]
     pub nemo_llm: NemoLlm,
+    #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
+    pub nemo_llm_enabled: bool,
     #[serde(default, skip_serializing_if = "reference_prompt")]
     pub nemo_prompt_profile: NemoPromptProfile,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+fn is_enabled(value: &bool) -> bool {
+    *value
 }
 
 fn reference_prompt(profile: &NemoPromptProfile) -> bool {
@@ -71,6 +81,7 @@ impl Default for ModelPreferences {
             detection_engine: DetectionEngine::M8,
             nemo_profile: NemoProfile::Reference,
             nemo_llm: NemoLlm::Qwen2515b,
+            nemo_llm_enabled: true,
             nemo_prompt_profile: NemoPromptProfile::Reference,
         }
     }
@@ -78,17 +89,24 @@ impl Default for ModelPreferences {
 
 impl ModelPreferences {
     pub(super) fn needs_contextual_model(self) -> bool {
+        if self.needs_nemo_model() && !self.nemo_llm_enabled {
+            return false;
+        }
         self.contextual_enabled
             || self.augmentation_enabled
-            || (self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen2515b)
+            || (self.needs_nemo_llm() && self.nemo_llm == NemoLlm::Qwen2515b)
     }
 
     pub(super) fn needs_nemo_model(self) -> bool {
         self.detection_engine == DetectionEngine::Nemo
     }
 
+    pub(super) fn needs_nemo_llm(self) -> bool {
+        self.needs_nemo_model() && self.nemo_llm_enabled
+    }
+
     pub(super) fn needs_qwen3(self) -> bool {
-        self.needs_nemo_model() && self.nemo_llm == NemoLlm::Qwen34bInstruct2507
+        self.needs_nemo_llm() && self.nemo_llm == NemoLlm::Qwen34bInstruct2507
     }
 
     pub(super) fn read() -> Result<Self, Error> {
@@ -176,6 +194,36 @@ mod tests {
         assert!(reopened.needs_contextual_model());
         assert!(!reopened.contextual_enabled);
         assert!(!reopened.augmentation_enabled);
+    }
+
+    #[test]
+    fn nemo_llm_opt_out_persists_without_needing_either_qwen_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings: ModelPreferences = serde_json::from_str(
+            r#"{"contextual_enabled":true,"augmentation_enabled":true,"automatic_downloads":true,"detection_engine":"nemo","nemo_llm":"qwen_3_4b_instruct_2507"}"#,
+        ).unwrap();
+        assert!(settings.nemo_llm_enabled && settings.needs_qwen3());
+        assert!(
+            serde_json::to_value(settings)
+                .unwrap()
+                .get("nemo_llm_enabled")
+                .is_none()
+        );
+        settings.nemo_llm_enabled = false;
+        settings.write_at(dir.path()).unwrap();
+        let mut reopened = ModelPreferences::read_at(dir.path()).unwrap();
+        assert!(reopened.needs_nemo_model());
+        assert!(!reopened.needs_contextual_model() && !reopened.needs_qwen3());
+        reopened.nemo_llm = NemoLlm::Qwen2515b;
+        assert!(!reopened.needs_contextual_model() && !reopened.needs_qwen3());
+        reopened.nemo_llm_enabled = true;
+        assert!(reopened.needs_contextual_model());
+        reopened.nemo_llm_enabled = false;
+        reopened.detection_engine = DetectionEngine::M8;
+        assert!(
+            reopened.needs_contextual_model(),
+            "preserve explicit M8 settings"
+        );
     }
 
     #[test]
