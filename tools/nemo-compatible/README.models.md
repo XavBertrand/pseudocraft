@@ -57,7 +57,7 @@ et empreintes réelles. Un nom de sortie `.zip` prépare l'archive privée
 publication. Pour un futur pack public, inclure les tailles exactes
 observées avec les empreintes des graphes avant d'épingler la release.
 
-Sous Windows, sélectionner le moteur NeMo puis **Importer GLiNER2**
+Sous Windows, sélectionner le moteur NeMo puis **Importer le pack local GLiNER2**
 et choisir le dossier préparé (décompresser d'abord si ZIP). Le cache
 vérifie l'intégrité et installe le paquet complet dans
 `%USERPROFILE%\.pseudocraft\models\gliner2\fp32-v1\`. En qualification

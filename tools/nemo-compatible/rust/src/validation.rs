@@ -484,6 +484,12 @@ fn parse_decisions(payload: &Value) -> Result<Vec<Value>> {
     }).collect()
 }
 
+#[cfg(feature = "qualification-diagnostics")]
+pub fn qualification_decision_count(raw: &str) -> Option<usize> {
+    let payload = decode_structured_message(raw).ok()?;
+    Some(parse_decisions(&payload).ok()?.len())
+}
+
 fn assigned(inventory: &Value) -> Result<BTreeSet<&str>> {
     let entries = array(inventory, "entries")?;
     let mut keys = BTreeSet::new();

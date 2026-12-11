@@ -14,7 +14,7 @@ impl InferenceEngine for TruncatedAugmentationEngine {
     }
 
     fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
-        assert_eq!(source, TRUNCATED_AUGMENTATION_WITNESS);
+        assert!(source == TRUNCATED_AUGMENTATION_WITNESS);
         let result =
             nemo_runtime::analyze_truncated_augmentation_witness(source, &self.models, |context| {
                 self.failure_contexts.push(context);
@@ -73,9 +73,50 @@ fn native_nemo_truncated_augmentation_refuses_export() {
     assert!(!destination.exists());
     assert_eq!(fs::read_dir(export_dir).unwrap().count(), 0);
     assert!(store.list_exports(&case.id).unwrap().is_empty());
-    assert_eq!(
-        fs::read(&source).unwrap(),
-        TRUNCATED_AUGMENTATION_WITNESS.as_bytes()
-    );
+    assert!(fs::read(&source).unwrap() == TRUNCATED_AUGMENTATION_WITNESS.as_bytes());
     println!("native_nemo_truncated_augmentation_refuses_export: refused without writing");
+}
+
+// This measurement is independent of the deterministic refusal test. Do not
+// assert that a real model must reproduce a particular failure under replay.
+#[test]
+#[ignore = "requires verified GLiNER2 graphs, ONNX Runtime and real Qwen"]
+fn native_nemo_long_qwen_diagnostic() {
+    let path = |name| PathBuf::from(std::env::var_os(name).expect("qualification asset path"));
+    let graph_dir = path("PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR");
+    let result = nemo_runtime::analyze_with_failure_report(
+        TRUNCATED_AUGMENTATION_WITNESS,
+        &NemoModelPaths {
+            tokenizer: graph_dir.join("tokenizer.json"),
+            graph_dir,
+            ort_library: path("PSEUDOCRAFT_NEMO_TEST_ORT_DLL"),
+            qwen: path("PSEUDOCRAFT_NEMO_TEST_QWEN"),
+        },
+        &NemoLlmProfile::default(),
+        &AtomicBool::new(false),
+        |_| {},
+        |reason| eprintln!("Windows NeMo synthetic qualification: failure_context={reason:?}"),
+    );
+    match result {
+        Ok(report) => {
+            assert!(report.validation_calls > 0 && report.augmentation_calls > 0);
+            eprintln!(
+                "Windows NeMo synthetic qualification: completed genuine long witness; final_grounding_rejections={}",
+                report.grounding_rejections
+            );
+        }
+        Err(error) => {
+            eprintln!("Windows NeMo synthetic qualification: long_witness_runtime_error={error:?}");
+            assert!(
+                matches!(
+                    error,
+                    NemoRuntimeError::InvalidOutput
+                        | NemoRuntimeError::ContextLimit
+                        | NemoRuntimeError::TimedOut
+                ),
+                "genuine long witness failed before usable Qwen diagnostics"
+            );
+        }
+    }
+    println!("native_nemo_long_qwen_diagnostic: measured without exporting");
 }

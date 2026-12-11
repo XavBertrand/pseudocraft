@@ -67,6 +67,13 @@ impl NemoQwen {
             || tokens.len().saturating_add(budget).saturating_add(32)
                 > profile.context_tokens as usize
         {
+            #[cfg(feature = "nemo-qualification")]
+            eprintln!(
+                "Windows NeMo synthetic qualification: context_limit prompt_tokens={} context_tokens={} generation_budget={} reserve=32",
+                tokens.len(),
+                profile.context_tokens,
+                budget
+            );
             return Err(NemoRuntimeError::ContextLimit);
         }
         let params = LlamaContextParams::default()
@@ -80,6 +87,8 @@ impl NemoQwen {
             .new_context(backend().map_err(|_| NemoRuntimeError::Inference)?, params)
             .map_err(|_| NemoRuntimeError::Inference)?;
         let mut batch = LlamaBatch::new(PHYSICAL_BATCH, 1);
+        #[cfg(feature = "nemo-qualification")]
+        let prefill_start = Instant::now();
         for (i, chunk) in tokens.chunks(PHYSICAL_BATCH).enumerate() {
             checkpoint()?;
             batch.clear();
@@ -93,6 +102,8 @@ impl NemoQwen {
                 .decode(&mut batch)
                 .map_err(|_| NemoRuntimeError::Inference)?;
         }
+        #[cfg(feature = "nemo-qualification")]
+        let prefill_ms = prefill_start.elapsed().as_millis() as u64;
         let mut sampler = LlamaSampler::chain_simple([
             LlamaSampler::top_k(profile.top_k),
             LlamaSampler::top_p(profile.top_p, 1),
@@ -103,6 +114,10 @@ impl NemoQwen {
         let mut reply = Vec::new();
         let mut generated = 0;
         let mut finish = "length";
+        #[cfg(feature = "nemo-qualification")]
+        let generation_start = Instant::now();
+        #[cfg(feature = "nemo-qualification")]
+        let mut token_ids = Vec::new();
         for position in tokens.len()..tokens.len() + budget {
             checkpoint()?;
             let token = sampler.sample(&context, -1);
@@ -111,6 +126,8 @@ impl NemoQwen {
                 break;
             }
             generated += 1;
+            #[cfg(feature = "nemo-qualification")]
+            token_ids.push(token.0);
             reply.extend(vocab.token_to_piece(token, false, None));
             if reply.len() > MAX_REPLY_BYTES {
                 return Err(NemoRuntimeError::InvalidOutput);
@@ -124,16 +141,38 @@ impl NemoQwen {
                 .map_err(|_| NemoRuntimeError::Inference)?;
         }
         checkpoint()?;
+        #[cfg(feature = "nemo-qualification")]
+        let qualification = {
+            let generation_ms = generation_start.elapsed().as_millis() as u64;
+            let mut seen = std::collections::HashSet::new();
+            let repeated_8grams = token_ids
+                .windows(8)
+                .filter(|window| !seen.insert(*window))
+                .count();
+            serde_json::json!({
+                "prefill_ms":prefill_ms, "generation_ms":generation_ms,
+                "generated_8grams":token_ids.len().saturating_sub(7), "repeated_8grams":repeated_8grams,
+            })
+        };
         Ok(Completion {
             wire_prompt_sha256: digest(wire_prompt),
             rendered_prompt_sha256: digest(&rendered),
             prompt_tokens: Some(tokens.len()),
             finish_reason: finish.to_owned(),
             reply: String::from_utf8(reply).map_err(|_| NemoRuntimeError::InvalidOutput)?,
-            usage: Some(serde_json::json!({
-                "prompt_tokens": tokens.len(), "completion_tokens": generated,
-                "total_tokens": tokens.len() + generated
-            })),
+            usage: Some({
+                let usage = serde_json::json!({
+                    "prompt_tokens": tokens.len(), "completion_tokens": generated,
+                    "total_tokens": tokens.len() + generated
+                });
+                #[cfg(feature = "nemo-qualification")]
+                let usage = {
+                    let mut usage = usage;
+                    usage["qualification"] = qualification;
+                    usage
+                };
+                usage
+            }),
         })
     }
 }

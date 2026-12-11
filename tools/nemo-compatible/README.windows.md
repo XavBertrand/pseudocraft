@@ -21,12 +21,31 @@ L’analyse est restée incomplète (`InvalidOutput`) et aucun export n’a ét�
 témoin, ni un verdict général sur la couverture métier ou sur d’autres
 modèles.
 
-La qualification native distingue deux preuves : le refus sans écriture sur
-le témoin long avec une réponse tronquée injectée de manière déterministe,
-et l’export puis la restauration octet pour octet du témoin court commun
-avec WebView2, avec GLiNER2 et Qwen réels. Les deux contrôles doivent passer
-sur le SHA candidat. Le succès du témoin court n’efface pas l’échec réel de
-Qwen sur le témoin long.
+La correction de l’ancrage intervient **après** le décodage et la validation
+du schéma `AugmentedEntities`. Un second prompt peut réparer une proposition
+bien formée mais introuvable dans la source. Il ne répare pas une réponse dont
+le JSON est irrécupérable ou le schéma invalide. Le décodeur peut normaliser
+certains JSON balisés ; c’est indépendant de cette nouvelle tentative. Aucun
+export n’est écrit si l’analyse est incomplète.
+
+## Preuves Windows
+
+Le [run sur `882fe5a64a10d83fad3f6bb79478bb3db627ea3d`](https://github.com/XavBertrand/pseudocraft/actions/runs/48724711280/job/149779329104)
+a réussi l’export natif du témoin court avec les vrais modèles, la réouverture
+du stockage DPAPI et la restauration octet pour octet. Le courriel est masqué
+et le montant reste inchangé. Le courriel seul ne démontre pas une contribution
+propre à NeMo : il peut être couvert par une règle indépendante. Le refus
+déterministe du témoin long (sans fichier ni nouvel historique d’export) et les
+trois parcours WebView2 ont aussi passé. [Artefact de preuve](https://github.com/XavBertrand/pseudocraft/actions/runs/48724711280/artifacts/16493166243).
+Cette réussite ne qualifie ni l’export du témoin long avec Qwen réel, ni la
+qualité métier sur de vrais dossiers.
+
+L’instrumentation de qualification, absente du build normal, enregistre
+uniquement des phases, numéros d’appels, compteurs, motifs et durées. Le taux de
+répétition est la proportion d’octuplets de tokens déjà apparus ; il peut
+inclure la répétition normale d’un format JSON, et ne suffit pas à attribuer
+une cause au plafond de génération. Le témoin long réel sert à mesurer,
+pas à imposer une réponse du modèle ni à créer un export.
 
 ## Compiler localement sous Windows 11 x64
 
@@ -36,17 +55,35 @@ Microsoft Edge WebView2 Evergreen. Python 3.11+ sert à la **préparation de
 distribution**, jamais à l'exécution du moteur.
 
     git fetch origin feat/nemo-compatible-engine
-    git switch --detach origin/feat/nemo-compatible-engine
+    git switch --detach 882fe5a64a10d83fad3f6bb79478bb3db627ea3d
     git rev-parse HEAD
     rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
     pwsh -NoProfile -File ./scripts/build-portable-windows.ps1 -AllowPythonLauncherFallback
 
-Pour tester un candidat déjà qualifié, substituer son SHA exact à
-`origin/feat/nemo-compatible-engine`. Le script existant assemble
+Utiliser uniquement un SHA dont les preuves Windows sont disponibles. Le script existant assemble
 l'application, ONNX Runtime vérifié et PDFium confiné ; le ZIP portable ne
 contient pas de poids. Lire le chemin exact affiché par le script en fin de
 build : `PseudoCraft-Windows-x64-Portable-DEV.zip`. Extraire intégralement
 l’archive et lancer son `PseudoCraft.exe`.
+
+### Depuis WSL (build Windows natif)
+
+Installer les mêmes outils **côté Windows** et le toolchain Rust MSVC via
+PowerShell Windows. L’interopérabilité WSL doit rendre `pwsh.exe` accessible ;
+WSL doit disposer de `git` et `rsync`. Dans un clone propre :
+
+```bash
+git fetch origin feat/nemo-compatible-engine
+git switch --detach 882fe5a64a10d83fad3f6bb79478bb3db627ea3d
+git status --short  # aucune modification pour reproduire ce SHA
+./scripts/build-portable-windows-from-wsl.sh --python-exe 'C:\chemin\vers\python.exe'
+```
+
+Utiliser le chemin de Python 3.11+ **côté Windows**. Le script copie
+l’arbre de travail sur le lecteur Windows et appelle le build PowerShell.
+Le ZIP et son SHA-256 sont affichés, sous `target/portable-windows/build-*/`.
+La préparation du ZIP peut nécessiter le réseau ; l’analyse est locale et
+hors ligne après provisionnement.
 
 ## Modèles privés, sans publier un pack GLiNER2
 
@@ -63,10 +100,17 @@ uniquement parce que son nom est identique. Un poste qui dispose déjà des
 fichiers validés n'a besoin ni du convertisseur ni d'une connexion pour
 analyser des documents. Suivre la
 [recette du pack privé](README.models.md#préparer-puis-importer-le-pack-privé),
-décompresser le ZIP éventuel, puis sélectionner le dossier via **Importer GLiNER2**
+décompresser le ZIP éventuel, puis sélectionner le dossier via **Importer le pack local GLiNER2**
 dans les options du moteur NeMo. Le GGUF Qwen existant peut être téléchargé
 après sélection explicite du moteur ou importé comme pour M8, avant de couper
 le réseau.
+
+Dans **Options → Modèles locaux → Moteur de détection**, choisir
+**PseudoCraft M8 (par défaut)** ou **NeMo-compatible (expérimental)**.
+Pour NeMo, choisir **NeMo de référence** ou **Juridique français**. Une fois
+les deux modèles disponibles, désactiver les téléchargements automatiques
+pour l’essai hors ligne. Une analyse NeMo incomplète bloque l’export et ne
+se replie pas sur M8.
 
 ## Ce que couvre le workflow Windows
 

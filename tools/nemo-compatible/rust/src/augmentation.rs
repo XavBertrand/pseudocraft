@@ -169,6 +169,36 @@ fn ground(
     (AugmentedEntities { entities }, occurrences, failures)
 }
 
+fn parse_augmentation(raw: &str) -> Result<AugmentedEntities, String> {
+    let decoded = decode_structured_message(raw)?;
+    if !decoded.is_object()
+        || decoded
+            .get("entities")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(|item| !item.is_object()))
+    {
+        return Err("invalid augmentation response object".into());
+    }
+    let output: AugmentedEntities = serde_json::from_value(decoded)
+        .map_err(|_| "invalid augmentation response schema".to_owned())?;
+    if output
+        .entities
+        .iter()
+        .any(|e| e.value.is_empty() || e.label.is_empty())
+    {
+        return Err("augmentation item has empty value or label".into());
+    }
+    Ok(output)
+}
+
+/// Qualification-only counters from the exact grounding predicate; no strings or offsets escape.
+#[cfg(feature = "qualification-diagnostics")]
+pub fn qualification_counts(source: &str, raw: &str) -> Option<(usize, usize, usize)> {
+    let output = parse_augmentation(raw).ok()?;
+    let (grounded, spans, _) = ground(source, &output);
+    Some((output.entities.len(), grounded.entities.len(), spans.len()))
+}
+
 pub fn augment(
     text: &str,
     record_id: &str,
@@ -186,24 +216,7 @@ pub fn augment(
     for attempt_index in 0..if enabled { MAX_ATTEMPTS } else { 0 } {
         let purpose = format!("entity-augmentation-attempt-{attempt_index}");
         let raw = provider(&purpose, &attempt_prompt)?;
-        let decoded = decode_structured_message(&raw)?;
-        if !decoded.is_object()
-            || decoded
-                .get("entities")
-                .and_then(Value::as_array)
-                .is_some_and(|items| items.iter().any(|item| !item.is_object()))
-        {
-            return Err("invalid augmentation response object".into());
-        }
-        let output: AugmentedEntities = serde_json::from_value(decoded)
-            .map_err(|_| "invalid augmentation response schema".to_owned())?;
-        if output
-            .entities
-            .iter()
-            .any(|e| e.value.is_empty() || e.label.is_empty())
-        {
-            return Err("augmentation item has empty value or label".into());
-        }
+        let output = parse_augmentation(&raw)?;
         let (mut current, mut current_occurrences, failures) = ground(text, &output);
         let outcome = if failures.is_empty() {
             Outcome::Success
@@ -681,4 +694,21 @@ mod tests {
                 && !prompt.contains("\"value\": \"Santa Clara\"")
         );
     }
+}
+
+#[cfg(all(test, feature = "qualification-diagnostics"))]
+#[test]
+fn qualification_distinguishes_invalid_schema_from_grounding_failure() {
+    let source = "Mme Alice signe. Mme Alice signe.";
+    assert_eq!(
+        qualification_counts(source, r#"{"entities":[{"value":"Alice"}]}"#),
+        None
+    );
+    assert_eq!(
+        qualification_counts(
+            source,
+            r#"{"entities":[{"value":"Alice","label":"first_name","context_before":"Mme "},{"value":"Bob","label":"first_name"}]}"#
+        ),
+        Some((2, 1, 2))
+    );
 }

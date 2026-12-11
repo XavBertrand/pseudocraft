@@ -99,6 +99,11 @@ try {
                 suffix = 'native_nemo_truncated_augmentation_refuses_export'
                 marker = 'native_nemo_truncated_augmentation_refuses_export: refused without writing'
             }
+            @{
+                stem = 'native-long-qwen-diagnostic'
+                suffix = 'native_nemo_long_qwen_diagnostic'
+                marker = 'native_nemo_long_qwen_diagnostic: measured without exporting'
+            }
         )
         foreach ($check in $checks) {
             try {
@@ -109,26 +114,47 @@ try {
                 $process = Start-Process -FilePath $testExe -ArgumentList @($testName, '--exact', '--ignored', '--nocapture') `
                     -RedirectStandardOutput $stdout -RedirectStandardError $stderr -NoNewWindow -Wait -PassThru
                 $result = Get-Content -LiteralPath $stdout -Raw
-                Get-Content -LiteralPath $stderr | ForEach-Object { Write-Host $_ }
+                $diagnostics = @(Get-Content -LiteralPath $stderr | Where-Object {
+                    $_ -match '^Windows NeMo synthetic qualification: '
+                } | ForEach-Object { $_ -replace '^Windows NeMo synthetic qualification: ', '' })
+                $diagnostics | ForEach-Object { Write-Host "Windows NeMo synthetic qualification: $_" }
                 Write-Host $result
-                if ($process.ExitCode -ne 0 -or
-                    $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
-                    $result -notmatch [Regex]::Escape($check.marker)) {
-                    throw 'The exact native Windows test did not pass.'
-                }
                 $proof = [ordered]@{
                     candidate = $env:GITHUB_SHA
                     exact_test = $testName
                     offline_outbound_test_rule = $true
                     test_sha256 = $testHash.ToLowerInvariant()
+                    diagnostics = $diagnostics
+                    passed = $false
                 }
+                if ($process.ExitCode -ne 0 -or
+                    $result -notmatch 'test result: ok\. 1 passed; 0 failed' -or
+                    $result -notmatch [Regex]::Escape($check.marker)) {
+                    $proof | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
+                    throw 'The exact native Windows test did not pass.'
+                }
+                if ($check.stem -in @('native-round-trip', 'native-long-qwen-diagnostic')) {
+                    $calls = @($diagnostics | Where-Object { $_.StartsWith('qwen_call=') } |
+                        ForEach-Object { $_.Substring('qwen_call='.Length) | ConvertFrom-Json })
+                    if (!@($calls | Where-Object { $_.phase -eq 'validation' }).Count -or
+                        !@($calls | Where-Object { $_.phase -eq 'augmentation' }).Count) {
+                        $proof | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
+                        throw 'Expected independent diagnostics for both real Qwen phases.'
+                    }
+                }
+                $proof['passed'] = $true
                 if ($check.stem -eq 'native-round-trip') {
+                    $attribution = @($result -split '\r?\n' | Where-Object { $_.StartsWith('native_nemo_short_attribution=') })
+                    if ($attribution.Count -ne 1) { throw 'Missing unique short-witness attribution proof.' }
+                    $proof['attribution'] = $attribution[0].Substring('native_nemo_short_attribution='.Length) | ConvertFrom-Json
                     $proof['native_export_and_restoration'] = $true
                     $proof['fixture_sha256'] = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'short-source.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
-                } else {
+                } elseif ($check.stem -eq 'native-truncation-refusal') {
                     $proof['truncation_refused_without_writing'] = $true
+                } else {
+                    $proof['grounding_diagnostic_only_no_export_requested'] = $true
                 }
-                $proof | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
+                $proof | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence ($check.stem + '.json')) -Encoding utf8NoBOM
             } catch {
                 $failed.Add($check.stem)
                 Write-Host "Native NeMo qualification failed ($($check.stem)): $_"

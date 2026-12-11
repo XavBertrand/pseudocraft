@@ -83,9 +83,15 @@ pub(super) fn integrate(
             || raw.source.is_empty()
             || raw.score.is_some_and(|score| !(0.0..=1.0).contains(&score))
         {
+            #[cfg(feature = "nemo-qualification")]
+            eprintln!("Windows NeMo synthetic qualification: product_failure=FinalEntityContract");
             return Err(bad());
         }
-        span.slice(text).map_err(|_| bad())?;
+        span.slice(text).map_err(|_| {
+            #[cfg(feature = "nemo-qualification")]
+            eprintln!("Windows NeMo synthetic qualification: product_failure=FinalEntityUtf8Span");
+            bad()
+        })?;
         last_end = raw.end;
         let mapped_category = product_category(&raw.label, output.profile);
         let disposition = if let Some(category) = mapped_category {
@@ -108,6 +114,10 @@ pub(super) fn integrate(
                 // An existing mandatory decision still protects this exact span.
                 NemoDisposition::ReviewRequired
             } else if independent.iter().any(intersects) || common_pending.iter().any(intersects) {
+                #[cfg(feature = "nemo-qualification")]
+                eprintln!(
+                    "Windows NeMo synthetic qualification: product_failure=IndependentRuleOverlap"
+                );
                 return Err(bad());
             } else {
                 let item = Detection {

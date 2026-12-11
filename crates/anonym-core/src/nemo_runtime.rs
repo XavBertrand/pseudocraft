@@ -201,6 +201,8 @@ pub fn analyze_with_failure_report(
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     let mut model = None;
     let cancelled = || cancel.load(Ordering::Acquire);
+    #[cfg(feature = "nemo-qualification")]
+    let mut calls = [0usize; 2];
     analyze_with_completion(
         source,
         models,
@@ -208,16 +210,91 @@ pub fn analyze_with_failure_report(
         cancel,
         progress,
         failure_report,
-        |_, prompt| {
-            if model.is_none() {
-                model = Some(NemoQwen::load(&models.qwen)?);
-            }
-            model
-                .as_ref()
-                .ok_or(NemoRuntimeError::Inference)?
-                .complete(prompt, profile, &cancelled)
+        |_stage, prompt| {
+            #[cfg(feature = "nemo-qualification")]
+            let attempt = {
+                let index = usize::from(_stage == Stage::Augmentation);
+                calls[index] += 1;
+                calls[index]
+            };
+            let response = (|| {
+                if model.is_none() {
+                    #[cfg(feature = "nemo-qualification")]
+                    let load_start = std::time::Instant::now();
+                    let loaded = NemoQwen::load(&models.qwen);
+                    #[cfg(feature = "nemo-qualification")]
+                    eprintln!(
+                        "Windows NeMo synthetic qualification: phase={_stage:?} attempt={attempt} model_load_ms={} loaded={}",
+                        load_start.elapsed().as_millis(),
+                        loaded.is_ok()
+                    );
+                    model = Some(loaded?);
+                }
+                model
+                    .as_ref()
+                    .ok_or(NemoRuntimeError::Inference)?
+                    .complete(prompt, profile, &cancelled)
+            })();
+            #[cfg(feature = "nemo-qualification")]
+            report_completion(
+                source,
+                _stage,
+                attempt,
+                profile.max_output_tokens,
+                &response,
+            );
+            response
         },
     )
+}
+
+#[cfg(feature = "nemo-qualification")]
+fn report_completion(
+    source: &str,
+    stage: Stage,
+    attempt: usize,
+    budget: u32,
+    response: &Result<Completion, NemoRuntimeError>,
+) {
+    use nemo_gliner2_qualification::{augmentation, validation};
+    use serde_json::{Value, json};
+    let row = match response {
+        Ok(call) => {
+            let strict_json = serde_json::from_str::<Value>(&call.reply).is_ok();
+            let decoded_json = augmentation::decode_structured_message(&call.reply).is_ok();
+            let (items, anchored, anchored_spans) = match stage {
+                Stage::Validation => (
+                    validation::qualification_decision_count(&call.reply),
+                    None,
+                    None,
+                ),
+                Stage::Augmentation => {
+                    match augmentation::qualification_counts(source, &call.reply) {
+                        Some((items, anchors, spans)) => (Some(items), Some(anchors), Some(spans)),
+                        None => (None, None, None),
+                    }
+                }
+            };
+            let usage = call.usage.as_ref();
+            json!({
+                "finish": match call.finish_reason.as_str() {
+                    "stop" => "stop", "length" => "length", _ => "unknown",
+                },
+                "real_inference":usage.is_some(),
+                "prompt_tokens":call.prompt_tokens,
+                "generated_tokens":usage.and_then(|m| m["completion_tokens"].as_u64()),
+                "metrics":usage.and_then(|m| m.get("qualification")),
+                "strict_json":strict_json, "decoded_json":decoded_json, "schema_ok":items.is_some(),
+                "items":items, "anchored_items":anchored, "anchored_spans":anchored_spans,
+                "grounding_rejections":items.zip(anchored).map(|(n, anchored)| n - anchored),
+            })
+        }
+        Err(error) => json!({"runtime_error":error}),
+    };
+    eprintln!(
+        "Windows NeMo synthetic qualification: qwen_call={} ",
+        json!({"phase":stage,"attempt":attempt,"budget":budget,"result":row})
+    );
 }
 
 // Qualification cannot inject arbitrary responses into document analysis. This
@@ -244,14 +321,22 @@ pub fn analyze_truncated_augmentation_witness(
                 Stage::Validation => ("stop", r#"{"decisions":[]}"#),
                 Stage::Augmentation => ("length", r#"{"entities":[{"value":"Aïcha Lemarrec"}]}"#),
             };
-            Ok(Completion {
+            let response = Ok(Completion {
                 wire_prompt_sha256: digest(prompt),
                 rendered_prompt_sha256: String::new(),
                 finish_reason: finish_reason.to_owned(),
                 prompt_tokens: None,
                 reply: reply.to_owned(),
                 usage: None,
-            })
+            });
+            report_completion(
+                source,
+                stage,
+                1,
+                NemoLlmProfile::default().max_output_tokens,
+                &response,
+            );
+            response
         },
     )
 }

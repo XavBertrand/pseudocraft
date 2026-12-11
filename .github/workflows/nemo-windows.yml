@@ -6,8 +6,16 @@ on:
     paths:
       - '.github/workflows/nemo-windows.yml'
       - 'scripts/windows-nemo-e2e/**'
-      - 'apps/desktop/src-tauri/src/experimental/nemo_engine.rs'
-      - 'crates/anonym-core/src/nemo_runtime.rs'
+      - 'apps/desktop/src/**'
+      - 'apps/desktop/package*.json'
+      - 'apps/desktop/src-tauri/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/nemo-compatible/**'
+      - 'tools/m2/runtime-assets.json'
+      - 'tools/m8/contextual-model.json'
+      - 'scripts/windows-webview-e2e/**'
   workflow_dispatch:
 
 permissions:
