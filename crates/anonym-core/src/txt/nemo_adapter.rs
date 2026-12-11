@@ -165,6 +165,7 @@ pub(super) fn integrate(
         nemo_profile: Some(output.profile),
         nemo_llm_enabled: Some(output.llm_enabled),
         nemo_product_observations: product_observations.into(),
+        nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,
         homonym_reviews: Default::default(),
         reviewed_aliases: Vec::new(),
@@ -210,6 +211,87 @@ mod tests {
     }
 
     #[test]
+    fn evidence_is_local_and_does_not_change_review_or_rewrite_after_resume() {
+        use crate::inference::nemo_evidence::NemoEvidence;
+        use crate::txt::ReviewBasis;
+        let text = "\u{feff}Élodie signe à Lyon. Contact : test@example.invalid.\r\n";
+        let entity = entity(text.trim_start_matches('\u{feff}'), "Lyon", "city");
+        let evidence: NemoEvidence = serde_json::from_value(serde_json::json!({
+            "availability": "complete",
+            "observations": [{
+                "reference": {"detection_result_id":"r1","observation_id":"o1"},
+                "start": entity.start, "end":entity.end, "proposed_label":"city",
+                "effective_label":"city", "native_score":0.82,"source":"initial_detector",
+                "source_instance":"gliner-pii-detector","route":"llm_validation","admission":"accepted",
+                "reason":"validator_keep","arbitration":"published"
+            }]
+        })).unwrap();
+        let historic = TxtSession::with_seed([42; 32]);
+        let make = |evidence| {
+            historic
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::LegalFr,
+                        llm_enabled: true,
+                        evidence,
+                        entities: vec![entity.clone()],
+                    })),
+                )
+                .unwrap()
+        };
+        let with = make(evidence.clone());
+        let without = make(NemoEvidence::Unavailable);
+        assert_eq!(
+            serde_json::to_vec(&with).unwrap(),
+            serde_json::to_vec(&without).unwrap()
+        );
+        let snapshot = ReviewBasis::capture(&with).unwrap();
+        let old_snapshot = ReviewBasis::capture(&without).unwrap();
+        let snapshot_json = serde_json::to_string(&snapshot).unwrap();
+        assert!(!snapshot_json.contains("Lyon") && !snapshot_json.contains("Élodie"));
+        let restored: ReviewBasis = serde_json::from_str(&snapshot_json).unwrap();
+        let old_json = serde_json::to_string(&old_snapshot).unwrap();
+        assert!(!old_json.contains("nemo_native_evidence"));
+        let restored_old: ReviewBasis = serde_json::from_str(&old_json).unwrap();
+        let mut a = TxtSession::from_snapshot(historic.snapshot()).unwrap();
+        let mut b = TxtSession::from_snapshot(historic.snapshot()).unwrap();
+        let with = restored.restore(text.as_bytes(), &historic, &a).unwrap();
+        let without = restored_old
+            .restore(text.as_bytes(), &historic, &b)
+            .unwrap();
+        assert!(with.nemo_native_evidence() == &evidence);
+        assert!(without.nemo_native_evidence().is_unavailable());
+        assert_eq!(
+            serde_json::to_vec(&with).unwrap(),
+            serde_json::to_vec(&without).unwrap()
+        );
+        let a_bytes = a.rewrite(text.as_bytes(), with).unwrap().bytes;
+        let b_bytes = b.rewrite(text.as_bytes(), without).unwrap().bytes;
+        assert_eq!(a_bytes, b_bytes);
+        let pseudonymized = std::str::from_utf8(&a_bytes).unwrap();
+        assert!(!pseudonymized.contains("test@example.invalid"));
+        assert_eq!(
+            a.restore(pseudonymized).plain_text.as_bytes(),
+            text.as_bytes()
+        );
+        assert!(
+            snapshot
+                .without_large_nemo_evidence(true)
+                .unwrap()
+                .restore(text.as_bytes(), &historic, &a)
+                .unwrap()
+                .nemo_native_evidence()
+                .observations()
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_string(&snapshot.without_large_nemo_evidence(false).unwrap()).unwrap(),
+            old_json
+        );
+    }
+
+    #[test]
     fn no_llm_requires_explicit_review_for_fallback_without_discarding_critical_rules() {
         let text = "Courriel : test@example.invalid. Rendez-vous à Toulouse.";
         let start = text.find("Toulouse").unwrap();
@@ -225,6 +307,7 @@ mod tests {
             .detect(
                 text.as_bytes(),
                 &mut Replay(Some(NemoOutput {
+                    evidence: Default::default(),
                     profile: NemoProfile::LegalFr,
                     llm_enabled: false,
                     entities: vec![candidate],
@@ -267,6 +350,7 @@ mod tests {
                 .detect(
                     input.as_bytes(),
                     &mut Replay(Some(NemoOutput {
+                        evidence: Default::default(),
                         profile,
                         llm_enabled: true,
                         entities: entities.clone(),
@@ -352,6 +436,7 @@ mod tests {
             .detect(
                 text.as_bytes(),
                 &mut Replay(Some(NemoOutput {
+                    evidence: Default::default(),
                     llm_enabled: true,
                     profile: NemoProfile::Reference,
                     entities: vec![a, b],
@@ -379,6 +464,7 @@ mod tests {
             let result = session.detect(
                 text.as_bytes(),
                 &mut Replay(Some(NemoOutput {
+                    evidence: Default::default(),
                     llm_enabled: true,
                     profile: NemoProfile::LegalFr,
                     entities: vec![raw],

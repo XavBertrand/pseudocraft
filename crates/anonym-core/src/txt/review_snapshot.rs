@@ -3,6 +3,7 @@ use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
     TxtSession, decode, detection::Identity, identity::incompatible_full_names,
 };
+use crate::inference::nemo_evidence::{NemoEvidence, NemoEvidenceOmission};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,8 @@ pub struct ReviewBasis {
     nemo_profile: Option<crate::inference::NemoProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nemo_llm_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "NemoEvidence::is_unavailable")]
+    nemo_native_evidence: NemoEvidence,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -61,6 +64,7 @@ impl ReviewBasis {
             source_digest: report.source_digest,
             nemo_profile: report.nemo_profile,
             nemo_llm_enabled: report.nemo_llm_enabled,
+            nemo_native_evidence: report.nemo_native_evidence().clone(),
             dictionary_digest: report.dictionary_digest.ok_or(TxtError::StaleReport)?,
             occurrence_scope: report
                 .historical_occurrence_scope
@@ -74,6 +78,43 @@ impl ReviewBasis {
                 .iter()
                 .map(|(span, identities)| (*span, identities.clone()))
                 .collect(),
+        })
+    }
+
+    /// Optional metadata must never displace a separately valid old-style review.
+    pub fn without_large_nemo_evidence(&self, record_omission: bool) -> Option<Self> {
+        if self.nemo_native_evidence.is_unavailable() {
+            return None;
+        }
+        let Self {
+            source_digest,
+            dictionary_digest,
+            occurrence_scope,
+            entities,
+            pending,
+            claims,
+            homonym_reviews,
+            nemo_profile,
+            nemo_llm_enabled,
+            ..
+        } = self;
+        Some(Self {
+            source_digest: *source_digest,
+            dictionary_digest: *dictionary_digest,
+            occurrence_scope: *occurrence_scope,
+            entities: entities.clone(),
+            pending: pending.clone(),
+            claims: claims.clone(),
+            homonym_reviews: homonym_reviews.clone(),
+            nemo_profile: *nemo_profile,
+            nemo_llm_enabled: *nemo_llm_enabled,
+            nemo_native_evidence: if record_omission {
+                NemoEvidence::Omitted {
+                    reason: NemoEvidenceOmission::SnapshotLimit,
+                }
+            } else {
+                NemoEvidence::Unavailable
+            },
         })
     }
 
@@ -148,6 +189,14 @@ impl ReviewBasis {
             nemo_profile: self.nemo_profile,
             nemo_llm_enabled: self.nemo_llm_enabled,
             nemo_product_observations: Default::default(),
+            nemo_native_evidence: if self.nemo_native_evidence.checked_for_source(body) {
+                self.nemo_native_evidence.clone()
+            } else {
+                NemoEvidence::Omitted {
+                    reason: NemoEvidenceOmission::InvalidTrace,
+                }
+            }
+            .into(),
             entities,
             observations: Default::default(),
             recovery_budget: Default::default(),

@@ -189,6 +189,8 @@ pub struct NemoEntity {
 
 pub type NemoFinalEntities = n6::FinalEntities;
 
+mod evidence;
+
 pub struct NemoAnalysis {
     /// Untouched exact vendor output, including Python-character offsets.
     /// Contains private values; never include this in logs or network requests.
@@ -196,6 +198,7 @@ pub struct NemoAnalysis {
     /// Original observations, admission/rationale and conflicts for local
     /// diagnostics. May include private data; do not persist or send.
     pub evidence: serde_json::Value,
+    pub native_evidence: crate::inference::nemo_evidence::NemoEvidence,
     /// Independently checked UTF-8 view. No classification or remapping here.
     pub entities: Vec<NemoEntity>,
     pub windows_examined: usize,
@@ -699,7 +702,8 @@ fn analyze_with_completion(
     if result.validation_truncated || result.augmentation_truncated {
         return Err(NemoRuntimeError::InvalidOutput);
     }
-    let entities = map_offsets(source, &result.final_entities).inspect_err(|_| {
+    let offsets = source_offsets(source);
+    let entities = map_offsets(source, &offsets, &result.final_entities).inspect_err(|_| {
         failure_report(NemoFailureContext::FinalEntityContract);
     })?;
     progress(NemoProgress {
@@ -710,7 +714,10 @@ fn analyze_with_completion(
         retries: 0,
         retry_reason: None,
     });
+    let native_evidence =
+        evidence::project(source, &offsets, &result.evidence, &result.final_entities);
     Ok(NemoAnalysis {
+        native_evidence,
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,
@@ -722,15 +729,19 @@ fn analyze_with_completion(
     })
 }
 
-fn map_offsets(
-    source: &str,
-    final_entities: &NemoFinalEntities,
-) -> Result<Vec<NemoEntity>, NemoRuntimeError> {
-    let offsets: Vec<_> = source
+fn source_offsets(source: &str) -> Vec<usize> {
+    source
         .char_indices()
         .map(|(i, _)| i)
         .chain(std::iter::once(source.len()))
-        .collect();
+        .collect()
+}
+
+fn map_offsets(
+    source: &str,
+    offsets: &[usize],
+    final_entities: &NemoFinalEntities,
+) -> Result<Vec<NemoEntity>, NemoRuntimeError> {
     final_entities
         .entities
         .iter()
@@ -787,6 +798,13 @@ mod tests {
         assert!(!report.llm_enabled);
         assert!(report.windows_examined > 0);
         assert_eq!((report.validation_calls, report.augmentation_calls), (0, 0));
+        let observations = report
+            .native_evidence
+            .observations()
+            .expect("real native trace captured");
+        assert!(observations.iter().any(|row| row.source
+            == crate::inference::nemo_evidence::NemoObservationSource::InitialDetector));
+
         assert!(stages.contains(&NemoStage::Detection));
         assert!(!stages.contains(&NemoStage::Validation));
         assert!(!stages.contains(&NemoStage::Augmentation));
@@ -855,11 +873,11 @@ mod tests {
                 "start_position":2, "end_position":10, "score":0.8, "source":"detector" }]
         }))
         .unwrap();
-        let entities = map_offsets(text, &final_entities).unwrap();
+        let entities = map_offsets(text, &source_offsets(text), &final_entities).unwrap();
         assert_eq!(&text[entities[0].start..entities[0].end], "Éme\u{301}line");
         final_entities.entities[0].value = "Éméline".into();
         assert!(matches!(
-            map_offsets(text, &final_entities),
+            map_offsets(text, &source_offsets(text), &final_entities),
             Err(NemoRuntimeError::InvalidOutput)
         ));
     }

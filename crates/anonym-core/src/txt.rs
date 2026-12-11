@@ -176,6 +176,8 @@ pub struct DetectionReport {
     nemo_llm_enabled: Option<bool>,
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
+    #[serde(skip)]
+    nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
@@ -212,6 +214,10 @@ impl DetectionReport {
 
     /// The reconciled NeMo output and each product-level disposition remain
     /// separately inspectable in memory; neither is written to application logs.
+    pub fn nemo_native_evidence(&self) -> &crate::inference::nemo_evidence::NemoEvidence {
+        &self.nemo_native_evidence
+    }
+
     pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {
         &self.nemo_product_observations
     }

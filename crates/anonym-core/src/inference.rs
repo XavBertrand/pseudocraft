@@ -5,6 +5,7 @@ pub mod chunks;
 pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
+pub mod nemo_evidence;
 #[cfg(feature = "native")]
 pub mod ort_session;
 
@@ -86,6 +87,7 @@ pub struct NemoEntity {
 pub struct NemoOutput {
     pub profile: NemoProfile,
     pub llm_enabled: bool,
+    pub evidence: nemo_evidence::NemoEvidence,
     pub entities: Vec<NemoEntity>,
 }
 

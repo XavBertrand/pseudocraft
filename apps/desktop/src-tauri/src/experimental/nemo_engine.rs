@@ -172,6 +172,7 @@ fn finish_native_analysis(
     Ok(Some(NemoOutput {
         profile,
         llm_enabled: analysis.llm_enabled,
+        evidence: analysis.native_evidence,
         entities: analysis
             .entities
             .into_iter()
