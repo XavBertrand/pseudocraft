@@ -2,6 +2,8 @@ name: M7 · Campagne externe et Presidio
 on:
   # Required checks must run even for documentation-only PRs.
   pull_request:
+  push:
+    branches: [integration/nemo-next]
   workflow_dispatch:
     inputs:
       profile:
@@ -33,7 +35,7 @@ jobs:
     env:
       M7_CAMPAIGN_DATASET: ${{ matrix.dataset }}
       M7_CAMPAIGN_PROFILE: ${{ inputs.profile || 'baseline' }}
-      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha || '' }}
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/integration/nemo-next' && 'f57828df0009d6177a8be293cd4aaa2b1ec34ffc') || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,11 +83,11 @@ jobs:
   privacy-gate:
     name: Confidentialité · non-régression
     needs: compare-engines
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/integration/nemo-next')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha }}
+      M7_CAMPAIGN_REFERENCE: ${{ github.event.pull_request.base.sha || 'f57828df0009d6177a8be293cd4aaa2b1ec34ffc' }}
     steps:
       - uses: actions/checkout@v4
         with:

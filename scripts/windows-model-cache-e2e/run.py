@@ -211,6 +211,82 @@ def nemo_eval_cache(args, driver):
         wait_ready(driver, False)
         qualify_offline_ui(args, driver)
 
+    def select(preferences):
+        driver.script(
+            "return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {preferences: "
+            + json.dumps(preferences)
+            + "});"
+        )
+
+    def native_review(with_qwen):
+        # Same already-qualified synthetic witness and native dialog as N7/N8.
+        # No direct review-command shortcut, no approval of the pending review.
+        mode = "qwen" if with_qwen else "no-qwen"
+        case = f"Test NeMo {mode} {args.phase}"
+        source = args.evidence.parent / (case + ".txt")
+        with source.open("xb") as out:
+            out.write((ROOT / "scripts/windows-nemo-e2e/short-source.txt").read_bytes())
+        driver.button("Créer un dossier")
+        driver.type("//label[normalize-space(text())='Nom du dossier']/input", case)
+        driver.button("Créer le dossier")
+        driver.locate(f"//h1[normalize-space(.)='{case}']")
+        driver.script("""
+            window.__nemoEvalStages = [];
+            return window.__TAURI_INTERNALS__.invoke('plugin:event|listen', {
+              event: 'document-import-progress',
+              target: {kind: 'Any'},
+              handler: window.__TAURI_INTERNALS__.transformCallback(({payload}) => {
+                window.__nemoEvalStages.push(payload.stage);
+              }),
+            });
+        """)
+        driver.dialog(args.application, "//button[contains(@class,'drop-zone')]",
+                      "Choisir un document", source)
+        stages = set(readiness.eventually(720, lambda: driver.script("""
+            return document.querySelector('.identity-map')
+              ? [...new Set(window.__nemoEvalStages)] : null;
+        """), "native NeMo did not expose its review for " + mode))
+        llm = {"nemo_validate", "nemo_augment"}
+        check("GLiNER2 was not executed", "nemo_detect" in stages)
+        check("Native NeMo LLM stage mismatch", (stages & llm) == (llm if with_qwen else set()))
+        driver.locate("//p[contains(@class,'review-path') and contains(.,'Moteur NeMo-compatible')]")
+        check("critical synthetic email did not reach review", driver.script("""
+            return [...document.querySelectorAll('.identity-map-mention')]
+              .some(row => row.textContent.includes('temoin@example.invalid'));
+        """))
+        print(f"PASS: native NeMo review ({mode}, {args.phase}), stages={sorted(stages)}", flush=True)
+        driver.button("Annuler la revue")
+
+    if args.backend == "cpu":
+        select({
+            "automatic_downloads": True,
+            "contextual_enabled": False,
+            "augmentation_enabled": False,
+            "detection_engine": "nemo",
+            "nemo_profile": "legal_fr",
+            "nemo_llm_enabled": False,
+            # Deliberately use an older CUDA choice and verify the effective CPU.
+            "inference_device": "cuda",
+        })
+
+        def no_qwen_ready():
+            current = status()
+            check("Qwen opt-out was not retained", current["contextual"]["nemo_llm_enabled"] is False)
+            check("CPU-only build reported a CUDA probe capability", current["cuda_compiled"] is False)
+            for cache in ("cache", "qwen3_cache"):
+                check("Qwen cache touched while disabled", current["contextual"][cache]["state"] == "idle")
+            if current["nemo"]["state"] == "failed":
+                raise Failure("GLiNER2 provisioning failed with Qwen disabled")
+            return current["nemo"]["state"] == "ready"
+
+        readiness.eventually(1200, no_qwen_ready, "GLiNER2 did not become ready while Qwen was disabled")
+        native_review(False)
+        device = status()["nemo_inference_device"]
+        check("an old CUDA preference was not ignored in CPU-only",
+              device["requested"] == device["used"] == "cpu" and device["fallback"] is None)
+        if args.phase == "cold":
+            check("disabled Qwen was downloaded before opt-in", not list(args.models.rglob("*.gguf")))
+
     for selection, cache_name, pin in (
         ("qwen_2_5_1_5b", "cache", small),
         ("qwen_3_4b_instruct_2507", "qwen3_cache", large),
@@ -222,14 +298,11 @@ def nemo_eval_cache(args, driver):
             "detection_engine": "nemo",
             "nemo_profile": "legal_fr",
             "nemo_llm": selection,
+            "nemo_llm_enabled": True,
             "nemo_prompt_profile": "qwen_compact",
             "inference_device": "cpu",
         }
-        driver.script(
-            "return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {preferences: "
-            + json.dumps(preferences)
-            + "});"
-        )
+        select(preferences)
         deadline = time.monotonic() + 1200
         while time.monotonic() < deadline:
             current = status()
@@ -248,6 +321,8 @@ def nemo_eval_cache(args, driver):
         paths[model.relative_to(args.models).as_posix()] = verify(model, pin)
         if args.phase == "cold" and pin is small:
             check("unselected Qwen3 was downloaded", not (args.models / large["version"] / large["file"]).exists())
+        if args.backend == "cpu" and args.phase == "offline" and pin is small:
+            native_review(True)
     for file in gliner["files"]:
         path = args.models / "gliner2" / gliner["version"] / file["name"]
         paths[path.relative_to(args.models).as_posix()] = verify(path, file)

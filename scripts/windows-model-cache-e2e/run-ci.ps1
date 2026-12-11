@@ -92,7 +92,10 @@ try {
             application_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
             verified_model_files = (Get-Content -Raw -LiteralPath $evidence | ConvertFrom-Json -AsHashtable).Count
             m8_default_cold = $true
-            actual_auto_to_cpu_fallback = $true
+            backend = $Backend
+            actual_auto_to_cpu_fallback = ($Backend -eq 'cuda')
+            native_nemo_review_without_qwen = ($Backend -eq 'cpu')
+            native_nemo_review_with_qwen_offline = ($Backend -eq 'cpu')
             nemo_models = @('qwen2.5-1.5b', 'qwen3-4b')
             online_provisioning = $true
             offline_cache_reused = $true

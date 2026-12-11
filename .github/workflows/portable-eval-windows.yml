@@ -1,7 +1,7 @@
 name: Portable evaluation · Windows
 on:
   push:
-    branches: [integration/nemo-cuda-evaluation]
+    branches: [integration/nemo-cuda-evaluation, integration/nemo-next]
   workflow_dispatch:
     inputs:
       backend:
@@ -22,12 +22,13 @@ jobs:
     if: >-
       github.repository == 'XavBertrand/pseudocraft' &&
       (github.ref == 'refs/heads/integration/nemo-cuda-evaluation' ||
+      github.ref == 'refs/heads/integration/nemo-next' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/optional-cuda-build'))
     runs-on: windows-2025
     # A cold MSVC build includes both the isolated CUDA worker and the CPU app.
     timeout-minutes: 150
     env:
-      PSEUDOCRAFT_EVAL_BACKEND: ${{ inputs.backend || 'cuda' }}
+      PSEUDOCRAFT_EVAL_BACKEND: ${{ github.ref == 'refs/heads/integration/nemo-next' && 'cpu' || inputs.backend || 'cuda' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +46,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
           ./scripts/build-portable-windows.ps1 -Backend $env:PSEUDOCRAFT_EVAL_BACKEND -PythonExe (Get-Command python.exe).Source
       - name: Extract ZIP and launch from the verified portable entry point
@@ -67,6 +68,69 @@ jobs:
         run: |
           $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
           ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval -Backend $env:PSEUDOCRAFT_EVAL_BACKEND
+      - name: Integrated candidate · Windows Clippy and CPU+CUDA desktop link (no GPU worker)
+        if: github.ref == 'refs/heads/integration/nemo-next'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = 'x86_64-pc-windows-msvc'
+          $env:RUSTUP_TOOLCHAIN = "1.95.0-$target"
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
+          $vc = & ./scripts/select-windows-build-tools.ps1
+          $env:CMAKE_GENERATOR = 'Ninja'
+          $env:CMAKE_C_COMPILER = $vc.Compiler.Replace('\', '/')
+          $env:CMAKE_CXX_COMPILER = $env:CMAKE_C_COMPILER
+          $env:CMAKE_LINKER = $vc.Linker.Replace('\', '/')
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $vc.Linker
+          foreach ($features in 'experimental', 'experimental,cuda') {
+            cargo clippy --locked --release -p anonymapp --all-targets --features $features --target $target -- -D warnings
+          }
+          Push-Location apps/desktop
+          try {
+            npm run tauri -- build --target $target --features experimental,cuda --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
+          } finally { Pop-Location }
+          $file = Join-Path $env:CARGO_TARGET_DIR "$target/release/pseudocraft.exe"
+          if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Missing CUDA-capable native application' }
+          [ordered]@{
+            git_sha = $env:GITHUB_SHA
+            cpu_and_cuda_clippy = $true
+            cuda_capable_windows_link = $true
+            cuda_worker_built = $false
+            gpu_measured = $false
+            exe_sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-compile-variants.json' -Encoding utf8NoBOM
+      - name: Integrated candidate · P1 protected reopen and historical Windows DPAPI
+        if: github.ref == 'refs/heads/integration/nemo-next'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = 'x86_64-pc-windows-msvc'
+          $env:RUSTUP_TOOLCHAIN = "1.95.0-$target"
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          $env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
+          $vc = & ./scripts/select-windows-build-tools.ps1
+          $env:CMAKE_GENERATOR = 'Ninja'
+          $env:CMAKE_C_COMPILER = $vc.Compiler.Replace('\', '/')
+          $env:CMAKE_CXX_COMPILER = $env:CMAKE_C_COMPILER
+          $env:CMAKE_LINKER = $vc.Linker.Replace('\', '/')
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $vc.Linker
+          $proof = [ordered]@{ git_sha = $env:GITHUB_SHA }
+          foreach ($case in 'nemo_observations_survive_authenticated_review_resume_without_affecting_export',
+                            'optional_ledger_and_even_omission_marker_never_displace_a_valid_snapshot') {
+            $log = & cargo test --locked -p anonym-service --lib --release --features native-test-support --target $target $case
+            $log | Write-Host
+            if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The protected service test did not run exactly once: $case" }
+            $proof[$case] = $true
+          }
+          $case = 'historical_markdown_replays_pending_recategorization_and_mapping_after_restart'
+          $log = & cargo test --locked -p anonymapp --bin pseudocraft --release --features experimental --target $target $case
+          $log | Write-Host
+          if (!($log -match 'test result: ok\. 1 passed; 0 failed')) { throw "The historical Windows DPAPI test did not run exactly once: $case" }
+          $proof[$case] = $true
+          $proof | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-protected-reopen.json' -Encoding utf8NoBOM
       - name: Archive synthetic proof only
         if: always()
         uses: actions/upload-artifact@v7
