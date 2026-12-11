@@ -47,7 +47,7 @@ try {
     $ruleName = 'PseudoCraft-Eval-Launcher-' + [Guid]::NewGuid().ToString('N')
     $launch = $null
     try {
-        New-NetFirewallRule -Name $ruleName -Program $program -Direction Outbound -Action Block -Profile Any | Out-Null
+        New-NetFirewallRule -Name $ruleName -DisplayName $ruleName -Program $program -Direction Outbound -Action Block -Profile Any | Out-Null
         $active = Get-NetFirewallRule -Name $ruleName -PolicyStore ActiveStore
         if (!$active -or ($active | Get-NetFirewallApplicationFilter).Program -ine $program) {
             throw 'The packaged app is not covered by the launch-only network rule.'
