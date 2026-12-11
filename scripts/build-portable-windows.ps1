@@ -162,7 +162,12 @@ try {
         )
     } finally {
         foreach ($name in $buildEnv.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+            if ($null -eq $buildEnv[$name] -or
+                ($name -eq 'CMAKE_GENERATOR' -and [string]::IsNullOrWhiteSpace($buildEnv[$name]))) {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            } else {
+                [Environment]::SetEnvironmentVariable($name, $buildEnv[$name], 'Process')
+            }
         }
     }
     $cudaWorker = Join-Path $cudaWorkerTarget "$target/release/pseudocraft-qwen-cuda-worker.exe"
