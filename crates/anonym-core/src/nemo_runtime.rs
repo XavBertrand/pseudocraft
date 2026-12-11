@@ -530,6 +530,8 @@ pub fn analyze_truncated_augmentation_witness(
                 1,
                 NemoLlmProfile::default().max_output_tokens,
                 &response,
+                std::time::Duration::ZERO,
+                None,
             );
             response
         },
