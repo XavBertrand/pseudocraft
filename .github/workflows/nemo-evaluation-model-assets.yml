@@ -1,0 +1,100 @@
+name: Publish pinned NeMo evaluation model assets
+
+on:
+  push:
+    branches: [assets/nemo-evaluation-models-v1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nemo-evaluation-model-assets-v1
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/assets/nemo-evaluation-models-v1'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      PINNED_NEMO: 9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9
+      PINNED_CHECKPOINT: 59894c087cb2923b01f337d4ee72f6ff84d5bdd6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Produce and verify exact redistribution assets (no application build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'pseudocraft-model-release')
+          ./scripts/windows-nemo-e2e/prepare.ps1 -Qwen3 -AssetReleaseDir $out.FullName
+          $pin = Get-Content tools/nemo-compatible/qwen3-4b-2507.json -Raw | ConvertFrom-Json
+          $root = Join-Path $env:RUNNER_TEMP 'pseudocraft-nemo-n78/assets'
+          python -B tools/nemo-compatible/build_qwen3_release.py --gguf (Join-Path $root $pin.file) --out $out.FullName
+          $archive = Get-Item -LiteralPath (Join-Path $out.FullName 'gliner2-fp32-v1.zip')
+          [ordered]@{
+            repository = $env:GITHUB_REPOSITORY
+            tag = 'models-gliner2-fp32-v1'
+            file = $archive.Name
+            bytes = $archive.Length
+            sha256 = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out.FullName 'gliner2-distribution.json') -Encoding utf8NoBOM
+      - name: Publish only the hash-verified model assets and legal notices
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = $env:GITHUB_REPOSITORY
+          $dir = Join-Path $env:RUNNER_TEMP 'pseudocraft-model-release'
+          $plans = @(
+            @{
+              tag = 'models-gliner2-fp32-v1'
+              files = @('gliner2-fp32-v1.zip', 'gliner2-distribution.json')
+              notes = 'Model assets only: Fastino GLiNER2 multilingual exact FP32 ONNX conversion. Archive contains Apache-2.0, Microsoft MIT attribution, the upstream model card and conversion notice. No PseudoCraft software or runtime.'
+            },
+            @{
+              tag = 'model-nemo-qwen3-4b-instruct-2507-q4-k-m-v1'
+              files = @('Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf.part01', 'Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf.part02', 'qwen3-eval-distribution.json', 'qwen3-model-licenses.zip')
+              notes = 'Model assets only: Qwen3-4B-Instruct-2507 Q4_K_M by bartowski, Apache-2.0. Reassemble parts 01 then 02 and verify the full SHA-256 from the model pin; notices and original cards provided separately. No PseudoCraft software or runtime.'
+            }
+          )
+          # Never replace preexisting tags or assets.
+          foreach ($plan in $plans) {
+            $refs = @(git ls-remote --tags origin "refs/tags/$($plan.tag)")
+            if ($refs.Count -ne 0) { throw "Model tag already exists: $($plan.tag)" }
+          }
+          foreach ($plan in $plans) {
+            $tag = $plan.tag
+            $files = @($plan.files | ForEach-Object { Join-Path $dir $_ })
+            & gh release create $tag @files --repo $repo --target $env:GITHUB_SHA --title $tag --notes $plan.notes --draft
+            $release = & gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == `"$tag`")" | ConvertFrom-Json
+            if (!$release.draft -or $release.assets.Count -ne $files.Count) { throw 'Unexpected draft model release.' }
+            foreach ($path in $files) {
+              $file = Get-Item -LiteralPath $path
+              $remote = @($release.assets | Where-Object name -eq $file.Name)
+              $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($remote.Count -ne 1 -or $remote[0].size -ne $file.Length -or $remote[0].digest -cne "sha256:$digest") {
+                throw "Remote model asset digest mismatch: $($file.Name)"
+              }
+            }
+            & gh release edit $tag --repo $repo --draft=false --latest=false
+            & gh release view $tag --repo $repo --json url,tagName,isDraft
+          }
+      - name: Record manifests only
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nemo-evaluation-model-pins
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/pseudocraft-model-release/*distribution.json
+            target/nemo-windows-evidence/prep.json

@@ -1,5 +1,5 @@
 # Build-time provisioning only. No weights or graph bodies leave this runner.
-param([switch]$Qwen3)
+param([switch]$Qwen3, [string]$AssetReleaseDir)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -68,5 +68,12 @@ $evidence = New-Item -ItemType Directory -Force -Path 'target/nemo-windows-evide
     graph_sha256 = $pins
     graph_bytes = $graphBytes
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence.FullName 'prep.json') -Encoding utf8NoBOM
+if ($AssetReleaseDir) {
+    if (!$Qwen3 -or $env:GITHUB_REF -ne 'refs/heads/assets/nemo-evaluation-models-v1') {
+        throw 'Model release staging is only available to the isolated asset workflow.'
+    }
+    $archive = Join-Path $AssetReleaseDir 'gliner2-fp32-v1.zip'
+    python -B tools/nemo-compatible/build_gliner2_pack.py --graphs $graphs --checkpoint $snapshot --output $archive
+}
 # Keep only the runtime payload in the qualification working area.
 Remove-Item -Recurse -Force -LiteralPath $venv, $upstream, $hf
