@@ -85,6 +85,11 @@ jobs:
           replace('    paths.update(verify_cache(args.models, False))\n', '    print("Cache diagnostic: verifying_default_cache", flush=True)\n    paths.update(verify_cache(args.models, False))\n    print("Cache diagnostic: default_cache_verified", flush=True)\n')
           replace('        qualify_offline_ui(args, driver)\n        device =', '        print("Cache diagnostic: m8_review", flush=True)\n        qualify_offline_ui(args, driver)\n        print("Cache diagnostic: m8_review_ready", flush=True)\n        device =')
           replace('        readiness.eventually(1200, no_qwen_ready', '        print("Cache diagnostic: nemo_no_qwen", flush=True)\n        readiness.eventually(1200, no_qwen_ready')
+          replace('        readiness.eventually(1200, no_qwen_ready, "GLiNER2 did not become ready while Qwen was disabled")\n        native_review(False)\n', '''        readiness.eventually(1200, no_qwen_ready, "GLiNER2 did not become ready while Qwen was disabled")
+                  print("Cache diagnostic: nemo_no_qwen_ready", flush=True)
+                  native_review(False)
+                  print("Cache diagnostic: nemo_no_qwen_review_ready", flush=True)
+          ''')
           replace('        select(preferences)\n        deadline =', '        print("Cache diagnostic: qwen_selection", flush=True)\n        select(preferences)\n        deadline =')
           replace('            files = qualify(args, controller)\n', '''            try:
                           files = qualify(args, controller)
@@ -94,6 +99,22 @@ jobs:
                           if reason not in known:
                               reason = "Other"
                           print(f"Cache diagnostic error: {reason}", flush=True)
+                          reason_ids = {
+                              "GLiNER2 provisioning failed with Qwen disabled": "gliner2_failed",
+                              "GLiNER2 did not become ready while Qwen was disabled": "gliner2_timeout",
+                              "Qwen opt-out was not retained": "qwen_opt_out",
+                              "CPU-only build reported a CUDA probe capability": "cuda_capability",
+                              "Qwen cache touched while disabled": "qwen_cache_touched",
+                              "GLiNER2 was not executed": "detect_missing",
+                              "Native NeMo LLM stage mismatch": "llm_stage",
+                              "critical synthetic email did not reach review": "critical_email",
+                              "native NeMo did not expose its review for without_qwen": "nemo_review_timeout",
+                              "an old CUDA preference was not ignored in CPU-only": "cpu_route",
+                              "disabled Qwen was downloaded before opt-in": "early_qwen",
+                              "visible enabled control unavailable": "ui_control",
+                          }
+                          code = reason_ids.get(str(exc), "unclassified")
+                          print(f"Cache diagnostic reason: {code}", flush=True)
                           raise
           ''')
           compile(s, str(p), 'exec')
@@ -104,8 +125,9 @@ jobs:
           needle = "            $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or\n"
           if s.count(needle) != 1:
               raise SystemExit('Pinned log filter differs')
-          s = s.replace(needle, needle + '''            $_ -cmatch '^Cache diagnostic: (tauri_wait|tauri_ready|waiting_default_models|default_models_ready|verifying_default_cache|default_cache_verified|m8_review|m8_review_ready|nemo_no_qwen|qwen_selection)$' -or
+          s = s.replace(needle, needle + '''            $_ -cmatch '^Cache diagnostic: (tauri_wait|tauri_ready|waiting_default_models|default_models_ready|verifying_default_cache|default_cache_verified|m8_review|m8_review_ready|nemo_no_qwen|nemo_no_qwen_ready|nemo_no_qwen_review_ready|qwen_selection)$' -or
                       $_ -cmatch '^run\.Failure: (native picker driver script absent|native Windows dialog did not complete \(check status [1-9][0-9]{0,2}\))$' -or
+                      $_ -cmatch '^Cache diagnostic reason: (gliner2_failed|gliner2_timeout|qwen_opt_out|cuda_capability|qwen_cache_touched|detect_missing|llm_stage|critical_email|nemo_review_timeout|cpu_route|early_qwen|ui_control|unclassified)$' -or
                       $_ -cmatch '^Cache diagnostic error: (Failure|KeyError|FileNotFoundError|PermissionError|TimeoutError|OSError|TypeError|Other)$' -or
                       $_ -cmatch '^Cache startup: tauri=(True|False) ready=(loading|interactive|complete|absent) ipc=(True|False) workspace=(True|False) storage_retry=(True|False) create=(True|False)$' -or
           ''')
