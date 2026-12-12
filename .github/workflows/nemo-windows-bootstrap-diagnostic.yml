@@ -61,7 +61,7 @@ jobs:
           $d = [ordered]@{
             same_sid = $false; administrator = $null; integrity = 'unavailable'
             uac = 'unavailable'; same_profile = $false; profile_readable = $false
-            files = $false; python = $false
+            files = $false; python = $false; python_stage = 'not_attempted'
           }
           try {
             $registry = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA -ErrorAction Stop
@@ -93,8 +93,38 @@ jobs:
             Remove-Item -LiteralPath $marker
             if ($d.same_sid -and $d.administrator -eq $false -and $d.integrity -ceq 'medium' -and
                 $d.same_profile -and $d.profile_readable -and $d.files) {
-              $value = & ([string]$config.python) -B -c "print('pseudocraft-synthetic-bootstrap-ok')" 2>$null
-              $d.python = $LASTEXITCODE -eq 0 -and $value -ceq 'pseudocraft-synthetic-bootstrap-ok'
+              $d.python_stage = 'path_inaccessible'
+              if (Test-Path -LiteralPath ([string]$config.python) -PathType Leaf) {
+                $d.python_stage = 'open_failed'
+                $handle = [IO.File]::OpenRead([string]$config.python)
+                $handle.Dispose()
+                $d.python_stage = 'start_failed'
+                $psi = New-Object Diagnostics.ProcessStartInfo
+                $psi.FileName = [string]$config.python
+                $psi.Arguments = '-B -c "print(''pseudocraft-synthetic-bootstrap-ok'')"'
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                $psi.RedirectStandardOutput = $true
+                $psi.RedirectStandardError = $true
+                try { $p = [Diagnostics.Process]::Start($psi) }
+                catch [ComponentModel.Win32Exception] {
+                  $d.python_stage = switch ($_.Exception.NativeErrorCode) {
+                    2 {'binary_not_found'} 5 {'access_denied'} 126 {'library_not_found'} default {'start_os_error'}
+                  }
+                  throw
+                }
+                try {
+                  $out = $p.StandardOutput.ReadToEndAsync()
+                  $err = $p.StandardError.ReadToEndAsync()
+                  if ($p.WaitForExit(15000)) {
+                    $d.python_stage = if ($p.ExitCode -ne 0) { 'nonzero_exit' } elseif ($out.Result.Trim() -cne 'pseudocraft-synthetic-bootstrap-ok') { 'unexpected_output' } else { 'pass' }
+                    $d.python = $d.python_stage -ceq 'pass'
+                  } else {
+                    $p.Kill()
+                    $d.python_stage = 'timeout'
+                  }
+                } finally { $p.Dispose() }
+              }
             }
           } catch {}
           $d | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding ascii
@@ -128,7 +158,10 @@ jobs:
             foreach ($key in @('same_sid','administrator','same_profile','profile_readable','files','python')) {
               if ($null -ne $d.$key -and $d.$key -isnot [bool]) { throw 'Unexpected diagnostic type.' }
             }
-            Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python | ConvertTo-Json -Compress))
+            if ($d.python_stage -cnotin @('not_attempted','path_inaccessible','open_failed','start_failed',
+                'binary_not_found','access_denied','library_not_found','start_os_error','nonzero_exit',
+                'unexpected_output','pass','timeout')) { throw 'Unexpected Python stage.' }
+            Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,python_stage | ConvertTo-Json -Compress))
             if ($code -ne 0 -or !$d.python) { throw 'Medium bootstrap not qualified.' }
           } finally {
             Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
