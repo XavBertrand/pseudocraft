@@ -25,10 +25,18 @@ jobs:
           }
           $dir = Join-Path $env:RUNNER_TEMP ('nemo-bootstrap-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $dir | Out-Null
-          $script = Join-Path $dir 'child.ps1'
-          $spec = Join-Path $dir 'spec.json'
-          $result = Join-Path $dir 'result.json'
+          $scratch = Join-Path $dir 'scratch'
+          New-Item -ItemType Directory -Path $scratch | Out-Null
+          $script = Join-Path $scratch 'child.ps1'
+          $spec = Join-Path $scratch 'spec.json'
+          $result = Join-Path $scratch 'result.json'
           try {
+            # Keep the existing ACL and grant only the tested SID access to this synthetic scratch directory.
+            $acl = Get-Acl -LiteralPath $scratch
+            $ace = [Security.AccessControl.FileSystemAccessRule]::new(
+              $id.User, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+            $acl.AddAccessRule($ace)
+            Set-Acl -LiteralPath $scratch -AclObject $acl
             $archive = Join-Path $dir 'gsudo.portable.zip'
             Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
             if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
@@ -93,14 +101,16 @@ jobs:
           '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
             $PSNativeCommandUseErrorActionPreference = $false
             $pwsh = (Get-Process -Id $PID).Path
-            & ($gsudo[0].FullName) --new --wait --loglevel Debug --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -File $script -Spec $spec *> (Join-Path $dir 'launcher.log')
+            $call = "& '" + $script.Replace("'", "''") + "' -Spec '" + $spec.Replace("'", "''") + "'"
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($call))
+            & ($gsudo[0].FullName) --new --wait --loglevel Debug --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded *> (Join-Path $dir 'launcher.log')
             $code = $LASTEXITCODE
             if (!(Test-Path -LiteralPath $result)) {
               $launch = [string](Get-Content -LiteralPath (Join-Path $dir 'launcher.log') -Raw)
               $codes = @{ console = 'console|GetConsole'; linked_token_fallback = 'SaferApi Token'
                 access_denied = 'access is denied|access denied|UnauthorizedAccess'
                 launch_api = 'CreateProcessAsUser'; missing_file = 'does not exist|not found|cannot find'
-                powershell_parse = 'ParserError|Unexpected token'; invocation = 'not recognized|argument.*not valid' }
+                powershell_parse = 'ParserError|Unexpected token'; invocation = 'not recognized|argument.*not valid'; token_missing = 'linked token.*not found|token.*does not exist'; script_missing = 'script.*(not found|does not exist)|argument.*\.ps1.*does not exist' }
               $signals = @($codes.Keys | Where-Object { $launch -match $codes[$_] } | Sort-Object)
               Write-Host ('gsudo launch signals: ' + ($signals -join ','))
               throw "Medium bootstrap returned no report (exit $code)."
