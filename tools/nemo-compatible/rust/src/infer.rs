@@ -158,6 +158,18 @@ impl Runtime {
         entities: &mut [EntityMap],
         head: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]) -> Result<()>,
     ) -> Result<()> {
+        self.detect_configured(rows, windows, labels, entities, None, head)
+    }
+
+    pub(crate) fn detect_configured(
+        &self,
+        rows: &[Row],
+        windows: &[Window],
+        labels: &[(String, Vec<String>)],
+        entities: &mut [EntityMap],
+        overrides: Option<&BTreeMap<String, f32>>,
+        head: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]) -> Result<()>,
+    ) -> Result<()> {
         let width = rows
             .iter()
             .map(|row| row.ids.len())
@@ -182,6 +194,7 @@ impl Runtime {
             entities,
             |_, _| {},
             head,
+            overrides,
         )
     }
 
@@ -228,6 +241,7 @@ impl Runtime {
                 });
                 Ok(())
             },
+            None,
         )?;
         Ok((encoder.ok_or("missing encoder proof")?, heads))
     }
@@ -244,6 +258,7 @@ impl Runtime {
         entities: &mut [EntityMap],
         mut encoder_evidence: impl FnMut(&[i64], &[f32]),
         mut head_evidence: impl FnMut(usize, &[i64], &[f32], &[i64], &[f32]) -> Result<()>,
+        overrides: Option<&BTreeMap<String, f32>>,
     ) -> Result<()> {
         let outputs = self
             .encoder
@@ -282,14 +297,12 @@ impl Runtime {
             let (span_shape, raw) = outputs["span_logits"].try_extract_raw_tensor::<f32>()?;
             let count = validate_heads(row, labels, count_shape, scores, span_shape, raw)?;
             head_evidence(count, count_shape, scores, span_shape, raw)?;
-            decode_heads(
-                row,
-                window,
-                labels,
-                count,
-                raw,
-                &mut entities[window.document],
-            )?;
+            let entities = &mut entities[window.document];
+            if let Some(overrides) = overrides {
+                decode_heads_configured(row, window, labels, count, raw, entities, overrides)?;
+            } else {
+                decode_heads(row, window, labels, count, raw, entities)?;
+            }
         }
         Ok(())
     }
@@ -333,20 +346,50 @@ pub(crate) fn decode_heads(
     raw: &[f32],
     entities: &mut EntityMap,
 ) -> Result<()> {
+    decode_heads_filtered(row, window, labels, count, raw, entities, |_| THRESHOLD)
+}
+
+fn decode_heads_configured(
+    row: &Row,
+    window: &Window,
+    labels: &[(String, Vec<String>)],
+    count: usize,
+    raw: &[f32],
+    entities: &mut EntityMap,
+    overrides: &BTreeMap<String, f32>,
+) -> Result<()> {
+    decode_heads_filtered(row, window, labels, count, raw, entities, |label| {
+        overrides.get(label).copied().unwrap_or(THRESHOLD)
+    })
+}
+
+fn decode_heads_filtered(
+    row: &Row,
+    window: &Window,
+    labels: &[(String, Vec<String>)],
+    count: usize,
+    raw: &[f32],
+    entities: &mut EntityMap,
+    threshold: impl Fn(&str) -> f32,
+) -> Result<()> {
     if count == 0 {
         return Ok(());
     }
     let word_width = row.words.len() * 8;
     for (index, &logit) in raw.iter().enumerate() {
         let score = span_score(logit);
-        if score.is_nan() || score < THRESHOLD {
+        if score.is_nan() {
             continue;
         }
         let label_index = index / word_width;
+        let outputs = &labels[label_index].1;
+        if !outputs.iter().any(|label| score >= threshold(label)) {
+            continue;
+        }
         let start = (index % word_width) / 8;
         let end = start + (index % 8);
         if let Some((char, utf8)) = grounded(row, window, start, end)? {
-            for label in &labels[label_index].1 {
+            for label in outputs.iter().filter(|label| score >= threshold(label)) {
                 use std::collections::btree_map::Entry;
                 let entry = entities.entry((char, label.clone()));
                 let entity = || Entity {

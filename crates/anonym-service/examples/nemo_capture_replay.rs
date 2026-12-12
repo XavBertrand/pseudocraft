@@ -20,7 +20,8 @@ mod windows {
     use anonym_core::{
         inference::NemoProfile,
         nemo_replay::{
-            Capture, ProductPhase, canonical_source, capture_cpu, effective_labels, replay,
+            Capture, CpuCapture, ProductPhase, canonical_source, capture_cpu, effective_labels,
+            replay,
         },
         txt::{ReviewReason, TxtSession},
     };
@@ -39,6 +40,16 @@ mod windows {
     pub fn run() -> Result<(), &'static str> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         match args.as_slice() {
+            [mode, schema, graphs, runtime]
+                if mode == "evaluate-corpus" || mode == "diagnose-corpus" =>
+            {
+                evaluate_corpus(
+                    Path::new(schema),
+                    Path::new(graphs),
+                    Path::new(runtime),
+                    mode == "diagnose-corpus",
+                )
+            }
             [mode, source, schema_file, arm, graphs, runtime, output] if mode == "capture" => {
                 capture(
                     Path::new(source),
@@ -57,11 +68,24 @@ mod windows {
                 };
                 replay_capture(Path::new(source), profile, Path::new(capture))
             }
+            [mode, source, schemas, arm, artifact]
+                if mode == "evaluate-fixed" || mode == "diagnose-fixed" =>
+            {
+                detailed(
+                    Path::new(source),
+                    Path::new(schemas),
+                    arm.to_str().ok_or("schema_arm")?,
+                    Path::new(artifact),
+                    None,
+                    Some(mode == "diagnose-fixed"),
+                )
+            }
             [mode, source, schemas, arm, artifact] if mode == "replay-detailed" => detailed(
                 Path::new(source),
                 Path::new(schemas),
                 arm.to_str().ok_or("schema_arm")?,
                 Path::new(artifact),
+                None,
                 None,
             ),
             [mode, source, schemas, arm, artifact, policy] if mode == "replay-detailed" => {
@@ -71,6 +95,7 @@ mod windows {
                     arm.to_str().ok_or("schema_arm")?,
                     Path::new(artifact),
                     Some(Path::new(policy)),
+                    None,
                 )
             }
             _ => Err(
@@ -119,6 +144,149 @@ mod windows {
         Ok(file)
     }
 
+    fn pinned_assets(graph_dir: &Path, ort: &Path) -> Result<Vec<File>, &'static str> {
+        let manifest: Value = serde_json::from_str(include_str!(
+            "../../../tools/nemo-compatible/gliner2-native-pack.json"
+        ))
+        .map_err(|_| "model_manifest")?;
+        let mut assets = Vec::new();
+        for entry in manifest["files"].as_array().ok_or("model_manifest")? {
+            assets.push(pinned_file(
+                &graph_dir.join(entry["name"].as_str().ok_or("model_manifest")?),
+                Some(entry["bytes"].as_u64().ok_or("model_manifest")?),
+                entry["sha256"].as_str().ok_or("model_manifest")?,
+            )?);
+        }
+        let runtime: Value =
+            serde_json::from_str(include_str!("../../../tools/m2/runtime-assets.json"))
+                .map_err(|_| "runtime_manifest")?;
+        let libs = &runtime["windows"]["files"];
+        let directory = ort.parent().ok_or("runtime_manifest")?;
+        if ort.file_name().and_then(|name| name.to_str()) != Some("onnxruntime.dll") {
+            return Err("runtime_manifest");
+        }
+        assets.push(pinned_file(
+            ort,
+            None,
+            libs["onnxruntime/capi/onnxruntime.dll"]
+                .as_str()
+                .ok_or("runtime_manifest")?,
+        )?);
+        assets.push(pinned_file(
+            &directory.join("onnxruntime_providers_shared.dll"),
+            None,
+            libs["onnxruntime/capi/onnxruntime_providers_shared.dll"]
+                .as_str()
+                .ok_or("runtime_manifest")?,
+        )?);
+        Ok(assets)
+    }
+
+    #[derive(serde::Deserialize)]
+    struct SyntheticOracle {
+        text_sha256: String,
+        spans: Vec<anonym_core::nemo_replay::OracleSpan>,
+    }
+
+    fn synthetic_oracle(path: &Path, document: &[u8]) -> Result<SyntheticOracle, &'static str> {
+        let mut bytes = Vec::new();
+        locked_file(path)?
+            .take(1_048_577)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "oracle_read")?;
+        if bytes.len() > 1_048_576 {
+            return Err("oracle_size");
+        }
+        let oracle: SyntheticOracle = serde_json::from_slice(&bytes).map_err(|_| "oracle_parse")?;
+        if oracle.text_sha256 != digest(document) {
+            return Err("oracle_source_mismatch");
+        }
+        Ok(oracle)
+    }
+
+    fn evaluate_corpus(
+        schemas: &Path,
+        graph_dir: &Path,
+        ort: &Path,
+        diagnose: bool,
+    ) -> Result<(), &'static str> {
+        use std::io::{BufRead, IsTerminal, Write};
+        if std::io::stdout().is_terminal() {
+            return Err("private_pipe_required");
+        }
+        let git = option_env!("PSEUDOCRAFT_EXPERIMENT_GIT").ok_or("missing_build_commit")?;
+        let _assets = pinned_assets(graph_dir, ort)?;
+        let mut raw = Vec::new();
+        locked_file(schemas)?
+            .take(100_001)
+            .read_to_end(&mut raw)
+            .map_err(|_| "schema_read")?;
+        if digest(&raw) != SCHEMAS_SHA256 {
+            return Err("schema_integrity");
+        }
+        let parsed: Value = serde_json::from_slice(&raw).map_err(|_| "schema_parse")?;
+        let labels = |arm: &str| -> Result<_, &'static str> {
+            let row = &parsed["schemas"][arm];
+            let listed: Vec<String> = serde_json::from_value(
+                row.get("native_order")
+                    .unwrap_or(&row["model_order"])
+                    .clone(),
+            )
+            .map_err(|_| "schema_parse")?;
+            Ok(effective_labels(&listed))
+        };
+        let configs = [labels("S0")?, labels("S2")?];
+        let mut cpu = CpuCapture::open(graph_dir, &graph_dir.join("tokenizer.json"), ort)
+            .map_err(|_| "synthetic_cpu_init")?;
+        let mut stdout = io::stdout().lock();
+        for (index, line) in io::stdin().lock().lines().enumerate() {
+            let line = line.map_err(|_| "synthetic_path_input")?;
+            let (input, oracle) = if diagnose {
+                (line, None)
+            } else {
+                let [input, oracle]: [String; 2] =
+                    serde_json::from_str(&line).map_err(|_| "synthetic_path_input")?;
+                (input, Some(oracle))
+            };
+            let (_, document) =
+                files::read_source(Path::new(&input)).map_err(|_| "invalid_source_file")?;
+            let source = canonical_source(&document).map_err(|_| "invalid_source_file")?;
+            let mut rows = Vec::new();
+            for arm in [index % 2, 1 - index % 2] {
+                let started = std::time::Instant::now();
+                let raw = zeroize::Zeroizing::new(
+                    cpu.capture(source, &configs[arm], git, &|| false)
+                        .map_err(|_| "head_capture_failed")?,
+                );
+                let capture_us = started.elapsed().as_micros();
+                let capture = Capture::decode(&raw).map_err(|_| "head_capture_invalid")?;
+                let row = anonym_core::nemo_replay::candidate_evaluation(
+                    &document,
+                    &capture,
+                    arm == 1,
+                    diagnose,
+                    || {
+                        oracle
+                            .as_ref()
+                            .map(|path| {
+                                synthetic_oracle(Path::new(path), &document)
+                                    .map(|truth| truth.spans)
+                                    .map_err(|_| anonym_core::nemo_replay::ReplayError::Source)
+                            })
+                            .transpose()
+                    },
+                )
+                .map_err(|_| "fixed_evaluation_failed")?;
+                rows.push((arm, capture_us, row));
+            }
+            serde_json::to_writer(&mut stdout, &rows).map_err(|_| "private_pipe_write")?;
+            writeln!(stdout)
+                .and_then(|_| stdout.flush())
+                .map_err(|_| "private_pipe_write")?;
+        }
+        Ok(())
+    }
+
     fn capture(
         source: &Path,
         manifest: &Path,
@@ -164,40 +332,7 @@ mod windows {
         if labels.len() != size {
             return Err("schema_integrity");
         }
-        let manifest: Value = serde_json::from_str(include_str!(
-            "../../../tools/nemo-compatible/gliner2-native-pack.json"
-        ))
-        .map_err(|_| "model_manifest")?;
-        let mut assets = Vec::new();
-        for entry in manifest["files"].as_array().ok_or("model_manifest")? {
-            assets.push(pinned_file(
-                &graph_dir.join(entry["name"].as_str().ok_or("model_manifest")?),
-                Some(entry["bytes"].as_u64().ok_or("model_manifest")?),
-                entry["sha256"].as_str().ok_or("model_manifest")?,
-            )?);
-        }
-        let runtime: Value =
-            serde_json::from_str(include_str!("../../../tools/m2/runtime-assets.json"))
-                .map_err(|_| "runtime_manifest")?;
-        let libs = &runtime["windows"]["files"];
-        let directory = ort.parent().ok_or("runtime_manifest")?;
-        if ort.file_name().and_then(|name| name.to_str()) != Some("onnxruntime.dll") {
-            return Err("runtime_manifest");
-        }
-        assets.push(pinned_file(
-            ort,
-            None,
-            libs["onnxruntime/capi/onnxruntime.dll"]
-                .as_str()
-                .ok_or("runtime_manifest")?,
-        )?);
-        assets.push(pinned_file(
-            &directory.join("onnxruntime_providers_shared.dll"),
-            None,
-            libs["onnxruntime/capi/onnxruntime_providers_shared.dll"]
-                .as_str()
-                .ok_or("runtime_manifest")?,
-        )?);
+        let assets = pinned_assets(graph_dir, ort)?;
         let started = std::time::Instant::now();
         let plaintext = zeroize::Zeroizing::new(
             capture_cpu(
@@ -230,6 +365,7 @@ mod windows {
         arm: &str,
         artifact: &Path,
         policy: Option<&Path>,
+        fixed_evaluation: Option<bool>,
     ) -> Result<(), &'static str> {
         use std::{collections::BTreeMap, io::IsTerminal};
         if std::io::stdout().is_terminal() {
@@ -291,6 +427,23 @@ mod windows {
         ];
         if !capture.matches_provenance(git, expected) {
             return Err("capture_provenance_mismatch");
+        }
+        if let Some(diagnose) = fixed_evaluation {
+            let candidate = match arm {
+                "S0" => false,
+                "S2" => true,
+                _ => return Err("unsupported_fixed_arm"),
+            };
+            let row = anonym_core::nemo_replay::candidate_evaluation(
+                &document,
+                &capture,
+                candidate,
+                diagnose,
+                || Ok(None),
+            )
+            .map_err(|_| "fixed_evaluation_failed")?;
+            return serde_json::to_writer(std::io::stdout().lock(), &row)
+                .map_err(|_| "private_pipe_write");
         }
         let mut thresholds = BTreeMap::new();
         if let Some(path) = policy {

@@ -150,6 +150,7 @@ pub fn analyze_with_backend(
         cuda,
         backend,
         None,
+        None,
         Some(provider),
     )
 }
@@ -174,6 +175,7 @@ pub fn analyze_without_llm(
         progress,
         cuda,
         backend,
+        None,
         None,
         None::<fn(Stage, &str) -> Result<Completion>>,
     )
@@ -204,6 +206,40 @@ pub fn analyze_without_llm_with_query_labels(
         None,
         &mut |_| {},
         Some(neural_query_labels),
+        None,
+        None::<fn(Stage, &str) -> Result<Completion>>,
+    )
+}
+
+/// Local CPU experiment. Overrides emit evidence for the supplied policy;
+/// admission, regexes and the native pipeline still use the reference policy.
+pub struct NeuralPolicy<'a> {
+    pub labels: &'a [String],
+    pub evidence_thresholds: &'a std::collections::BTreeMap<String, f32>,
+    pub review: &'a dyn Fn(&str, &infer::EntityMap) -> Result<infer::EntityMap>,
+}
+
+pub fn analyze_configured_cpu(
+    source: &str,
+    graph_dir: &Path,
+    tokenizer: &Path,
+    cancelled: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(NemoProgress),
+    backend: &mut dyn FnMut(DetectionBackend),
+    policy: &NeuralPolicy<'_>,
+) -> Result<NativeResult> {
+    analyze_inner(
+        source,
+        graph_dir,
+        tokenizer,
+        "",
+        PromptProfile::Reference,
+        cancelled,
+        progress,
+        None,
+        backend,
+        Some(policy.labels),
+        Some(policy),
         None::<fn(Stage, &str) -> Result<Completion>>,
     )
 }
@@ -220,6 +256,7 @@ fn analyze_inner(
     cuda: Option<(i32, usize)>,
     backend: &mut dyn FnMut(DetectionBackend),
     neural_query_labels: Option<&[String]>,
+    neural_policy: Option<&NeuralPolicy<'_>>,
     provider: Option<impl FnMut(Stage, &str) -> Result<Completion>>,
 ) -> Result<NativeResult> {
     let check = || -> Result<()> {
@@ -272,12 +309,24 @@ fn analyze_inner(
             // A head can fail after earlier rows have emitted spans. Commit
             // this batch only after every head has completed successfully.
             let mut batch_entities = [infer::EntityMap::new()];
-            match runtime.detect(
-                &rows[..group.len()],
-                group,
-                &model_labels,
-                &mut batch_entities,
-            ) {
+            let batch = if let Some(policy) = neural_policy {
+                runtime.detect_configured(
+                    &rows[..group.len()],
+                    group,
+                    &model_labels,
+                    &mut batch_entities,
+                    Some(policy.evidence_thresholds),
+                    |_, _, _, _, _| Ok(()),
+                )
+            } else {
+                runtime.detect(
+                    &rows[..group.len()],
+                    group,
+                    &model_labels,
+                    &mut batch_entities,
+                )
+            };
+            match batch {
                 Ok(()) => {
                     for (key, entity) in std::mem::take(&mut batch_entities[0]) {
                         use std::collections::btree_map::Entry;
@@ -361,7 +410,11 @@ fn analyze_inner(
             None,
         )?
     };
-    let seed = seed_from_entities(&doc, &entities[0])?;
+    check()?;
+    let reviewed = neural_policy
+        .map(|policy| (policy.review)(&doc.text, &entities[0]))
+        .transpose()?;
+    let seed = seed_from_entities(&doc, reviewed.as_ref().unwrap_or(&entities[0]))?;
     let mut validation_calls = 0;
     let mut augmentation_calls = 0;
     let mut validation_truncated = false;

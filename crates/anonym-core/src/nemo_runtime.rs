@@ -375,6 +375,39 @@ pub fn analyze_without_llm_with_failure_report(
         progress,
         failure_report,
         Some(requested),
+        None,
+        |_, _| Err(NemoRuntimeError::InvalidInput),
+    )
+}
+
+#[cfg(feature = "nemo-live-s2")]
+pub fn analyze_s2_cpu(
+    source: &str,
+    models: &NemoModelPaths,
+    cancel: &AtomicBool,
+    progress: impl FnMut(NemoProgress),
+    failure: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    let labels: Vec<String> = serde_json::from_str(include_str!("nemo_s2_labels.json"))
+        .map_err(|_| NemoRuntimeError::InvalidInput)?;
+    let policy = native::NeuralPolicy {
+        labels: &labels,
+        evidence_thresholds: &crate::txt::experimental_s2::review_evidence_thresholds(),
+        review: &|source, evidence| {
+            let admitted = crate::txt::experimental_s2::admitted(evidence);
+            crate::txt::experimental_s2::with_review_evidence(source, &admitted, evidence)
+                .map_err(|_| "S2 source geometry".into())
+        },
+    };
+    analyze_with_completion(
+        source,
+        models,
+        None,
+        cancel,
+        progress,
+        failure,
+        Some(DevicePreference::Cpu),
+        Some(&policy),
         |_, _| Err(NemoRuntimeError::InvalidInput),
     )
 }
@@ -437,6 +470,7 @@ fn analyze_optional_device(
         },
         failure_report,
         ort_policy,
+        None,
         |_stage, prompt| {
             #[cfg(feature = "nemo-qualification")]
             let attempt = {
@@ -602,6 +636,7 @@ pub fn analyze_truncated_augmentation_witness(
         |_| {},
         failure_report,
         None,
+        None,
         |stage, prompt| {
             let (finish_reason, reply) = match stage {
                 Stage::Validation => ("stop", r#"{"decisions":[]}"#),
@@ -638,6 +673,7 @@ fn analyze_with_completion(
     mut progress: impl FnMut(NemoProgress),
     mut failure_report: impl FnMut(NemoFailureContext),
     ort_policy: Option<DevicePreference>,
+    neural_policy: Option<&native::NeuralPolicy<'_>>,
     mut complete: impl FnMut(Stage, &str) -> Result<Completion, NemoRuntimeError>,
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     let cancelled = || cancel.load(Ordering::Acquire);
@@ -725,6 +761,16 @@ fn analyze_with_completion(
                 }
                 completion.map_err(Into::into)
             },
+        )
+    } else if let Some(policy) = neural_policy {
+        native::analyze_configured_cpu(
+            source,
+            &models.graph_dir,
+            &models.tokenizer,
+            &cancelled,
+            &mut progress,
+            &mut report_backend,
+            policy,
         )
     } else {
         native::analyze_without_llm(

@@ -284,93 +284,129 @@ pub fn capture_cpu(
     implementation_git: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>> {
-    if source.len() > MAX_SOURCE_BYTES
-        || !valid_hex(implementation_git, 40)
-        || !valid_labels(labels)
-        || cancelled()
-    {
-        return Err("invalid or cancelled capture request".into());
+    CpuCapture::open(graph_dir, tokenizer, runtime_library)?.capture(
+        source,
+        labels,
+        implementation_git,
+        cancelled,
+    )
+}
+
+/// Reuses pinned CPU sessions for a fixed synthetic campaign. The caller must
+/// keep the same verified file handles open for the entire campaign.
+pub struct CpuCapture {
+    runtime: Runtime,
+    processor: Processor,
+    hashes: [String; 4],
+}
+
+impl CpuCapture {
+    pub fn open(graph_dir: &Path, tokenizer: &Path, runtime_library: &Path) -> Result<Self> {
+        let hashes = [
+            file_digest(&graph_dir.join("encoder.onnx"))?,
+            file_digest(&graph_dir.join("head.onnx"))?,
+            file_digest(tokenizer)?,
+            file_digest(runtime_library)?,
+        ];
+        let runtime = Runtime::from_paths_for_capture(
+            graph_dir.to_str().ok_or("non-UTF8 graph path")?,
+            runtime_library.to_str().ok_or("non-UTF8 runtime path")?,
+        )?;
+        let processor = Processor::from_path(tokenizer)?;
+        Ok(Self {
+            runtime,
+            processor,
+            hashes,
+        })
     }
-    let source = source.to_owned();
-    let geometry = windows(std::slice::from_ref(&source));
-    if geometry.len() > MAX_WINDOWS {
-        return Err("too many capture windows".into());
-    }
-    let mut header = Header {
-        format_version: 1,
-        source_bytes: source.len(),
-        source_sha256: hex_digest(source.as_bytes()),
-        encoder_sha256: file_digest(&graph_dir.join("encoder.onnx"))?,
-        head_sha256: file_digest(&graph_dir.join("head.onnx"))?,
-        tokenizer_sha256: file_digest(tokenizer)?,
-        runtime_sha256: file_digest(runtime_library)?,
-        implementation_git: implementation_git.to_owned(),
-        backend: "cpu".to_owned(),
-        threshold_bits: THRESHOLD.to_bits(),
-        batch_size: BATCH_SIZE,
-        labels: labels.to_vec(),
-        rows: Vec::with_capacity(geometry.len()),
-    };
-    let to_utf8 = |p: &Path| -> Result<String> {
-        Ok(p.to_str()
-            .ok_or("non-UTF8 model or runtime location")?
-            .to_owned())
-    };
-    let runtime =
-        Runtime::from_paths_for_capture(&to_utf8(graph_dir)?, &to_utf8(runtime_library)?)?;
-    let mut processor = Processor::from_path(tokenizer)?;
-    let mut payload = Vec::new();
-    for group in geometry.chunks(BATCH_SIZE) {
+
+    pub fn capture(
+        &mut self,
+        source: &str,
+        labels: &[(String, Vec<String>)],
+        implementation_git: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>> {
+        if source.len() > MAX_SOURCE_BYTES
+            || !valid_hex(implementation_git, 40)
+            || !valid_labels(labels)
+            || cancelled()
+        {
+            return Err("invalid or cancelled capture request".into());
+        }
+        let source = source.to_owned();
+        let geometry = windows(std::slice::from_ref(&source));
+        if geometry.len() > MAX_WINDOWS {
+            return Err("too many capture windows".into());
+        }
+        let mut header = Header {
+            format_version: 1,
+            source_bytes: source.len(),
+            source_sha256: hex_digest(source.as_bytes()),
+            encoder_sha256: self.hashes[0].clone(),
+            head_sha256: self.hashes[1].clone(),
+            tokenizer_sha256: self.hashes[2].clone(),
+            runtime_sha256: self.hashes[3].clone(),
+            implementation_git: implementation_git.to_owned(),
+            backend: "cpu".to_owned(),
+            threshold_bits: THRESHOLD.to_bits(),
+            batch_size: BATCH_SIZE,
+            labels: labels.to_vec(),
+            rows: Vec::with_capacity(geometry.len()),
+        };
+        let mut payload = Vec::new();
+        for group in geometry.chunks(BATCH_SIZE) {
+            if cancelled() {
+                return Err("capture cancelled".into());
+            }
+            let mut rows = Vec::with_capacity(group.len());
+            for w in group {
+                rows.push(self.processor.row(&source[w.byte[0]..w.byte[1]], labels)?);
+            }
+            let batch_width = rows.iter().map(|r| r.ids.len()).max().unwrap_or(0);
+            if !(1..=MAX_ROW_TOKENS).contains(&batch_width) {
+                return Err("unsupported capture row width".into());
+            }
+            let mut position = 0;
+            let mut entities = [EntityMap::new()];
+            self.runtime.detect_with_heads(
+                &rows,
+                group,
+                labels,
+                &mut entities,
+                |_, _, count, _, spans| {
+                    let w = &group[position];
+                    let row = &rows[position];
+                    if row.words.len() > MAX_WORDS || count.len() > MAX_COUNT_LOGITS {
+                        return Err("unsupported capture head dimensions".into());
+                    }
+                    let extra = (count.len() + spans.len()) * size_of::<f32>();
+                    if payload.len() + extra > MAX_CAPTURE_BYTES - 44 {
+                        return Err("capture size limit exceeded".into());
+                    }
+                    for &x in count.iter().chain(spans) {
+                        payload.extend_from_slice(&x.to_bits().to_le_bytes());
+                    }
+                    header.rows.push(HeadIndex {
+                        window: w.clone(),
+                        words: row.words.len(),
+                        row_tokens: row.ids.len(),
+                        batch_width,
+                        count_len: count.len(),
+                    });
+                    position += 1;
+                    Ok(())
+                },
+            )?;
+            if position != group.len() {
+                return Err("incomplete raw heads".into());
+            }
+        }
         if cancelled() {
             return Err("capture cancelled".into());
         }
-        let mut rows = Vec::with_capacity(group.len());
-        for w in group {
-            rows.push(processor.row(&source[w.byte[0]..w.byte[1]], labels)?);
-        }
-        let batch_width = rows.iter().map(|r| r.ids.len()).max().unwrap_or(0);
-        if !(1..=MAX_ROW_TOKENS).contains(&batch_width) {
-            return Err("unsupported capture row width".into());
-        }
-        let mut position = 0;
-        let mut entities = [EntityMap::new()];
-        runtime.detect_with_heads(
-            &rows,
-            group,
-            labels,
-            &mut entities,
-            |_, _, count, _, spans| {
-                let w = &group[position];
-                let row = &rows[position];
-                if row.words.len() > MAX_WORDS || count.len() > MAX_COUNT_LOGITS {
-                    return Err("unsupported capture head dimensions".into());
-                }
-                let extra = (count.len() + spans.len()) * size_of::<f32>();
-                if payload.len() + extra > MAX_CAPTURE_BYTES - 44 {
-                    return Err("capture size limit exceeded".into());
-                }
-                for &x in count.iter().chain(spans) {
-                    payload.extend_from_slice(&x.to_bits().to_le_bytes());
-                }
-                header.rows.push(HeadIndex {
-                    window: w.clone(),
-                    words: row.words.len(),
-                    row_tokens: row.ids.len(),
-                    batch_width,
-                    count_len: count.len(),
-                });
-                position += 1;
-                Ok(())
-            },
-        )?;
-        if position != group.len() {
-            return Err("incomplete raw heads".into());
-        }
+        encode(&header, &payload)
     }
-    if cancelled() {
-        return Err("capture cancelled".into());
-    }
-    encode(&header, &payload)
 }
 
 fn valid_hex(value: &str, len: usize) -> bool {

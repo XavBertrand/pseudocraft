@@ -67,7 +67,7 @@ type ModelState =
 
 export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual" | "gliner2" | "qwen3";
 export type DetectionEngine = "m8" | "nemo";
-export type NemoProfile = "reference" | "legal_fr";
+export type NemoProfile = "reference" | "legal_fr" | "experimental_s2";
 export type NemoLlm = "qwen_2_5_1_5b" | "qwen_3_4b_instruct_2507";
 export type NemoPromptProfile = "reference" | "qwen_compact";
 export interface ModelPreferences {
@@ -89,7 +89,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean } };
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",

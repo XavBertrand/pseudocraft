@@ -12,7 +12,7 @@ use crate::{
 use nemo_gliner2_qualification::native::{NativeResult, replay_without_llm};
 
 pub use nemo_gliner2_qualification::{
-    capture::{Capture, capture_cpu},
+    capture::{Capture, CpuCapture, capture_cpu},
     infer::{Entity, EntityMap},
     prepare::labels as effective_labels,
 };
@@ -386,4 +386,172 @@ mod tests {
         assert_eq!(report.nemo_product_observations()[0].raw.start, 0);
         assert!(session.rewrite(input.as_bytes(), *report).is_err());
     }
+}
+
+/// A verified synthetic annotation, available to qualification only after replay.
+#[derive(serde::Deserialize)]
+pub struct OracleSpan {
+    start: usize,
+    end: usize,
+    status: OracleStatus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OracleStatus {
+    Sensitive,
+    Preserve,
+    Indeterminate,
+}
+
+fn synthetic_review(
+    input: &[u8],
+    report: &mut DetectionReport,
+    plan: &ReviewPlan,
+    truth: &[OracleSpan],
+) -> Result<bool, TxtError> {
+    use crate::txt::ReviewDecision;
+    let decisions: Option<Vec<_>> = report
+        .identifier_reviews()
+        .iter()
+        .map(|item| {
+            let span = item.span();
+            let mut overlaps = truth
+                .iter()
+                .filter(|row| row.start < span.end && span.start < row.end);
+            let hit = overlaps.next()?;
+            if overlaps.next().is_some() || hit.start > span.start || span.end > hit.end {
+                return None;
+            }
+            match hit.status {
+                OracleStatus::Sensitive => Some(ReviewDecision::Automatic),
+                OracleStatus::Preserve => Some(ReviewDecision::Keep),
+                OracleStatus::Indeterminate => None,
+            }
+        })
+        .collect();
+    let Some(decisions) = decisions else {
+        return Ok(false);
+    };
+    let original = report.clone();
+    report.resolve_export_review(input, plan, &decisions, &original)?;
+    Ok(true)
+}
+
+/// Single fixed S2 candidate or pinned S0 comparator. Returns private,
+/// occurrence-level metrics inputs; the caller owns aggregation.
+pub fn candidate_evaluation(
+    input: &[u8],
+    capture: &Capture<'_>,
+    candidate: bool,
+    diagnose: bool,
+    oracle: impl FnOnce() -> Result<Option<Vec<OracleSpan>>, ReplayError>,
+) -> Result<serde_json::Value, ReplayError> {
+    use crate::txt::experimental_s2;
+    use serde_json::json;
+    let start = std::time::Instant::now();
+    let source = canonical_source(input)?;
+    let (detected, reconciled) = if candidate {
+        let evidence = capture
+            .replay_configured(
+                source,
+                0.30,
+                &experimental_s2::review_evidence_thresholds(),
+                true,
+            )
+            .map_err(|_| ReplayError::Native)?;
+        let detected = experimental_s2::admitted(&evidence);
+        let names = experimental_s2::with_review_evidence(source, &detected, &evidence)
+            .map_err(|_| ReplayError::OffsetContract)?;
+        (detected, Some(names))
+    } else {
+        (
+            capture.replay(source).map_err(|_| ReplayError::Native)?,
+            None,
+        )
+    };
+    let neural = reconciled.as_ref().unwrap_or(&detected);
+    let mut session = TxtSession::with_seed([42; 32]);
+    let result = replay(input, neural, &session, &[], NemoProfile::LegalFr)?;
+    let replay_us = start.elapsed().as_micros();
+    let rules = &result.native.evidence["_regex_detection_results"];
+    let rule_trace = &result.native.evidence["_regex_validation_trace"];
+    let outcome = match result.product {
+        ProductPhase::Ready { mut report, review } => {
+            if review.proposed.len() != report.entities.len()
+                || review.pending.len() != report.identifier_reviews().len()
+            {
+                return Err(ReplayError::OffsetContract);
+            }
+            let automatic: Vec<_> = report.entities.iter().zip(&review.proposed).map(|(r,p)| {
+                json!({"span":r.span(),"category":r.category(),"group":p.group,"source":r.source()})
+            }).collect();
+            let pending: Vec<_> = report
+                .identifier_reviews()
+                .iter()
+                .zip(&review.pending)
+                .map(|(r, p)| json!({"span":r.span(),"category":r.category(),"reason":p.reason}))
+                .collect();
+            // The private run uses no decisions. The synthetic oracle resolves
+            // only explicitly annotated spans; mixed or unknown cases wait.
+            let permission = if review.pending.is_empty() {
+                Ok(true)
+            } else if let Some(truth) = oracle()? {
+                synthetic_review(input, &mut report, &review, &truth)
+            } else {
+                Ok(false)
+            };
+            let (rewrite, replacements, inverse) = match permission {
+                Ok(true) => match session.rewrite(input, *report) {
+                    Ok(processed) => {
+                        let masked = canonical_source(&processed.bytes)?;
+                        let restored = processed.restore(masked);
+                        let changed: Vec<_> = processed
+                            .replacement_spans()
+                            .iter()
+                            .filter(|row| {
+                                source.get(row.source.start..row.source.end)
+                                    != masked.get(row.output.start..row.output.end)
+                            })
+                            .collect();
+                        (
+                            "completed",
+                            json!(changed),
+                            Some(restored.plain_text == source),
+                        )
+                    }
+                    Err(_) => ("blocked", serde_json::Value::Null, None),
+                },
+                Ok(false) => ("review_required", serde_json::Value::Null, None),
+                Err(_) => ("guard_blocked", serde_json::Value::Null, None),
+            };
+            json!({"status":"review_ready","automatic":automatic,"pending":pending,
+                "rewrite":rewrite,"replacements":replacements,"inverse_exact":inverse})
+        }
+        ProductPhase::MappingBlocked { .. } => json!({"status":"mapping_blocked"}),
+        ProductPhase::ReviewBlocked => json!({"status":"review_blocked"}),
+    };
+    let trace = if diagnose {
+        let defaults = std::collections::BTreeMap::new();
+        let floor = |gated| {
+            capture
+                .replay_configured(source, 0.05, &defaults, gated)
+                .map_err(|_| ReplayError::Native)
+        };
+        json!({
+            "ungated_floor":floor(false)?.into_values().collect::<Vec<_>>(),
+            "gated_floor":floor(true)?.into_values().collect::<Vec<_>>(),
+            "threshold":detected.values().collect::<Vec<_>>(),
+            "name_policy":neural.values().collect::<Vec<_>>(),
+            "native_seed":result.native.evidence["_seed_detection_result"]["observations"],
+            "native_admitted":result.native.evidence["_admitted_candidates"]["candidates"],
+            "native_reconciled":result.native.evidence["_reconciled_candidates"]["candidates"],
+            "native_final":result.native.final_entities.entities,
+        })
+    } else {
+        serde_json::Value::Null
+    };
+    Ok(
+        json!({"product":outcome,"replay_us":replay_us,"rules":rules,"rule_trace":rule_trace,"diagnostic":trace}),
+    )
 }
