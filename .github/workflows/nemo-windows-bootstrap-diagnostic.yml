@@ -105,9 +105,24 @@ jobs:
           if s.count(needle) != 1:
               raise SystemExit('Pinned log filter differs')
           s = s.replace(needle, needle + '''            $_ -cmatch '^Cache diagnostic: (tauri_wait|tauri_ready|waiting_default_models|default_models_ready|verifying_default_cache|default_cache_verified|m8_review|m8_review_ready|nemo_no_qwen|qwen_selection)$' -or
+                      $_ -cmatch '^run\.Failure: (native picker driver script absent|native Windows dialog did not complete \(check status [1-9][0-9]{0,2}\))$' -or
                       $_ -cmatch '^Cache diagnostic error: (Failure|KeyError|FileNotFoundError|PermissionError|TimeoutError|OSError|TypeError|Other)$' -or
                       $_ -cmatch '^Cache startup: tauri=(True|False) ready=(loading|interactive|complete|absent) ipc=(True|False) workspace=(True|False) storage_retry=(True|False) create=(True|False)$' -or
           ''')
+          stage_line = "            'scripts/windows-webview-e2e/run.py',"
+          if s.count(stage_line) != 1:
+              raise SystemExit('Pinned picker staging marker differs')
+          s = s.replace(stage_line, stage_line + "\n            'scripts/windows-webview-e2e/native-dialog.ps1',")
+          p.write_text(s, encoding='utf-8')
+
+          p = Path('scripts/windows-webview-e2e/run.py')
+          s = p.read_text(encoding='utf-8')
+          marker = "        pid_args = []\n"
+          if s.count(marker) != 1:
+              raise SystemExit('Pinned dialog marker differs')
+          s = s.replace(marker, """        check("native picker driver script absent", Path(__file__).with_name("native-dialog.ps1").is_file())
+          """ + marker)
+          compile(s, str(p), 'exec')
           p.write_text(s, encoding='utf-8')
           '@ | Set-Content -LiteralPath $patch -Encoding utf8NoBOM
           & (Join-Path $env:pythonLocation 'python.exe') -I -B $patch
