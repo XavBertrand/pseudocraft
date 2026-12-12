@@ -63,7 +63,7 @@ jobs:
             @'
           import ctypes as C
           from ctypes import wintypes as W
-          import json, os, sys, types
+          import json, os, sys, types, winreg
           from pathlib import Path
 
           run = types.ModuleType("run")
@@ -74,7 +74,8 @@ jobs:
           scratch = Path(__file__).parent
           spec = json.loads((scratch / "spec.json").read_text(encoding="utf-8"))
           d = dict(phase=phase, sid=False, medium=False, non_elevated=False,
-                   non_admin=False, profile=False, marker=False, same_session=False)
+                   non_admin=False, profile=False, profile_exists=False, profile_env=False,
+                   profile_hive=False, marker=False, same_session=False)
           try:
               sid, profile, medium, elevated, admin = _token_description(os.getpid())
               d.update(sid=sid.hex().upper() == spec["sid"], medium=medium,
@@ -84,7 +85,16 @@ jobs:
               fn.argtypes = [W.DWORD, C.POINTER(W.DWORD)]
               fn.restype = W.BOOL
               d["same_session"] = bool(fn(os.getpid(), C.byref(session))) and session.value == spec["session"] and session.value != 0
-              d["profile"] = profile == os.path.normcase(os.path.normpath(os.environ.get("USERPROFILE", ""))) and Path(profile).is_dir()
+              d["profile_exists"] = Path(profile).is_dir()
+              d["profile_env"] = profile == os.path.normcase(os.path.normpath(os.environ.get("USERPROFILE", "")))
+              sid_text = f"S-{sid[0]}-{int.from_bytes(sid[2:8], 'big')}" + "".join(
+                  f"-{int.from_bytes(sid[i:i+4], 'little')}" for i in range(8, len(sid), 4))
+              try:
+                  with winreg.OpenKey(winreg.HKEY_USERS, sid_text):
+                      d["profile_hive"] = True
+              except OSError:
+                  pass
+              d["profile"] = d["profile_exists"] and d["profile_env"] and d["profile_hive"]
               if all(v for k, v in d.items() if k != "marker"):
                   marker = Path(profile) / spec["marker"]
                   if phase == "cold":
@@ -111,10 +121,10 @@ jobs:
               if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Standard Python probe did not emit a report.' }
               $d = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
               if ($d.phase -cne $phase) { throw 'Unexpected probe phase.' }
-              foreach ($key in @('sid','medium','non_elevated','non_admin','profile','marker','same_session')) {
+              foreach ($key in @('sid','medium','non_elevated','non_admin','profile','profile_exists','profile_env','profile_hive','marker','same_session')) {
                 if ($d.$key -isnot [bool]) { throw 'Unexpected probe type.' }
               }
-              $summary = $d | Select-Object phase,sid,medium,non_elevated,non_admin,profile,marker,same_session | ConvertTo-Json -Compress
+              $summary = $d | Select-Object phase,sid,medium,non_elevated,non_admin,profile,profile_exists,profile_env,profile_hive,marker,same_session | ConvertTo-Json -Compress
               Write-Host "Standard token probe: $summary"
               if ($null -eq $exit -or $exit -ne 0 -or !$d.sid -or !$d.medium -or !$d.non_elevated -or !$d.non_admin -or !$d.profile -or !$d.marker -or !$d.same_session) {
                 throw 'Standard account assertions failed.'
