@@ -46,21 +46,46 @@ try {
         $out = Join-Path $directory 'probe.log'
         $err = Join-Path $directory 'probe-errors.log'
         $d.python = 'launch_failed'
-        $process = Start-Process -FilePath ([string]$specification.python) -ArgumentList (
-            $arguments | ForEach-Object {
-                if ($_ -match '["\r\n]' -or $_.EndsWith('\')) { throw 'Invalid probe argument.' }
-                '"' + $_ + '"'
-            }) -WorkingDirectory $directory -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+        # Keep the native process handle. Windows PowerShell can return a null
+        # ExitCode from Start-Process -PassThru with redirected streams.
+        $launch = [Diagnostics.ProcessStartInfo]::new()
+        $launch.FileName = [string]$specification.python
+        $launch.Arguments = ($arguments | ForEach-Object {
+            if ($_ -match '["\r\n]' -or $_.EndsWith('\')) { throw 'Invalid probe argument.' }
+            '"' + $_ + '"'
+        }) -join ' '
+        $launch.WorkingDirectory = $directory
+        $launch.UseShellExecute = $false
+        $launch.CreateNoWindow = $true
+        $launch.RedirectStandardOutput = $true
+        $launch.RedirectStandardError = $true
+        $stdout = [IO.File]::Open($out, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
         try {
-            $d.python = 'launched'
-            if (!$process.WaitForExit(3000000)) {
-                $process.Kill()
-                $d.python = 'timeout'
-            } else {
-                $process.Refresh()
-                $d.exit_code = $process.ExitCode
-            }
-        } finally { $process.Dispose() }
+            $stderr = [IO.File]::Open($err, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            try {
+                $process = [Diagnostics.Process]::Start($launch)
+                try {
+                    $d.python = 'launched'
+                    $drain = @($process.StandardOutput.BaseStream.CopyToAsync($stdout),
+                               $process.StandardError.BaseStream.CopyToAsync($stderr))
+                    if (!$process.WaitForExit(3000000)) {
+                        $process.Kill()
+                        $d.python = 'timeout'
+                        [void]$process.WaitForExit(10000)
+                    }
+                    if ($process.HasExited) {
+                        if (![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$drain, 10000)) {
+                            throw 'Probe log drain timeout.'
+                        }
+                        if ($d.python -ceq 'launched') {
+                            $status = $process.ExitCode
+                            if ($status -isnot [int]) { throw 'Missing probe exit code.' }
+                            $d.exit_code = $status
+                        }
+                    }
+                } finally { $process.Dispose() }
+            } finally { $stderr.Dispose() }
+        } finally { $stdout.Dispose() }
     }
 } catch {
     # Persist only the completed structured stages, never exception or machine paths.
