@@ -16,11 +16,25 @@ $root = Join-Path $profile '.pseudocraft'
 $models = Join-Path $root 'models'
 $backup = Join-Path $root ('models-before-m8-' + [Guid]::NewGuid().ToString('N'))
 $networkRule = 'PseudoCraft-M8-' + [Guid]::NewGuid().ToString('N')
-# WebView2 ignores WebDriver's user-scoped browser flags in elevated
-# processes. Keep the parent privileged for the exact executable firewall
-# rule; only run the synthetic Python/EdgeDriver/app chain as Limited.
+# Use only the independently qualified gsudo release on the disposable runner.
+function Grant-ProbeAccess([string]$Directory, [Security.Principal.SecurityIdentifier]$Sid,
+                          [Security.AccessControl.FileSystemRights]$Rights) {
+    $acl = Get-Acl -LiteralPath $Directory
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+        $Sid, $Rights, 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+    Set-Acl -LiteralPath $Directory -AclObject $acl
+}
+
 function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
-    $python = (Get-Command python.exe -CommandType Application).Source
+    # setup-python supplies the verified directory. PATH may resolve the
+    # unavailable WindowsApps execution alias instead of the installed Python.
+    if (![IO.Path]::IsPathRooted($env:pythonLocation)) { throw 'Hosted Python location is unavailable.' }
+    $python = Join-Path $env:pythonLocation 'python.exe'
+    if (!(Test-Path -LiteralPath $python -PathType Leaf) -or
+        (((Get-Item -LiteralPath $python).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        throw 'Hosted Python is not a regular executable.'
+    }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -31,39 +45,67 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
         return
     }
 
+    $gsudoArchive = Join-Path $work 'gsudo.portable.zip'
+    $gsudoRoot = Join-Path $work 'gsudo'
+    if ($Phase -eq 'cold') {
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $gsudoArchive
+        if ((Get-FileHash -LiteralPath $gsudoArchive -Algorithm SHA256).Hash -ine
+            '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
+            throw 'Pinned gsudo archive SHA-256 mismatch.'
+        }
+        Expand-Archive -LiteralPath $gsudoArchive -DestinationPath $gsudoRoot
+    }
+    $gsudo = Join-Path $gsudoRoot 'x64/gsudo.exe'
     $phaseDirectory = Join-Path $work $Phase
     New-Item -ItemType Directory -Path $phaseDirectory | Out-Null
+    Grant-ProbeAccess $phaseDirectory $identity.User Modify
+    $Arguments[1] = Join-Path $work 'harness/scripts/windows-model-cache-e2e/run.py'
     $spec = Join-Path $phaseDirectory 'spec.json'
     $done = Join-Path $phaseDirectory 'completed.json'
     @{
         user_sid = $identity.User.Value
+        profile = $profile
         python = $python
+        application = $app
+        driver = $driver
         arguments = $Arguments
     } | ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
-    $limited = Join-Path $PSScriptRoot 'run-limited.ps1'
-    $pwsh = (Get-Process -Id $PID).Path
-    $command = '-NoLogo -NoProfile -NonInteractive -File "' + $limited + '" -Spec "' + $spec + '"'
-    $action = New-ScheduledTaskAction -Execute $pwsh -Argument $command -WorkingDirectory (Get-Location).Path
-    $account = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 50)
-    $task = 'PseudoCraft-Cache-Probe-' + [Guid]::NewGuid().ToString('N')
-    try {
-        Register-ScheduledTask -TaskName $task -Action $action -Principal $account -Settings $settings | Out-Null
-        Start-ScheduledTask -TaskName $task
-        $deadline = [DateTime]::UtcNow.AddMinutes(50)
-        while (!(Test-Path -LiteralPath $done) -and [DateTime]::UtcNow -lt $deadline) {
-            Start-Sleep -Seconds 1
+    $limited = Join-Path $work 'harness/scripts/windows-model-cache-e2e/run-limited.ps1'
+    $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    $call = "& '" + $limited.Replace("'", "''") + "' -Spec '" + $spec.Replace("'", "''") + "'; exit " + '$LASTEXITCODE'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($call))
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $gsudo --new --wait --integrity Medium $powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded *> (Join-Path $work "gsudo-$Phase.log")
+    $code = $LASTEXITCODE
+    if (!(Test-Path -LiteralPath $done)) { throw "Medium cache probe did not return ($Phase, exit $code)." }
+    $result = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
+    if ($result.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
+        $result.uac -cnotin @('unavailable','disabled','enabled','unknown') -or
+        $result.python -cnotin @('not_attempted','launch_failed','launched','timeout') -or
+        ($result.exit_code -isnot [int] -and $result.exit_code -isnot [long])) { throw 'Unexpected cache bootstrap diagnostic.' }
+    foreach ($key in @('spec_read','same_sid','administrator','same_profile','profile_readable','files')) {
+        if ($null -ne $result.$key -and $result.$key -isnot [bool]) { throw 'Unexpected bootstrap diagnostic type.' }
+    }
+    Write-Host ('Cache bootstrap: ' + ($result | Select-Object spec_read,same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,exit_code | ConvertTo-Json -Compress))
+    $probeLog = Join-Path $phaseDirectory 'probe.log'
+    if (Test-Path -LiteralPath $probeLog) {
+        Get-Content -LiteralPath $probeLog | Where-Object {
+            $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or
+            $_ -match '^PASS: native Windows cache (cold|offline); expected model hashes verified$' -or
+            $_ -match '^PASS: native NeMo review \([a-z0-9_, -]+\), stages=\[[a-z0-9_'', ]+\]$' -or
+            $_ -match '^Native cache (cold|offline): staged app processes after startup failure: (\d+|unavailable)$'
+        } | Write-Host
+    }
+    if ($code -ne 0 -or $result.exit_code -ne 0) {
+        $probeErrors = Join-Path $phaseDirectory 'probe-errors.log'
+        if (Test-Path -LiteralPath $probeErrors) {
+            Get-Content -LiteralPath $probeErrors | Where-Object {
+                $_ -match '^run\.Failure: WebDriver HTTP \d{3}: session not created \([a-z0-9_]+\)$' -or
+                $_ -match '^run\.Failure: native (token inspection failed|token not standard Medium|process SID or profile mismatch): (python|edgedriver|pseudocraft)$' -or
+                $_ -match '^run\.Failure: (the staged application was already running|expected one live staged application|native WebDriver did not start|model SHA-256 differs|model size differs)$'
+            } | Write-Host
         }
-        $log = Join-Path $phaseDirectory 'probe.log'
-        if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
-        if (!(Test-Path -LiteralPath $done)) {
-            throw "Limited native cache probe did not return ($scenario, $Phase)."
-        }
-        $result = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
-        if ($result.exit_code -ne 0) { throw "Limited native cache probe failed ($scenario, $Phase)." }
-    } finally {
-        Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+        throw "Medium native cache probe failed ($scenario, $Phase)."
     }
 }
 $saved = $false
@@ -93,12 +135,44 @@ try {
     $driver = Join-Path $work 'msedgedriver.exe'
     $signature = Get-AuthenticodeSignature -LiteralPath $driver
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)' -or
-        (& $driver --version) -notmatch [Regex]::Escape($version)) {
+        (Get-Item -LiteralPath $driver).VersionInfo.ProductVersion -notmatch ('^' + [Regex]::Escape($version) + '(?:$|\s)')) {
         throw 'EdgeDriver signature or native WebView2 version is wrong.'
     }
 
+    if ($NemoEval) {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $harness = Join-Path $work 'harness'
+        New-Item -ItemType Directory -Path $harness | Out-Null
+        Grant-ProbeAccess $harness $identity.User ReadAndExecute
+        # The exact staged executable receives only read and execute access for
+        # this SID. The staged driver, signed above, inherits the same access.
+        Grant-ProbeAccess (Split-Path -Parent $app) $identity.User ReadAndExecute
+        Grant-ProbeAccess $work $identity.User ReadAndExecute
+        $repoRoot = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../..')).FullName
+        foreach ($relative in @(
+            'scripts/windows-model-cache-e2e/run.py',
+            'scripts/windows-model-cache-e2e/native_token.py',
+            'scripts/windows-model-cache-e2e/run-limited.ps1',
+            'scripts/windows-webview-e2e/run.py',
+            'scripts/windows-nemo-e2e/run.py',
+            'scripts/windows-nemo-e2e/short-source.txt',
+            'tools/m2/local-model.sha256',
+            'tools/m3b/ocr-model-release.json',
+            'tools/m8/contextual-model.json',
+            'tools/nemo-compatible/gliner2-native-pack.json',
+            'tools/nemo-compatible/qwen3-4b-2507.json'
+        )) {
+            $destination = Join-Path $harness $relative
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repoRoot $relative) -Destination $destination
+        }
+    }
+
     $probe = Join-Path $PSScriptRoot 'run.py'
-    $evidence = Join-Path $work 'cache-times.json'
+    $artifactScratch = Join-Path $work 'cache-evidence'
+    New-Item -ItemType Directory -Path $artifactScratch | Out-Null
+    if ($NemoEval) { Grant-ProbeAccess $artifactScratch $identity.User Modify }
+    $evidence = Join-Path $artifactScratch 'cache-times.json'
     $probeOptions = @()
     if ($NemoEval) { $probeOptions += @('--nemo-eval', '--backend', $Backend) }
     if ($AllModels) {

@@ -1,34 +1,72 @@
 param([Parameter(Mandatory)][string]$Spec)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $false
 $directory = Split-Path -Parent $Spec
 $record = Join-Path $directory 'completed.json'
-$code = 1
+$d = [ordered]@{
+    spec_read = $false; same_sid = $false; administrator = $null
+    integrity = 'unavailable'; uac = 'unavailable'; same_profile = $false
+    profile_readable = $false; files = $false; python = 'not_attempted'; exit_code = 1
+}
 try {
-    $specification = Get-Content -LiteralPath $Spec -Raw | ConvertFrom-Json
+    $enabled = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA
+    $d.uac = switch ($enabled) { 0 {'disabled'} 1 {'enabled'} default {'unknown'} }
+} catch {}
+try {
+    $specification = Get-Content -LiteralPath $Spec -Raw -Encoding UTF8 | ConvertFrom-Json
+    $d.spec_read = $true
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    $d.same_sid = $identity.User.Value -eq $specification.user_sid
+    $d.administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $groups = & "$env:SystemRoot/System32/whoami.exe" /groups /fo csv /nh
-    if ($LASTEXITCODE -ne 0 -or $identity.User.Value -ne $specification.user_sid -or
-        $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
-        !($groups -match '"S-1-16-8192"')) {
-        throw 'Cache probe did not start as the same standard-integrity Windows user.'
+    if ($LASTEXITCODE -eq 0) {
+        $labels = [regex]::Matches(($groups -join [Environment]::NewLine), '"S-1-16-(\d+)"')
+        if ($labels.Count -eq 1) {
+            $d.integrity = switch ($labels[0].Groups[1].Value) {
+                '4096' {'low'} '8192' {'medium'} '8448' {'medium_plus'} '12288' {'high'} '16384' {'system'} default {'other'}
+            }
+        }
     }
-    # The elevated caller has checked that this is a hosted, disposable runner.
-    # Task Scheduler starts a fresh environment. Forward only these two flags.
-    $env:GITHUB_ACTIONS = 'true'
-    $env:RUNNER_ENVIRONMENT = 'github-hosted'
-    $arguments = @($specification.arguments | ForEach-Object { [string]$_ })
-    & ([string]$specification.python) @arguments *> (Join-Path $directory 'probe.log')
-    $code = $LASTEXITCODE
+    $profile = [Environment]::GetFolderPath('UserProfile')
+    $d.same_profile = $profile -ieq $specification.profile -and $profile -ieq $env:USERPROFILE
+    $d.profile_readable = Test-Path -LiteralPath $profile -PathType Container
+    $d.files = $true
+    foreach ($path in @($specification.python, $specification.arguments[1], $specification.application, $specification.driver)) {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $d.files = $false; break }
+        try { $access = [IO.File]::OpenRead($path); $access.Dispose() } catch { $d.files = $false; break }
+    }
+    if ($d.spec_read -and $d.same_sid -and $d.administrator -eq $false -and $d.integrity -ceq 'medium' -and
+        $d.same_profile -and $d.profile_readable -and $d.files) {
+        # The elevated caller has checked that this is a hosted, disposable runner.
+        $env:GITHUB_ACTIONS = 'true'
+        $env:RUNNER_ENVIRONMENT = 'github-hosted'
+        $env:PSEUDOCRAFT_CACHE_REQUIRE_MEDIUM = '1'
+        $arguments = @($specification.arguments | ForEach-Object { [string]$_ })
+        $out = Join-Path $directory 'probe.log'
+        $err = Join-Path $directory 'probe-errors.log'
+        $d.python = 'launch_failed'
+        $process = Start-Process -FilePath ([string]$specification.python) -ArgumentList (
+            $arguments | ForEach-Object {
+                if ($_ -match '["\r\n]' -or $_.EndsWith('\')) { throw 'Invalid probe argument.' }
+                '"' + $_ + '"'
+            }) -WorkingDirectory $directory -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+        try {
+            $d.python = 'launched'
+            if (!$process.WaitForExit(3000000)) {
+                $process.Kill()
+                $d.python = 'timeout'
+            } else {
+                $process.Refresh()
+                $d.exit_code = $process.ExitCode
+            }
+        } finally { $process.Dispose() }
+    }
 } catch {
-    # Never publish an exception with machine paths or raw driver output.
-    'Limited runner bootstrap failed before completing the cache probe.' |
-        Set-Content -LiteralPath (Join-Path $directory 'probe.log')
+    # Persist only the completed structured stages, never exception or machine paths.
 } finally {
-    @{ exit_code = $code } | ConvertTo-Json -Compress |
-        Set-Content -LiteralPath (Join-Path $directory 'completed.tmp') -Encoding utf8NoBOM
+    $d | ConvertTo-Json -Compress |
+        Set-Content -LiteralPath (Join-Path $directory 'completed.tmp') -Encoding ascii
     Move-Item -LiteralPath (Join-Path $directory 'completed.tmp') -Destination $record
 }
-exit $code
+exit $d.exit_code

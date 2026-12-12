@@ -15,6 +15,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "windows-webview-e2e"))
 from run import Driver, Failure, check, process_ids  # noqa: E402
 
+from native_token import verify_medium_process  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -341,6 +343,10 @@ def qualify(args, driver):
             visible_processes = "unavailable"
         print(f"Native cache {args.phase}: staged app processes after startup failure: {visible_processes}", flush=True)
         raise
+    if args.medium_token is not None:
+        identities = process_ids(args.application)
+        check("expected one live staged application", len(identities) == 1)
+        verify_medium_process("pseudocraft", next(iter(identities)), args.medium_token)
     if args.nemo_eval:
         files = nemo_eval_cache(args, driver)
         existing = process_ids(args.application)
@@ -394,6 +400,8 @@ def main():
     check("requires an ephemeral hosted Windows runner",
           os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
           and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+    args.medium_token = (verify_medium_process("python", os.getpid())
+                         if os.environ.get("PSEUDOCRAFT_CACHE_REQUIRE_MEDIUM") == "1" else None)
     args.application = args.application.resolve(strict=True)
     if args.phase == "cold":
         if args.all_models:
@@ -409,6 +417,8 @@ def main():
     with subprocess.Popen([str(args.driver), f"--port={port}", "--allowed-ips=127.0.0.1"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
         try:
+            if args.medium_token is not None:
+                verify_medium_process("edgedriver", gateway.pid, args.medium_token)
             for _ in range(80):
                 try:
                     if controller.cmd("/status", timeout=1)["ready"]:
