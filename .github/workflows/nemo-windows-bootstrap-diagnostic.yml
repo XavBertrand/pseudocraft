@@ -93,9 +93,18 @@ jobs:
           '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
             $PSNativeCommandUseErrorActionPreference = $false
             $pwsh = (Get-Process -Id $PID).Path
-            & ($gsudo[0].FullName) --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -File $script -Spec $spec *> (Join-Path $dir 'launcher.log')
+            & ($gsudo[0].FullName) --new --wait --loglevel Debug --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -File $script -Spec $spec *> (Join-Path $dir 'launcher.log')
             $code = $LASTEXITCODE
-            if (!(Test-Path -LiteralPath $result)) { throw "Medium bootstrap returned no report (exit $code)." }
+            if (!(Test-Path -LiteralPath $result)) {
+              $launch = [string](Get-Content -LiteralPath (Join-Path $dir 'launcher.log') -Raw)
+              $codes = @{ console = 'console|GetConsole'; linked_token_fallback = 'SaferApi Token'
+                access_denied = 'access is denied|access denied|UnauthorizedAccess'
+                launch_api = 'CreateProcessAsUser'; missing_file = 'does not exist|not found|cannot find'
+                powershell_parse = 'ParserError|Unexpected token'; invocation = 'not recognized|argument.*not valid' }
+              $signals = @($codes.Keys | Where-Object { $launch -match $codes[$_] } | Sort-Object)
+              Write-Host ('gsudo launch signals: ' + ($signals -join ','))
+              throw "Medium bootstrap returned no report (exit $code)."
+            }
             $d = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
             if ($d.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
                 $d.uac -cnotin @('unavailable','disabled','enabled','unknown')) { throw 'Unexpected diagnostic state.' }
