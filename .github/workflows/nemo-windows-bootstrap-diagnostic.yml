@@ -10,6 +10,9 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -171,6 +174,48 @@ jobs:
                 'unexpected_output','pass','timeout')) { throw 'Unexpected Python stage.' }
             Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,python_stage | ConvertTo-Json -Compress))
             if ($code -ne 0 -or !$d.python) { throw 'Medium bootstrap not qualified.' }
+            $old = Join-Path $scratch 'baseline.ps1'
+            $oldUri = 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/62e87bb0943647933a38b6468c7ee4a6476e1566/scripts/windows-model-cache-e2e/run-limited.ps1'
+            Invoke-WebRequest -UseBasicParsing -Uri $oldUri -OutFile $old
+            if ((Get-FileHash -LiteralPath $old).Hash -ine '3454540fd3b36196aaa4cc507738cbe838ea8d2ca5a5d5af93e6b6d85d6ebe6c') {
+              throw 'Pinned baseline launcher changed.'
+            }
+            $new = Join-Path $scratch 'candidate.ps1'
+            Copy-Item -LiteralPath 'scripts/windows-model-cache-e2e/run-limited.ps1' -Destination $new
+            $fixture = Join-Path $scratch 'exit.py'
+            "import sys; print('synthetic-out'); print('synthetic-err', file=sys.stderr); sys.exit(int(sys.argv[1]))" |
+              Set-Content -LiteralPath $fixture -Encoding ascii
+            foreach ($variant in @('baseline','candidate')) {
+              $wrapper = if ($variant -eq 'baseline') { $old } else { $new }
+              foreach ($expected in @(0,17)) {
+                $case = Join-Path $scratch "$variant-$expected"
+                New-Item -ItemType Directory -Path $case | Out-Null
+                $config = Join-Path $case 'spec.json'
+                @{ user_sid = $id.User.Value; profile = [Environment]::GetFolderPath('UserProfile')
+                   python = $pythonSource; application = $pythonSource; driver = $pythonSource
+                   arguments = @('-B', $fixture, [string]$expected) } |
+                    ConvertTo-Json -Compress | Set-Content -LiteralPath $config -Encoding utf8NoBOM
+                $invoke = "& '" + $wrapper.Replace("'", "''") + "' -Spec '" + $config.Replace("'", "''") + "'"
+                $wire = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
+                & ($gsudo[0].FullName) --new --wait --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $wire *> (Join-Path $dir "wrapper-$variant-$expected.log")
+                $observed = $LASTEXITCODE
+                $done = Join-Path $case 'completed.json'
+                if (!(Test-Path -LiteralPath $done)) { throw "Launcher regression returned no report: $variant." }
+                $r = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
+                $type = if ($null -eq $r.exit_code) { 'null' } elseif ($r.exit_code -is [int] -or $r.exit_code -is [long]) { 'integer' } else { 'unexpected' }
+                if ($r.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
+                    $r.python -cnotin @('not_attempted','launch_failed','launched','timeout')) { throw 'Invalid diagnostic.' }
+                Write-Host "Launcher regression: variant=$variant expected=$expected exit_kind=$type outer=$observed integrity=$($r.integrity) python=$($r.python)"
+                if ($variant -eq 'candidate') {
+                  if ($type -cne 'integer' -or $r.exit_code -ne $expected -or $observed -ne $expected -or
+                      !$r.same_sid -or !$r.same_profile -or $r.administrator -ne $false -or $r.integrity -cne 'medium' -or
+                      (Get-Content -LiteralPath (Join-Path $case 'probe.log') -Raw).Trim() -cne 'synthetic-out' -or
+                      (Get-Content -LiteralPath (Join-Path $case 'probe-errors.log') -Raw).Trim() -cne 'synthetic-err') {
+                    throw 'Candidate did not preserve the synthetic exit status and streams.'
+                  }
+                }
+              }
+            }
           } finally {
             Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
           }
