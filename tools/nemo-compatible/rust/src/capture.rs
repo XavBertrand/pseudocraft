@@ -184,6 +184,18 @@ impl<'a> Capture<'a> {
         self.header.labels == expected
     }
 
+    /// Verify the provenance recorded in the authenticated capture without opening
+    /// any model asset. Hash order: encoder, heads, tokenizer, ORT.
+    pub fn matches_provenance(&self, git: &str, hashes: [&str; 4]) -> bool {
+        self.header.implementation_git == git
+            && [
+                self.header.encoder_sha256.as_str(),
+                self.header.head_sha256.as_str(),
+                self.header.tokenizer_sha256.as_str(),
+                self.header.runtime_sha256.as_str(),
+            ] == hashes
+    }
+
     /// Aggregate count decisions; no model, tokenizer, or document fields.
     pub fn count_gate_summary(&self) -> Result<(usize, usize)> {
         let mut offset = 0;
@@ -567,6 +579,13 @@ mod tests {
         let capture = Capture::decode(&encoded)?;
         assert_eq!(capture.count_gate_summary()?, (2, 1));
         assert!(capture.matches_labels(&header.labels));
+        let hash = "a".repeat(64);
+        let pinned = [hash.as_str(); 4];
+        assert!(capture.matches_provenance(&header.implementation_git, pinned));
+        assert!(!capture.matches_provenance(&"c".repeat(40), pinned));
+        let mut wrong = pinned;
+        wrong[3] = "";
+        assert!(!capture.matches_provenance(&header.implementation_git, wrong));
         let same = capture.replay_configured(
             &source,
             0.9,

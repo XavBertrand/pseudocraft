@@ -266,6 +266,32 @@ mod windows {
         if !capture.matches_labels(&effective_labels(&listed)) {
             return Err("capture_arm_mismatch");
         }
+        let git = option_env!("PSEUDOCRAFT_EXPERIMENT_GIT").ok_or("missing_build_commit")?;
+        let pack: Value = serde_json::from_str(include_str!(
+            "../../../tools/nemo-compatible/gliner2-native-pack.json"
+        ))
+        .map_err(|_| "model_manifest")?;
+        let runtime: Value =
+            serde_json::from_str(include_str!("../../../tools/m2/runtime-assets.json"))
+                .map_err(|_| "runtime_manifest")?;
+        let hash = |name: &str| {
+            pack["files"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["name"].as_str() == Some(name))?["sha256"]
+                .as_str()
+        };
+        let expected = [
+            hash("encoder.onnx").ok_or("model_manifest")?,
+            hash("head.onnx").ok_or("model_manifest")?,
+            hash("tokenizer.json").ok_or("model_manifest")?,
+            runtime["windows"]["files"]["onnxruntime/capi/onnxruntime.dll"]
+                .as_str()
+                .ok_or("runtime_manifest")?,
+        ];
+        if !capture.matches_provenance(git, expected) {
+            return Err("capture_provenance_mismatch");
+        }
         let mut thresholds = BTreeMap::new();
         if let Some(path) = policy {
             let mut bytes = Vec::new();

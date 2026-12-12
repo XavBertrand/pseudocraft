@@ -52,10 +52,10 @@ class Report(unittest.TestCase):
             aggr=Path(d)/"AGREGES_SEULEMENT"
             self.assertEqual({p.name for p in aggr.iterdir()},{f"{x}.json" for x in REPORT_FILES})
             for p in aggr.iterdir():
-                s=p.read_text()
+                s=p.read_text(encoding="utf-8")
                 for bad in ("Émile","confidentiel","identity_options","source_sha256","start_position","utf8"):
                     self.assertNotIn(bad,s)
-            private=(Path(d)/"PRIVE_NE_PAS_PARTAGER"/"occurrences.html").read_text()
+            private=(Path(d)/"PRIVE_NE_PAS_PARTAGER"/"occurrences.html").read_text(encoding="utf-8")
             self.assertIn("Émile",private)
             self.assertIn("&lt;script&gt;confidentiel",private)
             self.assertNotIn("<script>confidentiel",private)

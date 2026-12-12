@@ -19,7 +19,8 @@ au manifeste ORT :
 
 Si les trois captures « S0.pcncap », « S1.pcncap », « S2.pcncap » existent
 déjà, utiliser -Captures $CaptureDir à la place de -ModelDir et -Ort pour
-rejouer sans inférence, sur le même compte DPAPI. Facultatif : -PolicyDir
+rejouer sans inférence, sur le même compte DPAPI et avec le même commit
+et les mêmes empreintes GLiNER2/ORT. Facultatif : -PolicyDir
 contient S0.json, S1.json et S2.json de la forme {"first_name": 0.275}.
 Ces seuils n'affectent ni le bras de référence ni la production.
 

@@ -73,7 +73,7 @@ def invoke(args, sample=False):
             code=stderr.decode("ascii","ignore").strip()
             # Rust emits fixed identifiers only; allowlist rather than echo.
             allowed={"head_capture_failed","capture_open_failed","head_capture_invalid",
-                     "asset_integrity","capture_arm_mismatch","calibration_replay_failed",
+                     "asset_integrity","capture_arm_mismatch","capture_provenance_mismatch","calibration_replay_failed",
                      "conservative_capture_upper_bound_exceeds_limit"}
             raise ValueError(code if code in allowed else "local_step_failed")
         return json.loads(stdout),{"wall_ms":round((time.monotonic()-begin)*1000),

@@ -32,6 +32,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.95.0 check --locked --release -p anonym-service --features neural-replay --target $target --example nemo_capture_replay
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked --release --lib --manifest-path tools/nemo-compatible/rust/Cargo.toml --features experimental-capture --target $target capture::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.95.0 check --locked --release --manifest-path tools/nemo-compatible/rust/Cargo.toml --features experimental-capture --target $target --example calibration_preflight
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Contrats des huit rapports et syntaxe PowerShell
