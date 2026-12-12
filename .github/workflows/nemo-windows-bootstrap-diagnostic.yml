@@ -8,12 +8,12 @@ permissions:
 jobs:
   bootstrap:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Inspect the same-user Basic User token with a synthetic Python command
+      - name: Verify the pinned gsudo portable release and probe Medium
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
@@ -27,70 +27,83 @@ jobs:
           New-Item -ItemType Directory -Path $dir | Out-Null
           $script = Join-Path $dir 'child.ps1'
           $spec = Join-Path $dir 'spec.json'
-          $result = Join-Path $dir 'result.txt'
+          $result = Join-Path $dir 'result.json'
           try {
-            @{ sid = $id.User.Value; python = (Get-Command python.exe -CommandType Application).Source } |
+            $archive = Join-Path $dir 'gsudo.portable.zip'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
+              throw 'Pinned gsudo archive SHA-256 mismatch.'
+            }
+            $install = Join-Path $dir 'gsudo'
+            Expand-Archive -LiteralPath $archive -DestinationPath $install
+            $gsudo = @(Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'gsudo.exe' |
+              Where-Object { $_.Directory.Name -ieq 'x64' })
+            if ($gsudo.Count -ne 1) { throw 'Unexpected gsudo portable layout.' }
+            @{ sid = $id.User.Value; python = (Get-Command python.exe -CommandType Application).Source
+               profile = [Environment]::GetFolderPath('UserProfile') } |
               ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
             @'
           param([Parameter(Mandatory)][string]$Spec)
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
-          $result = Join-Path (Split-Path -Parent $Spec) 'result.txt'
-          $stage = 'spec_unreadable'
+          $directory = Split-Path -Parent $Spec
+          $result = Join-Path $directory 'result.json'
+          $d = [ordered]@{
+            same_sid = $false; administrator = $null; integrity = 'unavailable'
+            uac = 'unavailable'; same_profile = $false; profile_readable = $false
+            files = $false; python = $false
+          }
           try {
-            $config = Get-Content -LiteralPath $Spec -Raw | ConvertFrom-Json
-            $stage = 'identity_query_failed'
+            $registry = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA -ErrorAction Stop
+            $d.uac = switch ($registry) { 0 {'disabled'} 1 {'enabled'} default {'unknown'} }
+          } catch {}
+          try {
             $id = [Security.Principal.WindowsIdentity]::GetCurrent()
             $principal = [Security.Principal.WindowsPrincipal]::new($id)
-            if ($id.User.Value -ne $config.sid) { $stage = 'different_user'; throw 'sid' }
-            $stage = 'group_query_failed'
+            $d.administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
             $groups = & "$env:SystemRoot/System32/whoami.exe" /groups /fo csv /nh
-            if ($LASTEXITCODE -ne 0) { throw 'group query' }
-            if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-              $stage = 'admin_token'; throw 'admin'
+            if ($LASTEXITCODE -eq 0) {
+              $matches = [regex]::Matches(($groups -join "`n"), '"S-1-16-(\d+)"')
+              if ($matches.Count -eq 1) {
+                $d.integrity = switch ($matches[0].Groups[1].Value) {
+                  '4096' {'low'} '8192' {'medium'} '8448' {'medium_plus'} '12288' {'high'} '16384' {'system'} default {'other'}
+                }
+              }
             }
-            if (!($groups -match '"S-1-16-8192"')) { $stage = 'not_medium_integrity'; throw 'integrity' }
-            $stage = 'python_start_failed'
-            $value = & ([string]$config.python) -B -c "print('pseudocraft-synthetic-bootstrap-ok')" 2>$null
-            if ($LASTEXITCODE -ne 0 -or $value -cne 'pseudocraft-synthetic-bootstrap-ok') {
-              $stage = 'python_invalid_result'; throw 'sentinel'
+          } catch {}
+          try {
+            $config = Get-Content -LiteralPath $Spec -Raw | ConvertFrom-Json
+            $d.same_sid = $id.User.Value -eq $config.sid
+            $profile = [Environment]::GetFolderPath('UserProfile')
+            $d.same_profile = $profile -ieq $config.profile -and $profile -ieq $env:USERPROFILE
+            $d.profile_readable = Test-Path -LiteralPath $profile -PathType Container
+            $marker = Join-Path $directory 'test-marker.txt'
+            Set-Content -LiteralPath $marker -Value 'synthetic' -Encoding ascii
+            $d.files = (Get-Content -LiteralPath $marker -Raw).Trim() -ceq 'synthetic'
+            Remove-Item -LiteralPath $marker
+            if ($d.same_sid -and $d.administrator -eq $false -and $d.integrity -ceq 'medium' -and
+                $d.same_profile -and $d.profile_readable -and $d.files) {
+              $value = & ([string]$config.python) -B -c "print('pseudocraft-synthetic-bootstrap-ok')" 2>$null
+              $d.python = $LASTEXITCODE -eq 0 -and $value -ceq 'pseudocraft-synthetic-bootstrap-ok'
             }
-            $stage = 'pass'
-          } finally {
-            $temporary = $result + '.tmp'
-            Set-Content -LiteralPath $temporary -Value $stage -Encoding ascii
-            Move-Item -LiteralPath $temporary -Destination $result
-          }
+          } catch {}
+          $d | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding utf8NoBOM
+          if (!$d.python) { exit 1 }
           '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
-            $runner = [Diagnostics.ProcessStartInfo]::new()
-            $runner.FileName = Join-Path $env:SystemRoot 'System32/runas.exe'
-            $runner.UseShellExecute = $false
-            $runner.CreateNoWindow = $true
-            $runner.RedirectStandardOutput = $true
-            $runner.RedirectStandardError = $true
-            $runner.WorkingDirectory = (Get-Location).Path
-            $runner.ArgumentList.Add('/trustlevel:0x20000')
-            $ps = (Get-Process -Id $PID).Path
-            $runner.ArgumentList.Add(('"' + $ps + '" -NoLogo -NoProfile -NonInteractive -File "' +
-                $script + '" -Spec "' + $spec + '"'))
-            $process = [Diagnostics.Process]::Start($runner)
-            try {
-              if (!$process.WaitForExit(12000)) { $process.Kill(); throw 'Basic User launcher timed out.' }
-              if ($process.ExitCode -ne 0) { throw "Basic User launcher exit code: $($process.ExitCode)." }
-            } finally { $process.Dispose() }
-            $deadline = [DateTime]::UtcNow.AddSeconds(35)
-            while (!(Test-Path -LiteralPath $result) -and [DateTime]::UtcNow -lt $deadline) {
-              Start-Sleep -Seconds 1
+            $PSNativeCommandUseErrorActionPreference = $false
+            $pwsh = (Get-Process -Id $PID).Path
+            & ($gsudo[0].FullName) --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -File $script -Spec $spec *> (Join-Path $dir 'launcher.log')
+            $code = $LASTEXITCODE
+            if (!(Test-Path -LiteralPath $result)) { throw "Medium bootstrap returned no report (exit $code)." }
+            $d = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
+            if ($d.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
+                $d.uac -cnotin @('unavailable','disabled','enabled','unknown')) { throw 'Unexpected diagnostic state.' }
+            foreach ($key in @('same_sid','administrator','same_profile','profile_readable','files','python')) {
+              if ($null -ne $d.$key -and $d.$key -isnot [bool]) { throw 'Unexpected diagnostic type.' }
             }
-            if (!(Test-Path -LiteralPath $result)) { throw 'Cache bootstrap produced no diagnostic.' }
-            $stage = (Get-Content -LiteralPath $result -Raw).Trim()
-            if ($stage -cnotin @('spec_unreadable','identity_query_failed','different_user',
-                'group_query_failed','admin_token','not_medium_integrity','python_start_failed','python_invalid_result','pass')) {
-              throw 'Invalid cache bootstrap diagnostic.'
-            }
-            Write-Host "Cache bootstrap diagnostic: $stage"
-            if ($stage -cne 'pass') { throw 'Cache bootstrap still fails.' }
+            Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python | ConvertTo-Json -Compress))
+            if ($code -ne 0 -or !$d.python) { throw 'Medium bootstrap not qualified.' }
           } finally {
             Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
           }
