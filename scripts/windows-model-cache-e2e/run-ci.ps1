@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval, [ValidateSet("cpu", "cuda")] [string]$Backend = "cuda")
+param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval, [switch]$S2, [ValidateSet("cpu", "cuda")] [string]$Backend = "cuda")
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -6,8 +6,9 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
     throw 'The cold-cache probe runs only on an ephemeral hosted Windows runner.'
 }
 $app = (Get-Item -LiteralPath $Application).FullName
+if ($S2 -and (!$NemoEval -or $Backend -ne 'cpu')) { throw 'S2 requires the standard-account CPU NeMo scenario.' }
 if ($AllModels -and $NemoEval) { throw 'Qualification modes are mutually exclusive.' }
-$scenario = if ($NemoEval) { 'nemo-evaluation' } elseif ($AllModels) { 'all-models' } else { 'default-no-llm' }
+$scenario = if ($S2) { 'nemo-s2' } elseif ($NemoEval) { 'nemo-evaluation' } elseif ($AllModels) { 'all-models' } else { 'default-no-llm' }
 $work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + $scenario + '-' + [Guid]::NewGuid().ToString('N'))
 Write-Host "Native Windows cache qualification scenario: $scenario"
 $profile = [Environment]::GetFolderPath('UserProfile')
@@ -87,6 +88,7 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
             $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or
             $_ -match '^PASS: native Windows cache (cold|offline); expected model hashes verified$' -or
             $_ -match '^PASS: native NeMo review \([a-z0-9_, -]+\), stages=\[[a-z0-9_'', ]+\]$' -or
+            $_ -match '^PASS: S2 portable model selection and CPU execution \((cold|offline)\)$' -or
             $_ -match '^Native cache (cold|offline): staged app processes after startup failure: (\d+|unavailable)$'
         } | Write-Host
     }
@@ -185,6 +187,7 @@ try {
     $evidence = Join-Path $artifactScratch 'cache-times.json'
     $probeOptions = @()
     if ($NemoEval) { $probeOptions += @('--nemo-eval', '--backend', $Backend) }
+    if ($S2) { $probeOptions += '--s2' }
     if ($AllModels) {
         # Configure opt-ins before first launch; never copy any weights into this cache.
         $settings = Join-Path $models 'settings'
@@ -220,18 +223,36 @@ try {
     }
     Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
         '--evidence', $evidence) + $probeOptions) -Phase 'offline'
+    if ($S2) {
+        # Transfer only the three pinned public model files to the native
+        # qualification tests before deleting the disposable Windows profile.
+        $registered = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $standard.SID.Value })
+        if ($registered.Count -ne 1) { throw 'The verified standard profile disappeared.' }
+        $modelRoot = Join-Path $registered[0].LocalPath '.pseudocraft/models/gliner2'
+        $pin = Get-Content -Raw -LiteralPath 'tools/nemo-compatible/gliner2-native-pack.json' | ConvertFrom-Json
+        $fixture = Join-Path $env:RUNNER_TEMP 'pseudocraft-s2-verified-graphs'
+        New-Item -ItemType Directory -Path $fixture | Out-Null
+        foreach ($file in $pin.files) {
+            $asset = Get-Item -LiteralPath (Join-Path $modelRoot "$($pin.version)/$($file.name)")
+            if ($asset.Length -ne $file.bytes -or (Get-FileHash -LiteralPath $asset.FullName).Hash -ine $file.sha256) {
+                throw 'Unexpected public model in native test handoff.'
+            }
+            Copy-Item -LiteralPath $asset.FullName -Destination $fixture
+        }
+    }
     if ($NemoEval) {
         # Only statuses and a model-file count, not the paths or mtime inventory.
         $cacheRecord = [ordered]@{
             git_sha = $env:GITHUB_SHA
             application_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
             verified_model_files = (Get-Content -Raw -LiteralPath $evidence | ConvertFrom-Json -AsHashtable).Count
-            m8_default_cold = $true
+            m8_default_cold = !$S2
+            s2_default_cold = [bool]$S2
             backend = $Backend
             actual_auto_to_cpu_fallback = ($Backend -eq 'cuda')
             native_nemo_review_without_qwen = ($Backend -eq 'cpu')
-            native_nemo_review_with_qwen_offline = ($Backend -eq 'cpu')
-            nemo_models = @('qwen2.5-1.5b', 'qwen3-4b')
+            native_nemo_review_with_qwen_offline = (!$S2 -and $Backend -eq 'cpu')
+            nemo_models = @(if (!$S2) { 'qwen2.5-1.5b'; 'qwen3-4b' })
             online_provisioning = $true
             offline_cache_reused = $true
         }

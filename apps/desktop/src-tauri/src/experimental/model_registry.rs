@@ -87,7 +87,8 @@ mod tests {
             );
             assert_eq!(
                 automatic(kind, pref),
-                matches!(kind, ModelKind::Gliner | ModelKind::Ocr)
+                !cfg!(feature = "s2-portable")
+                    && matches!(kind, ModelKind::Gliner | ModelKind::Ocr)
             );
         }
     }
@@ -97,6 +98,8 @@ mod tests {
         let mut pref = ModelPreferences {
             provision_tables: true,
             augmentation_enabled: true,
+            automatic_downloads: true,
+            detection_engine: super::super::model_preferences::DetectionEngine::M8,
             ..ModelPreferences::default()
         };
         assert!(automatic(ModelKind::Slanet, pref));

@@ -21,6 +21,8 @@ pub(super) enum NemoProfile {
     #[default]
     Reference,
     LegalFr,
+    #[cfg(feature = "s2-portable")]
+    ExperimentalS2,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -74,20 +76,48 @@ impl Default for ModelPreferences {
         Self {
             contextual_enabled: false,
             augmentation_enabled: false,
-            automatic_downloads: true,
+            automatic_downloads: !cfg!(feature = "s2-portable"),
             provision_orientation: false,
             provision_tables: false,
             inference_device: DevicePreference::Auto,
             detection_engine: DetectionEngine::M8,
+            #[cfg(not(feature = "s2-portable"))]
             nemo_profile: NemoProfile::Reference,
+            #[cfg(feature = "s2-portable")]
+            nemo_profile: NemoProfile::ExperimentalS2,
             nemo_llm: NemoLlm::Qwen2515b,
             nemo_llm_enabled: true,
             nemo_prompt_profile: NemoPromptProfile::Reference,
         }
+        .for_distribution()
     }
 }
 
 impl ModelPreferences {
+    #[cfg(feature = "s2-portable")]
+    pub(super) fn for_distribution(mut self) -> Self {
+        self.contextual_enabled = false;
+        self.augmentation_enabled = false;
+        self.inference_device = DevicePreference::Cpu;
+        self.detection_engine = DetectionEngine::Nemo;
+        self.nemo_llm_enabled = false;
+        if self.nemo_profile == NemoProfile::Reference {
+            self.nemo_profile = NemoProfile::ExperimentalS2;
+        }
+        self
+    }
+
+    #[cfg(not(feature = "s2-portable"))]
+    pub(super) fn for_distribution(self) -> Self {
+        self
+    }
+
+    const SETTINGS: &str = if cfg!(feature = "s2-portable") {
+        "settings-s2"
+    } else {
+        "settings"
+    };
+
     pub(super) fn needs_contextual_model(self) -> bool {
         if self.needs_nemo_model() && !self.nemo_llm_enabled {
             return false;
@@ -110,7 +140,7 @@ impl ModelPreferences {
     }
 
     pub(super) fn read() -> Result<Self, Error> {
-        Self::read_at(&model_cache::directory("settings")?)
+        Self::read_at(&model_cache::directory(Self::SETTINGS)?).map(Self::for_distribution)
     }
 
     fn read_at(dir: &Path) -> Result<Self, Error> {
@@ -132,7 +162,7 @@ impl ModelPreferences {
     }
 
     pub(super) fn write(self) -> Result<(), Error> {
-        self.write_at(&model_cache::directory("settings")?)
+        self.write_at(&model_cache::directory(Self::SETTINGS)?)
     }
 
     fn write_at(self, dir: &Path) -> Result<(), Error> {
@@ -157,7 +187,10 @@ mod tests {
         let preferences = ModelPreferences::read_at(dir.path()).unwrap();
         assert!(!preferences.contextual_enabled);
         assert!(!preferences.augmentation_enabled);
-        assert!(preferences.automatic_downloads);
+        assert_eq!(
+            preferences.automatic_downloads,
+            !cfg!(feature = "s2-portable")
+        );
     }
 
     #[test]

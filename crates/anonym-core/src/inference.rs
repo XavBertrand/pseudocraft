@@ -73,6 +73,7 @@ pub enum NemoProfile {
     #[default]
     Reference,
     LegalFr,
+    ExperimentalS2,
 }
 
 #[derive(Clone, Debug)]

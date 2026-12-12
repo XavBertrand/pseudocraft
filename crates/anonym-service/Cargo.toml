@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
+s2-storage = []
 pdf-compat-research = ["ocr-preview"]
 native-test-support = []
 neural-replay = ["anonym-core/nemo-replay"]

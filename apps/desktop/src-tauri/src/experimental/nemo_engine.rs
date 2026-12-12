@@ -39,6 +39,8 @@ pub(super) fn inspect(
         let profile = match preferences.nemo_profile {
             model_preferences::NemoProfile::Reference => NemoProfile::Reference,
             model_preferences::NemoProfile::LegalFr => NemoProfile::LegalFr,
+            #[cfg(feature = "s2-portable")]
+            model_preferences::NemoProfile::ExperimentalS2 => NemoProfile::ExperimentalS2,
         };
         let llm = preferences
             .nemo_llm_enabled
@@ -147,6 +149,19 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
         let failure = |reason| {
             diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
         };
+        #[cfg(feature = "s2-portable")]
+        if self.profile == NemoProfile::ExperimentalS2 {
+            return finish_native_analysis(
+                self.profile,
+                nemo_runtime::analyze_s2_cpu(
+                    source,
+                    &self.models,
+                    self.cancel,
+                    &mut self.progress,
+                    failure,
+                ),
+            );
+        }
         let result = if let Some(llm) = &self.llm {
             #[cfg(not(test))]
             let configured = nemo_runtime::analyze_on_device(
@@ -382,4 +397,6 @@ mod tests {
     include!("nemo_compact_test.rs");
 
     include!("nemo_positive_test.rs");
+    #[cfg(feature = "s2-portable")]
+    include!("nemo_s2_test.rs");
 }

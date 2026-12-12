@@ -1,10 +1,12 @@
 param(
     [string] $PythonExe = 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe',
     [switch] $AllowPythonLauncherFallback,
-    [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu"
+    [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu",
+    [switch] $S2
 )
 
 $ErrorActionPreference = 'Stop'
+if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
 $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 
@@ -168,7 +170,8 @@ try {
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
     $cudaWorker = $null
-    $features = 'experimental'
+    $features = if ($S2) { 's2-portable' } else { 'experimental' }
+    $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {
         $features = 'experimental,cuda'
@@ -215,7 +218,7 @@ try {
     try {
         Invoke-Checked $step 'npm.cmd' @(
             'run', 'tauri', '--', 'build', '--target', $target, '--features', $features,
-            '--config', 'src-tauri/tauri.m3b-experimental.conf.json', '--no-bundle', '--ci', '--', '--locked'
+            '--config', $tauriConfig, '--no-bundle', '--ci', '--', '--locked'
         )
     } finally { Pop-Location }
 

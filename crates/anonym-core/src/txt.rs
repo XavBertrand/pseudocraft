@@ -5,6 +5,8 @@ pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
+#[cfg(feature = "nemo-live-s2")]
+pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
 #[cfg(feature = "identity-diagnostics")]

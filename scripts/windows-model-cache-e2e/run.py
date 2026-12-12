@@ -182,15 +182,121 @@ def nemo_eval_cache(args, driver):
     gliner = load("tools/nemo-compatible/gliner2-native-pack.json")
     small = load("tools/m8/contextual-model.json")
     large = load("tools/nemo-compatible/qwen3-4b-2507.json")
+    def status():
+        return driver.script("return window.__TAURI_INTERNALS__.invoke('get_model_status');")
+
+    def select(preferences):
+        driver.script(
+            "return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {preferences: "
+            + json.dumps(preferences)
+            + "});"
+        )
+
+    def native_review(with_qwen, s2_profile=None):
+        # Same already-qualified synthetic witness and native dialog as N7/N8.
+        # No direct review-command shortcut, no approval of the pending review.
+        mode = "qwen" if with_qwen else "no-qwen"
+        case = f"Test NeMo {mode} {args.phase}"
+        if s2_profile is not None:
+            case += " " + s2_profile
+        source = args.evidence.parent / (case + ".txt")
+        with source.open("xb") as out:
+            out.write((ROOT / "scripts/windows-nemo-e2e/short-source.txt").read_bytes())
+        driver.button("Créer un dossier")
+        driver.type("//label[normalize-space(text())='Nom du dossier']/input", case)
+        driver.button("Créer le dossier")
+        driver.locate(f"//h1[normalize-space(.)='{case}']")
+        driver.script("""
+            window.__nemoEvalStages = [];
+            return window.__TAURI_INTERNALS__.invoke('plugin:event|listen', {
+              event: 'document-import-progress',
+              target: {kind: 'Any'},
+              handler: window.__TAURI_INTERNALS__.transformCallback(({payload}) => {
+                window.__nemoEvalStages.push(payload.stage);
+              }),
+            });
+        """)
+        driver.dialog(args.application, "//button[contains(@class,'drop-zone')]",
+                      "Choisir un document", source)
+        stages = set(readiness.eventually(720, lambda: driver.script("""
+            return document.querySelector('.identity-map')
+              ? [...new Set(window.__nemoEvalStages)] : null;
+        """), "native NeMo did not expose its review for " + mode))
+        llm = {"nemo_validate", "nemo_augment"}
+        check("GLiNER2 was not executed", "nemo_detect" in stages)
+        check("Native NeMo LLM stage mismatch", (stages & llm) == (llm if with_qwen else set()))
+        driver.locate("//p[contains(@class,'review-path') and contains(.,'Moteur NeMo-compatible')]")
+        if s2_profile is not None:
+            marker = "//p[contains(@class,'review-path') and contains(.,'S2 n°2 expérimental')]"
+            if s2_profile == "s2":
+                driver.locate(marker)
+            else:
+                check("S0 fallback was displayed as S2", not driver.optional(marker))
+        check("critical synthetic email did not reach review", driver.script("""
+            return [...document.querySelectorAll('.identity-map-mention')]
+              .some(row => row.textContent.includes('temoin@example.invalid'));
+        """))
+        print(f"PASS: native NeMo review ({mode}, {args.phase}), stages={sorted(stages)}", flush=True)
+        driver.button("Annuler la revue")
+        return_to_case_home(driver)
+
+    if args.s2:
+        current = status()
+        pref = current["contextual"]
+        check("wrong S2 portable distribution", pref["s2_portable"] is True
+              and current["cuda_compiled"] is False
+              and pref["detection_engine"] == "nemo"
+              and pref["inference_device"] == "cpu"
+              and pref["runtime_available"] is False
+              and pref["nemo_profile"] == "experimental_s2"
+              and pref["nemo_llm_enabled"] is False)
+        if args.phase == "cold":
+            check("S2 downloaded before consent", pref["automatic_downloads"] is False
+                  and not list(args.models.rglob("*.onnx")))
+            select({"automatic_downloads": True, "nemo_profile": "experimental_s2",
+                    "nemo_llm_enabled": False, "detection_engine": "nemo",
+                    "inference_device": "cpu", "contextual_enabled": False,
+                    "augmentation_enabled": False})
+        else:
+            check("S2 preferences were not retained", pref["automatic_downloads"] is True)
+
+        def s2_ready():
+            current = status()
+            pref = current["contextual"]
+            check("S2 started a Qwen task", pref["nemo_llm_enabled"] is False
+                  and all(pref[slot]["state"] == "idle" for slot in ("cache", "qwen3_cache")))
+            check("S2 cache provisioning failed", current["nemo"]["state"] != "failed")
+            return current["nemo"]["state"] == "ready"
+
+        readiness.eventually(1200, s2_ready, "S2 GLiNER2 did not become ready")
+        wait_ready(driver, False)
+        paths = verify_cache(args.models, False)
+        for file in gliner["files"]:
+            path = args.models / "gliner2" / gliner["version"] / file["name"]
+            paths[path.relative_to(args.models).as_posix()] = verify(path, file)
+        check("S2 downloaded an inactive Qwen model", not list(args.models.rglob("*.gguf")))
+        native_review(False, "s2")
+        device = status()["nemo_inference_device"]
+        check("S2 did not execute GLiNER2 on CPU",
+              device["requested"] == device["used"] == "cpu" and device["fallback"] is None)
+        print(f"PASS: S2 portable model selection and CPU execution ({args.phase})", flush=True)
+        if args.phase == "offline":
+            select({"automatic_downloads": True, "nemo_profile": "legal_fr",
+                    "nemo_llm_enabled": False, "detection_engine": "nemo",
+                    "inference_device": "cpu", "contextual_enabled": False,
+                    "augmentation_enabled": False})
+            check("explicit LegalFr fallback did not persist",
+                  status()["contextual"]["nemo_profile"] == "legal_fr")
+            readiness.eventually(1200, s2_ready, "S0 fallback lost the cached model")
+            native_review(False, "s0")
+        return paths
+
     paths = {}
     if args.phase == "cold":
         original = wait_ready(driver, False)
         check("M8 was not the default engine", original["contextual"]["detection_engine"] == "m8")
         check("a NeMo file appeared before model selection", not list(args.models.rglob("encoder.onnx")))
     paths.update(verify_cache(args.models, False))
-
-    def status():
-        return driver.script("return window.__TAURI_INTERNALS__.invoke('get_model_status');")
 
     if args.phase == "cold":
         # Test the requested build capability separately from the backend
@@ -219,53 +325,6 @@ def nemo_eval_cache(args, driver):
         """)
         wait_ready(driver, False)
         qualify_offline_ui(args, driver)
-
-    def select(preferences):
-        driver.script(
-            "return window.__TAURI_INTERNALS__.invoke('set_model_preferences', {preferences: "
-            + json.dumps(preferences)
-            + "});"
-        )
-
-    def native_review(with_qwen):
-        # Same already-qualified synthetic witness and native dialog as N7/N8.
-        # No direct review-command shortcut, no approval of the pending review.
-        mode = "qwen" if with_qwen else "no-qwen"
-        case = f"Test NeMo {mode} {args.phase}"
-        source = args.evidence.parent / (case + ".txt")
-        with source.open("xb") as out:
-            out.write((ROOT / "scripts/windows-nemo-e2e/short-source.txt").read_bytes())
-        driver.button("Créer un dossier")
-        driver.type("//label[normalize-space(text())='Nom du dossier']/input", case)
-        driver.button("Créer le dossier")
-        driver.locate(f"//h1[normalize-space(.)='{case}']")
-        driver.script("""
-            window.__nemoEvalStages = [];
-            return window.__TAURI_INTERNALS__.invoke('plugin:event|listen', {
-              event: 'document-import-progress',
-              target: {kind: 'Any'},
-              handler: window.__TAURI_INTERNALS__.transformCallback(({payload}) => {
-                window.__nemoEvalStages.push(payload.stage);
-              }),
-            });
-        """)
-        driver.dialog(args.application, "//button[contains(@class,'drop-zone')]",
-                      "Choisir un document", source)
-        stages = set(readiness.eventually(720, lambda: driver.script("""
-            return document.querySelector('.identity-map')
-              ? [...new Set(window.__nemoEvalStages)] : null;
-        """), "native NeMo did not expose its review for " + mode))
-        llm = {"nemo_validate", "nemo_augment"}
-        check("GLiNER2 was not executed", "nemo_detect" in stages)
-        check("Native NeMo LLM stage mismatch", (stages & llm) == (llm if with_qwen else set()))
-        driver.locate("//p[contains(@class,'review-path') and contains(.,'Moteur NeMo-compatible')]")
-        check("critical synthetic email did not reach review", driver.script("""
-            return [...document.querySelectorAll('.identity-map-mention')]
-              .some(row => row.textContent.includes('temoin@example.invalid'));
-        """))
-        print(f"PASS: native NeMo review ({mode}, {args.phase}), stages={sorted(stages)}", flush=True)
-        driver.button("Annuler la revue")
-        return_to_case_home(driver)
 
     if args.backend == "cpu":
         select({
@@ -401,10 +460,13 @@ def main():
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--all-models", action="store_true")
     parser.add_argument("--nemo-eval", action="store_true")
+    parser.add_argument("--s2", action="store_true")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--phase", choices=("cold", "offline"), required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
+    if args.s2 and (not args.nemo_eval or args.backend != "cpu"):
+        parser.error("--s2 requires the isolated CPU NeMo scenario")
     check("requires an ephemeral hosted Windows runner",
           os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
           and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")

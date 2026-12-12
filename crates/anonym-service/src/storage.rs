@@ -137,7 +137,13 @@ impl Store {
         }
         let local = dirs::data_local_dir().ok_or(StoreError::LocalEnvironment)?;
         crate::files::validate_local(&local, false).map_err(|_| StoreError::LocalEnvironment)?;
-        let directory = local.join("PseudoCraft").join("Cases");
+        let directory = local
+            .join("PseudoCraft")
+            .join(if cfg!(feature = "s2-storage") {
+                "Cases-S2-Experimental"
+            } else {
+                "Cases"
+            });
         windows::prepare_directory(&local, &directory)?;
         Self::open_durable(&directory.join("cases.sqlite3"))
     }

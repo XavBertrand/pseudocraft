@@ -63,6 +63,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
 }) {
   const [saving, setSaving] = useState(false);
   const contextual = model.contextual;
+  const portableS2 = contextual?.s2_portable === true;
   const nemoSelected = contextual?.detection_engine === "nemo";
   const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
   const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
@@ -106,26 +107,32 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
     </fieldset>}
     {contextual && onPreferences && contextual.detection_engine !== undefined && <fieldset disabled={disabled || saving} aria-label="Moteur de détection">
       <legend>Moteur de détection</legend>
-      <label>Moteur utilisé pour les prochains documents
+      {!portableS2 && <label>Moteur utilisé pour les prochains documents
         <select value={contextual.detection_engine} onChange={(event) =>
           void changePreferences({ detection_engine: event.currentTarget.value as DetectionEngine })}>
           <option value="m8">PseudoCraft M8 (par défaut)</option>
           <option value="nemo">NeMo-compatible (expérimental)</option>
         </select>
-      </label>
+      </label>}
       {nemoSelected && <>
         <label>Profil NeMo
           <select value={contextual.nemo_profile ?? "reference"} onChange={(event) =>
             void changePreferences({ nemo_profile: event.currentTarget.value as NemoProfile })}>
-            <option value="reference">NeMo de référence</option>
-            <option value="legal_fr">Juridique français</option>
+            {portableS2 ? <>
+              <option value="experimental_s2">S2 n°2 expérimental</option>
+              <option value="legal_fr">S0 historique (repli)</option>
+            </> : <>
+              <option value="reference">NeMo de référence</option>
+              <option value="legal_fr">Juridique français</option>
+            </>}
           </select>
         </label>
-        <label><input type="checkbox" checked={nemoLlmEnabled}
+        {!portableS2 && <label><input type="checkbox" checked={nemoLlmEnabled}
           onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />
           Activer la validation et la recherche complémentaire avec Qwen
-        </label>
-        {nemoLlmEnabled && <>
+        </label>}
+        {portableS2 && <p>Essais locaux. Confidentialité après export non qualifiée. Vérifiez le document pseudonymisé avant toute transmission.</p>}
+        {!portableS2 && nemoLlmEnabled && <>
         <label>Modèle de langue NeMo
           <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
             void changePreferences({ nemo_llm: event.currentTarget.value as NemoLlm })}>

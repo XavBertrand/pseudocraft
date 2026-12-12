@@ -93,7 +93,7 @@ fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
         // This is a conservative type-level profile, not a claim that every
         // standalone date or amount in a legal document is public.
         "date" | "date_time" | "time" | "court_name" | "monetary_amount"
-            if profile == NemoProfile::LegalFr =>
+            if matches!(profile, NemoProfile::LegalFr | NemoProfile::ExperimentalS2) =>
         {
             return None;
         }

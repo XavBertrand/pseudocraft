@@ -383,6 +383,7 @@ impl Default for ContextualModel {
 
 #[derive(Serialize)]
 pub(super) struct ContextualStatus {
+    s2_portable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
     runtime_available: bool,
@@ -391,11 +392,11 @@ pub(super) struct ContextualStatus {
 }
 
 fn contextual_runtime_available() -> bool {
-    #[cfg(feature = "local-llm")]
+    #[cfg(all(feature = "local-llm", not(feature = "s2-portable")))]
     {
         anonym_core::txt::contextual::LocalContextualValidator::supported()
     }
-    #[cfg(not(feature = "local-llm"))]
+    #[cfg(any(not(feature = "local-llm"), feature = "s2-portable"))]
     {
         false
     }
@@ -458,6 +459,7 @@ impl State {
             .lock()
             .expect("contextual model mutex");
         ContextualStatus {
+            s2_portable: cfg!(feature = "s2-portable"),
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,
@@ -491,10 +493,13 @@ impl State {
         #[cfg(feature = "local-llm")]
         let mut unload_assistance = false;
         if let Some(preferences) = preferences {
+            let preferences = preferences.for_distribution();
             clear_device = model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
                 || model.preferences.detection_engine != preferences.detection_engine
                 || model.preferences.nemo_llm != preferences.nemo_llm;
-            if import.is_some() && clear_device {
+            if import.is_some()
+                && (clear_device || model.preferences.nemo_profile != preferences.nemo_profile)
+            {
                 return Err(Error::Busy);
             }
             preferences.write()?;
