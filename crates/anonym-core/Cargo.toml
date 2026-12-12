@@ -37,3 +37,7 @@ required-features = ["native"]
 [[example]]
 name = "m4e_identity"
 required-features = ["native"]
+
+[[example]]
+name = "m7_qualification"
+required-features = ["native"]
