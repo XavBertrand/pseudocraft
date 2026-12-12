@@ -2,9 +2,13 @@
 //! verified native review or an OCR transcription that first requires manual review.
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
+use anonym_core::nemo_runtime::{NemoBackend, NemoRetryReason};
 use anonym_service::{document, ocr_preview};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
@@ -30,6 +34,10 @@ enum Stage {
     Identify,
     Review,
     Ocr,
+    Nemo,
+    NemoDetect,
+    NemoValidate,
+    NemoAugment,
 }
 
 #[derive(Clone, Serialize)]
@@ -38,23 +46,36 @@ struct Progress {
     selection: Selection,
     import_id: u32,
     stage: Stage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    completed: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<NemoBackend>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retries: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_reason: Option<NemoRetryReason>,
+    elapsed_ms: u64,
 }
 
 pub(super) struct ActiveImport {
     selection: Selection,
     id: u32,
-    cancelled: bool,
+    cancelled: Arc<AtomicBool>,
 }
 
-struct Job<'a> {
+pub(super) struct Job<'a> {
     state: &'a State,
     selection: &'a Selection,
     live: bool,
+    started: std::time::Instant,
     id: u32,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl<'a> Job<'a> {
-    fn start(state: &'a State, selection: &'a Selection) -> Result<Self, Error> {
+    pub(super) fn start(state: &'a State, selection: &'a Selection) -> Result<Self, Error> {
         let mut current = state
             .import_job
             .lock()
@@ -66,20 +87,23 @@ impl<'a> Job<'a> {
             .next_import_id
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| Error::ProcessingFailed)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
         *current = Some(ActiveImport {
             selection: selection.clone(),
             id,
-            cancelled: false,
+            cancelled: Arc::clone(&cancelled),
         });
         Ok(Self {
             state,
             selection,
             live: true,
+            started: std::time::Instant::now(),
             id,
+            cancelled,
         })
     }
 
-    fn check(&self) -> Result<(), Error> {
+    pub(super) fn check(&self) -> Result<(), Error> {
         let current = self
             .state
             .import_job
@@ -87,7 +111,9 @@ impl<'a> Job<'a> {
             .map_err(|_| Error::ProcessingFailed)?;
         match current.as_ref() {
             Some(job)
-                if job.selection == *self.selection && job.id == self.id && !job.cancelled =>
+                if job.selection == *self.selection
+                    && job.id == self.id
+                    && !job.cancelled.load(Ordering::Acquire) =>
             {
                 Ok(())
             }
@@ -97,7 +123,7 @@ impl<'a> Job<'a> {
 
     /// Take the slot atomically with respect to cancellation before committing
     /// any review/session to case state. A late Cancel cannot cancel a later job.
-    fn finish(&mut self) -> Result<(), Error> {
+    pub(super) fn finish(&mut self) -> Result<(), Error> {
         let mut current = self
             .state
             .import_job
@@ -105,7 +131,9 @@ impl<'a> Job<'a> {
             .map_err(|_| Error::ProcessingFailed)?;
         let result = match current.take() {
             Some(job)
-                if job.selection == *self.selection && job.id == self.id && !job.cancelled =>
+                if job.selection == *self.selection
+                    && job.id == self.id
+                    && !job.cancelled.load(Ordering::Acquire) =>
             {
                 Ok(())
             }
@@ -116,6 +144,41 @@ impl<'a> Job<'a> {
     }
 
     fn stage(&self, window: &Window, stage: Stage) -> Result<(), Error> {
+        self.progress(window, stage, None)
+    }
+
+    pub(super) fn cancellation(&self) -> &AtomicBool {
+        &self.cancelled
+    }
+
+    pub(super) fn permits_diagnostic(&self, revision: &str) -> bool {
+        self.check().is_ok()
+            && self.state.workspace().is_ok_and(|workspace| {
+                workspace.import_revision_is_current(self.selection, revision)
+            })
+    }
+
+    pub(super) fn nemo_progress(
+        &self,
+        window: &Window,
+        event: anonym_core::nemo_runtime::NemoProgress,
+    ) {
+        use anonym_core::nemo_runtime::NemoStage;
+        let stage = match event.stage {
+            NemoStage::Preparing | NemoStage::Complete => Stage::Nemo,
+            NemoStage::Detection => Stage::NemoDetect,
+            NemoStage::Validation => Stage::NemoValidate,
+            NemoStage::Augmentation => Stage::NemoAugment,
+        };
+        let _ = self.progress(window, stage, Some(event));
+    }
+
+    fn progress(
+        &self,
+        window: &Window,
+        stage: Stage,
+        event: Option<anonym_core::nemo_runtime::NemoProgress>,
+    ) -> Result<(), Error> {
         self.check()?;
         let _ = window.emit(
             "document-import-progress",
@@ -123,6 +186,12 @@ impl<'a> Job<'a> {
                 selection: self.selection.clone(),
                 import_id: self.id,
                 stage,
+                completed: event.map(|event| event.completed),
+                total: event.and_then(|event| event.total),
+                backend: event.and_then(|event| event.backend),
+                retries: event.map(|event| event.retries),
+                retry_reason: event.and_then(|event| event.retry_reason),
+                elapsed_ms: self.started.elapsed().as_millis() as u64,
             },
         );
         Ok(())
@@ -148,7 +217,7 @@ fn cancel(state: &State, selection: &Selection, import_id: u32) -> Result<bool, 
         .as_mut()
         .filter(|active| active.selection == *selection && active.id == import_id)
     {
-        active.cancelled = true;
+        active.cancelled.store(true, Ordering::Release);
         Ok(true)
     } else {
         Ok(false)
@@ -184,23 +253,17 @@ fn open_review(
     match document::load(path)? {
         document::Loaded::Review(input) => {
             job.stage(window, Stage::Review)?;
-            match state.status() {
-                ModelStatus::Idle => state.prepare_model()?,
-                ModelStatus::Failed { error } => return Err(error),
-                ModelStatus::Loading | ModelStatus::Downloading { .. } => {
-                    return Err(Error::ModelLoading);
-                }
-                ModelStatus::Ready => {}
-            }
-            job.check()?;
-            let model = state.model.get().ok_or(Error::ModelLoading)?;
             let revision = inspection.revision_id().to_owned();
-            let draft = {
-                let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-                inspection.inspect_loaded(input, &mut *model)?
-            };
+            let draft =
+                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model| {
+                    inspection.inspect_loaded(input, model)
+                })?;
             job.finish()?;
-            let review = state.workspace()?.begin(selection, revision, draft)?;
+            let is_nemo = draft.report().nemo_profile().is_some();
+            let review = state
+                .workspace()?
+                .begin(selection, revision, draft)
+                .map_err(|error| super::nemo_engine::review_error(is_nemo, error))?;
             Ok(Imported::Review {
                 review: Box::new(review),
             })

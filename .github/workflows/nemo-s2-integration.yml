@@ -1,0 +1,119 @@
+name: NeMo S2 · Qualification de l’intégration
+on:
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nemo-s2-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Frontend and Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev clang libclang-dev ninja-build
+          npm --prefix apps/desktop ci
+          npm --prefix apps/desktop run check:tauri
+          npm --prefix apps/desktop run test
+          npm --prefix apps/desktop run build
+      - name: Compile, test and lint Rust in normal and S2 configurations
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path tools/nemo-compatible/rust/Cargo.toml -- --check
+          cargo test --locked --manifest-path tools/nemo-compatible/rust/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path tools/nemo-compatible/rust/Cargo.toml -- -D warnings
+          cargo test --locked --workspace
+          cargo test --locked -p anonym-core --features nemo-live-s2,nemo-replay
+          cargo clippy --locked -p anonym-core --features nemo-live-s2,nemo-replay --all-targets -- -D warnings
+          cargo check --locked -p anonymapp --features s2-portable
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  windows-s2-portable:
+    if: github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Build and verify the actual S2 CPU-only ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          ./scripts/build-portable-windows.ps1 -Backend cpu -S2 -PythonExe (Get-Command python.exe).Source
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          ./scripts/test-portable-eval-windows.ps1 -Backend cpu
+      - name: Real cold-cache provisioning and offline restart on the extracted ZIP
+        id: cache
+        shell: pwsh
+        run: |
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
+          ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval -Backend cpu -S2
+      - name: S2 strict Clippy and Rust tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $target = 'x86_64-pc-windows-msvc'
+          $env:RUSTUP_TOOLCHAIN = "1.95.0-$target"
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          $vc = & ./scripts/select-windows-build-tools.ps1
+          $env:CMAKE_GENERATOR = 'Ninja'
+          $env:CMAKE_C_COMPILER = $vc.Compiler.Replace('\', '/')
+          $env:CMAKE_CXX_COMPILER = $env:CMAKE_C_COMPILER
+          $env:CMAKE_LINKER = $vc.Linker.Replace('\', '/')
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $vc.Linker
+          cargo clippy --locked --release -p anonymapp --all-targets --features s2-portable --target $target -- -D warnings
+          cargo test --locked --release -p anonymapp --bin pseudocraft --features s2-portable --target $target
+      - name: Native S2 protected export and exact restoration
+        shell: pwsh
+        run: ./scripts/test-nemo-s2-native.ps1
+      - name: REG-04 frozen critical regression (known S2 failure; not waived)
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/test-nemo-s2-native.ps1 -Reg04
+      - name: Archive package and cache proof, never the ZIP or content
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: s2-windows-qualification-evidence
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            target/eval-windows-package.json
+            target/eval-windows-model-cache.json
+            target/windows-pe-imports.json

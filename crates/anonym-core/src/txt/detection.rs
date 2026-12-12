@@ -240,6 +240,17 @@ pub(super) fn detect_with_history(
     account_reserved.sort_by_key(Detection::span);
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
+    if let Some(output) = model.final_nemo_entities(text)? {
+        return super::nemo_adapter::integrate(
+            input,
+            text,
+            output,
+            candidates,
+            identifier_reviews,
+            observations,
+            |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
+        );
+    }
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
         .iter()
@@ -540,6 +551,10 @@ pub(super) fn detect_with_history(
     }
     let homonym_reviews = incompatible_full_names(text, &identifier_reviews);
     Ok(DetectionReport {
+        nemo_profile: None,
+        nemo_llm_enabled: None,
+        nemo_product_observations: Default::default(),
+        nemo_native_evidence: Default::default(),
         entities,
         observations: observations.into_observations(),
         recovery_budget,

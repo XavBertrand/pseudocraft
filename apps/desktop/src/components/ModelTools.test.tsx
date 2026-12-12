@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ModelPreparation, ModelTools } from "./ModelTools";
@@ -86,4 +86,88 @@ it("summarizes background preparation without calling unavailable models ready",
   expect(bar.max).toBe(3);
   rerender(<ModelPreparation model={{ state: "ready", ocr: { state: "ready" } }} />);
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it("imports Qwen3 into its own local cache without altering the Qwen2.5 prompt preference", () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const onImport = vi.fn();
+  const onDownload = vi.fn();
+  const model: ModelStatus = {
+    state: "ready",
+    ocr: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" },
+      qwen3_cache: { state: "failed", error: "model_missing" },
+      contextual_enabled: false,
+      automatic_downloads: false,
+      detection_engine: "nemo",
+      nemo_llm: "qwen_3_4b_instruct_2507",
+      nemo_prompt_profile: "qwen_compact",
+      runtime_available: true,
+    },
+  };
+  render(<ModelTools model={model} disabled={false}
+    onDownload={onDownload} onImport={onImport} onPreferences={onPreferences} />);
+  expect(screen.queryByLabelText("Profil de génération NeMo")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Importer le GGUF local Qwen3" }));
+  expect(onImport).toHaveBeenCalledExactlyOnceWith("qwen3");
+  expect(onDownload).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Modèle de langue NeMo"), {
+    target: { value: "qwen_2_5_1_5b" },
+  });
+  expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_llm: "qwen_2_5_1_5b",
+    nemo_prompt_profile: "qwen_compact",
+  }));
+});
+
+it("persists NeMo Qwen opt-out without discarding the chosen model or prompt", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const onImport = vi.fn();
+  const onDownload = vi.fn();
+  const model: ModelStatus = {
+    state: "ready",
+    ocr: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_llm: "qwen_3_4b_instruct_2507",
+      nemo_prompt_profile: "qwen_compact", runtime_available: true,
+    },
+  };
+  const display = (status: ModelStatus) => <ModelTools model={status} disabled={false}
+    onDownload={onDownload} onImport={onImport} onPreferences={onPreferences} />;
+  const { rerender } = render(display(model));
+  const toggle = () => screen.getByRole("checkbox", { name: /Activer la validation et la recherche complémentaire/ }) as HTMLInputElement;
+  expect(toggle().checked).toBe(true);
+  fireEvent.click(toggle());
+  expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({
+    nemo_llm_enabled: false, nemo_llm: "qwen_3_4b_instruct_2507", nemo_prompt_profile: "qwen_compact",
+  }));
+  rerender(display({ ...model, contextual: { ...model.contextual!, nemo_llm_enabled: false } }));
+  expect(toggle().checked).toBe(false);
+  expect(screen.queryByLabelText("Modèle de langue NeMo")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Importer le GGUF local Qwen3" })).toBeNull();
+  expect(screen.getByText(/^NeMo sans Qwen/)).toBeTruthy();
+  expect(onDownload).not.toHaveBeenCalled();
+  await waitFor(() => expect(toggle().disabled).toBe(false));
+  fireEvent.click(toggle());
+  expect(onPreferences).toHaveBeenLastCalledWith(expect.objectContaining({ nemo_llm_enabled: true }));
+});
+
+it("shows only CPU in a CPU-only build without rewriting an older CUDA request", () => {
+  const model: ModelStatus = {
+    state: "ready", cuda_compiled: false, accelerator_probe: { state: "forced_cpu" },
+    ocr: { state: "ready" },
+    contextual: { cache: { state: "idle" }, contextual_enabled: false,
+      automatic_downloads: true, inference_device: "cuda" },
+  };
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const tools = (status: ModelStatus) => <ModelTools model={status} disabled={false}
+    onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences} />;
+  const { rerender } = render(tools(model));
+  expect(screen.getByText(/Cette version utilise le processeur/)).toBeTruthy();
+  expect(screen.queryByLabelText("Périphérique demandé")).toBeNull();
+  expect(onPreferences).not.toHaveBeenCalled();
+  rerender(tools({ ...model, cuda_compiled: true }));
+  expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
 });

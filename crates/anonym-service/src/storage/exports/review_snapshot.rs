@@ -15,7 +15,7 @@ pub(super) struct ReviewSnapshot {
     pdf: Option<Arc<PdfEvidence>>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 struct PayloadRef<'a> {
     version: u8,
     engine_version: u32,
@@ -124,13 +124,44 @@ pub(super) fn save(
         edits: &snapshot.edits,
         pdf: snapshot.pdf.as_deref(),
     };
-    let envelope = Envelope {
-        version: ENVELOPE_VERSION,
-        kind: "review_snapshot".into(),
-        case_id: binding.case.into(),
-        subject: binding.operation.into(),
-        payload,
+    let seal = |basis: &ReviewBasis| {
+        let envelope = Envelope {
+            version: ENVELOPE_VERSION,
+            kind: "review_snapshot".into(),
+            case_id: binding.case.into(),
+            subject: binding.operation.into(),
+            payload: PayloadRef { basis, ..payload },
+        };
+        seal_review(protector, &envelope)
     };
+    let protected = seal_with_evidence_fallback(&snapshot.basis, seal)?;
+    insert(protected.as_deref())
+}
+
+fn seal_with_evidence_fallback(
+    basis: &ReviewBasis,
+    mut seal: impl FnMut(&ReviewBasis) -> Result<Option<Vec<u8>>, ExportError>,
+) -> Result<Option<Vec<u8>>, ExportError> {
+    if let Some(protected) = seal(basis)? {
+        return Ok(Some(protected));
+    }
+    // Preserve the pre-P1 availability boundary. An evidence ledger is not
+    // necessary to reopen, and must not turn a valid snapshot into an omission.
+    for record_omission in [true, false] {
+        let Some(smaller) = basis.without_large_nemo_evidence(record_omission) else {
+            break;
+        };
+        if let Some(protected) = seal(&smaller)? {
+            return Ok(Some(protected));
+        }
+    }
+    Ok(None)
+}
+
+fn seal_review(
+    protector: &dyn Protector,
+    envelope: &Envelope<PayloadRef<'_>>,
+) -> Result<Option<Vec<u8>>, ExportError> {
     let mut bytes = Zeroizing::new(Vec::new());
     let mut too_large = false;
     let mut write = |chunk: &[u8]| {
@@ -150,16 +181,13 @@ pub(super) fn save(
             Ok(())
         }
     }
-    let result = serde_json::to_writer(BoundedWriter(&mut write), &envelope);
+    let result = serde_json::to_writer(BoundedWriter(&mut write), envelope);
     if too_large {
-        return insert(None);
+        return Ok(None);
     }
     result.map_err(|_| StoreError::Integrity)?;
     let protected = protector.protect(&bytes)?;
-    if protected.len() > MAX_SEALED {
-        return insert(None);
-    }
-    insert(Some(&protected))
+    Ok((protected.len() <= MAX_SEALED).then_some(protected))
 }
 
 impl Store {
@@ -344,5 +372,52 @@ impl Store {
                 TxtError::InvalidSpan => ExportError::Store(StoreError::Integrity),
                 _ => error.into(),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anonym_core::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
+        txt::TxtSession,
+    };
+
+    #[test]
+    fn optional_ledger_and_even_omission_marker_never_displace_a_valid_snapshot() {
+        struct NoModel;
+        impl InferenceEngine for NoModel {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                Ok(vec![])
+            }
+        }
+        let session = TxtSession::new().unwrap();
+        let report = session
+            .detect(b"Contact: test@example.invalid", &mut NoModel)
+            .unwrap();
+        let old_basis = ReviewBasis::capture(&report).unwrap();
+        let old_len = serde_json::to_vec(&old_basis).unwrap().len();
+        let mut with = serde_json::to_value(&old_basis).unwrap();
+        with["nemo_native_evidence"] =
+            serde_json::json!({"availability":"complete","observations":[]});
+        let with: ReviewBasis = serde_json::from_value(with).unwrap();
+        let fits = |basis: &ReviewBasis| {
+            let bytes = serde_json::to_vec(basis).unwrap();
+            Ok((bytes.len() <= old_len).then_some(bytes))
+        };
+        assert_eq!(
+            seal_with_evidence_fallback(&with, fits).unwrap().unwrap(),
+            serde_json::to_vec(&old_basis).unwrap()
+        );
+        let mut calls = 0;
+        assert!(
+            seal_with_evidence_fallback(&old_basis, |_| {
+                calls += 1;
+                Ok(None)
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(calls, 1);
     }
 }

@@ -2,7 +2,7 @@ name: PseudoCraft Windows TXT experimental
 
 on:
   pull_request:
-    branches: [develop, master]
+    branches: [develop, master, feat/m8-contextual-pseudonymization]
   push:
     branches: [develop, master]
     paths:

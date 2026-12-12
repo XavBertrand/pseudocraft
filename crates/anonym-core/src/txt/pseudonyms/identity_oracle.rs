@@ -92,6 +92,10 @@ impl TxtSession {
         let homonym_reviews =
             crate::txt::identity::incompatible_full_names(text, &identifier_reviews);
         Ok(DetectionReport {
+            nemo_profile: None,
+            nemo_llm_enabled: None,
+            nemo_product_observations: Default::default(),
+            nemo_native_evidence: Default::default(),
             entities,
             homonym_reviews,
             observations: Default::default(),

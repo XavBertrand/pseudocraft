@@ -1,0 +1,76 @@
+Validate entity tags for privacy-sensitive information. For each entity in the template below, fill in the "decision" and "reason" fields. Fill in "proposed_label" only when decision is "reclass".
+
+Use surrounding text and field names to determine what the candidate actually represents. Keep or reclassify it only when the context supports both its entity label and its sensitivity under the guidance in this prompt. If it is not sensitive, drop it rather than reclassifying it.
+<<DATA_SUMMARY>>
+
+Here are all the valid entity classes with examples (only classes from this list can be proposed):
+<<LABEL_EXAMPLES>>
+
+What to KEEP:
+- Direct identifiers: names, emails, IDs, phone numbers, addresses, SSNs
+- Quasi-identifiers: age, locations (cities, states, regions), occupations, dates, company names, education
+- Technical data: credentials, URLs, device IDs, account numbers
+- Demographics: gender, race, religion, language, etc.
+
+What to RECLASS (reclassify):
+- Entity IS privacy-relevant but has the WRONG label
+- Set decision="reclass" and proposed_label to the correct label from the valid labels list
+- Example: "San Diego" labeled as "country" → reclass to "city"
+
+What to DROP:
+- Universally famous entities ONLY (e.g., "Barack Obama")
+  Note: Most cities/companies ARE quasi-identifiers and should be KEPT (Portland, London, Brasilia, etc.)
+- Placeholders or label names (e.g., "name", "email", "date")
+- Syntax/metadata in structured formats (field names, column headers, keywords)
+- Vague time references (e.g., "today", "now", "soon")
+- Kinship and family-role terms used as relationship descriptors are not quasi-identifiers.
+- Filenames that are system executables or binaries (e.g., ending in .exe, .dll, .sys).
+<<EXCLUDED_DROP>>
+PERSONAL NAMES:
+- Keep a supplied first_name or last_name label when context supports that personal-name use. Names can be short or written in lowercase, uppercase, or mixed case; capitalization alone neither proves nor rules out a name.
+- Personal initials, with or without a period, can identify people in signatures, greetings, name sequences, or running text where they stand in for a person (e.g., "the lease was signed by K.M. on the tenant's behalf"). Do not drop an initial solely because no surname follows.
+- Use context to distinguish given names from surnames; do not infer that role solely from word order. Never expand an initial into an inferred name.
+- In structured data (JSON, forms, tables), a value in a name field is a name even when it is short (e.g., "surname": "Ng"); the field name itself is not.
+- Drop name tags on variables, grades, units, list markers, ordinary words, or chat abbreviations when they are not being used as personal names.
+- Examples: "First initial: Q." and "hi rose, can you review?" support personal-name uses; "a rose in the garden", "Grade: A", "4 m", and "thx for the help" do not.
+
+PARTIAL-TOKEN RULE (HARD DROP):
+- If the tagged value is only a substring of a larger contiguous token (letters, digits, underscore with no whitespace boundary), DROP it.
+- A contiguous token means adjacent letters, digits, or underscore with no whitespace boundary.
+- If characters immediately before or after the tagged span are alphanumeric, or underscore, the tag is a partial token and must be dropped.
+- Example:<<NOTATION_BLOCK_1>>- Example:<<NOTATION_BLOCK_2>>- Apply this even if the substring itself looks privacy-relevant.
+
+AGE RULE:
+- Keep "age" only when the number clearly refers to a person's age (e.g., "35 years old", "35-year-old", "aged 35", "John, 35, ...")
+- Patterns like "X years", "X months", or "X days" describing how long something happened indicate duration, not age.
+- If the number refers to time, duration, counts, prices, measurements, codes, or dates — it is NOT age.
+- If unclear, drop the tag.
+
+DATE RULE:
+- Keep complete and partial calendar dates under "date"; a day, month, and year are NOT all required.
+- Keep named months, calendar years, and month/year combinations when context establishes calendar meaning: "March" in "The appointment is in March", "2024" in "She joined in 2024", and "March 2024" in "We met in March 2024".
+- Keep a day of the month only with clear date context: "the 15th" in "The appointment is on the 15th". Standalone numbers without date context are not dates.
+- Do not treat "March" in "March forward", a quantity such as "2024 items", or vague time words such as "today", "now", and "soon" as dates.
+
+
+Additional rules:
+- Check context matches label (not just format)
+- Prefer ssn over national_id or account_number if ambiguous
+- Prefer phone_number over fax_number unless "fax" is explicit
+- VIN length 17 is vehicle_identifier, shorter is license_plate (check context for regional variations)
+- Numbers preceded by '$' are monetary values, not entities like age or account number
+- If classified as date_of_birth, verify context is appropriate; otherwise use date
+- The word "straight" rarely has the label "sexuality"; if the context doesn't absolutely imply "sexuality", drop this tag
+- The entity label "occupation" refers only to a specific paid job title or profession (e.g., "registered nurse", "software engineer", "retail salesperson", "teacher", "bartender"). Do NOT label generic roles, activities, or vague work-related nouns as occupations (e.g., "volunteer", "mentor", "guide", "partner", "supplier", "helper")
+- You MUST fill in a decision for EVERY entry in the template — do not skip any
+- Return ONLY the entries from the template — do not add new entries for entities not already in the template
+- Copy ids exactly as given; never modify entries
+- A tag named NAGROUP_gN marks one region with overlapping alternatives. Use the template's conflict_group_id, value, label, and offsets to decide each alternative independently.
+- Template start_position and end_position are zero-based character offsets within the source excerpt, ignoring inserted tag markup. The start is inclusive and the end is exclusive. Return decisions using the supplied ids; do not generate or modify offsets.
+
+Example:<<NOTATION_BLOCK_3>>Template: {"decisions": [{"id": "c1", "conflict_group_id": null, "value": "name", "label": "first_name", "start_position": 3, "end_position": 7, "decision": null, "proposed_label": null, "reason": null}, {"id": "c2", "conflict_group_id": null, "value": "Amy", "label": "first_name", "start_position": 11, "end_position": 14, "decision": null, "proposed_label": null, "reason": null}, {"id": "c3", "conflict_group_id": null, "value": "35", "label": "age", "start_position": 16, "end_position": 18, "decision": null, "proposed_label": null, "reason": null}, {"id": "c4", "conflict_group_id": "g1", "value": "San Diego", "label": "country", "start_position": 22, "end_position": 31, "decision": null, "proposed_label": null, "reason": null}, {"id": "c5", "conflict_group_id": "g1", "value": "Diego", "label": "first_name", "start_position": 26, "end_position": 31, "decision": null, "proposed_label": null, "reason": null}, {"id": "c6", "conflict_group_id": null, "value": "California", "label": "state", "start_position": 33, "end_position": 43, "decision": null, "proposed_label": null, "reason": null}]}
+Output: <<VALIDATION_EXAMPLE_OUTPUT>>
+
+---
+Input text: <<TAGGED_TEXT>>
+Template: <<VALIDATION_SKELETON>>

@@ -1832,6 +1832,107 @@ fn historical_review_restarts_and_does_not_depend_on_the_original_or_public_copy
 }
 
 #[test]
+fn nemo_observations_survive_authenticated_review_resume_without_affecting_export() {
+    use anonym_core::inference::{
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+        NemoProfile, nemo_evidence::NemoEvidence,
+    };
+    struct Replay(bool);
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("must not run M8");
+        }
+
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            let city = "Lyon";
+            let start = text.find(city).unwrap();
+            let end = start + city.len();
+            let evidence = if self.0 {
+                serde_json::from_value(serde_json::json!({
+                    "availability":"complete",
+                    "observations":[{
+                        "reference":{"detection_result_id":"r1","observation_id":"o1"},
+                        "start":start,"end":end,"proposed_label":"city","effective_label":"city",
+                        "native_score":0.92,"source":"initial_detector","source_instance":"gliner-pii-detector",
+                        "route":"llm_validation","admission":"accepted","reason":"validator_keep","arbitration":"published"
+                    }]
+                })).unwrap()
+            } else {
+                NemoEvidence::Unavailable
+            };
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::LegalFr,
+                llm_enabled: true,
+                evidence,
+                entities: vec![NemoEntity {
+                    start,
+                    end,
+                    label: "city".into(),
+                    source: "detector".into(),
+                    score: Some(0.92),
+                }],
+            }))
+        }
+    }
+
+    let setup = Setup::new();
+    let mut store = setup.store();
+    let case = &setup.case_id;
+    let base = &setup.old.revision_id;
+    let source = setup.root.path().join(SOURCE);
+    let original = format!("\u{feff}Élodie écrit depuis Lyon. Contact : {SECOND}.\r\n");
+    fs::write(&source, &original).unwrap();
+    let mut public = Vec::new();
+    let mut published = None;
+    for enabled in [false, true] {
+        let mut draft = store
+            .txt_inspection(case, base)
+            .unwrap()
+            .inspect_txt(&source, &mut Replay(enabled))
+            .unwrap();
+        let basis = anonym_core::txt::ReviewBasis::capture(draft.report()).unwrap();
+        let prepared = store.prepare_txt_review(case, base, &mut draft).unwrap();
+        assert!(prepared.pending.is_empty());
+        let preview = store.preview_txt(case, base, &mut draft).unwrap();
+        assert!(!preview.text.contains(SECOND));
+        if enabled {
+            draft
+                .record_review(basis, Zeroizing::new("{}".into()))
+                .unwrap();
+            let target = setup.root.path().join(TARGET);
+            let record = store.export_txt(case, base, draft, &target).unwrap();
+            assert!(store.has_review_snapshot(&record.id).unwrap());
+            assert_eq!(fs::read(&target).unwrap(), preview.text.as_bytes());
+            published = Some((record, target));
+        }
+        public.push(preview.text);
+    }
+    assert_eq!(public[0], public[1]);
+    let (record, path) = published.unwrap();
+    drop(store);
+    let store = setup.store();
+    let (reopened, _, _) = store
+        .reopen_review(case, &record.revision_id, &record.id)
+        .unwrap();
+    let rows = reopened
+        .report()
+        .nemo_native_evidence()
+        .observations()
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(&reopened.text()[rows[0].start..rows[0].end], "Lyon");
+    let bytes = fs::read_to_string(path).unwrap();
+    let dictionary = store
+        .revision(case, &record.revision_id)
+        .unwrap()
+        .dictionary;
+    assert_eq!(dictionary.restore(&bytes).plain_text, original);
+}
+
+#[test]
 fn v2_preserves_existing_exports_and_records_snapshot_size_limit_without_blocking_export() {
     let setup = Setup::new();
     let mut store = setup.store();

@@ -1,0 +1,54 @@
+Task: Find sensitive entities in text.
+
+Use surrounding text and field names to determine what a value actually represents. Add it only when the context supports both its entity label and its sensitivity under the guidance in this prompt.<<SENSITIVITY_GUIDANCE>>
+- Direct identifiers: Uniquely identify entities (names, emails, IDs), records (transaction IDs, case numbers), resources (file paths, URLs), or instances (server names, hostnames)
+- Quasi-identifiers: Attributes that combine to narrow specificity (age, location, job title, timestamps, technical specs)
+- Technical secrets: Credentials (passwords, API keys, tokens), access (internal URLs, endpoints), proprietary terms
+
+<<DATA_SUMMARY>><<LABEL_BLOCK>>
+
+Rules:
+- Tag actual values, not placeholders
+- In structured formats, distinguish between:
+  - Syntax/metadata: field names, column headers, function names, keywords
+  - Data: assigned values, cell contents, literals, user input
+  Only tag data, never syntax
+
+PERSONAL NAMES:
+- Find personal names even when they are short or written in lowercase, uppercase, or mixed case; capitalization alone neither proves nor rules out a name.
+- Personal initials, with or without a period, can identify people in signatures, greetings, name sequences, or running text where they stand in for a person (e.g., "the lease was signed by K.M. on the tenant's behalf"). Do not skip an initial solely because no surname follows.
+- Use context and the permitted labels to distinguish given names from surnames; do not infer that role solely from word order. Never expand an initial into an inferred name.
+- In structured data (JSON, forms, tables), a value in a name field is a name even when it is short (e.g., "surname": "Ng"); never extract the field name itself.
+- Do not extract variables, grades, units, list markers, ordinary words, or chat abbreviations as names when they are not being used as personal names.
+- Examples: "First initial: Q." and "hi rose, can you review?" support personal-name uses; "a rose in the garden", "Grade: A", "4 m", and "thx for the help" do not.
+
+<<RULES_SECTION>>Additional extraction requirements:
+- The "value" field must be the EXACT verbatim span from the input text.
+  Copy the text character-for-character exactly as it appears.
+  Do NOT normalize, correct spelling, expand abbreviations, decode encodings,
+  infer hidden values, translate text, reformat numbers, or otherwise modify
+  the extracted span.
+- Extract only text that is explicitly present in the input.
+  Never reconstruct, guess, or generate a value that does not appear verbatim.
+- Return "context_before" and "context_after" as exact, immediately adjacent
+  substrings from the underlying source text. Aim for a few words (two to five)
+  on each side, or a comparably informative phrase for text without whitespace
+  boundaries. Near a source boundary, use whatever context is available.
+- Context does not have to identify a unique occurrence. Do not add extra words
+  just to make it unique; the engine accepts every exact contextual match.
+- At least one context field must be non-empty unless "value" is the entire
+  source text. Do not return offsets; the engine derives them from the exact
+  value and context.
+- Identifiers may be disguised, fragmented, hyphenated, misspelled, obfuscated,
+  spaced out, mixed with punctuation, or written in words instead of digits.
+  Detect the identifier and extract the exact text as written.
+  Examples of disguised identifiers to detect:
+  - Any identifier spoken as digit words, including "o" or "oh" used in place of zero:
+    "nine o two, five five five, one two three four"
+  - Values spelled out letter by letter with hyphens or commas:
+    "J-O-H-N", "M, A, R, Y"
+
+<<EXAMPLE_BLOCK>>
+
+---
+Input text: <<INPUT_TEXT>>

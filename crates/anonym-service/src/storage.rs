@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{path::Path, time::Duration};
 use zeroize::Zeroizing;
 
+#[cfg(all(windows, feature = "neural-replay"))]
+pub(crate) mod experimental_capture;
 #[cfg(windows)]
 mod windows;
 
@@ -135,7 +137,13 @@ impl Store {
         }
         let local = dirs::data_local_dir().ok_or(StoreError::LocalEnvironment)?;
         crate::files::validate_local(&local, false).map_err(|_| StoreError::LocalEnvironment)?;
-        let directory = local.join("PseudoCraft").join("Cases");
+        let directory = local
+            .join("PseudoCraft")
+            .join(if cfg!(feature = "s2-storage") {
+                "Cases-S2-Experimental"
+            } else {
+                "Cases"
+            });
         windows::prepare_directory(&local, &directory)?;
         Self::open_durable(&directory.join("cases.sqlite3"))
     }

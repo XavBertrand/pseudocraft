@@ -1505,6 +1505,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 std::str::from_utf8(&digits).expect("ASCII digits"),
             )
         }
+        SensitiveData => format!("DONNEE-PROTEGEE-{:016X}", number),
         Nir => format!("NIR FICTIF-{:016X}", number),
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
         StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),

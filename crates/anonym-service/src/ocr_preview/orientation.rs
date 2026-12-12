@@ -4,7 +4,8 @@
 //! displayed raster, not changes to the PDF's /Rotate metadata. PDFCraft
 //! has already applied that metadata at render time.
 
-use ort::{session::Session, value::Tensor};
+use anonym_core::inference::{device::InferenceRole, ort_session::ModelSession};
+use ort::value::Tensor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 const RESIZE_SHORT: f64 = 256.0;
@@ -193,18 +194,19 @@ impl Decision {
     }
 }
 
-pub struct Classifier(Session);
+pub struct Classifier(ModelSession);
 
 impl Classifier {
     /// Load the pinned PP-LCNet x1.0 ONNX bytes after the caller has verified
     /// their integrity and initialized the existing process-wide ORT runtime.
     pub fn load(bytes: &[u8]) -> Result<Self, Error> {
-        let session = Session::builder()
-            .and_then(|b| b.with_intra_threads(1))
-            .and_then(|b| b.with_inter_threads(1))
-            .and_then(|b| b.commit_from_memory(bytes))
+        Self::load_verified(bytes.to_vec())
+    }
+
+    pub(super) fn load_verified(bytes: Vec<u8>) -> Result<Self, Error> {
+        let session = ModelSession::from_verified_bytes(InferenceRole::Orientation, bytes)
             .map_err(|_| Error::Engine)?;
-        if session.inputs.len() != 1 || session.outputs.len() != 1 {
+        if session.session().inputs.len() != 1 || session.session().outputs.len() != 1 {
             return Err(Error::Engine);
         }
         Ok(Self(session))
@@ -217,17 +219,18 @@ impl Classifier {
         };
         let tensor = Tensor::from_array(([1usize, 3, CROP, CROP], data.into_boxed_slice()))
             .map_err(|_| Error::Engine)?;
-        let outputs = self
-            .0
-            .run(ort::inputs![tensor].map_err(|_| Error::Engine)?)
-            .map_err(|_| Error::Engine)?;
-        let (shape, scores) = outputs[0]
-            .try_extract_raw_tensor::<f32>()
-            .map_err(|_| Error::Engine)?;
-        if shape != [1, 4] {
-            return Err(Error::Engine);
-        }
-        Decision::from_scores(scores)
+        self.0.execute(Error::Engine, |session| {
+            let outputs = session
+                .run([ort::session::SessionInputValue::from(tensor.view())])
+                .map_err(|_| Error::Engine)?;
+            let (shape, scores) = outputs[0]
+                .try_extract_raw_tensor::<f32>()
+                .map_err(|_| Error::Engine)?;
+            if shape != [1, 4] {
+                return Err(Error::Engine);
+            }
+            Decision::from_scores(scores)
+        })
     }
 }
 

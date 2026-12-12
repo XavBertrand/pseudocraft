@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string] $Destination,
     [Parameter(Mandatory = $true)][string] $PrerequisiteChecker,
     [string] $PdfiumDirectory,
+    [string] $CudaWorker,
     [Parameter(Mandatory = $true)][string] $NoticeDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -81,6 +82,15 @@ try {
             Copy-Verified $notice.FullName $leaf
         }
         if (!$inventory.Contains('licenses/pdfium/BUILD_LICENSES/pdfium.txt')) { throw 'Missing PDFium notices.' }
+    }
+    if ($CudaWorker) {
+        $pin = $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256
+        if ($pin -cnotmatch '^[0-9a-f]{64}$' -or
+            (Get-Item -LiteralPath $CudaWorker).Length.ToString() -cne $env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -or
+            !(Test-X64Pe $CudaWorker)) {
+            throw 'Invalid optional x64 CUDA worker build identity.'
+        }
+        Copy-Verified $CudaWorker 'assets/pseudocraft-qwen-cuda-worker.exe' $pin
     }
     Copy-Verified $exe.FullName 'PseudoCraft-TXT-EXPERIMENTAL.exe'
     Copy-Verified (Join-Path $PSScriptRoot '../../docs/milestones/M3B-tasks.md') 'M3B-tasks.md'

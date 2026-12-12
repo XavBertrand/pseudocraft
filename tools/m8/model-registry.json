@@ -12,6 +12,14 @@
       "sources_and_licenses": "tools/m2/source-assets.json"
     },
     {
+      "kind": "gliner2",
+      "policy": "optional",
+      "role": "nemo_compatible_text_detection",
+      "release_manifest": "tools/nemo-compatible/gliner2-native-pack.json",
+      "required_files": ["encoder.onnx", "head.onnx", "tokenizer.json"],
+      "release_status": "published"
+    },
+    {
       "kind": "ocr",
       "policy": "default",
       "role": "scanned_document_ocr",
@@ -48,6 +56,14 @@
       "role": "contextual_review_and_augmentation",
       "release_manifest": "tools/m8/contextual-model.json",
       "required_files": ["qwen2.5-1.5b-instruct-q4_k_m.gguf"]
+    },
+    {
+      "kind": "qwen3",
+      "policy": "optional",
+      "role": "nemo_compatible_compact",
+      "release_manifest": "tools/nemo-compatible/qwen3-4b-2507.json",
+      "release_status": "published",
+      "distribution_manifest": "tools/nemo-compatible/qwen3-eval-distribution.json"
     }
   ]
 }

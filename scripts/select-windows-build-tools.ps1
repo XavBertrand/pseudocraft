@@ -119,9 +119,29 @@ if (([string]$env:WindowsSDKVersion).TrimEnd('\') -ne $sdk.Name) {
     throw "L’environnement initialisé ne sélectionne pas le SDK Windows $($sdk.Name)."
 }
 
+$msvcRoot = $toolset.FullName.TrimEnd('\') + '\'
+if (([string]$env:VCToolsInstallDir).TrimEnd('\') + '\' -ne $msvcRoot) {
+    throw "Le répertoire VCToolsInstallDir ne correspond pas au toolset MSVC sélectionné : $msvcRoot."
+}
+foreach ($entry in @{ INCLUDE = 'include'; LIB = 'lib\x64' }.GetEnumerator()) {
+    $paths = [Environment]::GetEnvironmentVariable($entry.Key, 'Process') -split ';' |
+        Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+    $expected = Join-Path $msvcRoot $entry.Value
+    $otherToolsets = $paths | Where-Object {
+        $_ -match '[\\/]VC[\\/]Tools[\\/]MSVC[\\/]' -and
+            !$_.StartsWith($msvcRoot, [StringComparison]::OrdinalIgnoreCase)
+    }
+    if ($expected -notin $paths -or $otherToolsets) {
+        throw "La variable $($entry.Key) doit utiliser le toolset MSVC sélectionné : $expected."
+    }
+    Write-Host "MSVC $($entry.Key) — $expected"
+}
+
 Write-Host "Prérequis Windows vérifiés — SDK $($sdk.Name) ($kits), .NET Framework x64 csc.exe ($csc), métadonnées VC143 ($crt)."
 [pscustomobject]@{
     Csc = $csc
     CrtDirectory = $crt
     Dumpbin = Join-Path $bin 'dumpbin.exe'
+    Compiler = $expectedTools['cl.exe']
+    Linker = $expectedTools['link.exe']
 }

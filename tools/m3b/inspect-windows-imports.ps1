@@ -18,9 +18,13 @@ if (!$Dumpbin) {
     if (!$Dumpbin) { throw 'Cannot locate dumpbin from the build toolset.' }
 }
 $result = [ordered]@{}
-foreach ($name in 'PseudoCraft-TXT-EXPERIMENTAL.exe', 'PseudoCraft-Prerequisites.exe',
-                  'assets/onnxruntime.dll', 'assets/onnxruntime_providers_shared.dll',
-                  'assets/pdfium.dll', 'assets/pseudocraft-pdfium-worker.exe') {
+$files = @('PseudoCraft-TXT-EXPERIMENTAL.exe', 'PseudoCraft-Prerequisites.exe',
+           'assets/onnxruntime.dll', 'assets/onnxruntime_providers_shared.dll',
+           'assets/pdfium.dll', 'assets/pseudocraft-pdfium-worker.exe')
+if (Test-Path -LiteralPath (Join-Path $Stage 'assets/pseudocraft-qwen-cuda-worker.exe') -PathType Leaf) {
+    $files += 'assets/pseudocraft-qwen-cuda-worker.exe'
+}
+foreach ($name in $files) {
     $pe = (Get-Item -LiteralPath (Join-Path $Stage $name)).FullName
     $imports = & $dumpbin /nologo /dependents $pe
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect PE: $name" }
@@ -60,6 +64,13 @@ foreach ($name in $crt) {
 foreach ($worker in 'assets/pseudocraft-pdfium-worker.exe', 'assets/pdfium.dll') {
     if ($result[$worker] -match '^(msvcp|vcruntime|webview2loader)') {
         throw "An unexpected dynamic runtime dependency appeared in the confined worker payload: $worker"
+    }
+}
+# The application must remain loadable without NVIDIA libraries. CUDA may
+# appear in the independently launched worker only.
+foreach ($name in $files | Where-Object { $_ -ne 'assets/pseudocraft-qwen-cuda-worker.exe' }) {
+    if ($result[$name] -match '^(nvcuda|cudart|cublas|cufft|cudnn|nvrtc|onnxruntime_providers_cuda).*\.dll$') {
+        throw "Unexpected mandatory CUDA import in $name"
     }
 }
 $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $Evidence -Encoding utf8
