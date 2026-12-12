@@ -47,21 +47,15 @@ jobs:
             $gsudo = @(Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'gsudo.exe' |
               Where-Object { $_.Directory.Name -ieq 'x64' })
             if ($gsudo.Count -ne 1) { throw 'Unexpected gsudo portable layout.' }
-            $pythonSource = (Get-Command python.exe -CommandType Application).Source
-            $pythonHome = Join-Path $dir 'python-runtime'
-            New-Item -ItemType Directory -Path $pythonHome | Out-Null
-            $acl = Get-Acl -LiteralPath $pythonHome
-            $ace = [Security.AccessControl.FileSystemAccessRule]::new(
-              $id.User, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-            $acl.AddAccessRule($ace)
-            Set-Acl -LiteralPath $pythonHome -AclObject $acl
-            Get-ChildItem -LiteralPath (Split-Path -Parent $pythonSource) -Force |
-              Copy-Item -Destination $pythonHome -Recurse -Force
-            $pythonLocal = Join-Path $pythonHome ([IO.Path]::GetFileName($pythonSource))
-            if ((Get-FileHash -LiteralPath $pythonSource).Hash -cne (Get-FileHash -LiteralPath $pythonLocal).Hash) {
-              throw 'Staged Python binary does not match the hosted runtime.'
+            # setup-python exports the exact installation directory. Never resolve a
+            # WindowsApps execution alias from PATH.
+            if (![IO.Path]::IsPathRooted($env:pythonLocation)) { throw 'Hosted Python location is unavailable.' }
+            $pythonSource = Join-Path $env:pythonLocation 'python.exe'
+            if (!(Test-Path -LiteralPath $pythonSource -PathType Leaf) -or
+                ((Get-Item -LiteralPath $pythonSource).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+              throw 'Hosted Python is not a regular executable.'
             }
-            @{ sid = $id.User.Value; python = $pythonLocal
+            @{ sid = $id.User.Value; python = $pythonSource
                profile = [Environment]::GetFolderPath('UserProfile') } |
               ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
             @'
