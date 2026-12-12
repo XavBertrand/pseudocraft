@@ -482,7 +482,7 @@ fn seed_from_entities(doc: &Document, entities: &infer::EntityMap) -> Result<ser
     }
     Ok(json!({
         "detection_result_id":"r1","observations":observations,
-        "source_view":full_view(&doc),"source_instance":"gliner-pii-detector","source_kind":"initial_detector",
+        "source_view":full_view(doc),"source_instance":"gliner-pii-detector","source_kind":"initial_detector",
     }))
 }
 
