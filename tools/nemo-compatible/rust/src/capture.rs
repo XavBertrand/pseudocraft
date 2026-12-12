@@ -1,12 +1,14 @@
 //! Experimental raw-head capture. This module has no storage or product UI.
 //! Callers must authenticate and encrypt returned bytes before writing them.
 use crate::Result;
-use crate::infer::{EntityMap, Runtime, THRESHOLD, decode_heads, validate_heads};
+use crate::infer::{
+    Entity, EntityMap, Runtime, THRESHOLD, decode_heads, grounded, span_score, validate_heads,
+};
 use crate::prepare::{Processor, Window, geometry_row, windows};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::Read;
 use std::path::Path;
+use std::{collections::BTreeMap, io::Read};
 
 const MAGIC: &[u8; 8] = b"PCG2RAW1";
 pub const MAX_CAPTURE_BYTES: usize = 60 * 1024 * 1024;
@@ -79,6 +81,30 @@ impl<'a> Capture<'a> {
     /// The exact same count/sigmoid/threshold/grounding/dedup path as detect.
     /// No outcome of user review is inferred or supplied by this function.
     pub fn replay(&self, source: &str) -> Result<EntityMap> {
+        self.replay_configured(source, THRESHOLD, &BTreeMap::new(), true)
+    }
+
+    /// Shadow decode only. Overrides use final exposed neural labels.
+    pub fn replay_configured(
+        &self,
+        source: &str,
+        default_threshold: f32,
+        overrides: &BTreeMap<String, f32>,
+        count_gate: bool,
+    ) -> Result<EntityMap> {
+        let valid = |t: f32| (0.0..=1.0).contains(&t);
+        if !valid(default_threshold)
+            || overrides.iter().any(|(label, t)| {
+                !valid(*t)
+                    || !self
+                        .header
+                        .labels
+                        .iter()
+                        .any(|(_, outputs)| outputs.contains(label))
+            })
+        {
+            return Err("unsupported experimental threshold policy".into());
+        }
         if source.len() != self.header.source_bytes
             || hex_digest(source.as_bytes()) != self.header.source_sha256
         {
@@ -111,12 +137,122 @@ impl<'a> Capture<'a> {
                 &[i64::try_from(labels.len())?, i64::try_from(head.words)?, 8],
                 &spans,
             )?;
-            decode_heads(&row, window, labels, count, &spans, &mut entities)?;
+            if count_gate
+                && default_threshold.to_bits() == THRESHOLD.to_bits()
+                && overrides.is_empty()
+            {
+                decode_heads(&row, window, labels, count, &spans, &mut entities)?;
+            } else if count != 0 || !count_gate {
+                let width = row.words.len() * 8;
+                for (i, &logit) in spans.iter().enumerate() {
+                    let score = span_score(logit);
+                    let (_, outputs) = &labels[i / width];
+                    let eligible = |name: &str| {
+                        score >= overrides.get(name).copied().unwrap_or(default_threshold)
+                    };
+                    if !outputs.iter().any(|name| eligible(name)) {
+                        continue;
+                    }
+                    let start = (i % width) / 8;
+                    if let Some((char, utf8)) = grounded(&row, window, start, start + i % 8)? {
+                        for label in outputs.iter().filter(|name| eligible(name)) {
+                            let key = (char, label.clone());
+                            if entities.get(&key).is_none_or(|old| score > old.score) {
+                                entities.insert(
+                                    key,
+                                    Entity {
+                                        label: label.clone(),
+                                        char,
+                                        utf8,
+                                        score,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             if entities.len() > MAX_ENTITIES {
                 return Err("capture replay entity limit exceeded".into());
             }
         }
         Ok(entities)
+    }
+
+    /// Match an arm by its ordered effective queries, not a filename.
+    pub fn matches_labels(&self, expected: &[(String, Vec<String>)]) -> bool {
+        self.header.labels == expected
+    }
+
+    /// Aggregate count decisions; no model, tokenizer, or document fields.
+    pub fn count_gate_summary(&self) -> Result<(usize, usize)> {
+        let mut offset = 0;
+        let mut zero = 0;
+        let mut total = 0;
+        for head in &self.header.rows {
+            let (ncount, nspan) = tensor_words(head, self.header.labels.len())?;
+            let logits = read_words(self.payload, &mut offset, ncount)?;
+            if logits.iter().any(|x| !x.is_finite()) {
+                return Err("invalid count logits".into());
+            }
+            // Exact tie order of validate_heads: first maximum.
+            zero += usize::from(logits.iter().skip(1).all(|x| *x <= logits[0]));
+            total += 1;
+            offset += nspan * size_of::<f32>();
+        }
+        Ok((total, zero))
+    }
+
+    /// Number of above-threshold head positions with an impossible source
+    /// range. Counts positions, not deduplicated occurrences.
+    pub fn grounding_diagnostic(&self, source: &str) -> Result<(usize, usize)> {
+        if source.len() != self.header.source_bytes
+            || hex_digest(source.as_bytes()) != self.header.source_sha256
+        {
+            return Err("source does not match capture".into());
+        }
+        let source = source.to_owned();
+        let geometry = windows(std::slice::from_ref(&source));
+        if geometry.len() != self.header.rows.len() {
+            return Err("capture does not cover every source window".into());
+        }
+        let mut offset = 0;
+        let mut invalid_all = 0;
+        let mut invalid_gate = 0;
+        for (window, head) in geometry.iter().zip(&self.header.rows) {
+            if window != &head.window {
+                return Err("window geometry does not match capture".into());
+            }
+            let row = geometry_row(&source[window.byte[0]..window.byte[1]]);
+            let (ncount, nspan) = tensor_words(head, self.header.labels.len())?;
+            let counts = read_words(self.payload, &mut offset, ncount)?;
+            let raw = read_words(self.payload, &mut offset, nspan)?;
+            let count = validate_heads(
+                &row,
+                &self.header.labels,
+                &[1, i64::try_from(ncount)?],
+                &counts,
+                &[
+                    i64::try_from(self.header.labels.len())?,
+                    i64::try_from(head.words)?,
+                    8,
+                ],
+                &raw,
+            )?;
+            let width = row.words.len() * 8;
+            for (i, &v) in raw.iter().enumerate() {
+                let score = span_score(v);
+                if score.is_nan() || score < THRESHOLD {
+                    continue;
+                }
+                let start = (i % width) / 8;
+                if grounded(&row, window, start, start + i % 8)?.is_none() {
+                    invalid_all += 1;
+                    invalid_gate += usize::from(count > 0);
+                }
+            }
+        }
+        Ok((invalid_all, invalid_gate))
     }
 
     pub fn window_count(&self) -> usize {
@@ -421,6 +557,54 @@ mod tests {
             0.5f32.to_bits()
         );
         assert!(capture.replay(&source.replace("Émile", "Amélie")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn threshold_overrides_and_count_gate_have_separate_effects() -> Result<()> {
+        let (source, header, payload) = fixture();
+        let encoded = encode(&header, &payload)?;
+        let capture = Capture::decode(&encoded)?;
+        assert_eq!(capture.count_gate_summary()?, (2, 1));
+        assert!(capture.matches_labels(&header.labels));
+        let same = capture.replay_configured(
+            &source,
+            0.9,
+            &BTreeMap::from([("person".into(), THRESHOLD)]),
+            true,
+        )?;
+        let native = capture.replay(&source)?;
+        assert_eq!(
+            serde_json::to_value(same.values().collect::<Vec<_>>())?,
+            serde_json::to_value(native.values().collect::<Vec<_>>())?
+        );
+        assert_eq!(
+            capture
+                .replay_configured(&source, 0.9, &BTreeMap::new(), true)?
+                .len(),
+            1
+        );
+        assert_eq!(
+            capture
+                .replay_configured(&source, 0.9, &BTreeMap::new(), false)?
+                .len(),
+            2
+        );
+        assert!(
+            capture
+                .replay_configured(&source, f32::NAN, &BTreeMap::new(), true)
+                .is_err()
+        );
+        assert!(
+            capture
+                .replay_configured(
+                    &source,
+                    0.3,
+                    &BTreeMap::from([("unknown".into(), 0.5)]),
+                    true
+                )
+                .is_err()
+        );
         Ok(())
     }
 

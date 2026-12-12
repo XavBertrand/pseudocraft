@@ -1,0 +1,45 @@
+name: NeMo · kit de calibration expérimental
+on:
+  push:
+    branches: [ci/nemo-calibration-kit]
+    paths:
+      - '.github/workflows/nemo-calibration-kit.yml'
+      - 'tools/nemo-compatible/**'
+      - 'crates/anonym-core/**'
+      - 'crates/anonym-service/**'
+permissions:
+  contents: read
+
+jobs:
+  kit:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compilateur et tests de qualification ciblés
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.95.0 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $target = 'x86_64-pc-windows-msvc'
+          cargo +1.95.0 test --locked --release --lib -p anonym-core --features nemo-replay --target $target nemo_replay::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 test --locked --release --lib -p anonym-service --features neural-replay --target $target experimental_capture_dpapi_rejects_tampering_and_unrelated_envelopes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 check --locked --release -p anonym-service --features neural-replay --target $target --example nemo_capture_replay
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0 check --locked --release --manifest-path tools/nemo-compatible/rust/Cargo.toml --features experimental-capture --target $target --example calibration_preflight
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Contrats des huit rapports et syntaxe PowerShell
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tools/nemo-compatible/experiments/calibration -p 'test_*.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/nemo-compatible/experiments/calibration/Invoke-Calibration.ps1'),[ref]$tokens,[ref]$errors) | Out-Null
+          if ($errors.Count -ne 0) { throw 'Syntaxe PowerShell invalide.' }

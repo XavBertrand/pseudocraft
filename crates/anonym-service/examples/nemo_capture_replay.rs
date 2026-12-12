@@ -57,6 +57,22 @@ mod windows {
                 };
                 replay_capture(Path::new(source), profile, Path::new(capture))
             }
+            [mode, source, schemas, arm, artifact] if mode == "replay-detailed" => detailed(
+                Path::new(source),
+                Path::new(schemas),
+                arm.to_str().ok_or("schema_arm")?,
+                Path::new(artifact),
+                None,
+            ),
+            [mode, source, schemas, arm, artifact, policy] if mode == "replay-detailed" => {
+                detailed(
+                    Path::new(source),
+                    Path::new(schemas),
+                    arm.to_str().ok_or("schema_arm")?,
+                    Path::new(artifact),
+                    Some(Path::new(policy)),
+                )
+            }
             _ => Err(
                 "usage: capture SOURCE.txt SCHEMAS.json S0|S1|S2 MODEL_DIR ONNXRUNTIME.dll OUT.pcncap | replay SOURCE.txt reference|legal-fr INPUT.pcncap",
             ),
@@ -182,6 +198,7 @@ mod windows {
                 .as_str()
                 .ok_or("runtime_manifest")?,
         )?);
+        let started = std::time::Instant::now();
         let plaintext = zeroize::Zeroizing::new(
             capture_cpu(
                 text,
@@ -200,10 +217,70 @@ mod windows {
         write_experimental_capture(output, &plaintext).map_err(|_| "capture_not_saved")?;
         println!(
             "{}",
-            json!({"capture_saved": true, "backend": "cpu", "arm": arm, "windows": windows})
+            json!({"capture_saved": true, "backend": "cpu", "arm": arm, "windows": windows,
+                "capture_and_seal_ms": started.elapsed().as_millis()})
         );
         drop(assets);
         Ok(())
+    }
+
+    fn detailed(
+        source: &Path,
+        schema_file: &Path,
+        arm: &str,
+        artifact: &Path,
+        policy: Option<&Path>,
+    ) -> Result<(), &'static str> {
+        use std::{collections::BTreeMap, io::IsTerminal};
+        if std::io::stdout().is_terminal() {
+            return Err("private_pipe_required");
+        }
+        let count = match arm {
+            "S0" => 65,
+            "S1" => 68,
+            "S2" => 54,
+            _ => return Err("schema_arm"),
+        };
+        let mut bytes = Vec::new();
+        locked_file(schema_file)?
+            .take(100_001)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "schema_read")?;
+        if digest(&bytes) != SCHEMAS_SHA256 {
+            return Err("schema_integrity");
+        }
+        let parsed: Value = serde_json::from_slice(&bytes).map_err(|_| "schema_parse")?;
+        let row = &parsed["schemas"][arm];
+        let listed: Vec<String> = serde_json::from_value(
+            row.get("native_order")
+                .unwrap_or(&row["model_order"])
+                .clone(),
+        )
+        .map_err(|_| "schema_parse")?;
+        if listed.len() != count {
+            return Err("schema_integrity");
+        }
+        let (_, document) = files::read_source(source).map_err(|_| "invalid_source_file")?;
+        let protected = read_experimental_capture(artifact).map_err(|_| "capture_open_failed")?;
+        let capture = Capture::decode(protected.payload()).map_err(|_| "head_capture_invalid")?;
+        if !capture.matches_labels(&effective_labels(&listed)) {
+            return Err("capture_arm_mismatch");
+        }
+        let mut thresholds = BTreeMap::new();
+        if let Some(path) = policy {
+            let mut bytes = Vec::new();
+            locked_file(path)?
+                .take(16_385)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "policy_read")?;
+            if bytes.len() > 16_384 {
+                return Err("policy_limit");
+            }
+            thresholds = serde_json::from_slice(&bytes).map_err(|_| "policy_parse")?;
+        }
+        let row = anonym_core::nemo_replay::calibration_record(&document, &capture, &thresholds)
+            .map_err(|_| "calibration_replay_failed")?;
+        serde_json::to_writer(std::io::stdout().lock(), &row).map_err(|_| "private_pipe_write")
     }
 
     fn replay_capture(

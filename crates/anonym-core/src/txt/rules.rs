@@ -120,6 +120,11 @@ pub(super) fn detections_observed(
     });
     let mut result = Vec::new();
     for (category, rule) in RULES.iter() {
+        #[cfg(feature = "nemo-replay")]
+        let omit = RULES
+            .iter()
+            .position(|(_, candidate)| std::ptr::eq(candidate, rule))
+            .is_some_and(|index| crate::nemo_replay::skips_optional_regex(index, *category));
         for captures in rule.captures_iter(text) {
             let value = captures.name("v").expect("rule has a value group");
             let span = ByteSpan {
@@ -144,6 +149,11 @@ pub(super) fn detections_observed(
                 if let Some(registry) = observations.as_deref_mut() {
                     registry.rule(&item).reject(Evidence::RuleValidation);
                 }
+                continue;
+            }
+            #[cfg(feature = "nemo-replay")]
+            if omit {
+                crate::nemo_replay::record_skipped_optional_regex();
                 continue;
             }
             result.push(item);

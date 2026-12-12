@@ -130,10 +130,225 @@ pub fn replay(
     Ok(Replay { native, product })
 }
 
+// Only these nonmandatory deterministic patterns have a stable experimental
+// identifier at this pinned revision. The application does not enable this
+// feature. No experiment invokes the final guard or an export.
+const OPTIONAL_REGEX: [(usize, &str, crate::txt::Category); 5] = [
+    (2, "siret_labelled", crate::txt::Category::Siret),
+    (3, "siren_or_rcs_labelled", crate::txt::Category::Siren),
+    (5, "case_id_labelled", crate::txt::Category::CaseId),
+    (12, "address_domicile", crate::txt::Category::Address),
+    (13, "address_number_postcode", crate::txt::Category::Address),
+];
+thread_local! {
+    static SHADOW_SKIP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static SHADOW_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn skips_optional_regex(index: usize, category: crate::txt::Category) -> bool {
+    !category.requires_masking()
+        && OPTIONAL_REGEX
+            .iter()
+            .any(|(i, _, c)| *i == index && *c == category)
+        && SHADOW_SKIP.with(|s| s.get() == Some(index))
+}
+pub(crate) fn record_skipped_optional_regex() {
+    SHADOW_HITS.with(|s| s.set(s.get().saturating_add(1)));
+}
+fn without_optional_rule<T>(index: usize, run: impl FnOnce() -> T) -> (T, usize) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SHADOW_SKIP.with(|s| s.set(None));
+            SHADOW_HITS.with(|s| s.set(0));
+        }
+    }
+    SHADOW_SKIP.with(|s| assert!(s.replace(Some(index)).is_none()));
+    let _reset = Reset;
+    let result = run();
+    (result, SHADOW_HITS.with(std::cell::Cell::get))
+}
+
+/// Local research only. Returns a private trace, never a document or an export.
+/// The historical detector, masks and guards are not configured by this mode.
+pub fn calibration_record(
+    input: &[u8],
+    capture: &Capture<'_>,
+    thresholds: &std::collections::BTreeMap<String, f32>,
+) -> Result<serde_json::Value, ReplayError> {
+    use serde_json::json;
+    let start = std::time::Instant::now();
+    if thresholds.values().any(|t| !(0.05..=0.95).contains(t)) {
+        return Err(ReplayError::Native);
+    }
+    let source = canonical_source(input)?;
+    let frozen = capture.replay(source).map_err(|_| ReplayError::Native)?;
+    let defaults = std::collections::BTreeMap::new();
+    let gated = capture
+        .replay_configured(source, 0.05, &defaults, true)
+        .map_err(|_| ReplayError::Native)?;
+    let ungated = capture
+        .replay_configured(source, 0.05, &defaults, false)
+        .map_err(|_| ReplayError::Native)?;
+    let (windows, count_gate_zero_windows) = capture
+        .count_gate_summary()
+        .map_err(|_| ReplayError::Native)?;
+    let invalid_geometry = capture
+        .grounding_diagnostic(source)
+        .map_err(|_| ReplayError::Native)?;
+    let projection = |result: Replay| -> Result<serde_json::Value, ReplayError> {
+        let product = match result.product {
+            ProductPhase::Ready { report, review } => {
+                if review.proposed.len() != report.entities.len()
+                    || review.pending.len() != report.identifier_reviews().len()
+                {
+                    return Err(ReplayError::OffsetContract);
+                }
+                let pending = report
+                    .identifier_reviews()
+                    .iter()
+                    .zip(&review.pending)
+                    .map(|(r, p)| {
+                        json!({
+                            "span": r.span(), "category": r.category(), "source": r.source(),
+                            "reason": p.reason, "identity_options": p.candidates.len(),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let groups = report.entities.iter().zip(&review.proposed).map(|(r,p)| json!({
+                    "span": r.span(), "category": r.category(), "group": p.group, "source": r.source(),
+                })).collect::<Vec<_>>();
+                let mapping = report.nemo_product_observations().iter().map(|p|json!({
+                    "start":p.raw.start,"end":p.raw.end,"native_label":p.raw.label,
+                    "category":p.mapped_category, "disposition":format!("{:?}",p.disposition),
+                })).collect::<Vec<_>>();
+                let rules = report.observations().iter().filter(|o| {
+                    o.origin == crate::txt::observations::ObservationOrigin::Rule
+                }).map(|o|json!({
+                    "span":o.span, "category":o.category, "evaluated":o.evaluated,
+                    "state":format!("{:?}",o.admission), "arbitration":format!("{:?}",o.arbitration),
+                })).collect::<Vec<_>>();
+                json!({"status":"review_ready", "automatic":groups, "pending":pending,
+                    "mapping":mapping, "rule_observations":rules})
+            }
+            ProductPhase::MappingBlocked {
+                reason,
+                completed,
+                total,
+            } => {
+                json!({"status":"mapping_blocked","reason":reason,"completed":completed,"total":total})
+            }
+            ProductPhase::ReviewBlocked => json!({"status":"review_blocked"}),
+        };
+        Ok(
+            json!({"nemo":result.native.evidence,"final_entities":result.native.final_entities.entities,
+            "product":product,"human_decisions":"not_loaded","historical_identities":"not_loaded",
+            "export":"not_attempted"}),
+        )
+    };
+    let session = TxtSession::with_seed([42; 32]);
+    let reference = projection(replay(input, &frozen, &session, &[], NemoProfile::LegalFr)?)?;
+    let mut counterfactuals = std::collections::BTreeMap::new();
+    for (index, id, category) in OPTIONAL_REGEX {
+        if category.requires_masking() {
+            return Err(ReplayError::Native);
+        }
+        let (shadow, hits) = without_optional_rule(index, || {
+            replay(input, &frozen, &session, &[], NemoProfile::LegalFr)
+        });
+        if hits != 0 {
+            let comparison = projection(shadow?)?;
+            // Native evidence is replayed identically; only the product rule
+            // candidate was omitted. A technical block remains a block.
+            if comparison["nemo"] != reference["nemo"]
+                || comparison["final_entities"] != reference["final_entities"]
+            {
+                return Err(ReplayError::Native);
+            }
+            counterfactuals.insert(
+                id,
+                json!({"matched_and_removed":hits,"product":comparison["product"]}),
+            );
+        }
+    }
+    let configured = if thresholds.is_empty() {
+        None
+    } else {
+        let candidates = capture
+            .replay_configured(source, 0.30, thresholds, true)
+            .map_err(|_| ReplayError::Native)?;
+        Some(projection(replay(
+            input,
+            &candidates,
+            &session,
+            &[],
+            NemoProfile::LegalFr,
+        )?)?)
+    };
+    let frozen = serde_json::to_value(frozen.values().collect::<Vec<_>>())
+        .map_err(|_| ReplayError::Native)?;
+    let threshold_at_reference = serde_json::to_value(
+        gated
+            .values()
+            .filter(|e| e.score >= 0.30)
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|_| ReplayError::Native)?;
+    if frozen != threshold_at_reference {
+        return Err(ReplayError::Native);
+    }
+    Ok(json!({
+        "version":1,"private":true,"windows":windows,"count_gate_zero_windows":count_gate_zero_windows,
+        "grounding_invalid_positions":{"ungated":invalid_geometry.0,"gated":invalid_geometry.1},
+        "score_floor":0.05,"gated":gated.values().collect::<Vec<_>>(),
+        "ungated":ungated.values().collect::<Vec<_>>(),"baseline_neural":frozen,
+        "baseline":reference,"configured_shadow":configured,
+        "optional_rule_shadows":counterfactuals,
+        "timing_ms":{"replay_total":start.elapsed().as_millis()},
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::txt::Category;
+
+    #[test]
+    fn optional_shadow_is_scoped_and_keeps_mandatory_email() {
+        let input = "Référence dossier : J-2026-AA. Contact : preuve@example.test.";
+        let session = TxtSession::with_seed([42; 32]);
+        let run = || {
+            replay(
+                input.as_bytes(),
+                &EntityMap::new(),
+                &session,
+                &[],
+                NemoProfile::LegalFr,
+            )
+            .unwrap()
+        };
+        let summary = |result: Replay| {
+            let ProductPhase::Ready { report, .. } = result.product else {
+                panic!("no review")
+            };
+            report
+                .entities
+                .iter()
+                .map(|d| d.category())
+                .collect::<Vec<_>>()
+        };
+        let baseline = summary(run());
+        assert!(baseline.contains(&Category::CaseId));
+        assert!(baseline.contains(&Category::Email));
+        let (shadow, hits) = without_optional_rule(5, run);
+        let shadow = summary(shadow);
+        assert!(hits > 0);
+        assert!(!shadow.contains(&Category::CaseId));
+        assert!(shadow.contains(&Category::Email));
+        assert!(!skips_optional_regex(5, Category::CaseId));
+        assert!(!skips_optional_regex(0, Category::Email));
+        assert_eq!(baseline, summary(run()));
+    }
 
     #[test]
     fn replay_keeps_review_obligations_p1_and_independent_masks_without_human_choices() {

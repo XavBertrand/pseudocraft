@@ -402,13 +402,18 @@ fn cpu_threads() -> usize {
     std::thread::available_parallelism().map_or(1, |threads| threads.get().min(4))
 }
 
-fn span_score(logit: f32) -> f32 {
+pub(crate) fn span_score(logit: f32) -> f32 {
     1.0 / (1.0 + (-logit).exp())
 }
 
 type Ground = ([usize; 2], [usize; 2]);
 
-fn grounded(row: &Row, window: &Window, start: usize, end: usize) -> Result<Option<Ground>> {
+pub(crate) fn grounded(
+    row: &Row,
+    window: &Window,
+    start: usize,
+    end: usize,
+) -> Result<Option<Ground>> {
     if end >= row.words.len() {
         return Ok(None);
     }
