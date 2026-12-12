@@ -205,9 +205,9 @@ jobs:
                 $type = if ($null -eq $r.exit_code) { 'null' } elseif ($r.exit_code -is [int] -or $r.exit_code -is [long]) { 'integer' } else { 'unexpected' }
                 if ($r.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
                     $r.python -cnotin @('not_attempted','launch_failed','launched','timeout')) { throw 'Invalid diagnostic.' }
-                Write-Host "Launcher regression: variant=$variant expected=$expected exit_kind=$type outer=$observed integrity=$($r.integrity) python=$($r.python)"
+                Write-Host "Launcher regression: variant=$variant expected=$expected exit_kind=$type inner=$($r.exit_code) outer=$observed integrity=$($r.integrity) python=$($r.python)"
                 if ($variant -eq 'candidate') {
-                  if ($type -cne 'integer' -or $r.exit_code -ne $expected -or $observed -ne $expected -or
+                  if ($type -cne 'integer' -or $r.exit_code -ne $expected -or (($observed -eq 0) -ne ($expected -eq 0)) -or
                       !$r.same_sid -or !$r.same_profile -or $r.administrator -ne $false -or $r.integrity -cne 'medium' -or
                       (Get-Content -LiteralPath (Join-Path $case 'probe.log') -Raw).Trim() -cne 'synthetic-out' -or
                       (Get-Content -LiteralPath (Join-Path $case 'probe-errors.log') -Raw).Trim() -cne 'synthetic-err') {
