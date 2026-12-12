@@ -8,260 +8,121 @@ permissions:
 jobs:
   bootstrap:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify the pinned gsudo portable release and probe Medium
+      - name: Inspect the runner token without using or modifying it
         shell: pwsh
         run: |
-          Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
-          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-          $principal = [Security.Principal.WindowsPrincipal]::new($id)
-          if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-            throw 'Unexpected runner: parent is not elevated.'
-          }
-          $dir = Join-Path $env:RUNNER_TEMP ('nemo-bootstrap-' + [Guid]::NewGuid().ToString('N'))
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Hosted Python unavailable.' }
+          $dir = Join-Path $env:RUNNER_TEMP ('token-probe-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $dir | Out-Null
-          $scratch = Join-Path $dir 'scratch'
-          New-Item -ItemType Directory -Path $scratch | Out-Null
-          $script = Join-Path $scratch 'child.ps1'
-          $spec = Join-Path $scratch 'spec.json'
-          $result = Join-Path $scratch 'result.json'
+          $script = Join-Path $dir 'runner_token_probe.py'
           try {
-            # Keep the existing ACL and grant only the tested SID access to this synthetic scratch directory.
-            $acl = Get-Acl -LiteralPath $scratch
-            $ace = [Security.AccessControl.FileSystemAccessRule]::new(
-              $id.User, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-            $acl.AddAccessRule($ace)
-            Set-Acl -LiteralPath $scratch -AclObject $acl
-            $archive = Join-Path $dir 'gsudo.portable.zip'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
-              throw 'Pinned gsudo archive SHA-256 mismatch.'
-            }
-            $install = Join-Path $dir 'gsudo'
-            Expand-Archive -LiteralPath $archive -DestinationPath $install
-            $gsudo = @(Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'gsudo.exe' |
-              Where-Object { $_.Directory.Name -ieq 'x64' })
-            if ($gsudo.Count -ne 1) { throw 'Unexpected gsudo portable layout.' }
-            # setup-python exports the exact installation directory. Never resolve a
-            # WindowsApps execution alias from PATH.
-            if (![IO.Path]::IsPathRooted($env:pythonLocation)) { throw 'Hosted Python location is unavailable.' }
-            $pythonSource = Join-Path $env:pythonLocation 'python.exe'
-            if (!(Test-Path -LiteralPath $pythonSource -PathType Leaf) -or
-                ((Get-Item -LiteralPath $pythonSource).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-              throw 'Hosted Python is not a regular executable.'
-            }
-            @{ sid = $id.User.Value; python = $pythonSource
-               profile = [Environment]::GetFolderPath('UserProfile') } |
-              ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
-            @'
-          param([Parameter(Mandatory)][string]$Spec)
-          Set-StrictMode -Version Latest
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $false
-          $directory = Split-Path -Parent $Spec
-          $result = Join-Path $directory 'result.json'
-          Set-Content -LiteralPath (Join-Path $directory 'entered.txt') -Value 'entered' -Encoding ascii
-          $d = [ordered]@{
-            same_sid = $false; administrator = $null; integrity = 'unavailable'
-            uac = 'unavailable'; same_profile = $false; profile_readable = $false
-            files = $false; python = $false; python_stage = 'not_attempted'
-          }
-          try {
-            $registry = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name EnableLUA -ErrorAction Stop
-            $d.uac = switch ($registry) { 0 {'disabled'} 1 {'enabled'} default {'unknown'} }
-          } catch {}
-          try {
-            $id = [Security.Principal.WindowsIdentity]::GetCurrent()
-            $principal = [Security.Principal.WindowsPrincipal]::new($id)
-            $d.administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-            $groups = & "$env:SystemRoot/System32/whoami.exe" /groups /fo csv /nh
-            if ($LASTEXITCODE -eq 0) {
-              $matches = [regex]::Matches(($groups -join "`n"), '"S-1-16-(\d+)"')
-              if ($matches.Count -eq 1) {
-                $d.integrity = switch ($matches[0].Groups[1].Value) {
-                  '4096' {'low'} '8192' {'medium'} '8448' {'medium_plus'} '12288' {'high'} '16384' {'system'} default {'other'}
-                }
-              }
-            }
-          } catch {}
-          try {
-            $config = Get-Content -LiteralPath $Spec -Raw | ConvertFrom-Json
-            $d.same_sid = $id.User.Value -eq $config.sid
-            $profile = [Environment]::GetFolderPath('UserProfile')
-            $d.same_profile = $profile -ieq $config.profile -and $profile -ieq $env:USERPROFILE
-            $d.profile_readable = Test-Path -LiteralPath $profile -PathType Container
-            $marker = Join-Path $directory 'test-marker.txt'
-            Set-Content -LiteralPath $marker -Value 'synthetic' -Encoding ascii
-            $d.files = (Get-Content -LiteralPath $marker -Raw).Trim() -ceq 'synthetic'
-            Remove-Item -LiteralPath $marker
-            if ($d.same_sid -and $d.administrator -eq $false -and $d.integrity -ceq 'medium' -and
-                $d.same_profile -and $d.profile_readable -and $d.files) {
-              $d.python_stage = 'path_inaccessible'
-              if (Test-Path -LiteralPath ([string]$config.python) -PathType Leaf) {
-                $d.python_stage = 'open_failed'
-                $handle = [IO.File]::OpenRead([string]$config.python)
-                $handle.Dispose()
-                $d.python_stage = 'start_failed'
-                $psi = New-Object Diagnostics.ProcessStartInfo
-                $psi.FileName = [string]$config.python
-                $psi.Arguments = '-B -c "print(''pseudocraft-synthetic-bootstrap-ok'')"'
-                $psi.UseShellExecute = $false
-                $psi.CreateNoWindow = $true
-                $psi.RedirectStandardOutput = $true
-                $psi.RedirectStandardError = $true
-                try { $p = [Diagnostics.Process]::Start($psi) }
-                catch [ComponentModel.Win32Exception] {
-                  $d.python_stage = switch ($_.Exception.NativeErrorCode) {
-                    2 {'binary_not_found'} 5 {'access_denied'} 126 {'library_not_found'} default {'start_os_error'}
-                  }
-                  throw
-                }
-                try {
-                  $out = $p.StandardOutput.ReadToEndAsync()
-                  $err = $p.StandardError.ReadToEndAsync()
-                  if ($p.WaitForExit(15000)) {
-                    $d.python_stage = if ($p.ExitCode -ne 0) { 'nonzero_exit' } elseif ($out.Result.Trim() -cne 'pseudocraft-synthetic-bootstrap-ok') { 'unexpected_output' } else { 'pass' }
-                    $d.python = $d.python_stage -ceq 'pass'
-                  } else {
-                    $p.Kill()
-                    $d.python_stage = 'timeout'
-                  }
-                } finally { $p.Dispose() }
-              }
-            }
-          } catch {}
-          $d | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding ascii
-          if (!$d.python) { exit 1 }
-          '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
-            $PSNativeCommandUseErrorActionPreference = $false
-            $pwsh = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-            $direct = & ($gsudo[0].FullName) --integrity Medium --loglevel Error (Join-Path $env:SystemRoot 'System32/whoami.exe') /groups /fo csv /nh 2>$null
-            $level = [regex]::Matches(($direct -join "\n"), '"S-1-16-(\d+)"')
-            $directLevel = if ($level.Count -ne 1) { 'unknown' } else {
-              switch ($level[0].Groups[1].Value) { '8192' {'medium'} '8448' {'medium_plus'} '12288' {'high'} default {'other'} }
-            }
-            Write-Host ('gsudo standalone integrity: ' + $directLevel)
-            $call = "& '" + $script.Replace("'", "''") + "' -Spec '" + $spec.Replace("'", "''") + "'"
-            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($call))
-            & ($gsudo[0].FullName) --new --wait --loglevel Debug --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded *> (Join-Path $dir 'launcher.log')
-            $code = $LASTEXITCODE
-            if (!(Test-Path -LiteralPath $result)) {
-              $launch = [string](Get-Content -LiteralPath (Join-Path $dir 'launcher.log') -Raw)
-              $codes = @{ console = 'console|GetConsole'; linked_token_fallback = 'SaferApi Token'
-                access_denied = 'access is denied|access denied|UnauthorizedAccess'
-                launch_api = 'CreateProcessAsUser'; missing_file = 'does not exist|not found|cannot find'
-                powershell_parse = 'ParserError|Unexpected token'; invocation = 'not recognized|argument.*not valid'; token_missing = 'linked token.*not found|token.*does not exist'; script_missing = 'script.*(not found|does not exist)|argument.*\.ps1.*does not exist' }
-              $signals = @($codes.Keys | Where-Object { $launch -match $codes[$_] } | Sort-Object)
-              Write-Host ('gsudo launch signals: ' + ($signals -join ',') + '; child entry=' + (Test-Path -LiteralPath (Join-Path $scratch 'entered.txt')))
-              throw "Medium bootstrap returned no report (exit $code)."
-            }
-            $d = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
-            if ($d.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
-                $d.uac -cnotin @('unavailable','disabled','enabled','unknown')) { throw 'Unexpected diagnostic state.' }
-            foreach ($key in @('same_sid','administrator','same_profile','profile_readable','files','python')) {
-              if ($null -ne $d.$key -and $d.$key -isnot [bool]) { throw 'Unexpected diagnostic type.' }
-            }
-            if ($d.python_stage -cnotin @('not_attempted','path_inaccessible','open_failed','start_failed',
-                'binary_not_found','access_denied','library_not_found','start_os_error','nonzero_exit',
-                'unexpected_output','pass','timeout')) { throw 'Unexpected Python stage.' }
-            Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,python_stage | ConvertTo-Json -Compress))
-            if ($code -ne 0 -or !$d.python) { throw 'Medium bootstrap not qualified.' }
-            $module = Join-Path $scratch 'native_token.py'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/5381293393ede81b01685ee927dd039edabaf276/scripts/windows-model-cache-e2e/native_token.py' -OutFile $module
-            if ((git hash-object --no-filters -- $module) -cne 'ced8311f624978e57e26517c2b7e7d19097ff389') { throw 'Unexpected pinned token module.' }
-            $native = [IO.File]::ReadAllText($module)
-            $oldQuery = '        raw_elevation = info(token, 20)'
-            $oldValue = '        elevation = bool(W.DWORD.from_buffer(raw_elevation).value)'
-            if (!$native.Contains($oldQuery) -or !$native.Contains($oldValue)) { throw 'Unexpected elevation query.' }
-            $newQuery = @'
-                  elevation_value = W.DWORD()
-                  elevation_size = W.DWORD()
-                  checked(query(token, 20, C.byref(elevation_value), C.sizeof(elevation_value), C.byref(elevation_size)))
-                  if elevation_size.value != C.sizeof(elevation_value):
-                      raise OSError("unexpected TokenElevation size")
-          '@
-            $native = $native.Replace($oldQuery, $newQuery.TrimEnd()).Replace($oldValue, '        elevation = bool(elevation_value.value)')
-            [IO.File]::WriteAllText($module, $native, [Text.UTF8Encoding]::new($false))
-            $fixture = Join-Path $scratch 'token_probe.py'
             @'
           import ctypes as C
-          import os, subprocess, sys, types
-          run = types.ModuleType("run")
-          run.Failure = RuntimeError
-          sys.modules["run"] = run
-          import native_token as probe
-          api = probe._api
-          def instrument(dll, name, result, *args):
-              fn = api(dll, name, result, *args)
-              if name == "CloseHandle":
-                  return fn
-              def call(*values):
-                  value = fn(*values)
-                  code = C.get_last_error()
-                  field = f" class={values[1]}" if name == "GetTokenInformation" else ""
-                  size = (name == "GetTokenInformation" and values[2] is None
-                          or name == "GetUserProfileDirectoryW" and values[1] is None)
-                  print(f"token api={name}{field} phase={'size' if size else 'value'} ok={bool(value)} winerror={0 if value else code}", flush=True)
-                  C.set_last_error(code)
-                  return value
-              return call
-          probe._api = instrument
-          describe = probe._token_description
-          def fields(pid):
-              result = describe(pid)
-              print(f"token flags medium={result[2]} elevated={result[3]} administrator={result[4]}", flush=True)
+          from ctypes import wintypes as W
+          import json
+          import os
+          
+          class SID_AND_ATTRIBUTES(C.Structure):
+              _fields_ = [("sid", C.c_void_p), ("attributes", W.DWORD)]
+          
+          def api(dll, name, result, *args):
+              fn = getattr(dll, name)
+              fn.restype = result
+              fn.argtypes = args
+              return fn
+          
+          kernel = C.WinDLL("kernel32", use_last_error=True)
+          adv = C.WinDLL("advapi32", use_last_error=True)
+          env = C.WinDLL("userenv", use_last_error=True)
+          get_current = api(kernel, "GetCurrentProcess", W.HANDLE)
+          close = api(kernel, "CloseHandle", W.BOOL, W.HANDLE)
+          open_token = api(adv, "OpenProcessToken", W.BOOL, W.HANDLE, W.DWORD, C.POINTER(W.HANDLE))
+          query = api(adv, "GetTokenInformation", W.BOOL, W.HANDLE, C.c_int, C.c_void_p, W.DWORD, C.POINTER(W.DWORD))
+          equal_sid = api(adv, "EqualSid", W.BOOL, C.c_void_p, C.c_void_p)
+          sid_len = api(adv, "GetLengthSid", W.DWORD, C.c_void_p)
+          get_profile = api(env, "GetUserProfileDirectoryW", W.BOOL, W.HANDLE, W.LPWSTR, C.POINTER(W.DWORD))
+          
+          def win(result):
+              if not result:
+                  raise OSError(C.get_last_error())
               return result
-          probe._token_description = fields
-          passed = 0
-          with subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(20)"]) as child:
-              try:
-                  reference = None
-                  for role, pid in (("python", os.getpid()), ("edgedriver", child.pid)):
-                      try:
-                          result = probe.verify_medium_process(role, pid, reference)
-                          reference = result if role == "python" else reference
-                          passed += 1
-                      except RuntimeError:
-                          print(f"token probe failed role={role}", flush=True)
-              finally:
-                  child.terminate()
-          sys.exit(0 if passed == 2 else 1)
-          '@ | Set-Content -LiteralPath $fixture -Encoding ascii
-            $case = Join-Path $scratch 'token'
-            New-Item -ItemType Directory -Path $case | Out-Null
-            $config = Join-Path $case 'spec.json'
-            @{ user_sid = $id.User.Value; profile = [Environment]::GetFolderPath('UserProfile')
-               python = $pythonSource; application = $pythonSource; driver = $pythonSource
-               arguments = @('-B', $fixture) } |
-                ConvertTo-Json -Compress | Set-Content -LiteralPath $config -Encoding utf8NoBOM
-            $wrapper = (Resolve-Path -LiteralPath 'scripts/windows-model-cache-e2e/run-limited.ps1').Path
-            $invoke = "& '" + $wrapper.Replace("'", "''") + "' -Spec '" + $config.Replace("'", "''") + "'" + '; exit ' + '$LASTEXITCODE'
-            $wire = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
-            & ($gsudo[0].FullName) --new --wait --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $wire *> (Join-Path $dir 'token-launcher.log')
-            $observed = $LASTEXITCODE
-            $report = Join-Path $case 'completed.json'
-            if (!(Test-Path -LiteralPath $report)) { throw 'Token probe returned no report.' }
-            $r = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
-            if (!$r.same_sid -or !$r.same_profile -or $r.administrator -ne $false -or $r.integrity -cne 'medium') {
-              throw 'Token probe ran outside the expected Medium bootstrap.'
-            }
-            foreach ($line in (Get-Content -LiteralPath (Join-Path $case 'probe.log'))) {
-              if ($line -cmatch '^token flags medium=(True|False) elevated=(True|False) administrator=(True|False)$' -or
-                  $line -cmatch '^token api=(OpenProcess|OpenProcessToken|GetTokenInformation|GetLengthSid|DuplicateToken|CreateWellKnownSid|CheckTokenMembership|GetUserProfileDirectoryW)( class=(1|20|25))? phase=(size|value) ok=(True|False) winerror=[0-9]{1,10}$' -or
-                  $line -cmatch '^(token probe failed role=|Verified same-user standard Medium token: )(python|edgedriver)$') {
-                Write-Host $line
-              }
-            }
-            if ($observed -ne 0 -or $r.exit_code -ne 0) { throw 'Token probe did not qualify.' }
-            $global:LASTEXITCODE = 0
+          
+          def fixed(token, cls, result):
+              raw = result()
+              size = W.DWORD()
+              win(query(token, cls, C.byref(raw), C.sizeof(raw), C.byref(size)))
+              if size.value != C.sizeof(raw):
+                  raise OSError(13)
+              return raw
+          
+          def variable(token, cls):
+              size = W.DWORD()
+              if query(token, cls, None, 0, C.byref(size)) or C.get_last_error() != 122:
+                  raise OSError(C.get_last_error())
+              if not 0 < size.value <= 65536:
+                  raise OSError(13)
+              raw = C.create_string_buffer(size.value)
+              win(query(token, cls, raw, len(raw), C.byref(size)))
+              return raw
+          
+          def profile(token):
+              size = W.DWORD()
+              if get_profile(token, None, C.byref(size)) or C.get_last_error() != 122:
+                  raise OSError(C.get_last_error())
+              if not 0 < size.value <= 32768:
+                  raise OSError(13)
+              raw = C.create_unicode_buffer(size.value)
+              win(get_profile(token, raw, C.byref(size)))
+              return os.path.normcase(os.path.normpath(raw.value))
+          
+          d = {"stage": "open_parent", "parent_type": "unknown", "parent_elevated": None,
+               "linked_available": False, "linked_type": "unknown", "linked_elevated": None,
+               "linked_medium": None, "same_sid": None, "same_profile": None, "winerror": 0}
+          names = {1: "default", 2: "full", 3: "limited"}
+          parent, linked = W.HANDLE(), W.HANDLE()
+          try:
+              win(open_token(get_current(), 8, C.byref(parent)))
+              d["stage"] = "parent_type"
+              d["parent_type"] = names.get(fixed(parent, 18, W.DWORD).value, "unknown")
+              d["parent_elevated"] = bool(fixed(parent, 20, W.DWORD).value)
+              # Query the linked token even on Default to distinguish absent from inaccessible.
+              d["stage"] = "open_link"
+              linked = fixed(parent, 19, W.HANDLE)
+              if not linked:
+                  raise OSError(6)
+              d["linked_available"] = True
+              d["stage"] = "linked_type"
+              d["linked_type"] = names.get(fixed(linked, 18, W.DWORD).value, "unknown")
+              d["linked_elevated"] = bool(fixed(linked, 20, W.DWORD).value)
+              d["stage"] = "linked_integrity"
+              label = variable(linked, 25)
+              sid = SID_AND_ATTRIBUTES.from_buffer(label).sid
+              d["linked_medium"] = C.string_at(sid, win(sid_len(sid))) == bytes.fromhex("010100000000001000200000")
+              d["stage"] = "linked_identity"
+              a, b = variable(parent, 1), variable(linked, 1)
+              d["same_sid"] = bool(equal_sid(SID_AND_ATTRIBUTES.from_buffer(a).sid, SID_AND_ATTRIBUTES.from_buffer(b).sid))
+              d["same_profile"] = profile(parent) == profile(linked)
+              d["stage"] = "complete"
+          except OSError as err:
+              d["winerror"] = int(err.args[0])
+          finally:
+              if linked:
+                  close(linked)
+              if parent:
+                  close(parent)
+          print("Runner token probe: " + json.dumps(d, separators=(",", ":")), flush=True)
+          if not (d["parent_elevated"] and d["parent_type"] != "unknown"):
+              raise SystemExit(1)
+          '@ | Set-Content -LiteralPath $script -Encoding ascii
+            & $python -I -B $script
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid runner token probe.' }
           } finally {
-            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $dir -Recurse -Force
           }
