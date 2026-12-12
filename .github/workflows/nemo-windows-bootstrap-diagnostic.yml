@@ -8,121 +8,139 @@ permissions:
 jobs:
   bootstrap:
     runs-on: windows-2025-vs2026
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Inspect the runner token without using or modifying it
+      - name: Verify the isolated standard account and its loaded profile
         shell: pwsh
         run: |
+          Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
           $python = Join-Path $env:pythonLocation 'python.exe'
           if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Hosted Python unavailable.' }
-          $dir = Join-Path $env:RUNNER_TEMP ('token-probe-' + [Guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          $script = Join-Path $dir 'runner_token_probe.py'
+          $dir = Join-Path $env:RUNNER_TEMP ('nemo-standard-' + [Guid]::NewGuid().ToString('N'))
+          $name = 'pc' + [Guid]::NewGuid().ToString('N').Substring(0,16)
+          $marker = 'nemo-bootstrap-' + [Guid]::NewGuid().ToString('N')
+          $user = $null
+          $child = $null
+          $stage = 'prepare'
           try {
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $password = ConvertTo-SecureString (([Guid]::NewGuid().ToString('N') + 'Zx!7') + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+            $user = New-LocalUser -Name $name -Password $password -Description 'Disposable PseudoCraft synthetic CI probe'
+            $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+            if (!((Get-LocalGroupMember -SID $users | ForEach-Object { $_.SID.Value }) -contains $user.SID.Value)) {
+              Add-LocalGroupMember -SID $users -Member $user
+            }
+            $acl = Get-Acl -LiteralPath $dir
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+              $user.SID, 'Modify', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            Set-Acl -LiteralPath $dir -AclObject $acl
+            $spec = Join-Path $dir 'spec.json'
+            $sidBytes = [byte[]]::new($user.SID.BinaryLength)
+            $user.SID.GetBinaryForm($sidBytes,0)
+            @{ sid = [Convert]::ToHexString($sidBytes); marker = $marker
+               session = [Diagnostics.Process]::GetCurrentProcess().SessionId } |
+              ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
+            $module = Join-Path $dir 'native_token.py'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/5381293393ede81b01685ee927dd039edabaf276/scripts/windows-model-cache-e2e/native_token.py' -OutFile $module
+            if ((git hash-object --no-filters -- $module) -cne 'ced8311f624978e57e26517c2b7e7d19097ff389') { throw 'Unexpected pinned token module.' }
+            $native = [IO.File]::ReadAllText($module)
+            $oldQuery = '        raw_elevation = info(token, 20)'
+            $oldValue = '        elevation = bool(W.DWORD.from_buffer(raw_elevation).value)'
+            if (!$native.Contains($oldQuery) -or !$native.Contains($oldValue)) { throw 'Unexpected elevation query.' }
+            $newQuery = @'
+                  elevation_value = W.DWORD()
+                  elevation_size = W.DWORD()
+                  checked(query(token, 20, C.byref(elevation_value), C.sizeof(elevation_value), C.byref(elevation_size)))
+                  if elevation_size.value != C.sizeof(elevation_value):
+                      raise OSError("unexpected TokenElevation size")
+          '@
+            [IO.File]::WriteAllText($module, $native.Replace($oldQuery, $newQuery.TrimEnd()).Replace($oldValue, '        elevation = bool(elevation_value.value)'), [Text.UTF8Encoding]::new($false))
+            $script = Join-Path $dir 'standard_probe.py'
             @'
           import ctypes as C
           from ctypes import wintypes as W
-          import json
-          import os
-          
-          class SID_AND_ATTRIBUTES(C.Structure):
-              _fields_ = [("sid", C.c_void_p), ("attributes", W.DWORD)]
-          
-          def api(dll, name, result, *args):
-              fn = getattr(dll, name)
-              fn.restype = result
-              fn.argtypes = args
-              return fn
-          
-          kernel = C.WinDLL("kernel32", use_last_error=True)
-          adv = C.WinDLL("advapi32", use_last_error=True)
-          env = C.WinDLL("userenv", use_last_error=True)
-          get_current = api(kernel, "GetCurrentProcess", W.HANDLE)
-          close = api(kernel, "CloseHandle", W.BOOL, W.HANDLE)
-          open_token = api(adv, "OpenProcessToken", W.BOOL, W.HANDLE, W.DWORD, C.POINTER(W.HANDLE))
-          query = api(adv, "GetTokenInformation", W.BOOL, W.HANDLE, C.c_int, C.c_void_p, W.DWORD, C.POINTER(W.DWORD))
-          equal_sid = api(adv, "EqualSid", W.BOOL, C.c_void_p, C.c_void_p)
-          sid_len = api(adv, "GetLengthSid", W.DWORD, C.c_void_p)
-          get_profile = api(env, "GetUserProfileDirectoryW", W.BOOL, W.HANDLE, W.LPWSTR, C.POINTER(W.DWORD))
-          
-          def win(result):
-              if not result:
-                  raise OSError(C.get_last_error())
-              return result
-          
-          def fixed(token, cls, result):
-              raw = result()
-              size = W.DWORD()
-              win(query(token, cls, C.byref(raw), C.sizeof(raw), C.byref(size)))
-              if size.value != C.sizeof(raw):
-                  raise OSError(13)
-              return raw
-          
-          def variable(token, cls):
-              size = W.DWORD()
-              if query(token, cls, None, 0, C.byref(size)) or C.get_last_error() != 122:
-                  raise OSError(C.get_last_error())
-              if not 0 < size.value <= 65536:
-                  raise OSError(13)
-              raw = C.create_string_buffer(size.value)
-              win(query(token, cls, raw, len(raw), C.byref(size)))
-              return raw
-          
-          def profile(token):
-              size = W.DWORD()
-              if get_profile(token, None, C.byref(size)) or C.get_last_error() != 122:
-                  raise OSError(C.get_last_error())
-              if not 0 < size.value <= 32768:
-                  raise OSError(13)
-              raw = C.create_unicode_buffer(size.value)
-              win(get_profile(token, raw, C.byref(size)))
-              return os.path.normcase(os.path.normpath(raw.value))
-          
-          d = {"stage": "open_parent", "parent_type": "unknown", "parent_elevated": None,
-               "linked_available": False, "linked_type": "unknown", "linked_elevated": None,
-               "linked_medium": None, "same_sid": None, "same_profile": None, "winerror": 0}
-          names = {1: "default", 2: "full", 3: "limited"}
-          parent, linked = W.HANDLE(), W.HANDLE()
+          import json, os, sys, types
+          from pathlib import Path
+
+          run = types.ModuleType("run")
+          run.Failure = RuntimeError
+          sys.modules["run"] = run
+          from native_token import _token_description
+          phase = sys.argv[1]
+          scratch = Path(__file__).parent
+          spec = json.loads((scratch / "spec.json").read_text(encoding="utf-8"))
+          d = dict(phase=phase, sid=False, medium=False, non_elevated=False,
+                   non_admin=False, profile=False, marker=False, same_session=False)
           try:
-              win(open_token(get_current(), 8, C.byref(parent)))
-              d["stage"] = "parent_type"
-              d["parent_type"] = names.get(fixed(parent, 18, W.DWORD).value, "unknown")
-              d["parent_elevated"] = bool(fixed(parent, 20, W.DWORD).value)
-              # Query the linked token even on Default to distinguish absent from inaccessible.
-              d["stage"] = "open_link"
-              linked = fixed(parent, 19, W.HANDLE)
-              if not linked:
-                  raise OSError(6)
-              d["linked_available"] = True
-              d["stage"] = "linked_type"
-              d["linked_type"] = names.get(fixed(linked, 18, W.DWORD).value, "unknown")
-              d["linked_elevated"] = bool(fixed(linked, 20, W.DWORD).value)
-              d["stage"] = "linked_integrity"
-              label = variable(linked, 25)
-              sid = SID_AND_ATTRIBUTES.from_buffer(label).sid
-              d["linked_medium"] = C.string_at(sid, win(sid_len(sid))) == bytes.fromhex("010100000000001000200000")
-              d["stage"] = "linked_identity"
-              a, b = variable(parent, 1), variable(linked, 1)
-              d["same_sid"] = bool(equal_sid(SID_AND_ATTRIBUTES.from_buffer(a).sid, SID_AND_ATTRIBUTES.from_buffer(b).sid))
-              d["same_profile"] = profile(parent) == profile(linked)
-              d["stage"] = "complete"
-          except OSError as err:
-              d["winerror"] = int(err.args[0])
-          finally:
-              if linked:
-                  close(linked)
-              if parent:
-                  close(parent)
-          print("Runner token probe: " + json.dumps(d, separators=(",", ":")), flush=True)
-          if not (d["parent_elevated"] and d["parent_type"] != "unknown"):
-              raise SystemExit(1)
+              sid, profile, medium, elevated, admin = _token_description(os.getpid())
+              d.update(sid=sid.hex().upper() == spec["sid"], medium=medium,
+                       non_elevated=not elevated, non_admin=not admin)
+              session = W.DWORD()
+              fn = C.WinDLL("kernel32", use_last_error=True).ProcessIdToSessionId
+              fn.argtypes = [W.DWORD, C.POINTER(W.DWORD)]
+              fn.restype = W.BOOL
+              d["same_session"] = bool(fn(os.getpid(), C.byref(session))) and session.value == spec["session"] and session.value != 0
+              d["profile"] = profile == os.path.normcase(os.path.normpath(os.environ.get("USERPROFILE", ""))) and Path(profile).is_dir()
+              if all(v for k, v in d.items() if k != "marker"):
+                  marker = Path(profile) / spec["marker"]
+                  if phase == "cold":
+                      with marker.open("x", encoding="ascii") as output:
+                          output.write("synthetic-profile-proof")
+                      d["marker"] = True
+                  else:
+                      d["marker"] = marker.read_text(encoding="ascii") == "synthetic-profile-proof"
+          except (OSError, RuntimeError):
+              pass
+          with (scratch / (phase + ".json")).open("x", encoding="ascii") as report:
+              json.dump(d, report)
+          sys.exit(0 if all(d.values()) else 1)
           '@ | Set-Content -LiteralPath $script -Encoding ascii
-            & $python -I -B $script
-            if ($LASTEXITCODE -ne 0) { throw 'Invalid runner token probe.' }
+            $credential = [PSCredential]::new(('.\' + $name), $password)
+            foreach ($phase in @('cold','restart')) {
+              $stage = "launch_$phase"
+              $child = Start-Process -FilePath $python -ArgumentList "-B -E -s `"$script`" $phase" -WorkingDirectory $dir -Credential $credential -LoadUserProfile -PassThru
+              $null = $child.Handle
+              if (!$child.WaitForExit(30000)) { throw 'Standard Python probe timed out.' }
+              $exit = $child.ExitCode
+              $stage = "verify_$phase"
+              $report = Join-Path $dir "$phase.json"
+              if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Standard Python probe did not emit a report.' }
+              $d = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+              if ($d.phase -cne $phase) { throw 'Unexpected probe phase.' }
+              foreach ($key in @('sid','medium','non_elevated','non_admin','profile','marker','same_session')) {
+                if ($d.$key -isnot [bool]) { throw 'Unexpected probe type.' }
+              }
+              $summary = $d | Select-Object phase,sid,medium,non_elevated,non_admin,profile,marker,same_session | ConvertTo-Json -Compress
+              Write-Host "Standard token probe: $summary"
+              if ($null -eq $exit -or $exit -ne 0 -or !$d.sid -or !$d.medium -or !$d.non_elevated -or !$d.non_admin -or !$d.profile -or !$d.marker -or !$d.same_session) {
+                throw 'Standard account assertions failed.'
+              }
+              $child.Dispose()
+              $child = $null
+            }
+          } catch {
+            Write-Host ("Synthetic probe stage: " + $stage + "; exception type: " + $_.Exception.GetType().Name)
+            throw 'Isolated standard account probe failed.'
           } finally {
-            Remove-Item -LiteralPath $dir -Recurse -Force
+            if ($null -ne $child) {
+              if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+              $child.Dispose()
+            }
+            if ($null -ne $user) {
+              $sid = $user.SID.Value
+              $profile = Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }
+              try {
+                if ($null -ne $profile) { Remove-CimInstance -InputObject $profile }
+              } finally {
+                Remove-LocalUser -SID $user.SID
+              }
+              if ((Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }) -or
+                  (Get-LocalUser | Where-Object { $_.SID.Value -eq $sid })) { throw 'Synthetic account cleanup incomplete.' }
+              Write-Host 'Standard account and profile removed.'
+            }
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
           }
