@@ -108,7 +108,7 @@ jobs:
                               "GLiNER2 was not executed": "detect_missing",
                               "Native NeMo LLM stage mismatch": "llm_stage",
                               "critical synthetic email did not reach review": "critical_email",
-                              "native NeMo did not expose its review for without_qwen": "nemo_review_timeout",
+                              "native NeMo did not expose its review for no-qwen": "nemo_review_timeout",
                               "an old CUDA preference was not ignored in CPU-only": "cpu_route",
                               "disabled Qwen was downloaded before opt-in": "early_qwen",
                               "visible enabled control unavailable": "ui_control",
@@ -117,6 +117,22 @@ jobs:
                           print(f"Cache diagnostic reason: {code}", flush=True)
                           raise
           ''')
+          replace('    driver.button("Annuler la revue")\n\n\ndef nemo_eval_cache', '''    driver.button("Annuler la revue")
+              if args.nemo_eval:
+                  driver.button("Fermer le dossier")
+                  driver.locate("//button[normalize-space(.)='Créer un dossier']")
+                  print("Cache diagnostic: m8_workspace_reset", flush=True)
+
+
+          def nemo_eval_cache''')
+          replace('        driver.button("Annuler la revue")\n\n    if args.backend == "cpu":', '''        driver.button("Annuler la revue")
+                  driver.button("Fermer le dossier")
+                  driver.locate("//button[normalize-space(.)='Créer un dossier']")
+                  print("Cache diagnostic: nemo_workspace_reset", flush=True)
+
+              if args.backend == "cpu":''')
+          replace('        driver.button("Créer un dossier")\n        driver.type', '        print("Cache diagnostic: nemo_case_start", flush=True)\n        driver.button("Créer un dossier")\n        driver.type')
+          replace('        stages = set(readiness.eventually', '        print("Cache diagnostic: nemo_picker_return", flush=True)\n        stages = set(readiness.eventually')
           compile(s, str(p), 'exec')
           p.write_text(s, encoding='utf-8')
 
@@ -125,7 +141,7 @@ jobs:
           needle = "            $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or\n"
           if s.count(needle) != 1:
               raise SystemExit('Pinned log filter differs')
-          s = s.replace(needle, needle + '''            $_ -cmatch '^Cache diagnostic: (tauri_wait|tauri_ready|waiting_default_models|default_models_ready|verifying_default_cache|default_cache_verified|m8_review|m8_review_ready|nemo_no_qwen|nemo_no_qwen_ready|nemo_no_qwen_review_ready|qwen_selection)$' -or
+          s = s.replace(needle, needle + '''            $_ -cmatch '^Cache diagnostic: (tauri_wait|tauri_ready|waiting_default_models|default_models_ready|verifying_default_cache|default_cache_verified|m8_review|m8_review_ready|m8_workspace_reset|nemo_workspace_reset|nemo_case_start|nemo_picker_return|nemo_no_qwen|nemo_no_qwen_ready|nemo_no_qwen_review_ready|qwen_selection)$' -or
                       $_ -cmatch '^run\.Failure: (native picker driver script absent|native Windows dialog did not complete \(check status [1-9][0-9]{0,2}\))$' -or
                       $_ -cmatch '^Cache diagnostic reason: (gliner2_failed|gliner2_timeout|qwen_opt_out|cuda_capability|qwen_cache_touched|detect_missing|llm_stage|critical_email|nemo_review_timeout|cpu_route|early_qwen|ui_control|unclassified)$' -or
                       $_ -cmatch '^Cache diagnostic error: (Failure|KeyError|FileNotFoundError|PermissionError|TimeoutError|OSError|TypeError|Other)$' -or
