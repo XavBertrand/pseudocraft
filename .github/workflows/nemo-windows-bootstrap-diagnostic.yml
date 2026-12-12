@@ -254,17 +254,7 @@ jobs:
               throw 'Token probe ran outside the expected Medium bootstrap.'
             }
             foreach ($line in (Get-Content -LiteralPath (Join-Path $case 'probe.log'))) {
-              if ($line -cmatch '^token flags medium=(True|False) elevated=(True|False) administrator=(True|False)(OpenProcess|OpenProcessToken|GetTokenInformation|GetLengthSid|DuplicateToken|CreateWellKnownSid|CheckTokenMembership|GetUserProfileDirectoryW)( class=(1|20|25))? phase=(size|value) ok=(True|False) winerror=[0-9]{1,10}$' -or
-                  $line -cmatch '^(token probe failed role=|Verified same-user standard Medium token: )(python|edgedriver)$') {
-                Write-Host $line
-              }
-            }
-            if ($observed -ne 0 -or $r.exit_code -ne 0) { throw 'Token probe did not qualify.' }
-            $global:LASTEXITCODE = 0
-          } finally {
-            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
-          }
- -or
+              if ($line -cmatch '^token flags medium=(True|False) elevated=(True|False) administrator=(True|False)$' -or
                   $line -cmatch '^token api=(OpenProcess|OpenProcessToken|GetTokenInformation|GetLengthSid|DuplicateToken|CreateWellKnownSid|CheckTokenMembership|GetUserProfileDirectoryW)( class=(1|20|25))? phase=(size|value) ok=(True|False) winerror=[0-9]{1,10}$' -or
                   $line -cmatch '^(token probe failed role=|Verified same-user standard Medium token: )(python|edgedriver)$') {
                 Write-Host $line
