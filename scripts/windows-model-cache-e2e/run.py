@@ -150,6 +150,13 @@ def qualify_offline_ui(args, driver):
     else:
         check("default review unexpectedly exposed local augmentation", not driver.optional(panel))
     driver.button("Annuler la revue")
+    if args.nemo_eval:
+        return_to_case_home(driver)
+
+
+def return_to_case_home(driver):
+    driver.button("Fermer le dossier")
+    driver.locate("//button[normalize-space(.)='Créer un dossier']")
 
 
 def nemo_eval_cache(args, driver):
@@ -258,6 +265,7 @@ def nemo_eval_cache(args, driver):
         """))
         print(f"PASS: native NeMo review ({mode}, {args.phase}), stages={sorted(stages)}", flush=True)
         driver.button("Annuler la revue")
+        return_to_case_home(driver)
 
     if args.backend == "cpu":
         select({

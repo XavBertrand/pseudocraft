@@ -163,6 +163,7 @@ try {
             'scripts/windows-model-cache-e2e/native_token.py',
             'scripts/windows-model-cache-e2e/run-limited.ps1',
             'scripts/windows-webview-e2e/run.py',
+            'scripts/windows-webview-e2e/native-dialog.ps1',
             'scripts/windows-nemo-e2e/run.py',
             'scripts/windows-nemo-e2e/short-source.txt',
             'tools/m2/local-model.sha256',
