@@ -57,6 +57,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $directory = Split-Path -Parent $Spec
           $result = Join-Path $directory 'result.json'
+          Set-Content -LiteralPath (Join-Path $directory 'entered.txt') -Value 'entered' -Encoding ascii
           $d = [ordered]@{
             same_sid = $false; administrator = $null; integrity = 'unavailable'
             uac = 'unavailable'; same_profile = $false; profile_readable = $false
@@ -96,11 +97,17 @@ jobs:
               $d.python = $LASTEXITCODE -eq 0 -and $value -ceq 'pseudocraft-synthetic-bootstrap-ok'
             }
           } catch {}
-          $d | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding utf8NoBOM
+          $d | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding ascii
           if (!$d.python) { exit 1 }
           '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
             $PSNativeCommandUseErrorActionPreference = $false
-            $pwsh = (Get-Process -Id $PID).Path
+            $pwsh = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+            $direct = & ($gsudo[0].FullName) --integrity Medium --loglevel Error (Join-Path $env:SystemRoot 'System32/whoami.exe') /groups /fo csv /nh 2>$null
+            $level = [regex]::Matches(($direct -join "\n"), '"S-1-16-(\d+)"')
+            $directLevel = if ($level.Count -ne 1) { 'unknown' } else {
+              switch ($level[0].Groups[1].Value) { '8192' {'medium'} '8448' {'medium_plus'} '12288' {'high'} default {'other'} }
+            }
+            Write-Host ('gsudo standalone integrity: ' + $directLevel)
             $call = "& '" + $script.Replace("'", "''") + "' -Spec '" + $spec.Replace("'", "''") + "'"
             $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($call))
             & ($gsudo[0].FullName) --new --wait --loglevel Debug --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded *> (Join-Path $dir 'launcher.log')
@@ -112,7 +119,7 @@ jobs:
                 launch_api = 'CreateProcessAsUser'; missing_file = 'does not exist|not found|cannot find'
                 powershell_parse = 'ParserError|Unexpected token'; invocation = 'not recognized|argument.*not valid'; token_missing = 'linked token.*not found|token.*does not exist'; script_missing = 'script.*(not found|does not exist)|argument.*\.ps1.*does not exist' }
               $signals = @($codes.Keys | Where-Object { $launch -match $codes[$_] } | Sort-Object)
-              Write-Host ('gsudo launch signals: ' + ($signals -join ','))
+              Write-Host ('gsudo launch signals: ' + ($signals -join ',') + '; child entry=' + (Test-Path -LiteralPath (Join-Path $scratch 'entered.txt')))
               throw "Medium bootstrap returned no report (exit $code)."
             }
             $d = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
