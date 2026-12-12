@@ -174,48 +174,74 @@ jobs:
                 'unexpected_output','pass','timeout')) { throw 'Unexpected Python stage.' }
             Write-Host ("Medium bootstrap diagnostics: " + ($d | Select-Object same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,python_stage | ConvertTo-Json -Compress))
             if ($code -ne 0 -or !$d.python) { throw 'Medium bootstrap not qualified.' }
-            $old = Join-Path $scratch 'baseline.ps1'
-            $oldUri = 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/62e87bb0943647933a38b6468c7ee4a6476e1566/scripts/windows-model-cache-e2e/run-limited.ps1'
-            Invoke-WebRequest -UseBasicParsing -Uri $oldUri -OutFile $old
-            if ((Get-FileHash -LiteralPath $old).Hash -ine '3454540fd3b36196aaa4cc507738cbe838ea8d2ca5a5d5af93e6b6d85d6ebe6c') {
-              throw 'Pinned baseline launcher changed.'
+            $module = Join-Path $scratch 'native_token.py'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/5381293393ede81b01685ee927dd039edabaf276/scripts/windows-model-cache-e2e/native_token.py' -OutFile $module
+            if ((git hash-object --no-filters -- $module) -cne 'ced8311f624978e57e26517c2b7e7d19097ff389') { throw 'Unexpected pinned token module.' }
+            $fixture = Join-Path $scratch 'token_probe.py'
+            @'
+          import ctypes as C
+          import os, subprocess, sys, types
+          run = types.ModuleType("run")
+          run.Failure = RuntimeError
+          sys.modules["run"] = run
+          import native_token as probe
+          api = probe._api
+          def instrument(dll, name, result, *args):
+              fn = api(dll, name, result, *args)
+              if name == "CloseHandle":
+                  return fn
+              def call(*values):
+                  value = fn(*values)
+                  code = C.get_last_error()
+                  field = f" class={values[1]}" if name == "GetTokenInformation" else ""
+                  size = (name == "GetTokenInformation" and values[2] is None
+                          or name == "GetUserProfileDirectoryW" and values[1] is None)
+                  print(f"token api={name}{field} phase={'size' if size else 'value'} ok={bool(value)} winerror={0 if value else code}", flush=True)
+                  C.set_last_error(code)
+                  return value
+              return call
+          probe._api = instrument
+          passed = 0
+          with subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(20)"]) as child:
+              try:
+                  reference = None
+                  for role, pid in (("python", os.getpid()), ("edgedriver", child.pid)):
+                      try:
+                          result = probe.verify_medium_process(role, pid, reference)
+                          reference = result if role == "python" else reference
+                          passed += 1
+                      except RuntimeError:
+                          print(f"token probe failed role={role}", flush=True)
+              finally:
+                  child.terminate()
+          sys.exit(0 if passed == 2 else 1)
+          '@ | Set-Content -LiteralPath $fixture -Encoding ascii
+            $case = Join-Path $scratch 'token'
+            New-Item -ItemType Directory -Path $case | Out-Null
+            $config = Join-Path $case 'spec.json'
+            @{ user_sid = $id.User.Value; profile = [Environment]::GetFolderPath('UserProfile')
+               python = $pythonSource; application = $pythonSource; driver = $pythonSource
+               arguments = @('-B', $fixture) } |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $config -Encoding utf8NoBOM
+            $wrapper = (Resolve-Path -LiteralPath 'scripts/windows-model-cache-e2e/run-limited.ps1').Path
+            $invoke = "& '" + $wrapper.Replace("'", "''") + "' -Spec '" + $config.Replace("'", "''") + "'" + '; exit ' + '$LASTEXITCODE'
+            $wire = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
+            & ($gsudo[0].FullName) --new --wait --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $wire *> (Join-Path $dir 'token-launcher.log')
+            $observed = $LASTEXITCODE
+            $report = Join-Path $case 'completed.json'
+            if (!(Test-Path -LiteralPath $report)) { throw 'Token probe returned no report.' }
+            $r = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+            if (!$r.same_sid -or !$r.same_profile -or $r.administrator -ne $false -or $r.integrity -cne 'medium') {
+              throw 'Token probe ran outside the expected Medium bootstrap.'
             }
-            $new = Join-Path $scratch 'candidate.ps1'
-            Copy-Item -LiteralPath 'scripts/windows-model-cache-e2e/run-limited.ps1' -Destination $new
-            $fixture = Join-Path $scratch 'exit.py'
-            "import sys; print('synthetic-out'); print('synthetic-err', file=sys.stderr); sys.exit(int(sys.argv[1]))" |
-              Set-Content -LiteralPath $fixture -Encoding ascii
-            foreach ($variant in @('baseline','candidate')) {
-              $wrapper = if ($variant -eq 'baseline') { $old } else { $new }
-              foreach ($expected in @(0,17)) {
-                $case = Join-Path $scratch "$variant-$expected"
-                New-Item -ItemType Directory -Path $case | Out-Null
-                $config = Join-Path $case 'spec.json'
-                @{ user_sid = $id.User.Value; profile = [Environment]::GetFolderPath('UserProfile')
-                   python = $pythonSource; application = $pythonSource; driver = $pythonSource
-                   arguments = @('-B', $fixture, [string]$expected) } |
-                    ConvertTo-Json -Compress | Set-Content -LiteralPath $config -Encoding utf8NoBOM
-                $invoke = "& '" + $wrapper.Replace("'", "''") + "' -Spec '" + $config.Replace("'", "''") + "'" + '; exit ' + '$LASTEXITCODE'
-                $wire = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
-                & ($gsudo[0].FullName) --new --wait --integrity Medium $pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand $wire *> (Join-Path $dir "wrapper-$variant-$expected.log")
-                $observed = $LASTEXITCODE
-                $done = Join-Path $case 'completed.json'
-                if (!(Test-Path -LiteralPath $done)) { throw "Launcher regression returned no report: $variant." }
-                $r = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
-                $type = if ($null -eq $r.exit_code) { 'null' } elseif ($r.exit_code -is [int] -or $r.exit_code -is [long]) { 'integer' } else { 'unexpected' }
-                if ($r.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
-                    $r.python -cnotin @('not_attempted','launch_failed','launched','timeout')) { throw 'Invalid diagnostic.' }
-                Write-Host "Launcher regression: variant=$variant expected=$expected exit_kind=$type inner=$($r.exit_code) outer=$observed integrity=$($r.integrity) python=$($r.python)"
-                if ($variant -eq 'candidate') {
-                  if ($type -cne 'integer' -or $r.exit_code -ne $expected -or (($observed -eq 0) -ne ($expected -eq 0)) -or
-                      !$r.same_sid -or !$r.same_profile -or $r.administrator -ne $false -or $r.integrity -cne 'medium' -or
-                      (Get-Content -LiteralPath (Join-Path $case 'probe.log') -Raw).Trim() -cne 'synthetic-out' -or
-                      (Get-Content -LiteralPath (Join-Path $case 'probe-errors.log') -Raw).Trim() -cne 'synthetic-err') {
-                    throw 'Candidate did not preserve the synthetic exit status and streams.'
-                  }
-                }
+            foreach ($line in (Get-Content -LiteralPath (Join-Path $case 'probe.log'))) {
+              if ($line -cmatch '^token api=(OpenProcess|OpenProcessToken|GetTokenInformation|GetLengthSid|DuplicateToken|CreateWellKnownSid|CheckTokenMembership|GetUserProfileDirectoryW)( class=(1|20|25))? phase=(size|value) ok=(True|False) winerror=[0-9]{1,10}$' -or
+                  $line -cmatch '^(token probe failed role=|Verified same-user standard Medium token: )(python|edgedriver)$') {
+                Write-Host $line
               }
             }
+            if ($observed -ne 0 -or $r.exit_code -ne 0) { throw 'Token probe did not qualify.' }
+            $global:LASTEXITCODE = 0
           } finally {
             Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
           }
