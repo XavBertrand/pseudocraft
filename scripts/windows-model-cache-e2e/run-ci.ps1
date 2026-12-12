@@ -16,7 +16,11 @@ $root = Join-Path $profile '.pseudocraft'
 $models = Join-Path $root 'models'
 $backup = Join-Path $root ('models-before-m8-' + [Guid]::NewGuid().ToString('N'))
 $networkRule = 'PseudoCraft-M8-' + [Guid]::NewGuid().ToString('N')
-# Use only the independently qualified gsudo release on the disposable runner.
+$standard = $null
+$standardPassword = $null
+$cacheRecord = $null
+$profileProof = 'pc-cache-' + [Guid]::NewGuid().ToString('N')
+# The administrative parent only prepares files, toggles the scoped firewall rule and cleans up.
 function Grant-ProbeAccess([string]$Directory, [Security.Principal.SecurityIdentifier]$Sid,
                           [Security.AccessControl.FileSystemRights]$Rights) {
     $acl = Get-Acl -LiteralPath $Directory
@@ -39,32 +43,23 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     $elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     Write-Host "Cold-cache probe phase: $Phase; harness parent elevated: $elevated"
-    if (!$NemoEval -or !$elevated) {
-        & $python @Arguments
+    if (!$NemoEval) {
+        & $python @Arguments --models $models
         if ($LASTEXITCODE -ne 0) { throw "Native cache probe failed ($scenario, $Phase)." }
         return
     }
 
-    $gsudoArchive = Join-Path $work 'gsudo.portable.zip'
-    $gsudoRoot = Join-Path $work 'gsudo'
-    if ($Phase -eq 'cold') {
-        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $gsudoArchive
-        if ((Get-FileHash -LiteralPath $gsudoArchive -Algorithm SHA256).Hash -ine
-            '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
-            throw 'Pinned gsudo archive SHA-256 mismatch.'
-        }
-        Expand-Archive -LiteralPath $gsudoArchive -DestinationPath $gsudoRoot
-    }
-    $gsudo = Join-Path $gsudoRoot 'x64/gsudo.exe'
+    if (!$elevated -or $null -eq $standard) { throw 'The hosted standard-account harness is not configured.' }
     $phaseDirectory = Join-Path $work $Phase
     New-Item -ItemType Directory -Path $phaseDirectory | Out-Null
-    Grant-ProbeAccess $phaseDirectory $identity.User Modify
+    Grant-ProbeAccess $phaseDirectory $standard.SID Modify
     $Arguments[1] = Join-Path $work 'harness/scripts/windows-model-cache-e2e/run.py'
     $spec = Join-Path $phaseDirectory 'spec.json'
     $done = Join-Path $phaseDirectory 'completed.json'
     @{
-        user_sid = $identity.User.Value
-        profile = $profile
+        user_sid = $standard.SID.Value
+        profile_proof = $profileProof
+        phase = $Phase
         python = $python
         application = $app
         driver = $driver
@@ -74,9 +69,8 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
     $powershell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     $call = "& '" + $limited.Replace("'", "''") + "' -Spec '" + $spec.Replace("'", "''") + "'; exit " + '$LASTEXITCODE'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($call))
-    $PSNativeCommandUseErrorActionPreference = $false
-    & $gsudo --new --wait --integrity Medium $powershell -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded *> (Join-Path $work "gsudo-$Phase.log")
-    $code = $LASTEXITCODE
+    $code = [PseudoCraftStandardLaunch]::Run($standard.Name, $standardPassword, $powershell,
+        ('-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + $encoded), $phaseDirectory, 3030000)
     if (!(Test-Path -LiteralPath $done)) { throw "Medium cache probe did not return ($Phase, exit $code)." }
     $result = Get-Content -LiteralPath $done -Raw | ConvertFrom-Json
     if ($result.integrity -cnotin @('unavailable','low','medium','medium_plus','high','system','other') -or
@@ -96,7 +90,9 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
             $_ -match '^Native cache (cold|offline): staged app processes after startup failure: (\d+|unavailable)$'
         } | Write-Host
     }
-    if ($code -ne 0 -or $result.exit_code -ne 0) {
+    if ($code -ne 0 -or $result.exit_code -ne 0 -or !$result.spec_read -or !$result.same_sid -or
+        $result.administrator -ne $false -or $result.integrity -cne 'medium' -or
+        $result.uac -cne 'enabled' -or !$result.same_profile -or !$result.profile_readable -or !$result.files) {
         $probeErrors = Join-Path $phaseDirectory 'probe-errors.log'
         if (Test-Path -LiteralPath $probeErrors) {
             Get-Content -LiteralPath $probeErrors | Where-Object {
@@ -112,17 +108,19 @@ $saved = $false
 $isolated = $false
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
-    foreach ($path in @($root, $models)) {
-        if ((Test-Path -LiteralPath $path) -and
-            (((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
-            throw 'The hosted model cache path is redirected.'
+    if (!$NemoEval) {
+        foreach ($path in @($root, $models)) {
+            if ((Test-Path -LiteralPath $path) -and
+                (((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                throw 'The hosted model cache path is redirected.'
+            }
         }
+        if (Test-Path -LiteralPath $models) {
+            Move-Item -LiteralPath $models -Destination $backup
+            $saved = $true
+        }
+        $isolated = $true
     }
-    if (Test-Path -LiteralPath $models) {
-        Move-Item -LiteralPath $models -Destination $backup
-        $saved = $true
-    }
-    $isolated = $true
     $runtime = @(Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter msedgewebview2.exe -Recurse -File |
         Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
         Sort-Object { [Version]$_.Directory.Name } -Descending)
@@ -141,13 +139,24 @@ try {
 
     if ($NemoEval) {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'The hosted firewall and cleanup parent must be elevated.'
+        }
+        Add-Type -Path (Join-Path $PSScriptRoot 'standard-launch.cs')
+        $name = 'pc' + [Guid]::NewGuid().ToString('N').Substring(0,16)
+        $standardPassword = ConvertTo-SecureString (([Guid]::NewGuid().ToString('N') + 'Zx!7') + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+        $standard = New-LocalUser -Name $name -Password $standardPassword -Description 'Disposable PseudoCraft synthetic CI account'
+        $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+        if (!((Get-LocalGroupMember -SID $users | ForEach-Object { $_.SID.Value }) -contains $standard.SID.Value)) {
+            Add-LocalGroupMember -SID $users -Member $standard
+        }
         $harness = Join-Path $work 'harness'
         New-Item -ItemType Directory -Path $harness | Out-Null
-        Grant-ProbeAccess $harness $identity.User ReadAndExecute
+        Grant-ProbeAccess $harness $standard.SID ReadAndExecute
         # The exact staged executable receives only read and execute access for
         # this SID. The staged driver, signed above, inherits the same access.
-        Grant-ProbeAccess (Split-Path -Parent $app) $identity.User ReadAndExecute
-        Grant-ProbeAccess $work $identity.User ReadAndExecute
+        Grant-ProbeAccess (Split-Path -Parent $app) $standard.SID ReadAndExecute
+        Grant-ProbeAccess $work $standard.SID ReadAndExecute
         $repoRoot = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../..')).FullName
         foreach ($relative in @(
             'scripts/windows-model-cache-e2e/run.py',
@@ -171,7 +180,7 @@ try {
     $probe = Join-Path $PSScriptRoot 'run.py'
     $artifactScratch = Join-Path $work 'cache-evidence'
     New-Item -ItemType Directory -Path $artifactScratch | Out-Null
-    if ($NemoEval) { Grant-ProbeAccess $artifactScratch $identity.User Modify }
+    if ($NemoEval) { Grant-ProbeAccess $artifactScratch $standard.SID Modify }
     $evidence = Join-Path $artifactScratch 'cache-times.json'
     $probeOptions = @()
     if ($NemoEval) { $probeOptions += @('--nemo-eval', '--backend', $Backend) }
@@ -191,7 +200,7 @@ try {
         $probeOptions += '--all-models'
     }
     Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'cold', '--application', $app, '--driver', $driver,
-        '--models', $models, '--evidence', $evidence) + $probeOptions) -Phase 'cold'
+        '--evidence', $evidence) + $probeOptions) -Phase 'cold'
 
     # Constrain only this exact staged executable, and never disable host-wide networking.
     $networkProfiles = @(Get-NetConnectionProfile | ForEach-Object {
@@ -209,10 +218,10 @@ try {
         throw 'The staged application is not covered by the offline rule.'
     }
     Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
-        '--models', $models, '--evidence', $evidence) + $probeOptions) -Phase 'offline'
+        '--evidence', $evidence) + $probeOptions) -Phase 'offline'
     if ($NemoEval) {
         # Only statuses and a model-file count, not the paths or mtime inventory.
-        $record = [ordered]@{
+        $cacheRecord = [ordered]@{
             git_sha = $env:GITHUB_SHA
             application_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
             verified_model_files = (Get-Content -Raw -LiteralPath $evidence | ConvertFrom-Json -AsHashtable).Count
@@ -225,13 +234,43 @@ try {
             online_provisioning = $true
             offline_cache_reused = $true
         }
-        $record | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-model-cache.json' -Encoding utf8NoBOM
     }
 } finally {
-    Remove-NetFirewallRule -Name $networkRule -ErrorAction SilentlyContinue
-    if ($isolated -and (Test-Path -LiteralPath $models)) {
-        Remove-Item -Recurse -Force -LiteralPath $models
+    try {
+        Remove-NetFirewallRule -Name $networkRule -ErrorAction SilentlyContinue
+        if (Get-NetFirewallRule -Name $networkRule -PolicyStore ActiveStore -ErrorAction SilentlyContinue) {
+            throw 'The synthetic firewall rule was not removed.'
+        }
+        if ($isolated -and (Test-Path -LiteralPath $models)) {
+            Remove-Item -Recurse -Force -LiteralPath $models
+        }
+        if ($saved) { Move-Item -LiteralPath $backup -Destination $models }
+    } finally {
+        try {
+            if ($null -ne $standard) {
+                $sid = $standard.SID.Value
+                $found = Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }
+                try {
+                    if ($null -ne $found) { Remove-CimInstance -InputObject $found }
+                } finally {
+                    Remove-LocalUser -SID $standard.SID
+                }
+                if ((Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid }) -or
+                    (Get-LocalUser | Where-Object { $_.SID.Value -eq $sid })) {
+                    throw 'The synthetic account or profile was not removed.'
+                }
+                Write-Host 'Standard account and profile removed.'
+            }
+        } finally {
+            if ($null -ne $standardPassword) { $standardPassword.Dispose() }
+            Remove-Item -Recurse -Force -LiteralPath $work
+        }
     }
-    if ($saved) { Move-Item -LiteralPath $backup -Destination $models }
-    Remove-Item -Recurse -Force -LiteralPath $work
+}
+
+if ($null -ne $cacheRecord) {
+    $cacheRecord.standard_account_cleaned_up = $true
+    $cacheRecord.shared_standard_profile = $true
+    $cacheRecord.firewall_rule_removed = $true
+    $cacheRecord | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-model-cache.json' -Encoding utf8NoBOM
 }

@@ -62,10 +62,14 @@ def _token_description(pid):
         checked(open_token(address, _TOKEN_QUERY_DUPLICATE, C.byref(token)))
         raw_user = info(token, 1)
         raw_integrity = info(token, 25)
-        raw_elevation = info(token, 20)
+        elevation_value = W.DWORD()
+        elevation_size = W.DWORD()
+        checked(query(token, 20, C.byref(elevation_value), C.sizeof(elevation_value), C.byref(elevation_size)))
+        if elevation_size.value != C.sizeof(elevation_value):
+            raise OSError("unexpected TokenElevation size")
         user_sid = sid_blob(_SidAndAttributes.from_buffer(raw_user).sid)
         integrity_sid = sid_blob(_SidAndAttributes.from_buffer(raw_integrity).sid)
-        elevation = bool(W.DWORD.from_buffer(raw_elevation).value)
+        elevation = bool(elevation_value.value)
         medium_sid = bytes.fromhex("010100000000001000200000")  # S-1-16-8192
         checked(duplicate(token, 2, C.byref(impersonation)))  # SecurityImpersonation
         admin_sid, sid_size = C.create_string_buffer(68), W.DWORD(68)

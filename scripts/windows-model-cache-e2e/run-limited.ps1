@@ -29,20 +29,40 @@ try {
         }
     }
     $profile = [Environment]::GetFolderPath('UserProfile')
-    $d.same_profile = $profile -ieq $specification.profile -and $profile -ieq $env:USERPROFILE
-    $d.profile_readable = Test-Path -LiteralPath $profile -PathType Container
+    $d.profile_readable = [IO.Path]::IsPathRooted($profile) -and (Test-Path -LiteralPath $profile -PathType Container)
+    if ($d.same_sid -and $d.profile_readable -and $profile -ieq $env:USERPROFILE -and
+        (Test-Path -LiteralPath ("Registry::HKEY_USERS\" + $identity.User.Value)) -and
+        $specification.profile_proof -cmatch '^pc-cache-[0-9a-f]{32}$' -and
+        $specification.phase -cin @('cold','offline')) {
+        $proof = Join-Path $profile $specification.profile_proof
+        if ($specification.phase -ceq 'cold') {
+            $handle = [IO.File]::Open($proof, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+            try {
+                $marker = [Text.Encoding]::ASCII.GetBytes($specification.profile_proof)
+                $handle.Write($marker, 0, $marker.Length)
+            } finally { $handle.Dispose() }
+        }
+        $d.same_profile = [IO.File]::ReadAllText($proof, [Text.Encoding]::ASCII) -ceq $specification.profile_proof
+    }
     $d.files = $true
     foreach ($path in @($specification.python, $specification.arguments[1], $specification.application, $specification.driver)) {
         if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $d.files = $false; break }
         try { $access = [IO.File]::OpenRead($path); $access.Dispose() } catch { $d.files = $false; break }
     }
     if ($d.spec_read -and $d.same_sid -and $d.administrator -eq $false -and $d.integrity -ceq 'medium' -and
-        $d.same_profile -and $d.profile_readable -and $d.files) {
+        $d.same_profile -and $d.profile_readable -and $d.files -and $d.uac -ceq 'enabled') {
         # The elevated caller has checked that this is a hosted, disposable runner.
         $env:GITHUB_ACTIONS = 'true'
         $env:RUNNER_ENVIRONMENT = 'github-hosted'
         $env:PSEUDOCRAFT_CACHE_REQUIRE_MEDIUM = '1'
-        $arguments = @($specification.arguments | ForEach-Object { [string]$_ })
+        $models = Join-Path $profile '.pseudocraft/models'
+        foreach ($path in @((Split-Path -Parent $models), $models)) {
+            if ((Test-Path -LiteralPath $path) -and
+                (((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                throw 'The target cache path is redirected.'
+            }
+        }
+        $arguments = @($specification.arguments | ForEach-Object { [string]$_ }) + @('--models', $models)
         $out = Join-Path $directory 'probe.log'
         $err = Join-Path $directory 'probe-errors.log'
         $d.python = 'launch_failed'
