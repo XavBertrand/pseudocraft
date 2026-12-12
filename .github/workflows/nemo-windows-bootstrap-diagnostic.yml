@@ -177,6 +177,19 @@ jobs:
             $module = Join-Path $scratch 'native_token.py'
             Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/XavBertrand/pseudocraft/5381293393ede81b01685ee927dd039edabaf276/scripts/windows-model-cache-e2e/native_token.py' -OutFile $module
             if ((git hash-object --no-filters -- $module) -cne 'ced8311f624978e57e26517c2b7e7d19097ff389') { throw 'Unexpected pinned token module.' }
+            $native = [IO.File]::ReadAllText($module)
+            $oldQuery = '        raw_elevation = info(token, 20)'
+            $oldValue = '        elevation = bool(W.DWORD.from_buffer(raw_elevation).value)'
+            if (!$native.Contains($oldQuery) -or !$native.Contains($oldValue)) { throw 'Unexpected elevation query.' }
+            $newQuery = @'
+                  elevation_value = W.DWORD()
+                  elevation_size = W.DWORD()
+                  checked(query(token, 20, C.byref(elevation_value), C.sizeof(elevation_value), C.byref(elevation_size)))
+                  if elevation_size.value != C.sizeof(elevation_value):
+                      raise OSError("unexpected TokenElevation size")
+          '@
+            $native = $native.Replace($oldQuery, $newQuery.TrimEnd()).Replace($oldValue, '        elevation = bool(elevation_value.value)')
+            [IO.File]::WriteAllText($module, $native, [Text.UTF8Encoding]::new($false))
             $fixture = Join-Path $scratch 'token_probe.py'
             @'
           import ctypes as C
