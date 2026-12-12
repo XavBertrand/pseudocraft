@@ -47,7 +47,21 @@ jobs:
             $gsudo = @(Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'gsudo.exe' |
               Where-Object { $_.Directory.Name -ieq 'x64' })
             if ($gsudo.Count -ne 1) { throw 'Unexpected gsudo portable layout.' }
-            @{ sid = $id.User.Value; python = (Get-Command python.exe -CommandType Application).Source
+            $pythonSource = (Get-Command python.exe -CommandType Application).Source
+            $pythonHome = Join-Path $dir 'python-runtime'
+            New-Item -ItemType Directory -Path $pythonHome | Out-Null
+            $acl = Get-Acl -LiteralPath $pythonHome
+            $ace = [Security.AccessControl.FileSystemAccessRule]::new(
+              $id.User, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+            $acl.AddAccessRule($ace)
+            Set-Acl -LiteralPath $pythonHome -AclObject $acl
+            Get-ChildItem -LiteralPath (Split-Path -Parent $pythonSource) -Force |
+              Copy-Item -Destination $pythonHome -Recurse -Force
+            $pythonLocal = Join-Path $pythonHome ([IO.Path]::GetFileName($pythonSource))
+            if ((Get-FileHash -LiteralPath $pythonSource).Hash -cne (Get-FileHash -LiteralPath $pythonLocal).Hash) {
+              throw 'Staged Python binary does not match the hosted runtime.'
+            }
+            @{ sid = $id.User.Value; python = $pythonLocal
                profile = [Environment]::GetFolderPath('UserProfile') } |
               ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
             @'
