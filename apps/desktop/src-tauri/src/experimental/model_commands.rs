@@ -383,6 +383,7 @@ impl Default for ContextualModel {
 
 #[derive(Serialize)]
 pub(super) struct ContextualStatus {
+    #[cfg(feature = "s2-portable")]
     s2_portable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
@@ -459,7 +460,8 @@ impl State {
             .lock()
             .expect("contextual model mutex");
         ContextualStatus {
-            s2_portable: cfg!(feature = "s2-portable"),
+            #[cfg(feature = "s2-portable")]
+            s2_portable: true,
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,
