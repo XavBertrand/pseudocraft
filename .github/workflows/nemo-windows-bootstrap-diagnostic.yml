@@ -1,0 +1,89 @@
+name: NeMo Windows cache bootstrap diagnostic
+on:
+  push:
+    branches: [ci/nemo-next-cache-bootstrap]
+    paths: [.github/workflows/nemo-windows-bootstrap-diagnostic.yml]
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Inspect the same-user Limited task with a synthetic Python command
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($id)
+          if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            throw 'Unexpected runner: parent is not elevated.'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP ('nemo-bootstrap-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $task = 'PseudoCraft-Diag-' + [Guid]::NewGuid().ToString('N')
+          $script = Join-Path $dir 'child.ps1'
+          $spec = Join-Path $dir 'spec.json'
+          $result = Join-Path $dir 'result.txt'
+          try {
+            @{ sid = $id.User.Value; python = (Get-Command python.exe -CommandType Application).Source } |
+              ConvertTo-Json -Compress | Set-Content -LiteralPath $spec -Encoding utf8NoBOM
+            @'
+          param([Parameter(Mandatory)][string]$Spec)
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $result = Join-Path (Split-Path -Parent $Spec) 'result.txt'
+          $stage = 'spec_unreadable'
+          try {
+            $config = Get-Content -LiteralPath $Spec -Raw | ConvertFrom-Json
+            $stage = 'identity_query_failed'
+            $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+            $principal = [Security.Principal.WindowsPrincipal]::new($id)
+            if ($id.User.Value -ne $config.sid) { $stage = 'different_user'; throw 'sid' }
+            $stage = 'group_query_failed'
+            $groups = & "$env:SystemRoot/System32/whoami.exe" /groups /fo csv /nh
+            if ($LASTEXITCODE -ne 0) { throw 'group query' }
+            if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+              $stage = 'admin_token'; throw 'admin'
+            }
+            if (!($groups -match '"S-1-16-8192"')) { $stage = 'not_medium_integrity'; throw 'integrity' }
+            $stage = 'python_start_failed'
+            $value = & ([string]$config.python) -B -c "print('pseudocraft-synthetic-bootstrap-ok')" 2>$null
+            if ($LASTEXITCODE -ne 0 -or $value -cne 'pseudocraft-synthetic-bootstrap-ok') {
+              $stage = 'python_invalid_result'; throw 'sentinel'
+            }
+            $stage = 'pass'
+          } finally {
+            $temporary = $result + '.tmp'
+            Set-Content -LiteralPath $temporary -Value $stage -Encoding ascii
+            Move-Item -LiteralPath $temporary -Destination $result
+          }
+          '@ | Set-Content -LiteralPath $script -Encoding utf8NoBOM
+            $command = '-NoLogo -NoProfile -NonInteractive -File "' + $script + '" -Spec "' + $spec + '"'
+            $action = New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -Argument $command -WorkingDirectory (Get-Location).Path
+            $account = New-ScheduledTaskPrincipal -UserId $id.Name -LogonType Interactive -RunLevel Limited
+            $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+            Register-ScheduledTask -TaskName $task -Action $action -Principal $account -Settings $settings | Out-Null
+            Start-ScheduledTask -TaskName $task
+            $deadline = [DateTime]::UtcNow.AddSeconds(35)
+            while (!(Test-Path -LiteralPath $result) -and [DateTime]::UtcNow -lt $deadline) {
+              Start-Sleep -Seconds 1
+            }
+            if (!(Test-Path -LiteralPath $result)) { throw 'Cache bootstrap produced no diagnostic.' }
+            $stage = (Get-Content -LiteralPath $result -Raw).Trim()
+            if ($stage -cnotin @('spec_unreadable','identity_query_failed','different_user',
+                'group_query_failed','admin_token','not_medium_integrity','python_start_failed','python_invalid_result','pass')) {
+              throw 'Invalid cache bootstrap diagnostic.'
+            }
+            Write-Host "Cache bootstrap diagnostic: $stage"
+            if ($stage -cne 'pass') { throw 'Cache bootstrap still fails.' }
+          } finally {
+            Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
