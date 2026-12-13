@@ -75,6 +75,8 @@ pub enum DocumentaryRole {
     ActDate,
     ScheduledProcedureDate,
     AllocatedAmount,
+    TechnicalRecordDate,
+    CalendarLinkedDate,
 }
 
 impl LegalContext<'_> {
@@ -126,6 +128,13 @@ impl LegalContext<'_> {
                     | "médicale"
                     | "consultation"
                     | "hospitalisation"
+                    | "soins"
+                    | "examen clinique"
+                    | "traitement"
+                    | "obstétrical"
+                    | "bénéficiaire"
+                    | "familial"
+                    | "familiale"
                     | "patient"
                     | "salaire"
                     | "salaires"
@@ -192,6 +201,51 @@ impl LegalContext<'_> {
                     ["du", "audience" | "délibéré", ..] => {
                         DocumentaryRole::ScheduledProcedureDate
                     }
+                    [
+                        "le",
+                        "relevée" | "relevé" | "mesurée" | "mesuré",
+                        "valeur" | "mesure" | "pression" | "température",
+                        ..,
+                    ] if left_tokens.iter().any(|w| {
+                        matches!(
+                            w.as_str(),
+                            "avis" | "rapport" | "expertise" | "procès-verbal"
+                        )
+                    }) =>
+                    {
+                        DocumentaryRole::TechnicalRecordDate
+                    }
+                    [
+                        "le",
+                        "rapporté" | "consigné" | "relevé",
+                        "événement" | "incident" | "constat",
+                        ..,
+                    ] if right_tokens.windows(2).any(|w| {
+                        matches!(
+                            (w[0].as_str(), w[1].as_str()),
+                            (
+                                "un" | "une" | "du" | "des",
+                                "essai" | "essais" | "contrôle" | "chantier"
+                            )
+                        )
+                    }) =>
+                    {
+                        DocumentaryRole::TechnicalRecordDate
+                    }
+                    ["du", "repère" | "jalon" | "créneau", ..]
+                        if calendar_reference(&right_tokens) =>
+                    {
+                        DocumentaryRole::CalendarLinkedDate
+                    }
+                    ["du", "celui" | "celle", ..]
+                        if left_tokens
+                            .iter()
+                            .any(|w| matches!(w.as_str(), "repère" | "jalon" | "créneau"))
+                            && let Some(previous) = calendar_antecedent(left_clause)
+                            && !previous.is_empty() =>
+                    {
+                        DocumentaryRole::CalendarLinkedDate
+                    }
                     _ => return None,
                 }
             }
@@ -216,6 +270,32 @@ impl LegalContext<'_> {
                     (["à" | "de", "public" | "collectif", "tarif" | "budget", ..], _) => {
                         DocumentaryRole::AllocatedAmount
                     }
+                    (["de", "poste" | "prix" | "coût" | "montant" | "total", ..], _)
+                        if next.iter().any(|w| {
+                            matches!(
+                                *w,
+                                "imputé"
+                                    | "imputée"
+                                    | "affecté"
+                                    | "affectée"
+                                    | "inscrit"
+                                    | "inscrite"
+                            )
+                        }) && right_tokens.windows(2).any(|w| {
+                            matches!(
+                                (w[0].as_str(), w[1].as_str()),
+                                ("au" | "du" | "par", "lot" | "barème")
+                                    | ("budget", "collectif" | "public")
+                            )
+                        }) && !right_tokens.iter().any(|w| {
+                            matches!(
+                                w.as_str(),
+                                "son" | "sa" | "ses" | "versé" | "versée" | "dû" | "due"
+                            )
+                        }) =>
+                    {
+                        DocumentaryRole::AllocatedAmount
+                    }
                     _ => return None,
                 }
             }
@@ -228,6 +308,34 @@ impl LegalContext<'_> {
             role,
         })
     }
+}
+
+fn calendar_reference(tokens: &[String]) -> bool {
+    tokens
+        .iter()
+        .take(6)
+        .any(|w| matches!(w.as_str(), "calendrier" | "échéancier" | "planning"))
+        && tokens.first().is_some_and(|verb| {
+            matches!(
+                verb.as_str(),
+                "prévu" | "prévue" | "inscrit" | "inscrite" | "porté" | "portée" | "fixé" | "fixée"
+            )
+        })
+}
+
+/// An anaphor can inherit the documentary role only within the same
+/// coordinated clause, with a unique, immediately preceding antecedent.
+fn calendar_antecedent(left: &str) -> Option<&str> {
+    let (near, anaphor) = left.rsplit_once(',')?;
+    let (earlier, support) = near.rsplit_once(',')?;
+    let tail = words(anaphor);
+    if !matches!(tail.as_slice(),[and, this, of] if and=="et" && matches!(this.as_str(),"celui"|"celle") && of=="du")
+        || !calendar_reference(&words(support))
+    {
+        return None;
+    }
+    let (_, date) = earlier.rsplit_once(" du ")?;
+    civil_date(date.trim()).then_some(date)
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -688,6 +796,74 @@ pub(crate) fn nominal_document_corroboration(doc: &Document, span: Span) -> Opti
 #[cfg(test)]
 mod roles_tests {
     use super::*;
+    #[test]
+    fn related_values_do_not_inherit_personal_roles_or_cross_clauses() {
+        for (text, value, category, expected) in [
+            (
+                "Le jalon du 4 mars 2024, inscrit au calendrier, et celui du 9 mars 2024, annoncé ensuite.",
+                "9 mars 2024",
+                "date",
+                Some(DocumentaryRole::CalendarLinkedDate),
+            ),
+            (
+                "Le jalon du 4 mars 2024, inscrit au calendrier, n’est pas celui du 9 mars 2024.",
+                "9 mars 2024",
+                "date",
+                None,
+            ),
+            (
+                "Le jalon du 4 mars 2024, inscrit au calendrier. Le rendez-vous du 9 mars 2024 est médical.",
+                "9 mars 2024",
+                "date",
+                None,
+            ),
+            (
+                "Un événement rapporté le 9 mars 2024 se rattache à un essai technique.",
+                "9 mars 2024",
+                "date",
+                Some(DocumentaryRole::TechnicalRecordDate),
+            ),
+            (
+                "Un événement rapporté le 9 mars 2024 se rattache à un essai de traitement.",
+                "9 mars 2024",
+                "date",
+                None,
+            ),
+            (
+                "Le montant de 85,00 € est comptabilisé puis imputé au lot 3.",
+                "85,00 €",
+                "monetary_amount",
+                Some(DocumentaryRole::AllocatedAmount),
+            ),
+            (
+                "Le montant de 85,00 € dû à une partie demeure hors du dispositif.",
+                "85,00 €",
+                "monetary_amount",
+                None,
+            ),
+            (
+                "Le montant de 85,00 € est imputé au lot mais versé sur son compte.",
+                "85,00 €",
+                "monetary_amount",
+                None,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut candidate = doc
+                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                .unwrap();
+            candidate.label = Some(category.into());
+            let out = crate::analyze(&doc, &[candidate]).unwrap();
+            assert_eq!(
+                out.mentions()[0].documentary_evidence.map(|p| p.role),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn role_requires_grammar_complete_value_and_no_personal_attribution() {
         let date = "29 février 2024";
