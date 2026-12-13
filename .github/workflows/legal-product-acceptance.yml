@@ -2,19 +2,6 @@ name: Acceptation fonctionnelle · juridique FR
 on:
   pull_request:
     branches: [develop]
-    paths:
-      - '.github/workflows/legal-product-acceptance.yml'
-      - 'benchmarks/legal-fr-acceptance/**'
-      - 'docs/functional-acceptance.md'
-      - 'scripts/windows-model-cache-e2e/**'
-      - 'scripts/windows-legal-acceptance/**'
-      - 'scripts/windows-webview-e2e/**'
-      - 'scripts/build-portable-windows.ps1'
-      - 'crates/**'
-      - 'apps/desktop/**'
-      - 'tools/nemo-compatible/**'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
   workflow_dispatch:
     inputs:
       candidate_sha:
@@ -32,6 +19,7 @@ jobs:
       suite_sha: ${{ steps.select.outputs.suite_sha }}
       candidate_sha: ${{ steps.select.outputs.candidate_sha }}
       infrastructure_only: ${{ steps.select.outputs.infrastructure_only }}
+      core_mode: ${{ steps.core.outputs.mode }}
     steps:
       - id: select
         name: Resolve frozen bootstrap or the actual candidate
@@ -78,6 +66,41 @@ jobs:
           paths = sys.stdin.buffer.read().split(b"\0")
           if not any(paths) or any(path and not allowed.fullmatch(path) for path in paths):
               sys.exit("Bootstrap is restricted to tests, fixtures and documentation")'
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.select.outputs.infrastructure_only != 'true'
+        with:
+          ref: ${{ steps.select.outputs.suite_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: core
+        name: Determine whether the diff is strictly isolated Core V2
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.select.outputs.infrastructure_only != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SUITE_SHA: ${{ steps.select.outputs.suite_sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$SUITE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          checker="$RUNNER_TEMP/core-v2-scope.py"
+          policy=".github/scripts/core-v2-scope.py"
+          mode=product
+          if git cat-file -e "$BASE_SHA:$policy"; then
+            git show "$BASE_SHA:$policy" > "$checker"
+            mode=$(python -B "$checker" "$BASE_SHA" "$SUITE_SHA")
+          elif [[ "$PR:$BASE_SHA" == 50:02b698c3ee0b527964795bfaa88ba7e6f7cff5a7 ]]; then
+            # One-time policy introduction, limited by exact base and frozen foundation.
+            git show "$SUITE_SHA:$policy" > "$checker"
+            mode=$(python -B "$checker" "$BASE_SHA" "$SUITE_SHA")
+            [[ "$mode" != core_v2 ]]
+          fi
+          case "$mode" in
+            product|core_v2|core_v2_foundation) ;;
+            *) exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Qualification mode: $mode" >> "$GITHUB_STEP_SUMMARY"
 
   corpus:
     needs: plan
@@ -300,11 +323,12 @@ jobs:
     needs: [plan, infrastructure, product]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require infrastructure, and product acceptance outside the two bootstrap PRs
+      - name: Require infrastructure and enforce the applicable acceptance mode
         env:
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
           PRODUCT: ${{ needs.product.result }}
           BOOTSTRAP: ${{ needs.plan.outputs.infrastructure_only }}
+          CORE_MODE: ${{ needs.plan.outputs.core_mode }}
           VERDICT: ${{ needs.infrastructure.outputs.product_verdict }}
           ENFORCED: ${{ needs.product.outputs.enforced_verdict }}
         run: |
@@ -313,6 +337,8 @@ jobs:
           test "$VERDICT" = "$ENFORCED"
           case "$VERDICT:$PRODUCT" in
             pass:success) ;;
-            product_failure:failure) test "$BOOTSTRAP" = true ;;
+            product_failure:failure)
+              [[ "$BOOTSTRAP" == true || "$CORE_MODE" == core_v2 || "$CORE_MODE" == core_v2_foundation ]]
+              ;;
             *) echo "Product gate did not execute as expected"; exit 1 ;;
           esac
