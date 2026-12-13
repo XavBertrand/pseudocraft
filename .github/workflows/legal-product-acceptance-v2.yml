@@ -316,7 +316,7 @@ jobs:
     env:
       CORE_MODE: ${{ needs.plan.outputs.core_mode }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      CARGO_TARGET_DIR: ${{ runner.temp }}/core-v2-target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/core-v2-build
     steps:
       - uses: actions/checkout@v4
         with:
