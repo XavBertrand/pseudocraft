@@ -330,12 +330,15 @@ mod tests {
 
     fn plan(source: &str, ranges: &[(usize, usize, ReviewReason)]) -> ReviewPlan {
         ReviewPlan {
+            s2_identity_elapsed_micros: 0,
             pending: ranges
                 .iter()
                 .map(|(start, end, reason)| PendingReview {
                     reason: *reason,
                     candidates: Vec::new(),
                     s2_identity_anchor: None,
+                    s2_identity_suggestions: Vec::new(),
+                    s2_identity_individual_evidence: Vec::new(),
                     s2_identity_evidence: None,
                     can_mask_ambiguous_person: true,
                     can_exclude_as_false_positive: false,

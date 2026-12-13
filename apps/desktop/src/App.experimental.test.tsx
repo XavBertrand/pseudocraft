@@ -1781,6 +1781,53 @@ it("confirms only the selected S2 identity links and leaves unrelated obligation
   expect(screen.getByText("4 décisions restantes")).toBeTruthy();
 });
 
+it("requires a separate explicit choice for each uncertain S2 attachment", async () => {
+  const service = backend();
+  const text = "Martel répond. Élodie Martel dirige. André Martel témoigne. 5555 5555 5555 4445";
+  const byteSpan = (value: string) => {
+    const index = text.indexOf(value);
+    const start = new TextEncoder().encode(text.slice(0, index)).length;
+    return { start, end: start + new TextEncoder().encode(value).length };
+  };
+  const partial = byteSpan("Martel");
+  const elodie = byteSpan("Élodie Martel");
+  const andre = byteSpan("André Martel");
+  const person = { category: "person", reason: "ambiguous_identity", candidates: [] } as const;
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text, entities: [],
+    identifierReviews: [
+      { ...person, candidates: [], ...partial, s2IdentitySuggestions: [elodie, andre] },
+      { ...person, candidates: [], ...elodie },
+      { ...person, candidates: [], ...andre },
+      { ...byteSpan("5555 5555 5555 4445"), category: "credit_card", reason: "identifier", candidates: [] },
+    ],
+  }));
+  service.prepareReview = vi.fn().mockResolvedValue({ prepared: { stamp: "s2-individual", replacements: [] } });
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const graph = within(await screen.findByRole("region", { name: "Carte des identités" }));
+  const partialButton = graph.getByRole("button", { name: /^Martel/ });
+  const trigger = graph.getAllByRole("button", { name: "À décider" })
+    .find(control => control.id === partialButton.getAttribute("aria-describedby"))!;
+  fireEvent.click(trigger);
+  const individual = within(await screen.findByRole("region", { name: "Rattachements individuels proposés" }));
+  expect(individual.getByText("Martel", { selector: "mark" })).toBeTruthy();
+  expect(individual.getByText("Élodie Martel", { selector: "mark" })).toBeTruthy();
+  expect(individual.getByText("André Martel", { selector: "mark" })).toBeTruthy();
+  expect(individual.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Rattachement groupé proposé" })).toBeNull();
+  expect(screen.getByText("4 décisions restantes")).toBeTruthy();
+  fireEvent.click(individual.getByRole("button", { name: /^Rattacher uniquement cette mention à André Martel/ }));
+  await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions).toEqual([
+    { action: "link_s2", anchor: andre }, { action: "automatic" }, { action: "separate" }, { action: "automatic" },
+  ]));
+  expect(screen.getByText("2 décisions restantes")).toBeTruthy();
+  expect(button("Exporter le TXT").disabled).toBe(true);
+  expect(service.approve).not.toHaveBeenCalled();
+  fireEvent.click(button("Annuler l’action"));
+  expect(screen.getByText("4 décisions restantes")).toBeTruthy();
+});
+
 it("masks only the attribution ambiguities marked eligible by Rust", async () => {
   const service = backend();
   const text = "MARTEL\nROCHE\n5555 5555 5555 4445";

@@ -121,6 +121,7 @@ export interface PendingOccurrence extends ManualSpan {
   canExcludeAsFalsePositive?: boolean;
   canReclassifyIdentity?: boolean;
   s2IdentityAnchor?: Pick<ManualSpan, "start" | "end">;
+  s2IdentitySuggestions?: Pick<ManualSpan, "start" | "end">[];
 }
 
 export type ReviewDecision =

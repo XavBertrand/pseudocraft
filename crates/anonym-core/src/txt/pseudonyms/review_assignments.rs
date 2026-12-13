@@ -305,6 +305,8 @@ impl TxtSession {
                     reason,
                     candidates,
                     s2_identity_anchor: None,
+                    s2_identity_suggestions: Vec::new(),
+                    s2_identity_individual_evidence: Vec::new(),
                     s2_identity_evidence: None,
                     span: item.span,
                     can_mask_ambiguous_person,
@@ -314,8 +316,12 @@ impl TxtSession {
                 })
             })
             .collect::<Result<_, TxtError>>()?;
+        let start = std::time::Instant::now();
         crate::txt::s2_identity::proposals(text, report, &mut pending);
+        let s2_identity_elapsed_micros =
+            u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
         Ok(ReviewPlan {
+            s2_identity_elapsed_micros,
             proposed,
             pending,
             identities: ids.into_iter().map(|(key, group)| (group, key)).collect(),

@@ -56,6 +56,13 @@ pub struct PendingReview {
     pub candidates: Vec<IdentityCandidate>,
     #[serde(rename = "s2IdentityAnchor", skip_serializing_if = "Option::is_none")]
     pub s2_identity_anchor: Option<ByteSpan>,
+    #[serde(
+        rename = "s2IdentitySuggestions",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub s2_identity_suggestions: Vec<ByteSpan>,
+    #[serde(skip)]
+    pub(super) s2_identity_individual_evidence: Vec<super::s2_identity::Link>,
     #[serde(skip)]
     pub(super) s2_identity_evidence: Option<super::s2_identity::Link>,
     #[serde(rename = "canMaskAmbiguousPerson")]
@@ -78,6 +85,8 @@ pub struct ReviewProposal {
 
 #[derive(Clone)]
 pub struct ReviewPlan {
+    /// Local resolver duration for synthetic qualification, not serialized to the app.
+    pub s2_identity_elapsed_micros: u64,
     pub proposed: Vec<ReviewProposal>,
     pub pending: Vec<PendingReview>,
     pub(super) identities: BTreeMap<usize, (Category, String)>,
@@ -213,15 +222,15 @@ impl DetectionReport {
                         .clone(),
                 )),
                 ReviewDecision::LinkS2 { anchor } if name => {
-                    let evidence = pending.s2_identity_evidence.ok_or(TxtError::InvalidSpan)?;
+                    let evidence = pending.s2_link(anchor).ok_or(TxtError::InvalidSpan)?;
                     if plan.source_digest != self.source_digest
                         || plan.dictionary_digest != self.dictionary_digest
                     {
                         return Err(TxtError::StaleReport);
                     }
                     if self.nemo_profile() != Some(crate::inference::NemoProfile::ExperimentalS2)
-                        || anchor != evidence.anchor
-                        || anchor.end > item.span.start
+                        || anchor == item.span
+                        || (anchor.start < item.span.end && item.span.start < anchor.end)
                         || !evidence.form.valid_for(item.category)
                     {
                         return Err(TxtError::InvalidSpan);
@@ -497,6 +506,21 @@ pub struct ReviewKeys {
     pending: Vec<(ByteSpan, Vec<Identity>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     s2_evidence: Vec<(ByteSpan, super::s2_identity::Link)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    s2_individual: Vec<(ByteSpan, Vec<super::s2_identity::Link>)>,
+}
+
+impl PendingReview {
+    fn s2_link(&self, anchor: ByteSpan) -> Option<super::s2_identity::Link> {
+        self.s2_identity_evidence
+            .filter(|link| link.anchor == anchor)
+            .or_else(|| {
+                self.s2_identity_individual_evidence
+                    .iter()
+                    .find(|link| link.anchor == anchor)
+                    .copied()
+            })
+    }
 }
 
 impl ReviewPlan {
@@ -510,6 +534,12 @@ impl ReviewPlan {
                     row.s2_identity_evidence
                         .map(|evidence| (row.span, evidence))
                 })
+                .collect(),
+            s2_individual: self
+                .pending
+                .iter()
+                .filter(|row| !row.s2_identity_individual_evidence.is_empty())
+                .map(|row| (row.span, row.s2_identity_individual_evidence.clone()))
                 .collect(),
             pending: self
                 .pending
@@ -577,14 +607,25 @@ impl ReviewPlan {
                         let historical = keys
                             .s2_evidence
                             .iter()
-                            .find(|(span, _)| *span == item.span)?
-                            .1;
+                            .find_map(|(span, link)| {
+                                (*span == item.span && link.anchor == anchor).then_some(*link)
+                            })
+                            .or_else(|| {
+                                keys.s2_individual
+                                    .iter()
+                                    .find(|(span, _)| *span == item.span)?
+                                    .1
+                                    .iter()
+                                    .find(|link| link.anchor == anchor)
+                                    .copied()
+                            })?;
                         let prior_anchor =
                             keys.pending.iter().position(|(span, _)| *span == anchor)?;
                         let current_anchor = self.pending.iter().find(|row| row.span == anchor)?;
                         (historical.anchor == anchor
-                            && item.s2_identity_evidence == Some(historical)
+                            && item.s2_link(anchor) == Some(historical)
                             && current_anchor.s2_identity_evidence.is_none()
+                            && current_anchor.s2_identity_individual_evidence.is_empty()
                             && matches!(old.get(prior_anchor), Some(ReviewDecision::Separate)))
                         .then_some(ReviewDecision::LinkS2 { anchor })
                     }

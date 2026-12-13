@@ -134,10 +134,12 @@ function currentS2Decisions(pending: readonly PendingOccurrence[], choices: Reco
   const anchors = new Map(pending.map((item, index) => [spanKey(item), index]));
   return Object.fromEntries(Object.entries(choices).filter(([index, choice]) => {
     if (choice.action !== "link_s2") return true;
-    const target = pending[Number(index)]?.s2IdentityAnchor;
-    const owner = anchors.get(spanKey(choice.anchor));
-    return target && spanKey(target) === spanKey(choice.anchor) && owner !== undefined
-      && choices[owner]?.action === "separate";
+    const target = pending[Number(index)];
+    const anchor = spanKey(choice.anchor);
+    const owner = anchors.get(anchor);
+    return owner !== undefined && owner !== Number(index) && choices[owner]?.action === "separate"
+      && ((target?.s2IdentityAnchor && spanKey(target.s2IdentityAnchor) === anchor)
+        || target?.s2IdentitySuggestions?.some(item => spanKey(item) === anchor));
   }));
 }
 
@@ -351,14 +353,27 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     replaced: new Set(merged.flatMap(item => item.fragments.map(spanKey))),
     types: new Map(reclassified.map(item => [spanKey(item), item.category])),
   }), [reclassified, merged]);
+  function canUseS2Occurrence(item: Occurrence) {
+    const key = spanKey(item);
+    return (item.category === "person" || item.category === "organization")
+      && item.reason === "ambiguous_identity"
+      && !structural.replaced.has(key) && !structural.types.has(key) && !unassignedKeys.has(key)
+      && !mapping.some(edit => spanKey(edit.span) === key);
+  }
+  function canUseS2Anchor(item: Occurrence) {
+    return canUseS2Occurrence(item) && (!decisions[item.index] || decisions[item.index].action === "separate");
+  }
   const anchorKey = current && spanKey(current.s2IdentityAnchor ?? current);
-  const s2Anchor = anchorKey && occurrences.find(item => spanKey(item) === anchorKey && (item.category === "person" || item.category === "organization")
-    && item.reason === "ambiguous_identity" && (!decisions[item.index] || decisions[item.index].action === "separate")
-    && !structural.replaced.has(anchorKey) && !structural.types.has(anchorKey) && !unassignedKeys.has(anchorKey)
-    && !mapping.some(edit => spanKey(edit.span) === anchorKey));
+  const s2Anchor = anchorKey && occurrences.find(item => spanKey(item) === anchorKey && canUseS2Anchor(item));
   const s2Members = s2Anchor ? unresolved.filter(item => item.index !== s2Anchor.index && item.category === s2Anchor.category
-    && !structural.replaced.has(spanKey(item)) && !structural.types.has(spanKey(item)) && !unassignedKeys.has(spanKey(item))
-    && item.reason === "ambiguous_identity" && item.s2IdentityAnchor && spanKey(item.s2IdentityAnchor) === anchorKey) : [];
+    && canUseS2Occurrence(item) && !item.s2IdentitySuggestions?.length
+    && item.s2IdentityAnchor && spanKey(item.s2IdentityAnchor) === anchorKey) : [];
+  const s2Alternatives = current && !decisions[current.index] && canUseS2Occurrence(current)
+    ? (current.s2IdentitySuggestions ?? []).flatMap(span => {
+      const match = occurrences.find(item => spanKey(item) === spanKey(span) && item.index !== current.index
+        && item.category === current.category && canUseS2Anchor(item));
+      return match ? [match] : [];
+    }) : [];
 
   const automatic = draft.entities.filter(item => !omitted.has(item.index) && !structural.replaced.has(spanKey(item)));
   const active = [...automatic, ...pending.filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
@@ -1420,6 +1435,30 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                     saveMapEdit();
                     resolve(next);
                   }} />}
+                {current && s2Alternatives.length > 0 && <section className="review-disclosure"
+                  aria-label={tr("Rattachements individuels proposés", "Suggested individual links")}>
+                  <p>{tr("Identité incertaine. Compare les contextes et choisis uniquement si tu reconnais la même identité.",
+                    "Identity uncertain. Compare contexts and select a link only if you recognize the same identity.")}</p>
+                  <p><strong>{tr("Mention à rattacher", "Mention to link")} :</strong></p>
+                  <Excerpt text={draft.text} start={offsets.units[current.start]} end={offsets.units[current.end]} />
+                  <ul className="review-occurrences">
+                    {s2Alternatives.map(item => <li key={item.index}>
+                      <p>{location(copy, item.line, item.page)} · {item.value}</p>
+                      <Excerpt text={draft.text} start={offsets.units[item.start]} end={offsets.units[item.end]} />
+                      <button type="button" className="button" disabled={busy}
+                        aria-label={tr(`Rattacher uniquement cette mention à ${item.value} (${location(copy, item.line, item.page)})`,
+                          `Link only this mention to ${item.value} (${location(copy, item.line, item.page)})`)}
+                        onClick={() => {
+                          if (busy || decisions[current.index] || !canUseS2Anchor(item)) return;
+                          saveMapEdit();
+                          resolve({ ...decisions, [item.index]: { action: "separate" },
+                            [current.index]: { action: "link_s2", anchor: { start: item.start, end: item.end } } });
+                        }}>
+                        {tr("Rattacher uniquement cette mention", "Link this mention only")}
+                      </button>
+                    </li>)}
+                  </ul>
+                </section>}
                 {contextualAdvice}
               </>}
               decisionCard={current && <>
