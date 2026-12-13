@@ -103,7 +103,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git rev-parse HEAD) -cne $env:CANDIDATE_SHA) { throw 'Unexpected engine revision.' }
           $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
           ./scripts/build-portable-windows.ps1 -Backend cpu -S2 -PythonExe (Get-Command python.exe).Source
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath 'target/PseudoCraft-Windows-x64-Portable-DEV.zip' -PathType Leaf)) {
+            throw 'The verified portable build did not produce the ZIP.'
+          }
           $env:GITHUB_SHA = $env:CANDIDATE_SHA
           ./scripts/test-portable-eval-windows.ps1 -Backend cpu
       - name: Qualify the long scenario through real WebView2 with network blocked
