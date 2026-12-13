@@ -62,6 +62,11 @@ pub enum PreservationReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InitialExtension {
+    pub original_surname: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     InvalidSpan,
     InvalidScore,
@@ -190,6 +195,7 @@ pub struct Mention {
     pub kind: Kind,
     pub sensitivity: Sensitivity,
     pub preservation_reason: Option<PreservationReason>,
+    pub initial_extension: Option<InitialExtension>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -294,6 +300,7 @@ pub fn analyze_with_evidence(
             kind,
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
+            initial_extension: None,
             identity: None,
             categories: evidence
                 .iter()
@@ -312,6 +319,40 @@ pub fn analyze_with_evidence(
             evidence,
         })
         .collect();
+    for i in 0..mentions.len() {
+        let mention = &mentions[i];
+        let original = mention.span;
+        if !matches!(mention.categories.as_slice(), [c] if c == "person")
+            || !mention.evidence.iter().all(|&j| {
+                observations[j].source == Source::Neural
+                    && observations[j].label.as_deref() == Some("last_name")
+            })
+        {
+            continue;
+        }
+        let Some(expanded) = admission::initial_before_surname(doc, original) else {
+            continue;
+        };
+        let overlaps = |span: Span| span.start < expanded.end && expanded.start < span.end;
+        // Look only at the actual projected rows and independent native
+        // evidence. Never extend across a competing candidate or a rule.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, m)| j != i && overlaps(m.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && overlaps(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let mention = &mut mentions[i];
+        mention.span = expanded;
+        mention.initial_extension = Some(InitialExtension {
+            original_surname: original,
+        });
+    }
+
     let mut leftmost_overlap_end = 0;
     let competing: Vec<_> = mentions
         .iter()
@@ -381,6 +422,44 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surname_extension_only_covers_a_local_initial_and_does_not_cross_other_evidence() {
+        for (text, label, expected) in [
+            ("Vu É. Merle-Roux", "last_name", "É. Merle-Roux"),
+            ("Vu M. Merle-Roux", "last_name", "Merle-Roux"),
+            ("Vu Mme. Merle-Roux", "last_name", "Merle-Roux"),
+            ("Vu É.\nMerle-Roux", "last_name", "Merle-Roux"),
+            ("Vu É. Merle-Roux", "person", "Merle-Roux"),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find("Merle-Roux").unwrap();
+            let span = doc.span(start, text.len()).unwrap();
+            let mut item = doc
+                .observe(span, Kind::Person, Source::Neural, None)
+                .unwrap();
+            item.label = Some(label.into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(doc.slice(analysis.mentions()[0].span), Ok(expected));
+            assert_eq!(analysis.review_items().len(), 1);
+            assert!(analysis.mentions()[0].identity.is_none());
+        }
+        let doc = Document::new("D. Merle-Roux".into());
+        let mut name = doc
+            .observe(doc.span(3, 13).unwrap(), Kind::Person, Source::Neural, None)
+            .unwrap();
+        name.label = Some("last_name".into());
+        let competing = doc
+            .observe(
+                doc.span(0, 2).unwrap(),
+                Kind::Identifier,
+                Source::Rule,
+                None,
+            )
+            .unwrap();
+        let analysis = analyze(&doc, &[name, competing]).unwrap();
+        assert_eq!(doc.slice(analysis.mentions()[1].span), Ok("Merle-Roux"));
+    }
 
     #[test]
     fn distinguishes_department_from_ambiguous_numbers_and_postcodes() {

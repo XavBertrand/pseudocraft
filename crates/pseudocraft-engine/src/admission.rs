@@ -69,3 +69,39 @@ pub(crate) fn explicit_department_code(doc: &Document, mention: &Mention) -> boo
         matches!(code, "2A" | "2B") || (code.len() == 2 && code.bytes().all(|c| c.is_ascii_digit()))
     })
 }
+
+/// Recover a single upper-case initial attached to an already admitted surname.
+/// No lexical search or cross-occurrence identity inference is involved.
+pub(crate) fn initial_before_surname(doc: &Document, surname: Span) -> Option<Span> {
+    let value = doc.slice(surname).ok()?;
+    // Require a coherent surname surface, without spaces, digits or trailing
+    // punctuation. Accents, hyphens and internal apostrophes are legitimate.
+    if !value.starts_with(char::is_uppercase)
+        || !value.ends_with(char::is_alphabetic)
+        || !value
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'))
+    {
+        return None;
+    }
+    let left = doc.text().get(..surname.start)?;
+    let trimmed = left.trim_end_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+    if trimmed.len() == left.len() {
+        return None;
+    }
+    let after_initial = trimmed.strip_suffix('.')?;
+    let (initial, ch) = after_initial.char_indices().next_back()?;
+    if !ch.is_uppercase()
+        || after_initial[..initial]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '\'' | '’'))
+    {
+        return None;
+    }
+    // The part being added must be exactly an initial, not a French civil title.
+    if ch == 'M' {
+        return None;
+    }
+    doc.span(initial, surname.end).ok()
+}

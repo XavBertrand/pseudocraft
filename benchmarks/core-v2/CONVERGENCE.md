@@ -112,3 +112,21 @@ Retenu : les 24 codes supplémentaires correspondent à un invariant annoté
 socle ni à l'essai 1, aucun chevauchement avec une annotation sensible ou une
 protection automatique historique capturée. Couverture critique : 530/545.
 Reste 986 lignes (53,2 / 1 000 mots, −4,5 % vs socle, +28,7 % vs historique).
+
+## Essai 3 / 5 : initiale adjacente à un patronyme déjà admis
+
+Le moteur étend la plage non résolue d'un patronyme neural à son initiale
+adjacente, sans inventer un candidat ni rattacher une identité. La graphie et
+l'espace du texte restent intacts ; une civilité, une autre plage candidate ou
+une preuve indépendante empêche l'extension. Le premier prénom complet, les
+initiales éloignées et les variantes ne sont pas propagés.
+
+| État | FN exacts | FP exacts | Invariants intersectés | Lignes en revue | Loss | Critiques couvertes |
+|---|---:|---:|---:|---:|---:|---:|
+| Après l'essai 2 | 137 | 431 | 327 | 986 | 8 066 | 530/545 |
+| Essai 3 | 136 | 430 | 327 | 986 | 8 042 | 531/545 |
+
+Retenu pour la couverture, pas pour l'ergonomie : une extension observée
+(ACC-02) recouvre exactement une mention critique sans couvrir d'invariant
+supplémentaire, sans perte d'octets au socle ou à l'essai 2 et sans changement
+du nombre de lignes. Aucun lien d'identité proposé ni appliqué.

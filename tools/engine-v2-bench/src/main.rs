@@ -538,6 +538,10 @@ fn run(
             && sensitive_preserved == 0
             && suspect_historical_intersections == 0;
         safety_pass &= dossier_safety_pass;
+        let initial_extensions = analysis.mentions().iter().filter_map(|m| m.initial_extension.map(|e| json!({
+            "original_start":e.original_surname.start(),
+            "start":m.span.start(), "end":m.span.end(), "reason":"local_initial_before_admitted_surname"
+        }))).collect::<Vec<_>>();
         let stats = analysis.stats();
         review_count += stats.unresolved_reviews;
         let historic = &fixture.historical_replay;
@@ -602,7 +606,7 @@ fn run(
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved}, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us
