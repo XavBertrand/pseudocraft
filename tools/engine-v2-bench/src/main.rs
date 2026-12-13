@@ -476,6 +476,20 @@ fn run(
                 })
             })
             .collect();
+        let mut review_composition = BTreeMap::from([
+            ("exact_sensitive", 0usize),
+            ("inexact_sensitive_overlap", 0),
+            ("invariant_overlap", 0),
+            ("standalone_false_positive", 0),
+        ]);
+        for review in analysis.review_items() {
+            let mention = &analysis.mentions()[review.mention.0];
+            let (start, end) = (mention.span.start(), mention.span.end());
+            let kind = evaluate::review_class(&gold, start, end, &mention.categories);
+            *review_composition
+                .get_mut(kind)
+                .expect("known review class") += 1;
+        }
         let potential = evaluate::evaluate(&gold, rows.iter().copied());
         let baseline = fixture.entities.iter().map(Entity::row).collect::<Vec<_>>();
         let critical_losses = evaluate::critical_losses(&gold, &baseline, &rows);
@@ -692,6 +706,7 @@ fn run(
             "core_v2": {
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
+                "review_composition":review_composition,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
                 "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"proposals":proposal_decisions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"corroborated_recoveries":corroborated_recoveries,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,

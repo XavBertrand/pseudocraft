@@ -79,6 +79,34 @@ pub struct Quality {
     pub false_negative_by_category: BTreeMap<String, usize>,
 }
 
+/// Count each actual queue row once. Sensitive overlap takes precedence
+/// over any overlapping preservation invariant.
+pub fn review_class(gold: &Gold, start: usize, end: usize, categories: &[String]) -> &'static str {
+    if let [category] = categories
+        && gold.spans.iter().any(|g| {
+            g.start == start && g.end == end && g.category == *category && g.status == "sensitive"
+        })
+    {
+        return "exact_sensitive";
+    }
+    let overlap = |g: &GoldSpan| start < g.end && g.start < end;
+    if gold
+        .spans
+        .iter()
+        .any(|g| g.status == "sensitive" && overlap(g))
+    {
+        "inexact_sensitive_overlap"
+    } else if gold
+        .spans
+        .iter()
+        .any(|g| g.status == "preserve" && overlap(g))
+    {
+        "invariant_overlap"
+    } else {
+        "standalone_false_positive"
+    }
+}
+
 pub fn evaluate<'a>(gold: &'a Gold, rows: impl IntoIterator<Item = Row<'a>>) -> Quality {
     let rows = rows.into_iter().collect::<BTreeSet<_>>();
     let sensitive = gold

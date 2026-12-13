@@ -498,6 +498,30 @@ fn split_proof(
         {
             return Some(proof.into_iter().chain(index.anchor(doc, a)).collect());
         }
+        let proposed_body = direct_role(doc, b)
+            .or_else(|| qualified_local_form(doc, b))
+            .or_else(|| documentary_pair(doc, index, b).map(|p| p.source.kernel));
+        if separator == ","
+            && proposed_body.is_some()
+            && person_form(left)
+            && (qualified_local_form(doc, a).is_some()
+                || index
+                    .recovery_proof(doc, a, doc.span(a.span.end, b.span.start).ok()?)
+                    .is_some())
+        {
+            return Some(proposed_body.into_iter().collect());
+        }
+        if separator == "et"
+            && let Some(kernel) = coordination_kernel(doc, a.span)
+            && kernel.end > b.span.end
+            && !right.split_whitespace().any(|w| w == "et")
+            && let Some(pair) = index.recovery_proof(doc, a, kernel)
+            && (organizational_designator(right) || proposed_body.is_some())
+        {
+            // Complete agreed subject coordination, never the word 'et'
+            // inside a single compound organization.
+            return Some(vec![pair.source.kernel, kernel]);
+        }
         if separator == "," && left.split_whitespace().count() >= 2 && proof.is_some() {
             return Some(proof.into_iter().collect());
         }
@@ -510,11 +534,19 @@ fn split_proof(
         return None;
     }
     let right_proof = direct_role(doc, b).or_else(|| index.anchor(doc, b));
-    let local_title = direct_role(doc, b);
+    if let Some(proof) = clause_transition(doc, index, a, b, gap) {
+        return Some(proof);
+    }
+    if separator == ","
+        && let (Some(left), Some(right)) = (document_agent(doc, a), document_actor(doc, index, b))
+    {
+        return Some(vec![left, right]);
+    }
     // Either an explicit local title after a completed clause, or a clear
     // sentence boundary with fully parsed names and a lexical documentary cue.
     let starts_new_clause = separator.starts_with('.')
-        || separator
+        || gap
+            .trim()
             .strip_prefix('(')
             .and_then(|s| s.split_once(")."))
             .is_some_and(|(role, _)| {
@@ -530,13 +562,6 @@ fn split_proof(
         && left.split_whitespace().count() >= 2
         && right.split_whitespace().count() >= 2
         && (right_proof.is_some() || index.anchor(doc, a).is_some()))
-        || (gap.contains('.')
-            && local_title.is_some()
-            && separator.split_whitespace().all(|s| {
-                s == "me"
-                    || s.chars()
-                        .all(|c| c.is_lowercase() || matches!(c, '.' | ',' | '\'' | '’'))
-            }))
         || (separator == ","
             && left.split_whitespace().count() >= 2
             && right.split_whitespace().count() >= 2
@@ -551,6 +576,154 @@ fn split_proof(
         );
     }
     None
+}
+
+/// Narrow clause transitions where all bytes between the readings have
+/// a syntactic interpretation, not a blanket "drop the middle" operation.
+fn clause_transition(
+    doc: &Document,
+    index: &EvidenceIndex<'_>,
+    left: Reading,
+    right: Reading,
+    gap: &str,
+) -> Option<Vec<Span>> {
+    let (closing, opening) = gap.split_once('.')?;
+    if opening.contains([';', '!', '?', '/', '(', ')', ':']) {
+        return None;
+    }
+    let previous = closing.trim();
+    let next = opening.trim().trim_end_matches('.').to_lowercase();
+    let title = matches!(
+        next.as_str(),
+        "m" | "me" | "mme" | "mlle" | "madame" | "monsieur" | "maître"
+    );
+    let opening_ok = next.is_empty()
+        || title
+        || matches!(
+            next.as_str(),
+            "la note de" | "le courrier de" | "la déclaration de"
+        );
+    if !opening_ok {
+        return None;
+    }
+    let word = |c: char| c.is_alphabetic() || c.is_whitespace() || matches!(c, '-' | '\'' | '’');
+    if !(previous.is_empty()
+        || previous
+            .strip_prefix('(')
+            .and_then(|x| x.strip_suffix(')'))
+            .is_some_and(|x| {
+                x.chars().all(|c| word(c) && !c.is_uppercase())
+                    && matches!(
+                        x,
+                        "régisseur"
+                            | "régisseuse"
+                            | "rapporteur"
+                            | "rapporteure"
+                            | "témoin"
+                            | "greffier"
+                            | "greffière"
+                            | "expert"
+                            | "experte"
+                            | "représentant"
+                            | "représentante"
+                            | "mandataire"
+                    )
+            })
+        || title
+            && matches!(
+                previous,
+                "ne vaut pas accord"
+                    | "ne vaut pas renonciation"
+                    | "ne constitue pas un accord"
+                    | "n’a pas signé"
+                    | "n'a pas signé"
+            ))
+    {
+        return None;
+    }
+    let left_role = document_agent(doc, left)
+        .or_else(|| direct_role(doc, left))
+        .or_else(|| qualified_local_form(doc, left))
+        .or_else(|| documentary_pair(doc, index, left).map(|p| p.source.kernel))
+        .or_else(|| {
+            index
+                .recovery_proof(doc, left, doc.span(left.span.end, right.span.start).ok()?)
+                .map(|p| p.source.kernel)
+        })?;
+    let right_role = direct_role(doc, right)
+        .or_else(|| qualified_local_form(doc, right))
+        .or_else(|| documentary_pair(doc, index, right).map(|p| p.source.kernel))
+        .or_else(|| document_actor(doc, index, right))?;
+    Some(vec![left_role, right_role])
+}
+
+fn document_agent(doc: &Document, reading: Reading) -> Option<Span> {
+    let (line, left, _) = context(doc, reading.span);
+    let prefix = left.trim_end();
+    let core = prefix.strip_suffix(" par")?;
+    let verb = core.split_whitespace().next_back()?;
+    if !matches!(
+        verb.to_lowercase().as_str(),
+        "visé"
+            | "visée"
+            | "transmis"
+            | "transmise"
+            | "signé"
+            | "signée"
+            | "adressé"
+            | "adressée"
+            | "établi"
+            | "établie"
+            | "approuvé"
+            | "approuvée"
+    ) {
+        return None;
+    }
+    let value = doc.slice(reading.span).ok()?;
+    (person_form(value) && value.split_whitespace().count() >= 2)
+        .then(|| {
+            doc.span(line + core.len() - verb.len(), line + prefix.len())
+                .ok()
+        })
+        .flatten()
+}
+
+fn document_actor(doc: &Document, index: &EvidenceIndex<'_>, reading: Reading) -> Option<Span> {
+    let (_, left, right) = context(doc, reading.span);
+    let end = left.trim_end();
+    if !(end.is_empty() || end.ends_with(['.', ',', ';', ':'])) {
+        return None;
+    }
+    let text = doc.slice(reading.span).ok()?;
+    if !person_form(text) || text.split_whitespace().count() < 2 {
+        return None;
+    }
+    let right = right.trim_start();
+    let clause = right.chars().take(100).collect::<String>();
+    let verb = clause
+        .strip_prefix(", pour ")
+        .and_then(|rep| rep.split_once(','))
+        .and_then(|(body, after)| organization_form(body).then_some(after.trim_start()))
+        .unwrap_or(&clause);
+    let predicate = verb.split_whitespace().next()?;
+    if !matches!(
+        predicate,
+        "déclare"
+            | "confirme"
+            | "soutient"
+            | "précise"
+            | "distingue"
+            | "conteste"
+            | "signe"
+            | "atteste"
+            | "présente"
+    ) {
+        return None;
+    }
+    let start = reading.span.end + context(doc, reading.span).2.len() - right.len();
+    let pos = right.find(predicate)?;
+    let kernel = doc.span(start + pos, start + pos + predicate.len()).ok()?;
+    index.recovery_proof(doc, reading, kernel).map(|_| kernel)
 }
 
 // A grammatical role is not a detection. A repeated spelling by itself
@@ -682,7 +855,7 @@ fn role_compatible(doc: &Document, reading: Reading) -> Option<Span> {
 }
 
 /// Initial singular actor + explicit (unmodelled) organizational constituent
-/// + inflected plural predicate. The whole region is the proof kernel;
+/// and an inflected plural predicate. The whole region is the proof kernel;
 /// a lexical 'et' or a plural word elsewhere is not sufficient.
 fn coordination_kernel(doc: &Document, first: Span) -> Option<Span> {
     let (_, _, right) = context(doc, first);
@@ -1138,6 +1311,38 @@ mod tests {
         row
     }
 
+    #[test]
+    fn splits_only_a_complete_explainable_transition_not_an_intermediate_identifier() {
+        for (middle, expected) in [
+            (" ne vaut pas accord. Me ", 2),
+            (" réf. 1938. Me ", 1),
+            (" et SAS des Ailes. Me ", 1),
+            (" (Pièce médicale) . Me ", 1),
+        ] {
+            let text = format!("Mme Lise Colbert témoigne.\nLise{middle}Rochard annexe la pièce.");
+            let doc = Document::new(text);
+            let start = doc.text().rfind("Lise").unwrap();
+            let end = doc.text().find("Rochard").unwrap() + "Rochard".len();
+            let whole = doc.span(start, end).unwrap();
+            let original = at(&doc, whole, "full_name", Source::Neural);
+            let short = at(
+                &doc,
+                doc.span(start, start + "Lise".len()).unwrap(),
+                "first_name",
+                Source::Neural,
+            );
+            let right = obs(&doc, "Rochard", "last_name", Source::Neural);
+            let anchor = obs(&doc, "Lise Colbert", "full_name", Source::Neural);
+            let got =
+                analyze_with_signals(&doc, &[original], &[], &[short, right, anchor]).unwrap();
+            let between = got
+                .mentions()
+                .iter()
+                .filter(|m| intersects(m.span, whole))
+                .count();
+            assert_eq!(between, expected, "{middle}");
+        }
+    }
     #[test]
     fn nominative_arbitration_preserves_same_spelling_with_a_different_role() {
         let doc=Document::new("Zoé Ancre-Rivage déclare être témoin.\nUne copie est signée par Zoé.\nLa société Zoé transmet sa facture.".into());

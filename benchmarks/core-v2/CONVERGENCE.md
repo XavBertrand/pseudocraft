@@ -378,3 +378,72 @@ Tri/indexation des lectures O(N log N), interrogation par début de plage et voi
 Rejeu Linux hors ligne, sept répétitions à chaud du même exécutable pour les six dossiers : **50.2 ms** de médiane au total (41.8–63.5 ms), **25.7 ms** cumulés dans le moteur. Compilation non incluse. Résultats identiques hors chronométrage. Rustfmt, Clippy strict et 26 tests Rust passent localement.
 
 Pour V2.2, conserver les propositions et leurs sources pour étudier les rapprochements et mesurer les décisions ou gestes réellement nécessaires. Un nouveau cycle V2.1 éventuel devrait d’abord examiner le potentiel générique des sujets coordonnés et des catégories ambiguës, sans présupposer l’identité ni ouvrir l’export. La décision appartient au prochain jalon ; rien n’est engagé ici.
+
+## Quatrième cycle : essais 16–20
+
+Entrée figée : [`794d6cc`](https://github.com/XavBertrand/pseudocraft/tree/794d6cc657078c6dc2bd62c70fc49bc7c33a6372). Même capture, mêmes six dossiers, mêmes seuils, annotations, protections indépendantes et loss. Code isolé ; aucune inférence, liaison produit, donnée réelle ni résolution d’identité.
+
+| Essai | FN | FP | Invariants touchés | Lignes | Loss | Précision exacte | Rappel exact | Critiques couvertes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Socle Core V2 | 137 | 477 | 373 | 1 032 | 8 664 | 53,78 % | 80,20 % | 530/545 |
+| S2 historique | 137 | 223 | 130 | 766 | 5 438 | 71,34 % | 80,20 % | 530/545 |
+| 1 | 137 | 455 | 351 | 1010 | 8378 | 54,95 % | 80,20 % | 530/545 |
+| 2 | 137 | 431 | 327 | 986 | 8066 | 56,29 % | 80,20 % | 530/545 |
+| 3 | 136 | 430 | 327 | 986 | 8042 | 56,39 % | 80,35 % | 531/545 |
+| 4 | 136 | 379 | 276 | 935 | 7379 | 59,47 % | 80,35 % | 531/545 |
+| 5 | 136 | 379 | 276 | 935 | 7379 | 59,47 % | 80,35 % | 531/545 |
+| 6 | 136 | 318 | 215 | 874 | 6586 | 63,62 % | 80,35 % | 531/545 |
+| 7 | 135 | 317 | 215 | 874 | 6562 | 63,73 % | 80,49 % | 532/545 |
+| 8 | 133 | 315 | 215 | 874 | 6514 | 63,96 % | 80,78 % | 532/545 |
+| 9 | 112 | 294 | 215 | 874 | 6010 | 66,36 % | 83,82 % | 532/545 |
+| 10 | 111 | 294 | 215 | 875 | 5991 | 66,40 % | 83,96 % | 533/545 |
+| 11 | 111 | 204 | 125 | 785 | 4821 | 74,01 % | 83,96 % | 533/545 |
+| 12 | 101 | 199 | 125 | 790 | 4606 | 74,81 % | 85,40 % | 533/545 |
+| 13 | 89 | 187 | 125 | 790 | 4318 | 76,33 % | 87,14 % | 533/545 |
+| 14 | 82 | 180 | 125 | 790 | 4150 | 77,22 % | 88,15 % | 533/545 |
+| 15 | 68 | 182 | 125 | 806 | 3894 | 77,42 % | 90,17 % | 543/545 |
+| 16 | 66 | 180 | 125 | 806 | 3846 | 77,67 % | 90,46 % | 545/545 |
+| 17 | 66 | 135 | 80 | 761 | 3261 | 82,26 % | 90,46 % | 545/545 |
+| 18 | 66 | 115 | 60 | 741 | 3001 | 84,48 % | 90,46 % | 545/545 |
+| 19 | 59 | 108 | 60 | 741 | 2833 | 85,43 % | 91,47 % | 545/545 |
+| 20 | 51 | 104 | 60 | 745 | 2661 | 86,04 % | 92,63 % | 545/545 |
+
+### Essais retenus et contre-exemples
+
+| Essai | Mesure et règle de décision | Lignes ACC-01 / 02 / 03 / 04 / 05 / 06 |
+|---|---|---:|
+| 16 | Retenu. **−48**. Deux civilités retirées et deux prénoms critiques récupérés. Nom court attesté hors de la cible, acteur avec un second constituant organisationnel et prédicat au pluriel. Ni conjonction seule ni intégrité d’un score ne suffisent. Défend contre l’auto-corroboration, l’accord singulier, le rôle organisationnel et la coordination d’objets. | 250 / 392 / 142 / 6 / 8 / 8 |
+| 17 | Retenu. **−585**, **−45** lignes : 22 CalendarLinkedDate, 23 TechnicalRecordDate. Les rôles techniques et reprises calendaires ancrées sont admis ; aucun montant supplémentaire préservé dans ce corpus. Rémunérations, comptes, montants hors dispositif sans preuve de rôle, dates médicales et reprises à antécédent différent restent soumis à revue. | 238 / 370 / 131 / 6 / 8 / 8 |
+| 18 | Retenu. **−260**, **−20** lignes : 4 documented_exhibit_reference, 13 explicit_department_code, 2 explicit_exhibit_heading, 1 explicit_folio_index. Le texte propose un rôle, la famille de catégories ne contrôle que sa compatibilité. Interdit la préservation en cas de preuve indépendante, de rôle personnel contradictoire ou d’expiration sans en-tête de page attesté. | 218 / 370 / 131 / 6 / 8 / 8 |
+| 19 | Retenu. **−168**, **7 exacts supplémentaires**, aucune variation de revue. Les mêmes attestations et les mêmes contre-indices instruisent le bornage et la catégorie. Un conflit non résolu garde le candidat initial ; une graphie identique n’implique jamais une identité commune. | 218 / 370 / 131 / 6 / 8 / 8 |
+| 20 | Retenu. **−172**, **8 exacts supplémentaires** et **+4** lignes. Quatre fusions décomposées. Deux propositions disjointes doivent avoir des fonctions compatibles, séparées par une transition contrôlée. Un contre-exemple de tiers organisationnel dans le séparateur a entraîné le resserrement de la règle avant qualification. | 218 / 373 / 132 / 6 / 8 / 8 |
+
+Aucun essai significatif rejeté. Les cinq mécanismes ont baissé la loss. Arrêt après l’essai 20 ; pas de plafond global ni de plateau établi. Les deux objectifs relatifs à S2 sont atteints sur ces témoins : environ **51 % de loss en moins** et **21 lignes de moins**.
+
+### Décomposition de la revue et du résidu
+
+| Nature de la ligne | Total |
+|---|---:|
+| Mention sensible exacte | 641 |
+| Représentation incorrecte recouvrant du sensible | 36 |
+| Intersection avec un invariant | 60 |
+| Faux positif autonome | 8 |
+| Total | 745 |
+
+Chaque ligne est comptée une seule fois : la présence de sensible prime sur l’invariant. Les mentions correctes, les représentations imparfaites du sensible et les invariants n’appellent pas la même correction. La densité est de **40,2 lignes pour 1 000 mots** ; les décisions réelles et les gestes ne sont pas mesurés.
+
+**Aucune omission critique géométrique** (545/545) sur ce corpus. Les deux plages initialement absentes du dossier ACC-03 sont couvertes dès l’essai 16, puis conservées. Les 51 FN exacts restants incluent 17 erreurs de catégorie à bornes exactes, 13 erreurs de bornes à catégorie compatible, 5 mixtes, 8 sans plage retenue mais avec une trace amont, 8 sans trace recouvrante enregistrée. Un faux négatif exact ne signifie pas toujours absence de couverture.
+
+### Indépendance et limites de sécurité
+
+- Une attestation est une paire **occurrence / noyau grammatical en octets UTF-8**. Les attestations de deux rôles concurrents sur la même forme ne sont pas résolues par un vote. Les preuves combinées vérifient que l’occurrence source, son noyau, la cible et son noyau n’intersectent pas les composantes correspondantes de l’autre preuve ; deux fenêtres indistinctes ne peuvent pas se servir d’attestations différentes. L’index conserve les attestations séparées et n’apprend jamais de la sortie ni d’une suggestion. Le rapport enregistre les paires et leurs dépendances quand utilisées pour les corrections nominatives et les récupérations.
+- Pour chaque essai, comparaison au socle et au dernier accepté ; vérification directe essai 15 → 20. Aucun octet critique perdu par occurrence, aucun recul sur les 14 plages des regex indépendantes capturées, mandats courriel identiques. Aucune préservation ne touche une vérité sensible ou une protection automatique historique capturée.
+- Le rejeu évalue les candidats avant revue. Il ne valide ni la confidentialité après export, ni l’intégralité des règles produit, ni les performances hors de ces dossiers.
+
+### Complexité et suite
+
+Le cycle affine l’index immuable : ensembles d’attestations par graphie/catégorie (insertion et consultation ordonnées), noyaux syntaxiques locaux, concurrence commune entre corrections de catégorie et de bornes, chemins de conservation séparés. Les fusions restent binaires, avec un plafond de 24 lectures locales ; les parcours de conflits restent quadratiques au pire. Pas de nouvelle phase neuronale ni de rapprochement d’identité.
+
+Sept rejeux Linux à chaud, avec réseau bloqué, identiques hors chronométrage : **52.1 ms** médianes de bout en bout pour six dossiers (39.7–103.2 ms), **28.6 ms** cumulées dans le moteur. Compilation exclue. Rustfmt, Clippy strict et 31 tests locaux passent.
+
+Le dernier essai montre encore un gain générique, mais le benchmark partagé est un corpus de développement. Je recommanderais de qualifier le gel sur un lot indépendant avant une nouvelle série de règles. Les 60 invariants restants et les erreurs de représentation sont des gisements distincts. En ergonomie, les 641 lignes correctes ne doivent pas être retirées pour réduire la file : les 81 identités certaines et les 678 occurrences nominatives recensées par Astra justifient d’étudier ensuite le regroupement et les gestes réels. Aucun travail V2.2 ni nouveau lot n’est engagé ici.
