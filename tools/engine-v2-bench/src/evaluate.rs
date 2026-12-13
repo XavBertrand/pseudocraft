@@ -123,6 +123,40 @@ pub fn evaluate<'a>(gold: &'a Gold, rows: impl IntoIterator<Item = Row<'a>>) -> 
     quality
 }
 
+#[derive(Debug, Default, Serialize)]
+pub struct ResidualErrors {
+    exact_category: usize,
+    bounds_same_category: usize,
+    bounds_and_category: usize,
+    no_overlap_but_detected_upstream: usize,
+    no_overlap_in_recorded_inputs: usize,
+}
+
+/// Disjoint FN buckets, matched only after the engine has emitted its rows.
+pub fn residual_errors(gold: &Gold, rows: &[Row<'_>], upstream: &[Row<'_>]) -> ResidualErrors {
+    let mut result = ResidualErrors::default();
+    for target in gold.spans.iter().filter(|s| s.status == "sensitive") {
+        let overlaps = |row: &Row<'_>| row.start < target.end && target.start < row.end;
+        let same_bounds = |row: &Row<'_>| row.start == target.start && row.end == target.end;
+        let same_category = |row: &Row<'_>| row.category == target.category;
+        if rows.iter().any(|r| same_bounds(r) && same_category(r)) {
+            continue;
+        }
+        if rows.iter().any(same_bounds) {
+            result.exact_category += 1;
+        } else if rows.iter().any(|r| same_category(r) && overlaps(r)) {
+            result.bounds_same_category += 1;
+        } else if rows.iter().any(overlaps) {
+            result.bounds_and_category += 1;
+        } else if upstream.iter().any(overlaps) {
+            result.no_overlap_but_detected_upstream += 1;
+        } else {
+            result.no_overlap_in_recorded_inputs += 1;
+        }
+    }
+    result
+}
+
 #[derive(Debug, Serialize)]
 pub struct CriticalDelta {
     start: usize,

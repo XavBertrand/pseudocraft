@@ -335,7 +335,12 @@ fn micros(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
+fn run(
+    corpus: &Path,
+    capture_path: &Path,
+    comparison: bool,
+    previous: Option<&Value>,
+) -> Result<Value> {
     let total = Instant::now();
     if fs::metadata(capture_path)?.len() > 32 * 1024 * 1024 {
         return Err("capture exceeds the benchmark reader's 32 MiB limit".into());
@@ -370,6 +375,19 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     {
         return Err("unrecognized S2 pack, label schema or Linux CPU runtime".into());
     }
+    if let Some(previous) = previous
+        && (previous["report_version"] != 1
+            || previous["capture_sha256"] != sha(&capture_bytes)
+            || previous["corpus_manifest_sha256"] != sha(MANIFEST.as_bytes())
+            || previous["safety_pass"] != true
+            || !previous["documents"].as_array().is_some_and(|docs| {
+                docs.iter()
+                    .map(|d| d["id"].as_str().unwrap_or_default())
+                    .eq(DOC_IDS)
+            }))
+    {
+        return Err("previous report is not an accepted replay of the same frozen inputs".into());
+    }
     let manifest: Manifest = serde_json::from_str(MANIFEST)?;
     if !manifest.documents.iter().map(|d| d.id.as_str()).eq(DOC_IDS) {
         return Err("unrecognized frozen corpus manifest".into());
@@ -382,6 +400,7 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     let mut proposed_delta = 0isize;
     let mut review_count = 0;
     let mut convergence = convergence::Convergence::new()?;
+    let mut safety_pass = true;
     for (fixture, expected) in capture.documents.iter().zip(&manifest.documents) {
         if fixture.source_sha256 != expected.sha256 {
             return Err(format!(
@@ -445,6 +464,39 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
         let potential = evaluate::evaluate(&gold, rows.iter().copied());
         let baseline = fixture.entities.iter().map(Entity::row).collect::<Vec<_>>();
         let critical_losses = evaluate::critical_losses(&gold, &baseline, &rows);
+        let upstream = fixture
+            .neural
+            .iter()
+            .chain(&fixture.entities)
+            .map(Entity::row)
+            .collect::<Vec<_>>();
+        let residual = evaluate::residual_errors(&gold, &rows, &upstream);
+        let candidate_geometry = rows
+            .iter()
+            .map(|r| (r.start, r.end))
+            .collect::<BTreeSet<_>>();
+        let previous_critical_losses = previous
+            .map(|p| -> Result<_> {
+                let last = &p["documents"][reports.len()];
+                let geometry: BTreeSet<(usize, usize)> =
+                    serde_json::from_value(last["candidate_geometry"].clone())?;
+                if geometry.is_empty() && last["core_v2_unresolved_mentions"]["predictions"] != 0 {
+                    return Err("previous report has missing candidate geometry".into());
+                }
+                let previous_rows = geometry
+                    .into_iter()
+                    .map(|(start, end)| {
+                        doc.span(start, end)?;
+                        Ok(Row {
+                            start,
+                            end,
+                            category: "",
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(evaluate::critical_losses(&gold, &previous_rows, &rows))
+            })
+            .transpose()?;
         let preserved = analysis
             .mentions()
             .iter()
@@ -479,13 +531,11 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
             .iter()
             .filter(|row| row.status == "sensitive" && intersects_preserved(row.start, row.end))
             .count();
-        if !critical_losses.is_empty()
-            || sensitive_preserved != 0
-            || suspect_historical_intersections != 0
-        {
-            return Err(format!("{}: privacy regression: {} critical byte losses, {} sensitive overlaps with preservation, {} overlaps with historical automatic protection",
-                fixture.id, critical_losses.len(), sensitive_preserved, suspect_historical_intersections).into());
-        }
+        let dossier_safety_pass = critical_losses.is_empty()
+            && previous_critical_losses.as_ref().is_none_or(Vec::is_empty)
+            && sensitive_preserved == 0
+            && suspect_historical_intersections == 0;
+        safety_pass &= dossier_safety_pass;
         let stats = analysis.stats();
         review_count += stats.unresolved_reviews;
         let historic = &fixture.historical_replay;
@@ -529,7 +579,11 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
             "projected_neural_candidates": neuronal,
             "core_v2_unresolved_mentions": potential,
             "reference_sensitive_mentions": potential.reference,
+            "candidate_geometry":candidate_geometry,
+            "residual_sensitive_errors":residual,
+            "safety_pass":dossier_safety_pass,
             "critical_coverage_loss_vs_foundation": critical_losses,
+            "critical_coverage_loss_vs_previous": previous_critical_losses,
             "native_evidence_rows_before_s2_projection": fixture.neural.len(),
             "gliner2_windows":fixture.windows_examined,
             "historic_replay_pre_review": {
@@ -584,6 +638,8 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     )?;
     Ok(json!({
         "report_version":1,
+        "safety_pass":safety_pass,
+        "compared_previous":previous.is_some(),
         "convergence":convergence,
         "scope":"synthetic TXT / deterministic shadow, not qualification or export",
         "capture_sha256":sha(&capture_bytes),
@@ -623,12 +679,32 @@ fn main() -> Result<()> {
     let capture = args
         .next()
         .map_or_else(|| PathBuf::from(DEFAULT_CAPTURE), PathBuf::from);
-    if args.next().is_some() {
-        return Err("usage: pseudocraft-bench replay|compare [corpus-dir] [capture.json]".into());
-    }
-    let report = run(&corpus, &capture, comparison)?;
+    let previous = if let Some(flag) = args.next() {
+        if flag != "--previous" {
+            return Err("expected optional --previous <previous-report.json>".into());
+        }
+        let path = PathBuf::from(args.next().ok_or("missing previous report path")?);
+        if args.next().is_some() {
+            return Err("too many arguments".into());
+        }
+        Some(serde_json::from_slice(&fs::read(path)?)?)
+    } else {
+        None
+    };
+    let report = run(&corpus, &capture, comparison, previous.as_ref())?;
     convergence::print_table(&report["convergence"]);
     println!("{}", serde_json::to_string_pretty(&report)?);
+    if report["safety_pass"] != true {
+        let rejected = report["documents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|doc| doc["safety_pass"] == false)
+            .filter_map(|doc| doc["id"].as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!("privacy gate rejected: {rejected}; full diagnostic on stdout").into());
+    }
     Ok(())
 }
 

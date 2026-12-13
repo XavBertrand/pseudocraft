@@ -76,3 +76,20 @@ réparties 2 / 11 / 9 / 0 / 0 / 0 (ACC-01 à ACC-06) : 54,5 lignes pour 1 000
 mots, soit 2,1 % de moins que le socle, mais 31,9 % de plus que S2 historique.
 Ce ne sont pas 22 décisions utilisateur observées. La comparaison porte sur
 des candidats, non une nouvelle preuve de non-fuite après export.
+
+### Consigner un essai rejeté
+
+Pour comparer aussi la couverture au dernier essai accepté, conserver son JSON
+du même corpus et ajouter `--previous chemin/essai-accepte.json` à la commande
+`compare` directe. Le garde vérifie les empreintes des entrées, les six dossiers,
+le verdict sécurité précédent et les bornes UTF-8. Il déclare séparément les
+pertes par rapport au socle et par rapport au précédent. L'absence de rapport
+précédent est explicitement indiquée, pas assimilée à une comparaison réussie.
+
+Un refus de sécurité renvoie toujours une erreur et un code de sortie non nul,
+mais la commande directe produit le rapport et le tableau complets, y compris
+les autres dossiers. Les métriques d'un refus ne sont pas un gain retenu.
+Les faux négatifs sont ventilés par catégorie exacte erronée, bornes erronées
+avec ou sans catégorie correcte, et absence de recouvrement en sortie, avec
+ou sans observation amont enregistrée. Ce dernier comptage n'établit pas à lui
+seul qu'un candidat était au-dessus du seuil ou exploitable.
