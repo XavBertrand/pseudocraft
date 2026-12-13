@@ -592,6 +592,11 @@ fn run(
             }))
             })
             .collect::<Vec<_>>();
+        let proposal_decisions = analysis.mentions().iter().filter_map(|m| m.proposal.as_ref().map(|p| json!({
+            "span":[m.span.start(),m.span.end()], "categories": m.categories,
+            "previous":p.previous.map(|s| [s.start(),s.end()]), "reason":format!("{:?}",p.reason),
+            "documentary_spans":p.documentary_spans.iter().map(|s| [s.start(),s.end()]).collect::<Vec<_>>(),
+        }))).collect::<Vec<_>>();
         let nominations = analysis
             .mentions()
             .iter()
@@ -681,7 +686,7 @@ fn run(
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"corroborated_recoveries":corroborated_recoveries,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"proposals":proposal_decisions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"corroborated_recoveries":corroborated_recoveries,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us

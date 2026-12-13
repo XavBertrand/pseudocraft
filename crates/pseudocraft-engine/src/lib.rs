@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+mod proposals;
 pub use admission::{DocumentaryEvidence, DocumentaryRole};
+pub use proposals::{ProposalDecision, ProposalReason};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -221,6 +223,7 @@ pub struct Mention {
     pub sensitivity: Sensitivity,
     pub preservation_reason: Option<PreservationReason>,
     pub documentary_evidence: Option<DocumentaryEvidence>,
+    pub proposal: Option<ProposalDecision>,
     pub protection_reason: Option<ProtectionReason>,
     pub initial_extension: Option<InitialExtension>,
     pub boundary_competition: Option<BoundaryCompetition>,
@@ -319,6 +322,9 @@ pub fn analyze_with_signals(
         Ok(())
     }
 
+    for row in raw {
+        validate(doc, row)?;
+    }
     let mut native_by_start: Vec<_> = (0..native.len()).collect();
     for row in native {
         validate(doc, &row.observation)?;
@@ -342,6 +348,7 @@ pub fn analyze_with_signals(
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
             documentary_evidence: None,
+            proposal: None,
             protection_reason: None,
             initial_extension: None,
             boundary_competition: None,
@@ -484,9 +491,11 @@ pub fn analyze_with_signals(
         });
     }
 
+    let index = proposals::EvidenceIndex::new(doc, observations, native, raw);
+    proposals::reconcile(doc, &index, &mut mentions);
+
     let mut recovered: BTreeMap<Span, Vec<usize>> = BTreeMap::new();
     for (index, row) in raw.iter().enumerate() {
-        validate(doc, row)?;
         if row.source != Source::Neural
             || !matches!(
                 row.label.as_deref(),
@@ -531,6 +540,7 @@ pub fn analyze_with_signals(
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
             documentary_evidence: None,
+            proposal: None,
             protection_reason: None,
             initial_extension: None,
             boundary_competition: None,
@@ -546,6 +556,12 @@ pub fn analyze_with_signals(
     mentions.sort_by_key(|m| (m.span, m.kind));
     for (i, m) in mentions.iter_mut().enumerate() {
         m.id = MentionId(i);
+        m.native_evidence = native_by_start
+            [..native_by_start.partition_point(|&j| native[j].observation.span.start < m.span.end)]
+            .iter()
+            .copied()
+            .filter(|&j| native[j].observation.span.end > m.span.start)
+            .collect();
     }
 
     let mut leftmost_overlap_end = 0;

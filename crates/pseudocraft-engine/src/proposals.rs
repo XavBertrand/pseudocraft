@@ -1,0 +1,560 @@
+//! Deterministic alternatives to the incumbent geometry. Model outputs supply
+//! hypotheses, not votes. An edit must bring independent documentary proof.
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{
+    Document, Kind, Mention, NativeEvidence, Observation, Source, Span, business_category,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProposalReason {
+    DistinctDocumentRoles,
+    DocumentedCategory,
+    DocumentedOrganizationBounds,
+    ContextualRecovery,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProposalDecision {
+    pub previous: Option<Span>,
+    pub documentary_spans: Vec<Span>,
+    pub reason: ProposalReason,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Reading {
+    span: Span,
+    category: Category,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Category {
+    Person,
+    Organization,
+}
+
+impl Category {
+    fn from_label(label: &str) -> Option<Self> {
+        match business_category(label) {
+            "person" => Some(Self::Person),
+            "organization" => Some(Self::Organization),
+            _ => None,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Organization => "organization",
+        }
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Self::Person => Kind::Person,
+            Self::Organization => Kind::Organization,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Proposal {
+    parts: Vec<Reading>,
+    proof: Vec<Span>,
+    reason: ProposalReason,
+}
+
+pub(crate) struct EvidenceIndex {
+    readings: Vec<Reading>,
+    independent: Vec<Span>,
+    anchors: BTreeMap<String, BTreeMap<Category, Span>>,
+}
+
+impl EvidenceIndex {
+    pub(crate) fn new(
+        doc: &Document,
+        projected: &[Observation<'_>],
+        native: &[NativeEvidence<'_>],
+        raw: &[Observation<'_>],
+    ) -> Self {
+        let all = projected
+            .iter()
+            .chain(native.iter().map(|n| &n.observation))
+            .chain(raw);
+        let mut readings = BTreeSet::new();
+        let mut independent = Vec::new();
+        for row in all {
+            if row.source != Source::Neural {
+                independent.push(row.span);
+            } else if let Some(category) = row.label.as_deref().and_then(Category::from_label) {
+                readings.insert(Reading {
+                    span: row.span,
+                    category,
+                });
+            }
+        }
+        let mut anchors = BTreeMap::<String, BTreeMap<Category, Span>>::new();
+        for reading in &readings {
+            let Some(proof) = direct_role(doc, *reading) else {
+                continue;
+            };
+            let Ok(value) = doc.slice(reading.span) else {
+                continue;
+            };
+            let mut forms = vec![value];
+            if reading.category == Category::Person {
+                let tokens: Vec<_> = value.split_whitespace().collect();
+                if let [first, .., last] = tokens.as_slice() {
+                    if name_token(first, false) {
+                        forms.push(first);
+                    }
+                    if name_token(last, false) {
+                        forms.push(last);
+                    }
+                }
+            }
+            for form in forms {
+                anchors
+                    .entry(form.to_lowercase())
+                    .or_default()
+                    .entry(reading.category)
+                    .or_insert(proof);
+            }
+        }
+        Self {
+            readings: readings.into_iter().collect(),
+            independent,
+            anchors,
+        }
+    }
+
+    fn within(&self, span: Span) -> impl Iterator<Item = Reading> + '_ {
+        let from = self.readings.partition_point(|r| r.span.start < span.start);
+        self.readings[from..]
+            .iter()
+            .copied()
+            .take_while(move |r| r.span.start < span.end)
+            .filter(move |r| r.span.end <= span.end)
+    }
+
+    fn independent_overlap(&self, span: Span) -> bool {
+        self.independent.iter().any(|&s| intersects(s, span))
+    }
+
+    fn anchor(&self, doc: &Document, reading: Reading) -> Option<Span> {
+        let key = doc.slice(reading.span).ok()?.to_lowercase();
+        let categories = self.anchors.get(&key)?;
+        if categories.len() != 1 {
+            return None;
+        }
+        categories.get(&reading.category).copied()
+    }
+}
+
+fn intersects(a: Span, b: Span) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+fn name_token(token: &str, allow_initial: bool) -> bool {
+    let core = if allow_initial {
+        token.strip_suffix('.').unwrap_or(token)
+    } else {
+        token
+    };
+    let valid_chars = core
+        .chars()
+        .all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'));
+    core.starts_with(char::is_uppercase)
+        && core.ends_with(char::is_alphabetic)
+        && valid_chars
+        && if core != token {
+            core.chars().count() == 1
+        } else {
+            core.chars().count() > 1
+        }
+}
+
+fn person_form(s: &str) -> bool {
+    let tokens: Vec<_> = s.split_whitespace().collect();
+    (1..=5).contains(&tokens.len())
+        && tokens.last().is_some_and(|s| name_token(s, false))
+        && tokens.first().is_some_and(|s| name_token(s, true))
+        && tokens.iter().all(|s| {
+            name_token(s, true) || matches!(*s, "de" | "du" | "des" | "le" | "la" | "van" | "von")
+        })
+        && !s.contains(['\n', '\r'])
+}
+
+fn organization_form(s: &str) -> bool {
+    let tokens: Vec<_> = s.split_whitespace().collect();
+    (2..=10).contains(&tokens.len())
+        && tokens.first().is_some_and(|s| name_token(s, false))
+        && tokens.last().is_some_and(|s| name_token(s, false))
+        && tokens.iter().all(|s| {
+            name_token(s, false)
+                || matches!(
+                    *s,
+                    "de" | "du" | "des" | "la" | "le" | "les" | "et" | "d’" | "d'"
+                )
+        })
+        && !s.contains(['\n', '\r'])
+}
+
+fn complete(doc: &Document, span: Span) -> bool {
+    let joins = |c: char| {
+        c.is_alphanumeric()
+            || matches!(
+                c,
+                '-' | '\'' | '’' | '_' | '\u{200c}' | '\u{200d}' | '\u{0300}'..='\u{036f}'
+            )
+    };
+    !doc.text()[..span.start]
+        .chars()
+        .next_back()
+        .is_some_and(joins)
+        && !doc.text()[span.end..].chars().next().is_some_and(joins)
+}
+
+fn context(doc: &Document, span: Span) -> (usize, &str, &str) {
+    let left = doc.text()[..span.start]
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default();
+    let right = doc.text()[span.end..]
+        .split('\n')
+        .next()
+        .unwrap_or_default();
+    (span.start - left.len(), left, right)
+}
+
+fn direct_role(doc: &Document, reading: Reading) -> Option<Span> {
+    let s = doc.slice(reading.span).ok()?;
+    if !complete(doc, reading.span) {
+        return None;
+    }
+    let (_, left, right) = context(doc, reading.span);
+    let prefix = left.trim_end();
+    let role = prefix
+        .split_whitespace()
+        .next_back()
+        .unwrap_or_default()
+        .to_lowercase();
+    let offset = prefix.len().checked_sub(role.len()).unwrap_or_default();
+    if reading.category == Category::Person
+        && person_form(s)
+        && matches!(
+            role.as_str(),
+            "m." | "mme"
+                | "mme."
+                | "mlle"
+                | "mlle."
+                | "monsieur"
+                | "madame"
+                | "mademoiselle"
+                | "me"
+                | "me."
+                | "maître"
+        )
+        && left.ends_with(char::is_whitespace)
+    {
+        return doc
+            .span(reading.span.start - left.len() + offset, reading.span.end)
+            .ok();
+    }
+    let next = right.trim_start().to_lowercase();
+    if reading.category == Category::Organization
+        && organization_form(s)
+        && (legal_form(s)
+            || next.starts_with("intervient comme organisme ")
+            || matches!(
+                role.as_str(),
+                "société" | "association" | "fondation" | "entreprise"
+            ) && left.ends_with(char::is_whitespace))
+    {
+        return doc.span(reading.span.start, reading.span.end).ok();
+    }
+    None
+}
+
+fn legal_form(s: &str) -> bool {
+    matches!(
+        s.split_whitespace().next(),
+        Some(
+            "Société"
+                | "Association"
+                | "Fondation"
+                | "Entreprise"
+                | "SAS"
+                | "SARL"
+                | "SASU"
+                | "SCI"
+        )
+    )
+}
+
+fn split_proposals(doc: &Document, index: &EvidenceIndex, original: Span) -> Vec<Proposal> {
+    let candidates: Vec<_> = index
+        .within(original)
+        .filter(|r| r.span != original && complete(doc, r.span))
+        .collect();
+    // Bound comparison within an unusually dense overlap neighbourhood.
+    // Abstain rather than choosing an incomplete set.
+    if candidates.len() > 24 {
+        return Vec::new();
+    }
+    let mut alternatives = Vec::new();
+    for &a in &candidates {
+        if a.span.start != original.start {
+            continue;
+        }
+        for &b in &candidates {
+            if b.span.end != original.end || a.span.end >= b.span.start {
+                continue;
+            }
+            let gap = doc
+                .span(a.span.end, b.span.start)
+                .expect("validated ordered points");
+            let separator = doc.slice(gap).expect("validated");
+            if let Some(mut proof) = split_proof(doc, index, a, b, separator) {
+                proof.push(gap);
+                alternatives.push(Proposal {
+                    parts: vec![a, b],
+                    proof,
+                    reason: ProposalReason::DistinctDocumentRoles,
+                });
+            }
+        }
+    }
+    alternatives
+}
+
+fn split_proof(
+    doc: &Document,
+    index: &EvidenceIndex,
+    a: Reading,
+    b: Reading,
+    gap: &str,
+) -> Option<Vec<Span>> {
+    let left = doc.slice(a.span).ok()?;
+    let right = doc.slice(b.span).ok()?;
+    let separator = gap.trim().to_lowercase();
+    if gap.contains(['\n', '\r'])
+        || gap.chars().count() > 45
+        || !gap.chars().all(|c| !c.is_numeric())
+    {
+        return None;
+    }
+    if a.category == Category::Person
+        && person_form(left)
+        && b.category == Category::Organization
+        && organization_form(right)
+    {
+        let proof = direct_role(doc, b).or_else(|| index.anchor(doc, b));
+        if separator == ", pour" && left.split_whitespace().count() >= 2 {
+            // The explicit representation preposition distinguishes the
+            // natural person from the represented body; no identity is set.
+            return Some(proof.into_iter().collect());
+        }
+        if separator == "et"
+            && legal_form(right)
+            && (left.split_whitespace().count() >= 2 || index.anchor(doc, a).is_some())
+            && ["ont ", "sont "]
+                .iter()
+                .any(|verb| context(doc, b.span).2.trim_start().starts_with(verb))
+        {
+            return Some(proof.into_iter().chain(index.anchor(doc, a)).collect());
+        }
+        if separator == "," && left.split_whitespace().count() >= 2 && proof.is_some() {
+            return Some(proof.into_iter().collect());
+        }
+    }
+    if a.category != Category::Person
+        || b.category != Category::Person
+        || !person_form(left)
+        || !person_form(right)
+    {
+        return None;
+    }
+    let right_proof = direct_role(doc, b).or_else(|| index.anchor(doc, b));
+    let local_title = direct_role(doc, b);
+    // Either an explicit local title after a completed clause, or a clear
+    // sentence boundary with fully parsed names and a lexical documentary cue.
+    let starts_new_clause = separator.starts_with('.')
+        || separator
+            .strip_prefix('(')
+            .and_then(|s| s.split_once(")."))
+            .is_some_and(|(role, _)| {
+                !role.is_empty()
+                    && role
+                        .chars()
+                        .all(|c| c.is_lowercase() || c.is_whitespace() || c == '-')
+            });
+    let following = separator.rsplit('.').next().unwrap_or_default().trim();
+    let just_bridge = matches!(following, "" | "la note de");
+    if (starts_new_clause
+        && just_bridge
+        && left.split_whitespace().count() >= 2
+        && right.split_whitespace().count() >= 2
+        && (right_proof.is_some() || index.anchor(doc, a).is_some()))
+        || (gap.contains('.')
+            && local_title.is_some()
+            && separator.split_whitespace().all(|s| {
+                s == "me"
+                    || s.chars()
+                        .all(|c| c.is_lowercase() || matches!(c, '.' | ',' | '\'' | '’'))
+            }))
+        || (separator == ","
+            && left.split_whitespace().count() >= 2
+            && right.split_whitespace().count() >= 2
+            && index.anchor(doc, a).is_some()
+            && right_proof.is_some())
+    {
+        return Some(
+            right_proof
+                .into_iter()
+                .chain(index.anchor(doc, a))
+                .collect(),
+        );
+    }
+    None
+}
+
+/// An edit is accepted only when there is one distinct reading for the
+/// incumbent and its footprint is independent of every other proposed edit.
+/// All choices see the same immutable originals.
+pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Vec<Mention>) {
+    let mut choices = Vec::new();
+    for (i, incumbent) in mentions.iter().enumerate() {
+        let span = incumbent.span;
+        if index.independent_overlap(span)
+            || incumbent.initial_extension.is_some()
+            || incumbent.boundary_competition.is_some()
+            || incumbent.nominative_validation.is_some()
+            || incumbent.category_reason.is_some()
+            || incumbent.evidence.is_empty()
+            || !matches!(incumbent.categories.as_slice(), [c] if c == "person" || c == "organization")
+        {
+            continue;
+        }
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, m)| i != j && intersects(m.span, span))
+        {
+            continue;
+        }
+        let alternatives = split_proposals(doc, index, span);
+        if let [only] = alternatives.as_slice() {
+            choices.push((i, only.clone()));
+        }
+    }
+    for (i, choice) in choices.into_iter().rev() {
+        let old = &mentions[i];
+        let decision = ProposalDecision {
+            previous: Some(old.span),
+            documentary_spans: choice.proof,
+            reason: choice.reason,
+        };
+        let parts: Vec<_> = choice
+            .parts
+            .into_iter()
+            .map(|reading| {
+                let mut next = old.clone();
+                next.span = reading.span;
+                next.kind = reading.category.kind();
+                next.categories = vec![reading.category.label().into()];
+                next.proposal = Some(decision.clone());
+                next
+            })
+            .collect();
+        mentions.splice(i..i + 1, parts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Sensitivity, analyze_with_signals};
+
+    fn obs<'a>(doc: &'a Document, surface: &str, label: &str, source: Source) -> Observation<'a> {
+        let start = doc.text().find(surface).unwrap();
+        at(
+            doc,
+            doc.span(start, start + surface.len()).unwrap(),
+            label,
+            source,
+        )
+    }
+
+    fn at<'a>(doc: &'a Document, span: Span, label: &str, source: Source) -> Observation<'a> {
+        let kind = Category::from_label(label).map_or(Kind::Other, Category::kind);
+        let mut row = doc.observe(span, kind, source, Some(0.05)).unwrap();
+        row.label = Some(label.into());
+        row
+    }
+
+    #[test]
+    fn splits_only_unambiguous_binary_roles_and_keeps_original_provenance() {
+        let left = "Zoé Derval";
+        let right = "Association des Verres Bleus";
+        for (sep, expected) in [
+            (", pour ", 2),
+            (" et ", 1),
+            (" / ", 1),
+            (", ID-203991, ", 1),
+        ] {
+            let combined = format!("{left}{sep}{right}");
+            let doc = Document::new(format!("{combined}, confirme la réception."));
+            let incumbent = obs(&doc, &combined, "person_name", Source::Neural);
+            let first = obs(&doc, left, "full_name", Source::Neural);
+            let second = obs(&doc, right, "organization_name", Source::Neural);
+            let result = analyze_with_signals(&doc, &[incumbent], &[], &[first, second]).unwrap();
+            assert_eq!(result.mentions().len(), expected, "{sep}");
+            if expected == 2 {
+                for part in result.mentions() {
+                    let decision = part.proposal.as_ref().unwrap();
+                    assert_eq!(doc.slice(decision.previous.unwrap()).unwrap(), combined);
+                    assert_eq!(part.evidence, [0]);
+                    assert_eq!(part.sensitivity, Sensitivity::Unresolved);
+                    assert!(!decision.documentary_spans.is_empty());
+                }
+            }
+        }
+        let doc = Document::new(
+            "Zoé Derval, pour Association des Verres Bleus, confirme la réception.".into(),
+        );
+        let incumbent = obs(
+            &doc,
+            "Zoé Derval, pour Association des Verres Bleus",
+            "person_name",
+            Source::Neural,
+        );
+        let rule = obs(&doc, "pour", "account_id", Source::Rule);
+        let first = obs(&doc, "Zoé Derval", "full_name", Source::Neural);
+        let second = obs(
+            &doc,
+            "Association des Verres Bleus",
+            "organization_name",
+            Source::Neural,
+        );
+        assert!(
+            analyze_with_signals(&doc, &[incumbent, rule], &[], &[first, second])
+                .unwrap()
+                .mentions()
+                .iter()
+                .all(|m| m.proposal.is_none())
+        );
+    }
+
+    #[test]
+    fn company_name_with_and_or_a_person_component_does_not_split_on_shape_alone() {
+        let doc = Document::new("Michel Brume et Fils Transports a comparu.".into());
+        let all = "Michel Brume et Fils Transports";
+        let incumbent = obs(&doc, all, "organization_name", Source::Neural);
+        let first = obs(&doc, "Michel Brume", "full_name", Source::Neural);
+        let second = obs(&doc, "Fils Transports", "organization_name", Source::Neural);
+        let result = analyze_with_signals(&doc, &[incumbent], &[], &[first, second]).unwrap();
+        assert_eq!(doc.slice(result.mentions()[0].span).unwrap(), all);
+        assert_eq!(result.mentions().len(), 1);
+    }
+}
