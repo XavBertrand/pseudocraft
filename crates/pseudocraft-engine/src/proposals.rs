@@ -88,6 +88,7 @@ type Anchors = BTreeMap<String, BTreeMap<Category, BTreeSet<Attestation>>>;
 struct Proposal {
     parts: Vec<Reading>,
     proof: Vec<Span>,
+    pair: Option<Corroboration>,
     reason: ProposalReason,
 }
 
@@ -452,6 +453,7 @@ fn split_proposals(doc: &Document, index: &EvidenceIndex, original: Span) -> Vec
                 alternatives.push(Proposal {
                     parts: vec![a, b],
                     proof,
+                    pair: None,
                     reason: ProposalReason::DistinctDocumentRoles,
                 });
             }
@@ -838,6 +840,46 @@ pub(crate) fn recover(
         });
     }
 }
+fn documentary_pair(
+    doc: &Document,
+    index: &EvidenceIndex<'_>,
+    reading: Reading,
+) -> Option<Corroboration> {
+    let target = role_compatible(doc, reading)?;
+    index.recovery_proof(doc, reading, target)
+}
+
+fn inverted_nominal_argument(doc: &Document, reading: Reading) -> Option<Span> {
+    if reading.category != Category::Person {
+        return None;
+    }
+    let surface = doc.slice(reading.span).ok()?;
+    let t: Vec<_> = surface.split_whitespace().collect();
+    if !matches!(t.as_slice(),[a,b] if a.chars().filter(|c|c.is_alphabetic()).all(char::is_uppercase) &&
+        a.contains('-') && name_token(b,false) && b.chars().skip(1).all(char::is_lowercase))
+    {
+        return None;
+    }
+    let (_, left, _) = context(doc, reading.span);
+    let ended = left.trim_end();
+    let preceded = ended.strip_suffix(" à")?;
+    let verb = preceded.split_whitespace().next_back()?;
+    if !matches!(
+        verb.to_lowercase().as_str(),
+        "adressé"
+            | "adressée"
+            | "transmis"
+            | "transmise"
+            | "remis"
+            | "remise"
+            | "notifié"
+            | "notifiée"
+    ) {
+        return None;
+    }
+    role_compatible(doc, reading)
+}
+
 fn category_proposals(doc: &Document, index: &EvidenceIndex, incumbent: &Mention) -> Vec<Proposal> {
     if !matches!(incumbent.categories.as_slice(), [c] if matches!(c.as_str(), "person" | "city" | "organization" | "court_name"))
     {
@@ -851,44 +893,21 @@ fn category_proposals(doc: &Document, index: &EvidenceIndex, incumbent: &Mention
     for reading in choices {
         let local = direct_role(doc, reading);
         let mut proof = Vec::new();
+        let mut pair = None;
         if let Some(span) = local {
             proof.push(span);
-        } else if let (Some(anchor), Some(target)) =
-            (index.anchor(doc, reading), role_compatible(doc, reading))
-        {
-            proof.extend([anchor, target]);
+        } else if let Some(witness) = documentary_pair(doc, index, reading) {
+            proof.extend([witness.source.kernel, witness.target.kernel]);
+            pair = Some(witness);
+        } else if let Some(kernel) = inverted_nominal_argument(doc, reading) {
+            proof.push(kernel);
         } else {
-            // Inverted printed surname followed by a first name has a local
-            // recipient argument; it is not just two capitalized place names.
-            let inverted = doc.slice(reading.span).is_ok_and(|s| {
-                let t: Vec<_> = s.split_whitespace().collect();
-                matches!(t.as_slice(), [a,b] if a.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase) &&
-                    a.contains('-') && name_token(b,false) && b.chars().skip(1).all(char::is_lowercase))
-            });
-            if reading.category != Category::Person || !inverted {
-                continue;
-            }
-            let (_, left, _) = context(doc, reading.span);
-            let tokens: Vec<_> = left
-                .split_whitespace()
-                .rev()
-                .take(2)
-                .map(str::to_lowercase)
-                .collect();
-            if !matches!(tokens.as_slice(), [to, act] if to=="à" && matches!(act.as_str(),
-                "adressé" | "adressée" | "transmis" | "transmise" | "remis" | "remise" | "notifié" | "notifiée"))
-            {
-                continue;
-            }
-            if let Some(context) = role_compatible(doc, reading) {
-                proof.push(context);
-            } else {
-                continue;
-            }
+            continue;
         }
         endorsed.push(Proposal {
             parts: vec![reading],
             proof,
+            pair,
             reason: ProposalReason::DocumentedCategory,
         });
     }
@@ -947,25 +966,22 @@ fn organization_bounds(
                 continue;
             }
         }
-        let mut proof = Vec::new();
-        if let Some(local) = direct_role(doc, reading) {
-            proof.push(local);
-        } else if let Some(local) = role_compatible(doc, reading) {
-            if let Some(anchor) = index.anchor(doc, reading) {
-                proof.extend([anchor, local]);
-            } else if organizational_designator(value) && value.split_whitespace().count() >= 3 {
-                // A formal institutional head + local issuer/actor syntax,
-                // never a mere prefix match to a coincidentally shared suffix.
-                proof.push(local);
-            } else {
-                continue;
-            }
+        let (proof, pair) = if let Some(local) = direct_role(doc, reading) {
+            (vec![local], None)
+        } else if let Some(witness) = documentary_pair(doc, index, reading) {
+            (
+                vec![witness.source.kernel, witness.target.kernel],
+                Some(witness),
+            )
+        } else if let Some(local) = qualified_local_form(doc, reading) {
+            (vec![local], None)
         } else {
             continue;
-        }
+        };
         choices.push(Proposal {
             parts: vec![reading],
             proof,
+            pair,
             reason: ProposalReason::DocumentedOrganizationBounds,
         });
     }
@@ -1039,9 +1055,17 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
             };
         if alternatives.is_empty() {
             alternatives = category_proposals(doc, index, incumbent);
-        }
-        if alternatives.is_empty() {
-            alternatives = organization_bounds(doc, index, incumbent);
+            let mut bounds = organization_bounds(doc, index, incumbent);
+            if let ([exact], [full]) = (alternatives.as_slice(), bounds.as_slice())
+                && exact.parts[0].category == full.parts[0].category
+                && full.parts[0].span.start <= exact.parts[0].span.start
+                && exact.parts[0].span.end <= full.parts[0].span.end
+            {
+                // Both readings support the same category, and the complete
+                // locally corroborated form also covers the exact hypothesis.
+                alternatives.clear();
+            }
+            alternatives.append(&mut bounds);
         }
         if let [only] = alternatives.as_slice() {
             let area = footprint(span, only);
@@ -1073,7 +1097,7 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
         let decision = ProposalDecision {
             previous: Some(old.span),
             documentary_spans: choice.proof,
-            corroboration: None,
+            corroboration: choice.pair,
             reason: choice.reason,
         };
         let parts: Vec<_> = choice
@@ -1114,6 +1138,30 @@ mod tests {
         row
     }
 
+    #[test]
+    fn nominative_arbitration_preserves_same_spelling_with_a_different_role() {
+        let doc=Document::new("Zoé Ancre-Rivage déclare être témoin.\nUne copie est signée par Zoé.\nLa société Zoé transmet sa facture.".into());
+        let target_p = doc.text().match_indices("Zoé").nth(1).unwrap().0;
+        let target_o = doc.text().rfind("Zoé").unwrap();
+        let span_p = doc.span(target_p, target_p + "Zoé".len()).unwrap();
+        let span_o = doc.span(target_o, target_o + "Zoé".len()).unwrap();
+        let incumbent = [
+            at(&doc, span_p, "city", Source::Neural),
+            at(&doc, span_o, "city", Source::Neural),
+        ];
+        let raw = [
+            obs(&doc, "Zoé Ancre-Rivage", "full_name", Source::Neural),
+            at(&doc, span_p, "first_name", Source::Neural),
+            at(&doc, span_o, "first_name", Source::Neural),
+        ];
+        let got = analyze_with_signals(&doc, &incumbent, &[], &raw).unwrap();
+        let p = got.mentions().iter().find(|m| m.span == span_p).unwrap();
+        let o = got.mentions().iter().find(|m| m.span == span_o).unwrap();
+        assert_eq!(p.categories, ["person"]);
+        assert!(p.proposal.as_ref().unwrap().corroboration.is_some());
+        assert_eq!(o.categories, ["city"]);
+        assert!(got.mentions().iter().all(|m| m.identity.is_none()));
+    }
     #[test]
     fn coordination_requires_an_external_role_and_a_plural_predicate() {
         for (sentence, expected) in [
