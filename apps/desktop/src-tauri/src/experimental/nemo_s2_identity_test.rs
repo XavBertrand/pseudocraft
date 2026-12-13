@@ -319,6 +319,7 @@ fn s2_public_identity_review_qualification() {
                 continue;
             }
         };
+        resolver_wall_micros += u128::from(plan.s2_identity_elapsed_micros);
         add_identity_count(&mut counts, "review_ready_documents", 1);
         let pending = draft.report().identifier_reviews();
         assert_eq!(pending.len(), plan.pending.len());
