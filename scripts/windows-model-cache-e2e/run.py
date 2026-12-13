@@ -289,6 +289,27 @@ def nemo_eval_cache(args, driver):
                   status()["contextual"]["nemo_profile"] == "legal_fr")
             readiness.eventually(1200, s2_ready, "S0 fallback lost the cached model")
             native_review(False, "s0")
+        if args.legal_acceptance:
+            check("legal acceptance requires the offline standard-account scenario",
+                  args.phase == "offline" and args.medium_token is not None)
+            select({"automatic_downloads": True, "nemo_profile": "experimental_s2",
+                    "nemo_llm_enabled": False, "detection_engine": "nemo",
+                    "inference_device": "cpu", "contextual_enabled": False,
+                    "augmentation_enabled": False})
+            check("S2 acceptance preferences were not retained",
+                  status()["contextual"]["nemo_profile"] == "experimental_s2")
+            legal_spec = spec_from_file_location(
+                "windows_legal_acceptance", ROOT / "scripts/windows-legal-acceptance/run.py")
+            legal = module_from_spec(legal_spec)
+            legal_spec.loader.exec_module(legal)
+            try:
+                legal.exercise(args, driver, ROOT / "acceptance/ACC-01.txt",
+                               ROOT / "acceptance/ACC-01.json")
+            except (Failure, RuntimeError, OSError, ValueError, KeyError) as error:
+                # The standard-account wrapper only relays this fixed status;
+                # no traceback, locator, annotation or content is uploaded.
+                legal.evidence(args, failure_type=type(error).__name__, passed=False)
+                raise Failure("native Windows legal acceptance ACC-01 failed") from None
         return paths
 
     paths = {}
@@ -461,12 +482,15 @@ def main():
     parser.add_argument("--all-models", action="store_true")
     parser.add_argument("--nemo-eval", action="store_true")
     parser.add_argument("--s2", action="store_true")
+    parser.add_argument("--legal-acceptance", action="store_true")
     parser.add_argument("--backend", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--phase", choices=("cold", "offline"), required=True)
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     if args.s2 and (not args.nemo_eval or args.backend != "cpu"):
         parser.error("--s2 requires the isolated CPU NeMo scenario")
+    if args.legal_acceptance and (not args.s2 or args.phase != "offline"):
+        parser.error("--legal-acceptance requires the offline S2 scenario")
     check("requires an ephemeral hosted Windows runner",
           os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true"
           and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")

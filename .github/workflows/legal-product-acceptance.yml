@@ -1,0 +1,174 @@
+name: Acceptation fonctionnelle · juridique FR
+on:
+  pull_request:
+    branches: [develop]
+    paths:
+      - '.github/workflows/legal-product-acceptance.yml'
+      - 'benchmarks/legal-fr-acceptance/**'
+      - 'docs/functional-acceptance.md'
+      - 'scripts/windows-model-cache-e2e/**'
+      - 'scripts/windows-legal-acceptance/**'
+      - 'scripts/windows-webview-e2e/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Materialize the same fictional documents twice
+        run: |
+          python -B benchmarks/legal-fr-acceptance/corpus.py build --out "$RUNNER_TEMP/accept-a"
+          python -B benchmarks/legal-fr-acceptance/corpus.py build --out "$RUNNER_TEMP/accept-b"
+          diff -rq "$RUNNER_TEMP/accept-a" "$RUNNER_TEMP/accept-b"
+          python -B -m unittest discover -s benchmarks/legal-fr-acceptance -p 'test_*.py'
+
+  native:
+    name: Moteur Rust réel · ${{ matrix.revision }}
+    needs: corpus
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: develop
+            sha: 1aeb67545bd7e5f0f34f7b537db7d541a3f1343b
+          - revision: pr46
+            sha: 6f69bcc4d4b572995e11433fd6a0eb474b0d14f8
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Run import, review, guarded export and exact restoration
+        shell: pwsh
+        run: |
+          ./suite/benchmarks/legal-fr-acceptance/run-native-ci.ps1 -Source ./engine -Revision ${{ matrix.revision }} -ReportDirectory ./acceptance-aggregates
+      - name: Archive verdicts, never documents or exports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: legal-acceptance-native-${{ matrix.revision }}
+          path: acceptance-aggregates/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-product:
+    name: Interface Windows réelle · S2 PR 46
+    needs: corpus
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      CANDIDATE_SHA: 6f69bcc4d4b572995e11433fd6a0eb474b0d14f8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: '6f69bcc4d4b572995e11433fd6a0eb474b0d14f8'
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Build and verify the untouched CPU Windows portable
+        shell: pwsh
+        working-directory: engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE_SHA) { throw 'Unexpected engine revision.' }
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          ./scripts/build-portable-windows.ps1 -Backend cpu -S2 -PythonExe (Get-Command python.exe).Source
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          ./scripts/test-portable-eval-windows.ps1 -Backend cpu
+      - name: Qualify the long scenario through real WebView2 with network blocked
+        shell: pwsh
+        working-directory: engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
+          $corpus = Join-Path $env:RUNNER_TEMP 'acceptance-corpus'
+          python -B ../suite/benchmarks/legal-fr-acceptance/corpus.py build --out $corpus
+          $overlay = @(
+              'scripts/windows-model-cache-e2e/run-ci.ps1',
+              'scripts/windows-model-cache-e2e/run.py',
+              'scripts/windows-webview-e2e/native-dialog.ps1',
+              'scripts/windows-legal-acceptance/run.py'
+          )
+          foreach ($script in $overlay) {
+              New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script) | Out-Null
+              Copy-Item -LiteralPath (Join-Path '../suite' $script) -Destination $script
+          }
+          ./scripts/windows-model-cache-e2e/run-ci.ps1 -Application $app -NemoEval -Backend cpu -S2 `
+            -LegalAcceptanceFixture (Join-Path $corpus 'ACC-01.txt')
+      - name: Archive UI verdict only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: legal-acceptance-ui
+          path: engine/target/legal-acceptance-webview.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  comparison:
+    name: Verdict produit · corpus juridique
+    if: always() && !cancelled()
+    needs: [corpus, native, windows-product]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: legal-acceptance-native-*
+          path: reports
+          merge-multiple: true
+      - name: Produce the comparative report and enforce the candidate gates
+        env:
+          NATIVE_VERDICT: ${{ needs.native.result }}
+          UI_VERDICT: ${{ needs.windows-product.result }}
+        run: |
+          set -o pipefail
+          python -B benchmarks/legal-fr-acceptance/corpus.py build --out "$RUNNER_TEMP/acceptance-corpus"
+          python -B benchmarks/legal-fr-acceptance/compare.py --reports reports --corpus "$RUNNER_TEMP/acceptance-corpus" --output aggregation/comparative.json | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$NATIVE_VERDICT" = success
+          test "$UI_VERDICT" = success
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: legal-product-comparative-verdict
+          path: aggregation/comparative.json
+          if-no-files-found: warn
+          retention-days: 30

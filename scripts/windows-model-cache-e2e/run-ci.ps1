@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval, [switch]$S2, [ValidateSet("cpu", "cuda")] [string]$Backend = "cuda")
+param([Parameter(Mandatory)][string]$Application, [switch]$AllModels, [switch]$NemoEval, [switch]$S2, [string]$LegalAcceptanceFixture, [ValidateSet("cpu", "cuda")] [string]$Backend = "cuda")
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
@@ -7,6 +7,7 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or
 }
 $app = (Get-Item -LiteralPath $Application).FullName
 if ($S2 -and (!$NemoEval -or $Backend -ne 'cpu')) { throw 'S2 requires the standard-account CPU NeMo scenario.' }
+if ($LegalAcceptanceFixture -and !$S2) { throw 'Legal acceptance requires the isolated S2 scenario.' }
 if ($AllModels -and $NemoEval) { throw 'Qualification modes are mutually exclusive.' }
 $scenario = if ($S2) { 'nemo-s2' } elseif ($NemoEval) { 'nemo-evaluation' } elseif ($AllModels) { 'all-models' } else { 'default-no-llm' }
 $work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + $scenario + '-' + [Guid]::NewGuid().ToString('N'))
@@ -88,6 +89,7 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
             $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or
             $_ -match '^PASS: native Windows cache (cold|offline); expected model hashes verified$' -or
             $_ -match '^PASS: native NeMo review \([a-z0-9_, -]+\), stages=\[[a-z0-9_'', ]+\]$' -or
+            $_ -ceq 'PASS: native Windows legal acceptance ACC-01' -or
             $_ -match '^PASS: S2 portable model selection and CPU execution \((cold|offline)\)$' -or
             $_ -match '^Native cache (cold|offline): staged app processes after startup failure: (\d+|unavailable)$'
         } | Write-Host
@@ -180,6 +182,25 @@ try {
         }
     }
 
+    if ($LegalAcceptanceFixture) {
+        $pin = '470d733f65ab9a344a8b495d87176353ed071d5d41d948ef7c7dd88a92504257'
+        $pinnedInput = Get-Item -LiteralPath $LegalAcceptanceFixture
+        if ($pinnedInput.Name -cne 'ACC-01.txt' -or $pinnedInput.PSIsContainer -or
+            ($pinnedInput.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            (Get-FileHash -LiteralPath $pinnedInput.FullName).Hash -ine $pin) {
+            throw 'The acceptance TXT is not the pinned fictional ACC-01 fixture.'
+        }
+        $gold = Get-Item -LiteralPath ([IO.Path]::ChangeExtension($pinnedInput.FullName, 'json'))
+        if ($gold.PSIsContainer -or ($gold.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or
+            (Get-FileHash -LiteralPath $gold.FullName).Hash -ine 'fabb2b5fd736521b21cc29935c2321733a765f39a3dc4dd23a0ac969f7cd83c5') {
+            throw 'The acceptance annotations are not the pinned fictional ACC-01 oracle.'
+        }
+        $acceptanceScript = Join-Path $harness 'scripts/windows-legal-acceptance'
+        $acceptanceFixture = Join-Path $harness 'acceptance'
+        New-Item -ItemType Directory -Path $acceptanceScript,$acceptanceFixture | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts/windows-legal-acceptance/run.py') -Destination $acceptanceScript
+        Copy-Item -LiteralPath $pinnedInput.FullName,$gold.FullName -Destination $acceptanceFixture
+    }
     $probe = Join-Path $PSScriptRoot 'run.py'
     $artifactScratch = Join-Path $work 'cache-evidence'
     New-Item -ItemType Directory -Path $artifactScratch | Out-Null
@@ -221,8 +242,22 @@ try {
         ($rule | Get-NetFirewallApplicationFilter).Program -ine $app) {
         throw 'The staged application is not covered by the offline rule.'
     }
-    Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
-        '--evidence', $evidence) + $probeOptions) -Phase 'offline'
+    $offlineOptions = @($probeOptions)
+    if ($LegalAcceptanceFixture) { $offlineOptions += '--legal-acceptance' }
+    try {
+        Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
+            '--evidence', $evidence) + $offlineOptions) -Phase 'offline'
+    } finally {
+        if ($LegalAcceptanceFixture) {
+            $uiProof = Join-Path $artifactScratch 'legal-acceptance-webview.json'
+            if (Test-Path -LiteralPath $uiProof -PathType Leaf) {
+                Copy-Item -LiteralPath $uiProof -Destination 'target/legal-acceptance-webview.json'
+            } else {
+                @{schema = 1; document = 'ACC-01'; stage = 'native_probe_not_completed'; passed = $false} |
+                    ConvertTo-Json | Set-Content -LiteralPath 'target/legal-acceptance-webview.json' -Encoding utf8NoBOM
+            }
+        }
+    }
     if ($S2) {
         # Transfer only the three pinned public model files to the native
         # qualification tests before deleting the disposable Windows profile.
