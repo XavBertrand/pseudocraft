@@ -220,3 +220,43 @@ pub(crate) fn published_email_rule(
                 && row.arbitration == "published"
         })
 }
+
+/// Two competing boundaries for an inverted printed addressee. A geographic
+/// reading of the first token is kept separately; the geometry step changes no category.
+pub(crate) fn inverted_addressee(doc: &Document, left: Span, right: Span) -> Option<Span> {
+    let source = doc.text();
+    let gap = source.get(left.end..right.start)?;
+    if gap.is_empty()
+        || !gap
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '\u{a0}' | '\u{202f}'))
+    {
+        return None;
+    }
+    let surname = doc.slice(left).ok()?;
+    let given = doc.slice(right).ok()?;
+    if surname.split('-').count() < 2
+        || !surname
+            .split('-')
+            .all(|part| !part.is_empty() && part.chars().all(char::is_uppercase))
+        || !given.starts_with(char::is_uppercase)
+        || !given.chars().skip(1).all(char::is_lowercase)
+        || given.chars().count() < 2
+    {
+        return None;
+    }
+    let context = source.get(..left.start)?.rsplit('\n').next()?;
+    let words: Vec<_> = context
+        .split_whitespace()
+        .rev()
+        .take(2)
+        .map(str::to_lowercase)
+        .collect();
+    if !matches!(words.as_slice(), [to, verb]
+        if to == "à" && matches!(verb.as_str(), "transmis" | "transmise" | "remis" | "remise" |
+            "adressé" | "adressée" | "notifié" | "notifiée"))
+    {
+        return None;
+    }
+    doc.span(left.start, right.end).ok()
+}

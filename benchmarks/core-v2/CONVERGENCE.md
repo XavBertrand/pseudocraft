@@ -216,3 +216,17 @@ critique 531/545. Les 61 préservations supplémentaires (24 / 18 / 19 / 0 / 0 /
 sont toutes des invariants annotés ; zéro perte d'octets critiques vs essai 5
 et socle, zéro chevauchement avec du sensible annoté ou une protection
 automatique historique capturée. Aucun changement de bornage ni de catégorie.
+
+### Essai 7 / 10 : concurrence de bornes sur un destinataire inversé
+
+Une proposition plus large entre en concurrence avec la plage du seul prénom
+quand deux composants contigus et une formule positive de destinataire
+corroborent une forme inversée. On conserve les observations originales, la
+lecture concurrente du composant précédent et l'obligation de revue. Pas de
+changement de catégorie, de rattachement, ni d'extension si une troisième
+plage ou une preuve indépendante entre en conflit.
+
+**Retenu** : une géométrie critique supplémentaire exacte dans ACC-02,
+loss 6 586 → 6 562, revues 874 inchangées (deux lignes en motif
+« concurrence de bornes »), couverture critique 532/545. Zéro recul par
+rapport à l'essai 6, au premier cycle et au socle.

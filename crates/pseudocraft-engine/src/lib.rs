@@ -74,6 +74,12 @@ pub struct InitialExtension {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BoundaryCompetition {
+    pub previous: Span,
+    pub complementary: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     InvalidSpan,
     InvalidScore,
@@ -204,6 +210,7 @@ pub struct Mention {
     pub preservation_reason: Option<PreservationReason>,
     pub protection_reason: Option<ProtectionReason>,
     pub initial_extension: Option<InitialExtension>,
+    pub boundary_competition: Option<BoundaryCompetition>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -311,6 +318,7 @@ pub fn analyze_with_evidence(
             preservation_reason: None,
             protection_reason: None,
             initial_extension: None,
+            boundary_competition: None,
             identity: None,
             categories: evidence
                 .iter()
@@ -361,6 +369,47 @@ pub fn analyze_with_evidence(
         mention.initial_extension = Some(InitialExtension {
             original_surname: original,
         });
+    }
+
+    for i in 1..mentions.len() {
+        let (left, given) = (&mentions[i - 1], &mentions[i]);
+        if given.initial_extension.is_some()
+            || !matches!(given.categories.as_slice(), [c] if c == "person")
+            || !given.evidence.iter().all(|&j| {
+                observations[j].source == Source::Neural
+                    && observations[j].label.as_deref() == Some("first_name")
+            })
+            || !matches!(left.categories.as_slice(), [c] if c == "city" || c == "person")
+            || !left
+                .evidence
+                .iter()
+                .all(|&j| observations[j].source == Source::Neural)
+        {
+            continue;
+        }
+        let Some(expanded) = admission::inverted_addressee(doc, left.span, given.span) else {
+            continue;
+        };
+        let overlaps = |span: Span| span.start < expanded.end && expanded.start < span.end;
+        // The wider proposal is only admissible without a third claim or an
+        // independent overlap; the original observation and companion stay.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, m)| j != i && j != i - 1 && overlaps(m.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && overlaps(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let evidence = BoundaryCompetition {
+            previous: given.span,
+            complementary: left.span,
+        };
+        let given = &mut mentions[i];
+        given.span = expanded;
+        given.boundary_competition = Some(evidence);
     }
 
     let mut leftmost_overlap_end = 0;
@@ -453,6 +502,42 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverted_addressee_expands_geometry_without_deciding_the_companion_category() {
+        for (text, expected) in [
+            ("Remis à DES-RIVES Zoé.", "DES-RIVES Zoé"),
+            ("Près de DES-RIVES Zoé.", "Zoé"),
+            ("Remis à DES-RIVES, Zoé.", "Zoé"),
+        ] {
+            let doc = Document::new(text.into());
+            let left = text.find("DES-RIVES").unwrap();
+            let given = text.find("Zoé").unwrap();
+            let mut a = doc
+                .observe(
+                    doc.span(left, left + 9).unwrap(),
+                    Kind::Other,
+                    Source::Neural,
+                    None,
+                )
+                .unwrap();
+            a.label = Some("city".into());
+            let mut b = doc
+                .observe(
+                    doc.span(given, given + 4).unwrap(),
+                    Kind::Person,
+                    Source::Neural,
+                    None,
+                )
+                .unwrap();
+            b.label = Some("first_name".into());
+            let analysis = analyze(&doc, &[a, b]).unwrap();
+            assert_eq!(doc.slice(analysis.mentions()[1].span), Ok(expected));
+            assert_eq!(analysis.mentions()[0].categories, ["city"]);
+            assert_eq!(analysis.mentions()[1].categories, ["person"]);
+            assert_eq!(analysis.review_items().len(), 2);
+        }
+    }
 
     #[test]
     fn only_a_locally_documented_exhibit_reference_can_be_preserved() {
