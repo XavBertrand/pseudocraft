@@ -1,1 +1,2 @@
-/captures/
+/captures/*
+!/captures/s2-acceptance-v2.json.gz

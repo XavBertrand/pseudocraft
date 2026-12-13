@@ -1,0 +1,1067 @@
+{
+  "capture_sha256": "ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9",
+  "core_v2_unresolved_mentions": {
+    "critical_fully_covered_by_spans": 530,
+    "critical_reference": 545,
+    "exact_false_negative_by_category": {
+      "credit_card": 2,
+      "organization": 58,
+      "person": 77
+    },
+    "exact_false_positive_by_category": {
+      "account_id": 6,
+      "card_expiry": 1,
+      "card_number": 2,
+      "city": 12,
+      "court_name": 6,
+      "date": 192,
+      "drivers_license_number": 1,
+      "employee_id": 6,
+      "monetary_amount": 56,
+      "organization": 38,
+      "person": 40,
+      "postcode": 11,
+      "sensitive_account_id": 82,
+      "state": 24
+    },
+    "exact_geometry_matches": 593,
+    "exact_matches": 555,
+    "explicit_invariants_intersected": 373,
+    "f1_pct": 64.38515081206496,
+    "fully_covered_by_spans": 634,
+    "not_covered_by_spans": 33,
+    "partially_covered_by_spans": 25,
+    "precision_pct": 53.779069767441854,
+    "predictions": 1032,
+    "recall_pct": 80.20231213872833,
+    "reference": 692
+  },
+  "core_v2_unresolved_review_items": 1032,
+  "corpus_manifest_sha256": "3868d85cd216198e2c9948d21596e8af7193b2c7bae86b79bb57811049ee69b1",
+  "detector_profile": "s2_n2_cpu",
+  "detector_revision": "02b698c3ee0b527964795bfaa88ba7e6f7cff5a7",
+  "documents": [
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 299,
+        "observations": 299,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 299,
+        "runtime_us": 103,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 152,
+        "critical_reference": 154,
+        "exact_geometry_matches": 167,
+        "exact_matches": 164,
+        "explicit_invariants_touched": 102,
+        "f1": 0.6520874751491054,
+        "false_negative_by_category": {
+          "credit_card": 1,
+          "organization": 20,
+          "person": 19
+        },
+        "false_positive_by_category": {
+          "account_id": 3,
+          "card_expiry": 1,
+          "card_number": 1,
+          "date": 43,
+          "employee_id": 6,
+          "monetary_amount": 12,
+          "organization": 18,
+          "person": 14,
+          "postcode": 8,
+          "sensitive_account_id": 28,
+          "state": 1
+        },
+        "fully_covered": 184,
+        "not_covered": 7,
+        "partially_covered": 13,
+        "precision": 0.5484949832775919,
+        "predictions": 299,
+        "recall": 0.803921568627451,
+        "reference": 204
+      },
+      "gliner2_windows": 70,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 152,
+          "critical_reference": 154,
+          "exact_geometry_matches": 167,
+          "exact_matches": 164,
+          "explicit_invariants_touched": 47,
+          "f1": 0.7321428571428571,
+          "false_negative_by_category": {
+            "credit_card": 1,
+            "organization": 20,
+            "person": 19
+          },
+          "false_positive_by_category": {
+            "employee_id": 6,
+            "location": 1,
+            "organization": 18,
+            "person": 14,
+            "sensitive_data": 41
+          },
+          "fully_covered": 184,
+          "not_covered": 7,
+          "partially_covered": 13,
+          "precision": 0.6721311475409836,
+          "predictions": 244,
+          "recall": 0.803921568627451,
+          "reference": 204
+        },
+        "historical_replay_us": 48199,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 3,
+        "reason": null,
+        "review_items": 241,
+        "status": "ready"
+      },
+      "id": "ACC-01",
+      "metrics_us": 4212,
+      "native_evidence_rows_before_s2_projection": 1001,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 0,
+        "review_rows": 58
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 152,
+        "critical_reference": 154,
+        "exact_geometry_matches": 170,
+        "exact_matches": 168,
+        "explicit_invariants_touched": 102,
+        "f1": 0.5763293310463122,
+        "false_negative_by_category": {
+          "credit_card": 1,
+          "organization": 19,
+          "person": 16
+        },
+        "false_positive_by_category": {
+          "account_id": 3,
+          "card_expiry": 1,
+          "card_number": 1,
+          "date": 45,
+          "document_date": 13,
+          "employee_id": 6,
+          "expiration_date": 3,
+          "monetary_amount": 12,
+          "organization": 36,
+          "person": 15,
+          "postcode": 9,
+          "sensitive_account_id": 39,
+          "sensitive_date": 3,
+          "state": 6,
+          "transaction_date": 19
+        },
+        "fully_covered": 184,
+        "not_covered": 7,
+        "partially_covered": 13,
+        "precision": 0.44327176781002636,
+        "predictions": 379,
+        "recall": 0.8235294117647058,
+        "reference": 204
+      },
+      "reference_sensitive_mentions": 204
+    },
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 472,
+        "observations": 472,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 472,
+        "runtime_us": 180,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 273,
+        "critical_reference": 276,
+        "exact_geometry_matches": 292,
+        "exact_matches": 270,
+        "explicit_invariants_touched": 152,
+        "f1": 0.6801007556675063,
+        "false_negative_by_category": {
+          "organization": 15,
+          "person": 37
+        },
+        "false_positive_by_category": {
+          "account_id": 2,
+          "city": 12,
+          "court_name": 6,
+          "date": 82,
+          "monetary_amount": 22,
+          "organization": 11,
+          "person": 15,
+          "postcode": 3,
+          "sensitive_account_id": 27,
+          "state": 22
+        },
+        "fully_covered": 310,
+        "not_covered": 3,
+        "partially_covered": 9,
+        "precision": 0.5720338983050848,
+        "predictions": 472,
+        "recall": 0.8385093167701864,
+        "reference": 322
+      },
+      "gliner2_windows": 78,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 273,
+          "critical_reference": 276,
+          "exact_geometry_matches": 290,
+          "exact_matches": 270,
+          "explicit_invariants_touched": 53,
+          "f1": 0.7894736842105263,
+          "false_negative_by_category": {
+            "organization": 15,
+            "person": 37
+          },
+          "false_positive_by_category": {
+            "location": 34,
+            "organization": 11,
+            "person": 15,
+            "sensitive_data": 32
+          },
+          "fully_covered": 308,
+          "not_covered": 9,
+          "partially_covered": 5,
+          "precision": 0.7458563535911602,
+          "predictions": 362,
+          "recall": 0.8385093167701864,
+          "reference": 322
+        },
+        "historical_replay_us": 111071,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 2,
+        "reason": null,
+        "review_items": 360,
+        "status": "ready"
+      },
+      "id": "ACC-02",
+      "metrics_us": 2632,
+      "native_evidence_rows_before_s2_projection": 1627,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 2,
+        "review_rows": 112
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 273,
+        "critical_reference": 276,
+        "exact_geometry_matches": 306,
+        "exact_matches": 298,
+        "explicit_invariants_touched": 152,
+        "f1": 0.6742081447963801,
+        "false_negative_by_category": {
+          "organization": 11,
+          "person": 13
+        },
+        "false_positive_by_category": {
+          "account_id": 2,
+          "city": 15,
+          "court_name": 6,
+          "date": 86,
+          "document_date": 14,
+          "monetary_amount": 23,
+          "organization": 23,
+          "person": 16,
+          "postcode": 3,
+          "sensitive_account_id": 29,
+          "sensitive_date": 4,
+          "state": 27,
+          "transaction_date": 16
+        },
+        "fully_covered": 310,
+        "not_covered": 3,
+        "partially_covered": 9,
+        "precision": 0.5302491103202847,
+        "predictions": 562,
+        "recall": 0.9254658385093167,
+        "reference": 322
+      },
+      "reference_sensitive_mentions": 322
+    },
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 228,
+        "observations": 228,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 228,
+        "runtime_us": 70,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 87,
+        "critical_reference": 97,
+        "exact_geometry_matches": 117,
+        "exact_matches": 105,
+        "explicit_invariants_touched": 107,
+        "f1": 0.5630026809651475,
+        "false_negative_by_category": {
+          "organization": 23,
+          "person": 17
+        },
+        "false_positive_by_category": {
+          "account_id": 1,
+          "date": 57,
+          "monetary_amount": 22,
+          "organization": 9,
+          "person": 7,
+          "sensitive_account_id": 27
+        },
+        "fully_covered": 119,
+        "not_covered": 23,
+        "partially_covered": 3,
+        "precision": 0.4605263157894737,
+        "predictions": 228,
+        "recall": 0.7241379310344828,
+        "reference": 145
+      },
+      "gliner2_windows": 61,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 87,
+          "critical_reference": 97,
+          "exact_geometry_matches": 117,
+          "exact_matches": 105,
+          "explicit_invariants_touched": 28,
+          "f1": 0.7142857142857143,
+          "false_negative_by_category": {
+            "organization": 23,
+            "person": 17
+          },
+          "false_positive_by_category": {
+            "organization": 9,
+            "person": 7,
+            "sensitive_data": 28
+          },
+          "fully_covered": 119,
+          "not_covered": 23,
+          "partially_covered": 3,
+          "precision": 0.7046979865771812,
+          "predictions": 149,
+          "recall": 0.7241379310344828,
+          "reference": 145
+        },
+        "historical_replay_us": 57440,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 2,
+        "reason": null,
+        "review_items": 147,
+        "status": "ready"
+      },
+      "id": "ACC-03",
+      "metrics_us": 556,
+      "native_evidence_rows_before_s2_projection": 654,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 0,
+        "review_rows": 81
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 87,
+        "critical_reference": 97,
+        "exact_geometry_matches": 118,
+        "exact_matches": 106,
+        "explicit_invariants_touched": 107,
+        "f1": 0.4774774774774775,
+        "false_negative_by_category": {
+          "organization": 22,
+          "person": 17
+        },
+        "false_positive_by_category": {
+          "account_id": 1,
+          "date": 59,
+          "document_date": 21,
+          "monetary_amount": 23,
+          "organization": 11,
+          "person": 9,
+          "sensitive_account_id": 28,
+          "sensitive_date": 8,
+          "transaction_date": 33
+        },
+        "fully_covered": 119,
+        "not_covered": 23,
+        "partially_covered": 3,
+        "precision": 0.35451505016722407,
+        "predictions": 299,
+        "recall": 0.7310344827586207,
+        "reference": 145
+      },
+      "reference_sensitive_mentions": 145
+    },
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 9,
+        "observations": 9,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 9,
+        "runtime_us": 7,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 5,
+        "critical_reference": 5,
+        "exact_geometry_matches": 4,
+        "exact_matches": 4,
+        "explicit_invariants_touched": 3,
+        "f1": 0.5333333333333333,
+        "false_negative_by_category": {
+          "person": 2
+        },
+        "false_positive_by_category": {
+          "date": 3,
+          "person": 2
+        },
+        "fully_covered": 6,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.4444444444444444,
+        "predictions": 9,
+        "recall": 0.6666666666666666,
+        "reference": 6
+      },
+      "gliner2_windows": 3,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 5,
+          "critical_reference": 5,
+          "exact_geometry_matches": 4,
+          "exact_matches": 4,
+          "explicit_invariants_touched": 0,
+          "f1": 0.6666666666666666,
+          "false_negative_by_category": {
+            "person": 2
+          },
+          "false_positive_by_category": {
+            "person": 2
+          },
+          "fully_covered": 6,
+          "not_covered": 0,
+          "partially_covered": 0,
+          "precision": 0.6666666666666666,
+          "predictions": 6,
+          "recall": 0.6666666666666666,
+          "reference": 6
+        },
+        "historical_replay_us": 3144,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 1,
+        "reason": null,
+        "review_items": 5,
+        "status": "ready"
+      },
+      "id": "ACC-04",
+      "metrics_us": 22,
+      "native_evidence_rows_before_s2_projection": 36,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 0,
+        "review_rows": 4
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 5,
+        "critical_reference": 5,
+        "exact_geometry_matches": 5,
+        "exact_matches": 5,
+        "explicit_invariants_touched": 3,
+        "f1": 0.5555555555555556,
+        "false_negative_by_category": {
+          "person": 1
+        },
+        "false_positive_by_category": {
+          "date": 3,
+          "document_date": 2,
+          "person": 2
+        },
+        "fully_covered": 6,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.4166666666666667,
+        "predictions": 12,
+        "recall": 0.8333333333333334,
+        "reference": 6
+      },
+      "reference_sensitive_mentions": 6
+    },
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 13,
+        "observations": 13,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 13,
+        "runtime_us": 5,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 7,
+        "critical_reference": 7,
+        "exact_geometry_matches": 7,
+        "exact_matches": 6,
+        "explicit_invariants_touched": 5,
+        "f1": 0.5714285714285714,
+        "false_negative_by_category": {
+          "credit_card": 1,
+          "person": 1
+        },
+        "false_positive_by_category": {
+          "card_number": 1,
+          "date": 4,
+          "person": 1,
+          "state": 1
+        },
+        "fully_covered": 8,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.46153846153846156,
+        "predictions": 13,
+        "recall": 0.75,
+        "reference": 8
+      },
+      "gliner2_windows": 3,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 7,
+          "critical_reference": 7,
+          "exact_geometry_matches": 7,
+          "exact_matches": 6,
+          "explicit_invariants_touched": 1,
+          "f1": 0.7058823529411765,
+          "false_negative_by_category": {
+            "credit_card": 1,
+            "person": 1
+          },
+          "false_positive_by_category": {
+            "location": 1,
+            "person": 1,
+            "sensitive_data": 1
+          },
+          "fully_covered": 8,
+          "not_covered": 0,
+          "partially_covered": 0,
+          "precision": 0.6666666666666666,
+          "predictions": 9,
+          "recall": 0.75,
+          "reference": 8
+        },
+        "historical_replay_us": 4202,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 2,
+        "reason": null,
+        "review_items": 7,
+        "status": "ready"
+      },
+      "id": "ACC-05",
+      "metrics_us": 23,
+      "native_evidence_rows_before_s2_projection": 39,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 0,
+        "review_rows": 6
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 7,
+        "critical_reference": 7,
+        "exact_geometry_matches": 7,
+        "exact_matches": 6,
+        "explicit_invariants_touched": 5,
+        "f1": 0.5217391304347826,
+        "false_negative_by_category": {
+          "credit_card": 1,
+          "person": 1
+        },
+        "false_positive_by_category": {
+          "card_number": 1,
+          "date": 4,
+          "document_date": 1,
+          "person": 1,
+          "state": 1,
+          "transaction_date": 1
+        },
+        "fully_covered": 8,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.4,
+        "predictions": 15,
+        "recall": 0.75,
+        "reference": 8
+      },
+      "reference_sensitive_mentions": 8
+    },
+    {
+      "core_v2": {
+        "after_synthetic_review": null,
+        "business_admission": null,
+        "competing_mentions": 0,
+        "critical_residual": null,
+        "identities_assigned": 0,
+        "identity_coherence": null,
+        "mentions": 11,
+        "observations": 11,
+        "preservation_after_rewrite": null,
+        "replacements_prepared": 0,
+        "restored_exact": null,
+        "review_gestures": null,
+        "review_items": 11,
+        "runtime_us": 3,
+        "sensitive_protected": null
+      },
+      "core_v2_unresolved_mentions": {
+        "critical_fully_covered": 6,
+        "critical_reference": 6,
+        "exact_geometry_matches": 6,
+        "exact_matches": 6,
+        "explicit_invariants_touched": 4,
+        "f1": 0.6666666666666666,
+        "false_negative_by_category": {
+          "person": 1
+        },
+        "false_positive_by_category": {
+          "date": 3,
+          "drivers_license_number": 1,
+          "person": 1
+        },
+        "fully_covered": 7,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.5454545454545454,
+        "predictions": 11,
+        "recall": 0.8571428571428571,
+        "reference": 7
+      },
+      "gliner2_windows": 3,
+      "historic_replay_pre_review": {
+        "candidate_metrics": {
+          "critical_fully_covered": 6,
+          "critical_reference": 6,
+          "exact_geometry_matches": 6,
+          "exact_matches": 6,
+          "explicit_invariants_touched": 1,
+          "f1": 0.8,
+          "false_negative_by_category": {
+            "person": 1
+          },
+          "false_positive_by_category": {
+            "person": 1,
+            "sensitive_data": 1
+          },
+          "fully_covered": 7,
+          "not_covered": 0,
+          "partially_covered": 0,
+          "precision": 0.75,
+          "predictions": 8,
+          "recall": 0.8571428571428571,
+          "reference": 7
+        },
+        "historical_replay_us": 6376,
+        "parity": {
+          "historical_full_report_and_plan": true,
+          "historical_rows": true,
+          "native_evidence": true,
+          "native_final_entities": true,
+          "typed_observations": true
+        },
+        "prepared_automatic_count": 2,
+        "reason": null,
+        "review_items": 6,
+        "status": "ready"
+      },
+      "id": "ACC-06",
+      "metrics_us": 22,
+      "native_evidence_rows_before_s2_projection": 34,
+      "paired_delta_pre_review_geometry_only": {
+        "exact_matches": 0,
+        "fully_covered_by_spans": 0,
+        "review_rows": 5
+      },
+      "projected_neural_candidates": {
+        "critical_fully_covered": 6,
+        "critical_reference": 6,
+        "exact_geometry_matches": 6,
+        "exact_matches": 6,
+        "explicit_invariants_touched": 4,
+        "f1": 0.5217391304347826,
+        "false_negative_by_category": {
+          "person": 1
+        },
+        "false_positive_by_category": {
+          "date": 3,
+          "document_date": 2,
+          "drivers_license_number": 2,
+          "organization": 1,
+          "person": 1,
+          "sensitive_account_id": 1
+        },
+        "fully_covered": 7,
+        "not_covered": 0,
+        "partially_covered": 0,
+        "precision": 0.375,
+        "predictions": 16,
+        "recall": 0.8571428571428571,
+        "reference": 7
+      },
+      "reference_sensitive_mentions": 7
+    }
+  ],
+  "historic_replay_pre_review": {
+    "candidates_on_measured_documents": {
+      "critical_fully_covered_by_spans": 530,
+      "critical_reference": 545,
+      "exact_false_negative_by_category": {
+        "credit_card": 2,
+        "organization": 58,
+        "person": 77
+      },
+      "exact_false_positive_by_category": {
+        "employee_id": 6,
+        "location": 36,
+        "organization": 38,
+        "person": 40,
+        "sensitive_data": 103
+      },
+      "exact_geometry_matches": 591,
+      "exact_matches": 555,
+      "explicit_invariants_intersected": 130,
+      "f1_pct": 75.51020408163265,
+      "fully_covered_by_spans": 632,
+      "not_covered_by_spans": 39,
+      "partially_covered_by_spans": 21,
+      "precision_pct": 71.33676092544987,
+      "predictions": 778,
+      "recall_pct": 80.20231213872833,
+      "reference": 692
+    },
+    "expected_documents": 6,
+    "exported_or_restored": null,
+    "measured_documents": 6,
+    "paired_review_row_delta_on_measured_documents": 266,
+    "review_rows_on_measured_documents": 766
+  },
+  "historical_windows_comparison": {
+    "deltas": null,
+    "historic_engine": "1aeb675",
+    "qualification_run": 49118686173,
+    "s2_develop_windows": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-05",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-06",
+          "stage": "review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 0,
+        "common_name_false_positives": 0,
+        "critical": 0,
+        "critical_protected": 0,
+        "decisions": 766,
+        "exported": 0,
+        "fully_protected": 0,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 0,
+        "gold": 692,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 0,
+        "reported": 778,
+        "restored": 0,
+        "sensitive": 0,
+        "tp_predictions": 555,
+        "tp_reference": 555
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: review budget exceeded",
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "actual exported aliases with proven canonical owners, compared across annotated nominal forms",
+      "identity_v2_by_document": {
+        "ACC-01": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 22,
+            "known_mentions": 199,
+            "organization_identities": 7,
+            "person_identities": 15,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-02": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 26,
+            "known_mentions": 319,
+            "organization_identities": 7,
+            "person_identities": 19,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-03": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 24,
+            "known_mentions": 142,
+            "organization_identities": 12,
+            "person_identities": 12,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-04": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-05": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-06": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        }
+      },
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 71.34,
+      "recall_exact_pct_on_measured": 80.2,
+      "sensitive_full_pct_on_measured": null,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 73905.8372,
+          "prepare_review_ms": 2.8969,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 99032.66979999999,
+          "prepare_review_ms": 3.101,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 75453.7841,
+          "prepare_review_ms": 2.4539,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7218.2898,
+          "prepare_review_ms": 0.9388000000000001,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7104.0659000000005,
+          "prepare_review_ms": 0.8004,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7077.5479,
+          "prepare_review_ms": 0.8297,
+          "prepare_substitutions_ms": null
+        }
+      ]
+    },
+    "scope": "archived native Windows historical S2 on the same fixtures, not a paired Core V2 export"
+  },
+  "model_provenance": {
+    "device": "cpu",
+    "files": [
+      {
+        "bytes": 1111055859,
+        "max_bytes": 1610612736,
+        "name": "encoder.onnx",
+        "sha256": "b43a1d1cea66f17f0ffe018e7844c91d387c5d0edad8e92ee28e30cb2ccff6fd"
+      },
+      {
+        "bytes": 113484429,
+        "max_bytes": 536870912,
+        "name": "head.onnx",
+        "sha256": "7ef20d905f9e21e4a10e699c05fa1900e764849aa9737dc8fdf10cebaab5c894"
+      },
+      {
+        "bytes": 16020604,
+        "max_bytes": 16020604,
+        "name": "tokenizer.json",
+        "sha256": "f6df10ec83bea993035b2dd7c39345a3d4fcf23421c2adb6cb4ffc1e6d1bc4b5"
+      }
+    ],
+    "ort_sha256": "12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b",
+    "ort_version": "1.24.3",
+    "qwen": false,
+    "release": {
+      "bytes": 1240583988,
+      "file": "gliner2-fp32-v1.zip",
+      "repository": "XavBertrand/pseudocraft",
+      "sha256": "ac7f91d7d59040ba05a9cb08f400c83d38093e44ce21911940d4bf91c5e2b2aa",
+      "tag": "models-gliner2-fp32-v1"
+    },
+    "s2_labels_sha256": "4da59e2992f11d377fcf3ce92397ebb2a2fcd59e128d722398a3f36b21964192",
+    "source_revision": "59894c087cb2923b01f337d4ee72f6ff84d5bdd6"
+  },
+  "projected_neural_candidates": {
+    "critical_fully_covered_by_spans": 530,
+    "critical_reference": 545,
+    "exact_false_negative_by_category": {
+      "credit_card": 2,
+      "organization": 52,
+      "person": 49
+    },
+    "exact_false_positive_by_category": {
+      "account_id": 6,
+      "card_expiry": 1,
+      "card_number": 2,
+      "city": 15,
+      "court_name": 6,
+      "date": 200,
+      "document_date": 53,
+      "drivers_license_number": 2,
+      "employee_id": 6,
+      "expiration_date": 3,
+      "monetary_amount": 58,
+      "organization": 71,
+      "person": 44,
+      "postcode": 12,
+      "sensitive_account_id": 97,
+      "sensitive_date": 15,
+      "state": 34,
+      "transaction_date": 69
+    },
+    "exact_geometry_matches": 612,
+    "exact_matches": 589,
+    "explicit_invariants_intersected": 373,
+    "f1_pct": 59.64556962025317,
+    "fully_covered_by_spans": 634,
+    "not_covered_by_spans": 33,
+    "partially_covered_by_spans": 25,
+    "precision_pct": 45.908028059236166,
+    "predictions": 1283,
+    "recall_pct": 85.11560693641619,
+    "reference": 692
+  },
+  "report_version": 1,
+  "scope": "synthetic TXT / deterministic shadow, not qualification or export",
+  "wall_us": 17553
+}

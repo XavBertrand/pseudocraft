@@ -453,9 +453,19 @@ fn replay_public_s2_acceptance() {
             &result.native.evidence,
             &result.native.final_entities,
         );
-        assert_eq!(doc["entities"], json!(entities));
-        assert_eq!(doc["observations"], json!(observations));
-        assert_eq!(doc["historical_replay"], product_phase(&result.product));
+        assert!(
+            doc["entities"] == json!(entities),
+            "{id}: native final entities differ"
+        );
+        assert!(
+            doc["observations"] == json!(observations),
+            "{id}: typed observations differ"
+        );
+        assert!(
+            doc["historical_replay"] == product_phase(&result.product),
+            "{id}: historical downstream rows differ"
+        );
+        eprintln!("{id}: detector-free file replay exactly matches");
     }
 }
 

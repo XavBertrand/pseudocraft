@@ -13,7 +13,7 @@ python3 -B benchmarks/core-v2/run.py
 ```
 
 Le script vérifie les six dossiers du manifeste v2, exécute les tests et
-produit `target/core-v2/benchmark.json`. Le script n'utilise ni ONNX Runtime,
+décompresse la capture de référence vérifiée et produit `target/core-v2/benchmark.json`. Le script n'utilise ni ONNX Runtime,
 ni Tauri, ni Windows, ni GLiNER2. Pour un cache Cargo neuf, provisionner
 une seule fois les dépendances épinglées du **seul** benchmark (pas le
 workspace historique) :
@@ -27,7 +27,7 @@ Le crate métier n'a aucune dépendance externe. Le mode `replay` omet l'archive
 historique Windows, le mode `compare` l'inclut pour référence :
 
 ```sh
-cargo run --release --offline --locked --manifest-path tools/engine-v2-bench/Cargo.toml -- compare target/core-v2/corpus
+cargo run --release --offline --locked --manifest-path tools/engine-v2-bench/Cargo.toml -- compare target/core-v2/corpus target/core-v2/s2-acceptance-v2.json
 ```
 
 Il s'agit des TXT canoniques, pas d'un test d'extraction PDF/OCR. La
@@ -101,20 +101,42 @@ humain. Les écarts de géométrie, de preuve, de rapport et de plan empêchent
 la production de la capture. Le résultat historique reporté par la boucle
 rapide correspond à cette mesure, pas à une réexécution silencieuse du moteur.
 
-Pour recalculer la preuve historique depuis une capture déjà écrite, sans
-fichiers modèle ni bibliothèque d'inférence :
+Pour recalculer la preuve historique depuis la capture décompressée par
+le benchmark, sans fichiers modèle ni bibliothèque d'inférence :
 
 ```sh
-bash benchmarks/core-v2/capture_s2.sh --replay . benchmarks/core-v2/captures/s2-acceptance-v2.json
+bash benchmarks/core-v2/capture_s2.sh --replay . target/core-v2/s2-acceptance-v2.json
 ```
 
-### État de la preuve
+### Résultat initial
 
-Les contrôles du crate et du comparateur passent hors ligne ainsi que la
-reproduction du corpus. L'inférence réelle et la parité sur les six cas
-restent à exécuter : le cache du moteur historique ne contient pas les
-versions verrouillées de `jobserver`, `pcre2` et `pcre2-sys`. Le modèle
-FP32 et la bibliothèque ONNX Runtime documentés ont été vérifiés. Aucun
-fichier de capture de substitution n'est livré ; la boucle refuse de produire
-un rapport en l'absence de la vraie capture. Aucun temps de rejeu sur les six
-dossiers ni aucune mesure de gain métier n'est revendiqué.
+Capture de référence : `s2-acceptance-v2.json.gz`, SHA-256 du JSON décompressé
+`ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9`.
+Six TXT, 218 fenêtres, une inférence GLiNER2 CPU par document, Qwen désactivé.
+Capture initiale : 632 s, chargements inclus. Tous les contrôles de comparabilité
+avec le rejeu hors modèle ont passé au moment de la capture. La preuve séparée
+de lecture et de rejeu sur disque vérifie l'égalité des nombres sans relâcher
+les critères. Exécution de qualification dans un processus Linux qui refuse
+les nouvelles sockets et connexions par filtre noyau.
+
+| Avant revue, sur les mêmes entrées | Historique gelé | Socle Core V2 |
+|---|---:|---:|
+| Plages candidates de catégorie exacte | 555 / 692 | 555 / 692 |
+| Plages sensibles géométriquement entièrement couvertes | 632 / 692 | 634 / 692 |
+| Plages critiques géométriquement entièrement couvertes | 530 / 545 | 530 / 545 |
+| Lignes en revue | 766 | 1 032 |
+| Protection effective de l'export, gestes, restauration | Non mesurés | Non mesurés |
+
+Le socle laisse les observations non résolues en revue : les 266 lignes de
+plus ne traduisent pas un gain métier. Les deux couvertures géométriques de
+plus ne sont pas des protections attestées. Le rejeu du plan historique
+s'arrête avant toute décision humaine.
+
+Benchmark Rust à chaud, capture et compilation exclues : médiane **12,1 ms**
+de bout en bout sur cinq lancements (11,7 à 15,1 ms), machine Linux x86-64.
+Les cinq rapports sont identiques hors mesures de temps de la boucle rapide.
+Le rapport intégral est archivé dans
+[`core-v2-first-replay.json`](../../tools/engine-v2-bench/reference/core-v2-first-replay.json).
+
+Le socle ne réimplémente pas l'admission métier, le résolveur ni l'export.
+Les essais Windows d'acceptation restent distincts et ne sont pas revendiqués.

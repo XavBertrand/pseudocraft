@@ -50,7 +50,9 @@ cd "$work"
 if [[ $mode == replay ]]; then
     export PSEUDOCRAFT_CORE_V2_CAPTURE_OUTPUT="$output"
     match='txt::capture_s2::replay_public_s2_acceptance'
-    cargo test --release --locked --offline -p anonym-core --features native,nemo-replay --lib "$match" -- --exact --ignored --nocapture
+    # The fixture contains f32 scores carried as JSON numbers as well as native
+    # f64 scores. Use exact decimal round trips when reading, not a tolerance.
+    cargo test --release --locked --offline -p anonym-core --features native,nemo-replay,serde_json/float_roundtrip --lib "$match" -- --exact --ignored --nocapture
 else
     export PSEUDOCRAFT_CORE_V2_CAPTURE_MODEL="$model"
     export PSEUDOCRAFT_CORE_V2_CAPTURE_ORT="$ort"
