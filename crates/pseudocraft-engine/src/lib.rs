@@ -606,22 +606,15 @@ pub fn analyze_with_signals(
                     .iter()
                     .any(|&i| native[i].observation.source != Source::Neural);
             if !competing && !competing_proof {
-                mention.preservation_reason = if admission::exhibit_heading(doc, mention) {
-                    Some(PreservationReason::ExplicitExhibitHeading)
-                } else if admission::possible_exhibit_category(mention)
-                    && legal_context.is_exhibit_reference(doc, mention.span)
-                {
-                    Some(PreservationReason::DocumentedExhibitReference)
-                } else if admission::explicit_department_code(doc, mention) {
-                    Some(PreservationReason::ExplicitDepartmentCode)
-                } else if admission::explicit_folio_index(doc, mention) {
-                    Some(PreservationReason::ExplicitFolioIndex)
-                } else if let Some(proof) = legal_context.value_role(doc, mention) {
-                    mention.documentary_evidence = Some(proof);
-                    Some(PreservationReason::DocumentedValueRole)
-                } else {
-                    None
-                };
+                mention.preservation_reason =
+                    if let Some(role) = legal_context.structural_role(doc, mention) {
+                        Some(role)
+                    } else if let Some(proof) = legal_context.value_role(doc, mention) {
+                        mention.documentary_evidence = Some(proof);
+                        Some(PreservationReason::DocumentedValueRole)
+                    } else {
+                        None
+                    };
                 if mention.preservation_reason.is_some() {
                     mention.sensitivity = Sensitivity::Preserve;
                     return None;

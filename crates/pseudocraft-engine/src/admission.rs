@@ -91,6 +91,84 @@ impl LegalContext<'_> {
         Some((start, left, right))
     }
 
+    pub(crate) fn structural_role(
+        &self,
+        doc: &Document,
+        m: &Mention,
+    ) -> Option<crate::PreservationReason> {
+        use crate::PreservationReason::*;
+        let (start, left, right) = self.line_context(m.span)?;
+        let before = left.rsplit(['.', ';', '!', '?']).next()?;
+        let after = right.split(['.', ';', '!', '?']).next()?;
+        let nearby = words(before).into_iter().chain(words(after));
+        let sensitive_holder = nearby.clone().any(|w| {
+            matches!(
+                w.as_str(),
+                "personnel"
+                    | "personnelle"
+                    | "identifiant"
+                    | "matricule"
+                    | "salarié"
+                    | "salariée"
+                    | "expiration"
+                    | "expire"
+                    | "iban"
+                    | "mixte"
+                    | "divers"
+                    | "adresse"
+                    | "domicile"
+                    | "bancaire"
+                    | "carte"
+            )
+        });
+        let explicit = if exhibit_heading(doc, m) {
+            ExplicitExhibitHeading
+        } else if self.is_exhibit_reference(doc, m.span) {
+            DocumentedExhibitReference
+        } else if explicit_department_code(doc, m) {
+            ExplicitDepartmentCode
+        } else if explicit_folio_index(doc, m) {
+            ExplicitFolioIndex
+        } else {
+            return None;
+        };
+        // Exact page headings and exhibit registrations are distinct from
+        // inline references. In prose, an alternative personal role blocks.
+        let heading = matches!(explicit, ExplicitExhibitHeading)
+            || matches!(explicit, ExplicitFolioIndex)
+                && left.trim().eq_ignore_ascii_case("folio")
+                && (right.trim().is_empty() || right.trim_start().starts_with(['-', '–', '—']));
+        if (sensitive_holder && !heading)
+            || !m.categories.iter().all(|c| match explicit {
+                ExplicitExhibitHeading | DocumentedExhibitReference => matches!(
+                    c.as_str(),
+                    "sensitive_account_id" | "account_id" | "employee_id"
+                ),
+                ExplicitDepartmentCode => matches!(
+                    c.as_str(),
+                    "postcode"
+                        | "postal_code"
+                        | "state"
+                        | "state_or_region"
+                        | "document_id"
+                        | "id"
+                        | "employee_id"
+                        | "sensitive_account_id"
+                        | "account_id"
+                ),
+                ExplicitFolioIndex => {
+                    matches!(c.as_str(), "date" | "card_expiry" | "document_date")
+                }
+                _ => false,
+            })
+            || (m.categories.iter().any(|c| c == "card_expiry") && !heading)
+            || (heading && doc.text()[start..m.span.start].contains(['\t', '|']))
+        {
+            return None;
+        }
+        Some(explicit)
+    }
+
     pub(crate) fn value_role(
         &self,
         doc: &Document,
@@ -435,20 +513,10 @@ fn exhibit_code(value: &str) -> bool {
         && number.bytes().all(|c| c.is_ascii_digit())
 }
 
-pub(crate) fn possible_exhibit_category(mention: &Mention) -> bool {
-    matches!(
-        mention.categories.as_slice(),
-        [category] if category == "sensitive_account_id" || category == "account_id"
-    )
-}
-
 /// Recognize a self-contained heading like "Pièce AB-123". A generic
 /// "repère", a phrase about an identity document, or prose in which the code
 /// has another possible meaning does not establish a public exhibit number.
 pub(crate) fn exhibit_heading(doc: &Document, mention: &Mention) -> bool {
-    if !possible_exhibit_category(mention) {
-        return false;
-    }
     let Span { start, end } = mention.span;
     let prefix = doc.text()[..start]
         .rsplit('\n')
@@ -469,13 +537,6 @@ pub(crate) fn exhibit_heading(doc: &Document, mention: &Mention) -> bool {
 
 /// A short code explicitly designated as a department is not a postcode.
 pub(crate) fn explicit_department_code(doc: &Document, mention: &Mention) -> bool {
-    if !matches!(
-        mention.categories.as_slice(),
-        [category] if category == "postcode" || category == "postal_code"
-            || category == "state" || category == "state_or_region"
-    ) {
-        return false;
-    }
     let Span { start, end } = mention.span;
     let Some(prefix) = doc.text().get(..start) else {
         return false;
@@ -484,11 +545,58 @@ pub(crate) fn explicit_department_code(doc: &Document, mention: &Mention) -> boo
     if !prefix.ends_with([' ', '\t', '\u{a0}', '\u{202f}']) {
         return false;
     }
-    let label = prefix
-        .rsplit('\n')
-        .next()
-        .and_then(|line| line.split_whitespace().next_back());
-    if label.is_none_or(|word| word.to_lowercase() != "département") {
+    let left = words(
+        prefix
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .rsplit(['.', ';', '!', '?'])
+            .next()
+            .unwrap_or_default(),
+    );
+    let right = words(
+        doc.text()[end..]
+            .split(['\n', '.', ';', '!', '?'])
+            .next()
+            .unwrap_or_default(),
+    );
+    let suffix: Vec<_> = left.iter().rev().take(2).map(String::as_str).collect();
+    let department_column = matches!(suffix.as_slice(), ["numéro" | "code", ..]) && {
+        let r: Vec<_> = right.iter().map(String::as_str).collect();
+        matches!(
+            r.as_slice(),
+            [
+                "est",
+                "imprimé" | "inscrit" | "reporté",
+                "dans",
+                "la",
+                "colonne",
+                "du",
+                "département",
+                ..
+            ] | [
+                "figure" | "apparaît",
+                "dans",
+                "la",
+                "colonne",
+                "du",
+                "département",
+                ..
+            ] | [
+                "figure" | "apparaît" | "est",
+                "en",
+                "colonne",
+                "département",
+                ..
+            ]
+        )
+    };
+    if !department_column
+        && !matches!(
+            suffix.as_slice(),
+            ["département", ..] | ["départemental", "code"]
+        )
+    {
         return false;
     }
     if doc.text()[end..]
@@ -542,9 +650,6 @@ pub(crate) fn initial_before_surname(doc: &Document, surname: Span) -> Option<Sp
 /// A syntactically complete folio index is not a date merely because it
 /// contains a slash. Require an explicit label and a plausible n/total.
 pub(crate) fn explicit_folio_index(doc: &Document, mention: &Mention) -> bool {
-    if !matches!(mention.categories.as_slice(), [c] if c == "date") {
-        return false;
-    }
     let Span { start, end } = mention.span;
     let left = &doc.text()[..start];
     if !left.ends_with([' ', '\t', '\u{a0}', '\u{202f}'])
@@ -796,6 +901,54 @@ pub(crate) fn nominal_document_corroboration(doc: &Document, span: Span) -> Opti
 #[cfg(test)]
 mod roles_tests {
     use super::*;
+    #[test]
+    fn structural_role_needs_documentary_syntax_and_refuses_personal_uses() {
+        for (text, value, label, expected) in [
+            ("Pièce ZX-93\n", "ZX-93", "employee_id", true),
+            (
+                "Pièce ZX-93\nLe matricule du salarié correspond au repère ZX-93.",
+                "ZX-93",
+                "employee_id",
+                false,
+            ),
+            ("Folio 03/09 – Répliques", "03/09", "card_expiry", true),
+            (
+                "Sur le folio 03/09, vérifier la date d’expiration de sa carte.",
+                "03/09",
+                "card_expiry",
+                false,
+            ),
+            (
+                "Le numéro 37 est imprimé dans la colonne du département.",
+                "37",
+                "employee_id",
+                true,
+            ),
+            (
+                "L’identifiant personnel 37 est imprimé dans la colonne mixte.",
+                "37",
+                "employee_id",
+                false,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.rfind(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut row = doc
+                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                .unwrap();
+            row.label = Some(label.into());
+            assert_eq!(
+                crate::analyze(&doc, &[row])
+                    .unwrap()
+                    .review_items()
+                    .is_empty(),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
     #[test]
     fn related_values_do_not_inherit_personal_roles_or_cross_clauses() {
         for (text, value, category, expected) in [
