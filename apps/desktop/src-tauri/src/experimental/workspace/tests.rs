@@ -1400,6 +1400,61 @@ fn legacy_export_has_no_review_but_its_exact_restoration_is_preserved() {
 }
 
 #[test]
+fn preparation_localizes_incompatible_manual_replacement_and_keeps_it_protectable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.db"));
+    let source = root.path().join("synthetic.txt");
+    let prefix = "Contact : premier@bureau.invalid. Préface : ";
+    let value = "Formule confidentielle";
+    let text = format!("{prefix}{value}.");
+    fs::write(&source, &text).unwrap();
+    let case = workspace.create("Dossier synthétique").unwrap();
+    let scope = &case.selection;
+    let review = analyze(&mut workspace, scope, &source);
+    let span = ByteSpan {
+        start: prefix.len(),
+        end: prefix.len() + value.len(),
+    };
+    let mut edits = ReviewEdits {
+        added: vec![ManualSpan {
+            start: span.start,
+            end: span.end,
+            category: Category::PhoneNumber,
+            separate: false,
+        }],
+        ..ReviewEdits::default()
+    };
+
+    let issue = workspace
+        .approve_review(scope, &review.token, edits.clone(), true, None)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(issue).unwrap(),
+        serde_json::json!({"conflict": span, "issue": "replacement"})
+    );
+    assert!(matches!(
+        workspace.export_directory(scope, &review.token),
+        Err(Error::ReviewPending)
+    ));
+    assert_eq!(
+        workspace.snapshot(scope).unwrap().case.active_revision,
+        case.case.active_revision
+    );
+
+    edits.added[0].category = Category::SensitiveData;
+    let Approval::Prepared { prepared } = workspace
+        .approve_review(scope, &review.token, edits, true, None)
+        .unwrap()
+    else {
+        panic!("no prepared map after neutral protection");
+    };
+    assert_eq!(prepared.replacements.len(), 2);
+    assert!(prepared.replacements.iter().any(|item| {
+        item.span == span && item.category == Category::SensitiveData && item.replacement != value
+    }));
+}
+
+#[test]
 fn guarded_map_is_read_only_and_binds_the_exact_text_and_restoration() {
     let root = tempfile::tempdir().unwrap();
     let mut workspace = open(&root.path().join("cases.sqlite3"));

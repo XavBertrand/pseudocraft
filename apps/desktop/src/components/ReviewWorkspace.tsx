@@ -724,7 +724,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const issuePending = occurrences.find(affected);
   const issueCategory = added[issueAdded]?.category ?? issueAutomatic?.category;
   const canSeparate = issueCategory === "person" || issueCategory === "organization";
-  const showIssue = range && (issueAdded >= 0 || issueAutomatic || issuePending);
+  const replacementIssue = conflict?.issue === "replacement";
+  const showIssue = range && (replacementIssue || issueAdded >= 0 || issueAutomatic || issuePending);
   const stage = approved ? "preview" : "review";
   useLayoutEffect(() => {
     title.current?.focus();
@@ -1372,15 +1373,28 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         {busy && <p className="review-meta" role="status">{exporting ? copy.exporting : copy.checking}</p>}
         {exportCancelled && <p className="review-meta" role="status">{copy.exportCancelled}</p>}
         {showIssue && <div className="feedback error" role="alert">
-          <p>{conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
+          <p>{replacementIssue ? copy.replacementConflict
+            : conflict.issue === "reversal" ? copy.reversalConflict : copy.changedConflict}</p>
           {draft.pageStarts && <small>{copy.page(locateLine(draft.pageStarts, range.start))}</small>}
           <Excerpt text={draft.text} start={offsets.units[range.start]} end={offsets.units[range.end]} />
           {!issuePending && conflict.issue === "reversal" && <p>{copy.keepWarning}</p>}
           <div className="review-controls">
-            {canSeparate && <button type="button" className="button" disabled={busy} onClick={separateIssue}>{copy.separate}</button>}
-            <button type="button" className="button" disabled={busy} onClick={editIssue}>
-              {issueAdded >= 0 ? copy.removeConflict : issuePending ? copy.jump : copy.keep}
-            </button>
+            {replacementIssue ? <>
+              {issueAdded >= 0 && added[issueAdded].category !== "sensitive_data" &&
+                <button type="button" className="button" disabled={busy} onClick={() => {
+                  setAdded(added.map((item, index) => index === issueAdded
+                    ? { ...item, category: "sensitive_data" } : item));
+                  setMapping(mapReanchor(mapping.filter(edit => !affected(edit.span))));
+                  onResolveIssue();
+                }}>{copy.protectConflict}</button>}
+              {issuePending && <button type="button" className="button" disabled={busy}
+                onClick={() => jumpTo(issuePending.index)}>{copy.jump}</button>}
+            </> : <>
+              {canSeparate && <button type="button" className="button" disabled={busy} onClick={separateIssue}>{copy.separate}</button>}
+              <button type="button" className="button" disabled={busy} onClick={editIssue}>
+                {issueAdded >= 0 ? copy.removeConflict : issuePending ? copy.jump : copy.keep}
+              </button>
+            </>}
           </div>
         </div>}
         <div className="review-footer-actions">

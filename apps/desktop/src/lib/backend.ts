@@ -49,6 +49,7 @@ const messages: Record<ServiceError, string> = {
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",
   invalid_encoding: "Le fichier doit être un texte UTF-8 valide, avec ou sans BOM.",
   integrity: "La vérification du résultat a échoué. Aucun nouveau fichier n’a été validé.",
+  replacement_unavailable: "Le moteur local ne peut pas produire un remplacement réversible pour une mention.",
   pseudonym_collision: "Le texte contient déjà un pseudonyme de ce dossier. Annulez la revue et vérifiez le texte source avant de le rouvrir.",
   read_failed: "Impossible de lire le fichier ou son dossier. Vérifiez son emplacement et vos droits d’accès.",
   file_too_large: "Le fichier dépasse la limite expérimentale de 1 Mio.",

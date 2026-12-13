@@ -509,7 +509,7 @@ fn date_displacement_preserves_day_intervals_and_fails_without_committing() {
     ));
     assert!(matches!(
         active.rewrite(b"date inconnue", report),
-        Err(TxtError::PseudonymExhausted)
+        Err(TxtError::InvalidPseudonymSurface)
     ));
     assert_eq!(active.mappings().count(), 2);
 }

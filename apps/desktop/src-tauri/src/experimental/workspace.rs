@@ -280,6 +280,7 @@ pub enum Approval {
 pub enum ReviewIssue {
     Identity,
     Reversal,
+    Replacement,
 }
 
 #[cfg(feature = "local-llm")]
@@ -892,6 +893,11 @@ impl Workspace {
                 Err(ExportError::Txt(anonym_core::txt::TxtError::Integrity)) => {
                     Some(ReviewIssue::Reversal)
                 }
+                Err(ExportError::Txt(
+                    anonym_core::txt::TxtError::InvalidPseudonymSurface
+                    | anonym_core::txt::TxtError::PseudonymExhausted
+                    | anonym_core::txt::TxtError::PseudonymCollision,
+                )) => Some(ReviewIssue::Replacement),
                 _ => None,
             };
             if let Some(issue) = issue {

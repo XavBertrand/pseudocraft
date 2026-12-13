@@ -1135,6 +1135,43 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.approve).toHaveBeenLastCalledWith(selection, draft.token, { added: [], excluded: [] });
   });
 
+  it("locates a preparation failure and replaces the same manual range with a neutral mask", async () => {
+    const service = backend();
+    service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => {
+      const manual = edits.added[0];
+      if (manual?.category === "phone_number") {
+        return { conflict: { start: manual.start, end: manual.end }, issue: "replacement" as const };
+      }
+      return { prepared: { stamp: "verified", replacements: [] } };
+    });
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    const preview = screen.getByLabelText("Texte original du document");
+    const range = document.createRange();
+    const node = preview.lastChild!;
+    range.setStart(node, node.textContent!.indexOf("Valeur"));
+    range.setEnd(node, node.textContent!.length);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    fireEvent.mouseUp(preview);
+    const form = await screen.findByRole("form", { name: "Ajouter cette mention" });
+    fireEvent.change(within(form).getByLabelText("Catégorie du passage sélectionné"), { target: { value: "phone_number" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Ajouter cette mention" }));
+
+    const warning = await screen.findByRole("alert");
+    expect(within(warning).getByText("Valeur", { selector: "mark" })).toBeTruthy();
+    expect(button("Exporter le TXT").disabled).toBe(true);
+    fireEvent.click(within(warning).getByRole("button", { name: "Protéger comme donnée sensible" }));
+    await waitFor(() => {
+      expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].added).toEqual([
+        { start: 15, end: 21, category: "sensitive_data" },
+      ]);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
   it("recovers a review after an IPC error and permits cancellation after invalid edits", async () => {
     const service = backend();
     vi.mocked(service.pickDocument).mockRejectedValueOnce("processing_failed");
