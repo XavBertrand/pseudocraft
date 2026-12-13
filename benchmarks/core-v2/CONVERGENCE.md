@@ -322,3 +322,59 @@ rapport hors temps. Binaire chaud, sept répétitions : médiane 21,0 ms
 (17,9–33,8 ms) pour les six dossiers, dont 4,0 ms cumulés dans le moteur.
 Pas de nouvelle inférence, pas de test sur documents réels, pas de preuve
 après export, ni de conclusion hors de ces six captures. Aucun onzième essai.
+
+## Troisième cycle : essais 11–15
+
+Référence d’entrée : [essai 10, `8e27610`](https://github.com/XavBertrand/pseudocraft/tree/8e27610abe866ac4bb7186e87c69743e13202dc1).
+Les six dossiers, le corpus, les attentes, la capture, les seuils et la formule restent inchangés.
+Aucune inférence, liaison à l’application, donnée privée, résolution d’identité ou substitution.
+
+| Essai | FN | FP | Invariants touchés | Lignes | Loss | Précision exacte | Rappel exact | Critiques couvertes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Socle Core V2 | 137 | 477 | 373 | 1 032 | 8 664 | 53,78 % | 80,20 % | 530/545 |
+| S2 historique | 137 | 223 | 130 | 766 | 5 438 | 71,34 % | 80,20 % | 530/545 |
+| 1 | 137 | 455 | 351 | 1010 | 8378 | 54,95 % | 80,20 % | 530/545 |
+| 2 | 137 | 431 | 327 | 986 | 8066 | 56,29 % | 80,20 % | 530/545 |
+| 3 | 136 | 430 | 327 | 986 | 8042 | 56,39 % | 80,35 % | 531/545 |
+| 4 | 136 | 379 | 276 | 935 | 7379 | 59,47 % | 80,35 % | 531/545 |
+| 5 | 136 | 379 | 276 | 935 | 7379 | 59,47 % | 80,35 % | 531/545 |
+| 6 | 136 | 318 | 215 | 874 | 6586 | 63,62 % | 80,35 % | 531/545 |
+| 7 | 135 | 317 | 215 | 874 | 6562 | 63,73 % | 80,49 % | 532/545 |
+| 8 | 133 | 315 | 215 | 874 | 6514 | 63,96 % | 80,78 % | 532/545 |
+| 9 | 112 | 294 | 215 | 874 | 6010 | 66,36 % | 83,82 % | 532/545 |
+| 10 | 111 | 294 | 215 | 875 | 5991 | 66,40 % | 83,96 % | 533/545 |
+| 11 | 111 | 204 | 125 | 785 | 4821 | 74,01 % | 83,96 % | 533/545 |
+| 12 | 101 | 199 | 125 | 790 | 4606 | 74,81 % | 85,40 % | 533/545 |
+| 13 | 89 | 187 | 125 | 790 | 4318 | 76,33 % | 87,14 % | 533/545 |
+| 14 | 82 | 180 | 125 | 790 | 4150 | 77,22 % | 88,15 % | 533/545 |
+| 15 | 68 | 182 | 125 | 806 | 3894 | 77,42 % | 90,17 % | 543/545 |
+
+### Décisions et effets par mécanisme
+
+| Essai | Verdict et preuve | Lignes ACC-01 / 02 / 03 / 04 / 05 / 06 |
+|---|---|---:|
+| 11 | Retenu. **−1 170** points, **−90** lignes : 68 dates et 22 montants avec un rôle documentaire positif. Rôles d’acte, de procédure ou d’allocation à un poste/lot. Une date ou un montant sans rôle clair reste en revue. Les salaires, indemnités individuelles, comptes, naissances et dates médicales restent prudents. | 243 / 388 / 132 / 6 / 8 / 8 |
+| 12 | Retenu. **−215** points, **+5** lignes, dix correspondances exactes gagnées. Cinq lectures binaires acceptées : les alternatives sont disjointes, le séparateur explique la transition de rôle et aucun troisième conflit ni règle indépendante n’est traversé. Les autres fusions demeurent en revue. | 245 / 391 / 132 / 6 / 8 / 8 |
+| 13 | Retenu. **−288** points, douze catégories corrigées sans changer les bornes ni ajouter de ligne. Une alternative du modèle ne fait que proposer la catégorie ; rôle syntaxique local, ou attestation indépendante et argument local, en autorisent le choix. Les usages homographes restent séparés. | 245 / 391 / 132 / 6 / 8 / 8 |
+| 14 | Retenu. **−168** points, sept correspondances exactes gagnées, pas de revue supplémentaire. Choix d’une dénomination d’organisation attestée dans son rôle documentaire ; extension seulement si la lecture est unique, réduction seulement pour un introducteur avéré. Ni suffixe partagé, ni raison sociale imbriquée ne suffisent. | 245 / 391 / 132 / 6 / 8 / 8 |
+| 15 | Retenu. **−256** points, **+16** lignes : quatorze correspondances exactes et dix couvertures critiques supplémentaires. Les seize propositions restent en revue ; deux ne sont pas exactes au regard de l’oracle. Les indices amont ne sont jamais une autorité : forme et rôle locaux, ou ancre documentaire déjà attestée et syntaxe cible compatible, sont requis. | 250 / 394 / 140 / 6 / 8 / 8 |
+
+Les cinq mécanismes ont amélioré la loss en séquence et sont retenus ; aucun essai significatif rejeté dans ce cycle.
+Le critère d’arrêt anticipé (deux gains consécutifs de moins de 1 % sans bénéfice critique ou ergonomique, sans piste générique restante) n’est pas déclenché. Arrêt à 15 selon le budget du cycle ; **pas de conclusion de plateau**.
+
+### Sécurité et limites
+
+- **543/545** critiques couvrent chaque octet de la plage de référence en sortie de candidats. Comparaisons au socle, au dernier état accepté et directement à l’essai 10 : zéro octet critique perdu par occurrence. Les 14 plages regex indépendantes capturées conservent leurs octets couverts ; les douze mandats courriel sont identiques. Aucune préservation ne touche une mention sensible annotée ou un masque automatique historique de la capture. Ce n’est ni une qualification d’export, ni une preuve exhaustive des règles du produit.
+- Sur les douze omissions critiques de l’essai 10, dix sont entièrement couvertes. Les deux restantes sont des formes courtes nominatives en tête de sujets coordonnés, dans ACC-03. Les deux plages sont disponibles exactement en amont (trois propositions pour l’une, une pour l’autre). Le contexte de coordination ne justifie pas encore leur récupération ; aucune exception ne les force.
+- Les **68 FN exacts** résiduels se répartissent en 24 erreurs de catégorie à bornes exactes, 20 erreurs de bornes à catégorie compatible, 6 mixtes, 10 sans plage retenue mais avec une observation amont, et 8 sans observation recouvrante enregistrée. Ce dernier nombre ne décrit pas le tenseur neuronal original.
+- Les 125 invariants encore touchés sont en revue ou protection proposée. Les 806 lignes, soit **43,5 pour 1 000 mots**, sont 40 au-dessus de S2 historique et 226 au-dessous du socle. Les décisions utilisateur réelles et les gestes restent non mesurés.
+
+### Organisation et coût
+
+Un index de preuves immuable distingue attestations documentaires, géométries natives/brutes et plages indépendantes. Les lectures proposent des bornes et des catégories sans statuer sur la sensibilité ; le dernier étage statue sur les obligations et préservations. Les arbitrages gardent l’incumbent en cas d’alternatives multiples ou d’empreintes conflictuelles. Les preuves textuelles ont des bornes UTF-8 ; la source initiale reste accessible, le registre natif est reprojeté sur les plages finales et le rejeu expose raisons, plages originales et indices bruts de récupération.
+
+Tri/indexation des lectures O(N log N), interrogation par début de plage et voisinage local, concurrence binaire bornée à 24 lectures par plage. Les recherches ancrées examinent jusqu’à dix mots par départ, sans inférence ni extension transitive. Les vérifications d’empreintes concurrentes conservent des parcours quadratiques au pire selon le nombre de candidats ; aucun engagement de latence sur un dossier arbitraire.
+
+Rejeu Linux hors ligne, sept répétitions à chaud du même exécutable pour les six dossiers : **50.2 ms** de médiane au total (41.8–63.5 ms), **25.7 ms** cumulés dans le moteur. Compilation non incluse. Résultats identiques hors chronométrage. Rustfmt, Clippy strict et 26 tests Rust passent localement.
+
+Pour V2.2, conserver les propositions et leurs sources pour étudier les rapprochements et mesurer les décisions ou gestes réellement nécessaires. Un nouveau cycle V2.1 éventuel devrait d’abord examiner le potentiel générique des sujets coordonnés et des catégories ambiguës, sans présupposer l’identité ni ouvrir l’export. La décision appartient au prochain jalon ; rien n’est engagé ici.

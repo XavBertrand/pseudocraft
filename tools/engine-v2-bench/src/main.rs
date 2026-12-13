@@ -595,6 +595,7 @@ fn run(
         let proposal_decisions = analysis.mentions().iter().filter_map(|m| m.proposal.as_ref().map(|p| json!({
             "span":[m.span.start(),m.span.end()], "categories": m.categories,
             "previous":p.previous.map(|s| [s.start(),s.end()]), "reason":format!("{:?}",p.reason),
+            "raw_indices": m.corroborated_raw_indices,
             "documentary_spans":p.documentary_spans.iter().map(|s| [s.start(),s.end()]).collect::<Vec<_>>(),
         }))).collect::<Vec<_>>();
         let nominations = analysis
@@ -610,7 +611,7 @@ fn run(
             })
             .collect::<Vec<_>>();
         let corroborated_recoveries = analysis.mentions().iter()
-            .filter(|m| !m.corroborated_raw_indices.is_empty())
+            .filter(|m| !m.corroborated_raw_indices.is_empty() && m.proposal.is_none())
             .map(|m| json!({"start":m.span.start(), "end":m.span.end(), "category":"person",
                 "raw_indices":m.corroborated_raw_indices,"reason":"documentary_nominal_corroboration"}))
             .collect::<Vec<_>>();

@@ -553,6 +553,7 @@ pub fn analyze_with_signals(
             native_evidence: native_indices,
         });
     }
+    proposals::recover(doc, &index, &mut mentions, raw);
     mentions.sort_by_key(|m| (m.span, m.kind));
     for (i, m) in mentions.iter_mut().enumerate() {
         m.id = MentionId(i);
@@ -577,7 +578,7 @@ pub fn analyze_with_signals(
             competing
         })
         .collect();
-    let legal_context = admission::LegalContext::new(doc.text());
+    let legal_context = &index.context;
     let review_items: Vec<_> = mentions
         .iter_mut()
         .zip(competing)

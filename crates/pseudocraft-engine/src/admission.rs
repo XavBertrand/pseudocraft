@@ -317,98 +317,6 @@ fn money(value: &str) -> bool {
     groups.next().is_some_and(digits) && groups.all(|s| s.len() == 3 && digits(s))
 }
 
-#[cfg(test)]
-mod roles_tests {
-    use super::*;
-    #[test]
-    fn role_requires_grammar_complete_value_and_no_personal_attribution() {
-        let date = "29 février 2024";
-        let amount = "1\u{202f}200,00 €";
-        for (text, value, category, expected) in [
-            (
-                "Le projet de loi du 29 février 2024 applicable au litige",
-                date,
-                "date",
-                Some(DocumentaryRole::ActDate),
-            ),
-            (
-                "La date de naissance constatée par le jugement du 29 février 2024",
-                date,
-                "date",
-                None,
-            ),
-            (
-                "Le jugement du 29 février 2024 porte sur une consultation médicale",
-                date,
-                "date",
-                None,
-            ),
-            (
-                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
-                date,
-                "date",
-                Some(DocumentaryRole::ScheduledProcedureDate),
-            ),
-            (
-                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
-                "4 mai 1970",
-                "date",
-                None,
-            ),
-            (
-                "Le rapport du 31 février 2024.",
-                "31 février 2024",
-                "date",
-                None,
-            ),
-            (
-                "Le montant de 1\u{202f}200,00 € figure sous le lot 8.",
-                amount,
-                "monetary_amount",
-                Some(DocumentaryRole::AllocatedAmount),
-            ),
-            (
-                "Le salaire, d’un montant de 1\u{202f}200,00 € figure au budget.",
-                amount,
-                "monetary_amount",
-                None,
-            ),
-            (
-                "Le montant de 1\u{202f}200,00 € est versé sur son compte.",
-                amount,
-                "monetary_amount",
-                None,
-            ),
-            (
-                "L’indemnité individuelle, montant de 1\u{202f}200,00 € figure au budget.",
-                amount,
-                "monetary_amount",
-                None,
-            ),
-            (
-                "Le poste de 1\u{202f}200,00 € figure dans le relevé de paie.",
-                amount,
-                "monetary_amount",
-                None,
-            ),
-        ] {
-            let doc = Document::new(text.into());
-            let start = text.find(value).unwrap();
-            let span = doc.span(start, start + value.len()).unwrap();
-            let mut candidate = doc
-                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
-                .unwrap();
-            candidate.label = Some(category.into());
-            let analysis = crate::analyze(&doc, &[candidate]).unwrap();
-            assert_eq!(
-                analysis.mentions()[0].documentary_evidence.map(|p| p.role),
-                expected,
-                "{text}"
-            );
-        }
-    }
-}
-
 fn exhibit_code(value: &str) -> bool {
     let Some((series, number)) = value.split_once('-') else {
         return false;
@@ -775,4 +683,96 @@ pub(crate) fn nominal_document_corroboration(doc: &Document, span: Span) -> Opti
         if (role == "signature" && matches!(detail.as_str(), "de" | "réduite" | "abrégée" | "manuscrite"))
             || (detail == "par" && matches!(role.as_str(), "signé" | "signée")));
     positive.then_some(known)
+}
+
+#[cfg(test)]
+mod roles_tests {
+    use super::*;
+    #[test]
+    fn role_requires_grammar_complete_value_and_no_personal_attribution() {
+        let date = "29 février 2024";
+        let amount = "1\u{202f}200,00 €";
+        for (text, value, category, expected) in [
+            (
+                "Le projet de loi du 29 février 2024 applicable au litige",
+                date,
+                "date",
+                Some(DocumentaryRole::ActDate),
+            ),
+            (
+                "La date de naissance constatée par le jugement du 29 février 2024",
+                date,
+                "date",
+                None,
+            ),
+            (
+                "Le jugement du 29 février 2024 porte sur une consultation médicale",
+                date,
+                "date",
+                None,
+            ),
+            (
+                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
+                date,
+                "date",
+                Some(DocumentaryRole::ScheduledProcedureDate),
+            ),
+            (
+                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
+                "4 mai 1970",
+                "date",
+                None,
+            ),
+            (
+                "Le rapport du 31 février 2024.",
+                "31 février 2024",
+                "date",
+                None,
+            ),
+            (
+                "Le montant de 1\u{202f}200,00 € figure sous le lot 8.",
+                amount,
+                "monetary_amount",
+                Some(DocumentaryRole::AllocatedAmount),
+            ),
+            (
+                "Le salaire, d’un montant de 1\u{202f}200,00 € figure au budget.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "Le montant de 1\u{202f}200,00 € est versé sur son compte.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "L’indemnité individuelle, montant de 1\u{202f}200,00 € figure au budget.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "Le poste de 1\u{202f}200,00 € figure dans le relevé de paie.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut candidate = doc
+                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                .unwrap();
+            candidate.label = Some(category.into());
+            let analysis = crate::analyze(&doc, &[candidate]).unwrap();
+            assert_eq!(
+                analysis.mentions()[0].documentary_evidence.map(|p| p.role),
+                expected,
+                "{text}"
+            );
+        }
+    }
 }
