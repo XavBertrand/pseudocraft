@@ -514,6 +514,8 @@ fn run(
                             "explicit_department_code",
                         Some(pseudocraft_engine::PreservationReason::ExplicitFolioIndex) =>
                             "explicit_folio_index",
+                        Some(pseudocraft_engine::PreservationReason::DocumentedExhibitReference) =>
+                            "documented_exhibit_reference",
                         None => unreachable!("filtered"),
                     }
                 })

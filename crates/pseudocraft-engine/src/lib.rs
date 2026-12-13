@@ -58,6 +58,7 @@ pub enum Sensitivity {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreservationReason {
     ExplicitExhibitHeading,
+    DocumentedExhibitReference,
     ExplicitDepartmentCode,
     ExplicitFolioIndex,
 }
@@ -375,6 +376,7 @@ pub fn analyze_with_evidence(
             competing
         })
         .collect();
+    let legal_context = admission::LegalContext::new(doc.text());
     let review_items: Vec<_> = mentions
         .iter_mut()
         .zip(competing)
@@ -404,6 +406,10 @@ pub fn analyze_with_evidence(
             if !competing && !competing_proof {
                 mention.preservation_reason = if admission::exhibit_heading(doc, mention) {
                     Some(PreservationReason::ExplicitExhibitHeading)
+                } else if admission::possible_exhibit_category(mention)
+                    && legal_context.is_exhibit_reference(doc, mention.span)
+                {
+                    Some(PreservationReason::DocumentedExhibitReference)
                 } else if admission::explicit_department_code(doc, mention) {
                     Some(PreservationReason::ExplicitDepartmentCode)
                 } else if admission::explicit_folio_index(doc, mention) {
@@ -447,6 +453,45 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_locally_documented_exhibit_reference_can_be_preserved() {
+        for (text, source, expected) in [
+            (
+                "Pièce AB-123\nVoir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Voir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce XY-999\nVoir le repère AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce AB-123\nCompte AB-123.",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce AB-123\nVoir le repère AB-123.",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.rfind("AB-123").unwrap();
+            let span = doc.span(start, start + 6).unwrap();
+            let mut item = doc.observe(span, Kind::Identifier, source, None).unwrap();
+            item.label = Some("sensitive_account_id".into());
+            let result = analyze(&doc, &[item]).unwrap();
+            assert_eq!(result.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
 
     #[test]
     fn exact_published_email_rule_is_a_mandate_not_a_replacement() {

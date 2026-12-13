@@ -201,3 +201,18 @@ fait échouer le processus tout en produisant les six diagnostics.
 Aucun scénario réel, export, restauration, règle ou seuil de production
 modifié. Les tests historiques et le contrôle strict restent hors de ce
 benchmark rapide. Le budget des cinq essais est consommé.
+
+## Cycle Astra — essai 6 / 10 : classer une référence métier par le contexte
+
+Les titres de pièces explicites alimentent un registre documentaire, constitué
+avant toute décision et indépendamment des sorties neuronales. « Repère »,
+« cote » ou « pièce » ne suffisent pas seuls : la plage proposée doit être un
+code exactement défini par un titre de pièce dans ce dossier. Le contexte
+« compte », une graphie inconnue, une preuve indépendante concurrente ou un
+chevauchement ne changent pas de comportement.
+
+**Retenu** : loss 7 379 → 6 586, revues 935 → 874, FN 136 inchangés et
+critique 531/545. Les 61 préservations supplémentaires (24 / 18 / 19 / 0 / 0 / 0)
+sont toutes des invariants annotés ; zéro perte d'octets critiques vs essai 5
+et socle, zéro chevauchement avec du sensible annoté ou une protection
+automatique historique capturée. Aucun changement de bornage ni de catégorie.

@@ -1,13 +1,82 @@
 use crate::{Document, Mention, Span};
 
+/// Independent document cues; a code is not learned from detector outputs.
+pub(crate) struct LegalContext<'a> {
+    exhibit_codes: std::collections::BTreeSet<&'a str>,
+}
+
+impl<'a> LegalContext<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        let exhibit_codes = text
+            .lines()
+            .filter_map(|line| {
+                let (prefix, token) = line.trim().rsplit_once(char::is_whitespace)?;
+                let prefix = prefix.trim_end().to_lowercase();
+                (matches!(prefix.as_str(), "pièce" | "pièce n°" | "pièce nº")
+                    && exhibit_code(token))
+                .then_some(token)
+            })
+            .collect();
+        Self { exhibit_codes }
+    }
+
+    pub(crate) fn is_exhibit_reference(&self, doc: &Document, span: Span) -> bool {
+        let Ok(value) = doc.slice(span) else {
+            return false;
+        };
+        if !self.exhibit_codes.contains(value) {
+            return false;
+        }
+        let left = &doc.text()[..span.start];
+        if !left.ends_with([' ', '\t', '\u{a0}', '\u{202f}'])
+            || doc.text()[span.end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/'))
+        {
+            return false;
+        }
+        let Some(line) = left.rsplit('\n').next() else {
+            return false;
+        };
+        let prefix: Vec<_> = line
+            .split_whitespace()
+            .rev()
+            .take(3)
+            .map(str::to_lowercase)
+            .collect();
+        // “Repère” or “cote” alone is too weak. The same code must be
+        // declared as an exhibit in this text, without lexical propagation.
+        matches!(
+            prefix.first().map(String::as_str),
+            Some("repère" | "cote" | "pièce")
+        ) || matches!(prefix.as_slice(), [number, piece, ..]
+                if matches!(number.as_str(), "n°" | "nº") && piece == "pièce")
+    }
+}
+
+fn exhibit_code(value: &str) -> bool {
+    let Some((series, number)) = value.split_once('-') else {
+        return false;
+    };
+    (1..=4).contains(&series.len())
+        && series.bytes().all(|c| c.is_ascii_uppercase())
+        && (1..=4).contains(&number.len())
+        && number.bytes().all(|c| c.is_ascii_digit())
+}
+
+pub(crate) fn possible_exhibit_category(mention: &Mention) -> bool {
+    matches!(
+        mention.categories.as_slice(),
+        [category] if category == "sensitive_account_id" || category == "account_id"
+    )
+}
+
 /// Recognize a self-contained heading like "Pièce AB-123". A generic
 /// "repère", a phrase about an identity document, or prose in which the code
 /// has another possible meaning does not establish a public exhibit number.
 pub(crate) fn exhibit_heading(doc: &Document, mention: &Mention) -> bool {
-    if !matches!(
-        mention.categories.as_slice(),
-        [category] if category == "sensitive_account_id" || category == "account_id"
-    ) {
+    if !possible_exhibit_category(mention) {
         return false;
     }
     let Span { start, end } = mention.span;
@@ -25,13 +94,7 @@ pub(crate) fn exhibit_heading(doc: &Document, mention: &Mention) -> bool {
     let Ok(value) = doc.slice(mention.span) else {
         return false;
     };
-    let Some((series, number)) = value.split_once('-') else {
-        return false;
-    };
-    (1..=4).contains(&series.len())
-        && series.bytes().all(|c| c.is_ascii_uppercase())
-        && (1..=4).contains(&number.len())
-        && number.bytes().all(|c| c.is_ascii_digit())
+    exhibit_code(value)
 }
 
 /// A short code explicitly designated as a department is not a postcode.
