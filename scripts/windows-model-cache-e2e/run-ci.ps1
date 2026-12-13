@@ -9,6 +9,16 @@ $app = (Get-Item -LiteralPath $Application).FullName
 if ($S2 -and (!$NemoEval -or $Backend -ne 'cpu')) { throw 'S2 requires the standard-account CPU NeMo scenario.' }
 if ($LegalAcceptanceFixture -and !$S2) { throw 'Legal acceptance requires the isolated S2 scenario.' }
 if ($AllModels -and $NemoEval) { throw 'Qualification modes are mutually exclusive.' }
+$legalReport = $null
+$legalTarget = 'target/legal-acceptance-webview.json'
+if ($LegalAcceptanceFixture) {
+    # Never leave a stale pass or a missing infrastructure verdict when the
+    # native probe cannot start. A product result is published only on exit
+    # after the hosted account/cache/firewall checks and cleanup succeed.
+    @{schema = 1; document = 'ACC-01'; stage = 'native_probe_not_completed'; passed = $false;
+      verdict = 'infrastructure_failure'; failure_reason = 'native_probe_not_completed'} |
+        ConvertTo-Json | Set-Content -LiteralPath $legalTarget -Encoding utf8NoBOM
+}
 $scenario = if ($S2) { 'nemo-s2' } elseif ($NemoEval) { 'nemo-evaluation' } elseif ($AllModels) { 'all-models' } else { 'default-no-llm' }
 $work = Join-Path $env:RUNNER_TEMP ('pseudocraft-model-cache-' + $scenario + '-' + [Guid]::NewGuid().ToString('N'))
 Write-Host "Native Windows cache qualification scenario: $scenario"
@@ -244,18 +254,16 @@ try {
     }
     $offlineOptions = @($probeOptions)
     if ($LegalAcceptanceFixture) { $offlineOptions += '--legal-acceptance' }
-    try {
-        Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
-            '--evidence', $evidence) + $offlineOptions) -Phase 'offline'
-    } finally {
-        if ($LegalAcceptanceFixture) {
-            $uiProof = Join-Path $artifactScratch 'legal-acceptance-webview.json'
-            if (Test-Path -LiteralPath $uiProof -PathType Leaf) {
-                Copy-Item -LiteralPath $uiProof -Destination 'target/legal-acceptance-webview.json'
-            } else {
-                @{schema = 1; document = 'ACC-01'; stage = 'native_probe_not_completed'; passed = $false} |
-                    ConvertTo-Json | Set-Content -LiteralPath 'target/legal-acceptance-webview.json' -Encoding utf8NoBOM
-            }
+    Invoke-CacheProbe -Arguments (@('-B', $probe, '--phase', 'offline', '--application', $app, '--driver', $driver,
+        '--evidence', $evidence) + $offlineOptions) -Phase 'offline'
+    if ($LegalAcceptanceFixture) {
+        $uiProof = Join-Path $artifactScratch 'legal-acceptance-webview.json'
+        $legalReport = Get-Content -Raw -LiteralPath $uiProof | ConvertFrom-Json
+        if ($legalReport.schema -ne 1 -or $legalReport.document -cne 'ACC-01' -or
+            $legalReport.verdict -cnotin @('pass','product_failure') -or
+            ($legalReport.verdict -ceq 'pass' -and (!$legalReport.passed -or $legalReport.stage -cne 'complete')) -or
+            ($legalReport.verdict -ceq 'product_failure' -and $legalReport.passed)) {
+            throw 'The native legal probe returned an invalid verdict.'
         }
     }
     if ($S2) {
@@ -330,4 +338,12 @@ if ($null -ne $cacheRecord) {
     $cacheRecord.shared_standard_profile = $true
     $cacheRecord.firewall_rule_removed = $true
     $cacheRecord | ConvertTo-Json | Set-Content -LiteralPath 'target/eval-windows-model-cache.json' -Encoding utf8NoBOM
+}
+
+if ($null -ne $legalReport) {
+    if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a pinned application revision.' }
+    $legalReport | Add-Member -NotePropertyName candidate_sha -NotePropertyValue $env:GITHUB_SHA
+    $legalReport | Add-Member -NotePropertyName application_sha256 -NotePropertyValue ((Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant())
+    $legalReport | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $legalTarget -Encoding utf8NoBOM
+    Write-Host ('Legal WebView2 measured verdict: ' + $legalReport.verdict)
 }

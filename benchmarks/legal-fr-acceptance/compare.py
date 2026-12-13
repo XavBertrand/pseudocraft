@@ -5,12 +5,8 @@ import json
 from pathlib import Path
 import sys
 
-ARMS = {
-    "m8": ("1aeb67545bd7e5f0f34f7b537db7d541a3f1343b", "m8"),
-    "s0": ("1aeb67545bd7e5f0f34f7b537db7d541a3f1343b", "s0"),
-    "s2-develop": ("1aeb67545bd7e5f0f34f7b537db7d541a3f1343b", "s2"),
-    "s2-pr46": ("6f69bcc4d4b572995e11433fd6a0eb474b0d14f8", "s2"),
-}
+from validate_execution import FROZEN_CANDIDATE_SHA, arms, load, require
+
 # Proposed MVP contract for this frozen legal corpus, not model parameters.
 # Determined before reading an engine result; changing it requires review.
 LIMITS = {
@@ -128,13 +124,19 @@ def main():
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--candidate-sha", default=FROZEN_CANDIDATE_SHA)
+    parser.add_argument("--execution-verdict", type=Path, required=True)
     args = parser.parse_args()
+    execution = load(args.execution_verdict)
+    require(execution.get("infrastructure_complete") is True and
+            execution.get("candidate_sha") == args.candidate_sha and
+            execution.get("corpus_version") == 1, "Infrastructure verdict absent or not for this run")
     words = {p.stem: len(p.read_text(encoding="utf-8").split()) for p in args.corpus.glob("ACC-*.txt")}
     if len(words) not in (5, 6):
         raise SystemExit("Unexpected corpus size")
     digest = hashlib.sha256((args.corpus / "manifest.json").read_bytes()).hexdigest()
     result = {"corpus_manifest_sha256": digest, "limits": LIMITS, "arms": {}}
-    for arm, (sha, profile) in ARMS.items():
+    for arm, (sha, profile) in arms(args.candidate_sha).items():
         try:
             provenance = json.loads((args.reports / f"{arm}.provenance.json").read_text(encoding="utf-8-sig"))
             report = json.loads((args.reports / f"{arm}.json").read_text(encoding="utf-8-sig"))
@@ -145,7 +147,12 @@ def main():
             result["arms"][arm] = analyze(report, words)
         except (OSError, KeyError, TypeError, ValueError) as error:
             result["arms"][arm] = {"all_checks_pass": False, "failures": [str(error)]}
-    result["functional_candidate_pass"] = result["arms"]["s2-pr46"]["all_checks_pass"]
+    result["candidate_sha"] = args.candidate_sha
+    result["ui_product_verdict"] = execution["ui_verdict"]
+    result["reg04_pass"] = execution["reg04_pass"]
+    result["functional_candidate_pass"] = (result["arms"]["s2-candidate"]["all_checks_pass"]
+                                          and execution["ui_verdict"] == "pass"
+                                          and execution["reg04_pass"] is True)
     result["comparative_reports_complete"] = all("document_count" in arm for arm in result["arms"].values())
     args.output.parent.mkdir(exist_ok=True, parents=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -158,7 +165,9 @@ def main():
               f"{row.get('recall_exact_pct_on_measured', '—')} |",
               f"{row.get('sensitive_full_pct_on_measured', '—')} |",
               f"{'PASS' if row['all_checks_pass'] else 'FAIL'} |")
-    return 0 if result["functional_candidate_pass"] and result["comparative_reports_complete"] else 1
+    if not result["comparative_reports_complete"]:
+        return 1  # Cannot evaluate the comparator or trust its evidence.
+    return 0 if result["functional_candidate_pass"] else 42  # Observed product failure.
 
 
 if __name__ == "__main__":

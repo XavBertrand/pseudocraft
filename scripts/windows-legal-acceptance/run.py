@@ -16,17 +16,36 @@ if (!bar) return null;
 const counts = [...bar.children].map(node => Number.parseInt(node.textContent, 10));
 return {
     active: counts[0], remaining: counts[1],
-    error: !!document.querySelector('.review-action-bar [role=alert], .review-footer [role=alert]'),
+    error: [...document.querySelectorAll('.review-action-bar [role=alert], .review-footer [role=alert]')]
+      .some(alert => alert.getClientRects().length > 0),
+    preparationRefused: [...document.querySelectorAll('.review-action-bar [role=alert]')]
+      .some(alert => alert.getClientRects().length > 0 &&
+          alert.textContent.includes('Impossible de préparer des remplacements fiables.')),
 };
 """
 INLINE = "//*[@id='review-inline-decision']"
 TARGET = "synthetic-acceptance.anon.txt"
 
 
+class ProductFailure(RuntimeError):
+    """A positive observation that the application violated a product gate."""
+
+
+IMPORT_REFUSAL = "Aucun export n’est possible pour cette analyse"
+
+
+def terminal(args, verdict, reason):
+    evidence(args, verdict=verdict, failure_reason=reason, passed=verdict == "pass")
+
+
 def evidence(args, **changes):
     """Emit only small fixed metrics. Never log text, identities, paths or offsets."""
     previous = getattr(args, "legal_result", {})
-    args.legal_result = {**previous, **changes}
+    args.legal_result = {
+        "schema": 1, "document": "ACC-01", "scenario": "s2_offline_native_webview2",
+        "stage": "not_observed", "verdict": "infrastructure_failure",
+        "failure_reason": "scenario_not_completed", "passed": False, **previous, **changes,
+    }
     target = args.evidence.parent / "legal-acceptance-webview.json"
     target.write_text(json.dumps(args.legal_result, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -68,15 +87,17 @@ def excerpt_owners(source, body, rows):
 
 def decision_state(driver):
     state = driver.script(SUMMARY)
+    if state and state.get("preparationRefused"):
+        raise ProductFailure("replacement_preparation_refused")
     if state is None or state["active"] is None or state["remaining"] is None:
         raise RuntimeError("acceptance_review_counts_unavailable")
     if state["error"]:
-        raise RuntimeError("acceptance_substitution_preparation_failed")
+        raise RuntimeError("acceptance_unclassified_review_alert")
     return state
 
 
 def exercise(args, driver, source_file, gold_file):
-    from run import check, choose_option, literal, qualify_restoration
+    from run import Failure, check, choose_option, literal, qualify_restoration
 
     source = source_file.read_bytes()
     check("acceptance_fixture_not_pinned", hashlib.sha256(source).hexdigest() == FIXTURE_SHA256)
@@ -89,8 +110,7 @@ def exercise(args, driver, source_file, gold_file):
     local_source = destination.with_name("synthetic-acceptance.txt")
     with local_source.open("xb") as file:
         file.write(source)
-    evidence(args, schema=1, document="ACC-01", scenario="s2_offline_native_webview2",
-             stage="import", passed=False, source_bytes=len(source))
+    evidence(args, stage="import", source_bytes=len(source))
 
     driver.button("Créer un dossier")
     driver.type("//label[normalize-space(text())='Nom du dossier']/input", "Acceptation juridique fictive")
@@ -108,10 +128,16 @@ def exercise(args, driver, source_file, gold_file):
     """)
     started = time.monotonic()
     driver.dialog(args.application, IMPORT, "Choisir un document", local_source)
-    stages = wait(driver, "acceptance_native_review_not_reached", """
+    observed = wait(driver, "acceptance_native_review_not_reached", """
+        if ([...document.querySelectorAll('[role=alert]')].some(alert =>
+            alert.getClientRects().length > 0 && alert.textContent.includes(arguments[0])))
+            return {refused: true};
         return document.querySelector('.identity-map') ?
-          [...new Set(window.__acceptanceImport ?? [])] : null;
-    """, timeout=900)
+          {stages: [...new Set(window.__acceptanceImport ?? [])]} : null;
+    """, IMPORT_REFUSAL, timeout=900)
+    if observed.get("refused"):
+        raise ProductFailure("application_refused_import")
+    stages = observed["stages"]
     check("acceptance_expected_s2_without_llm",
           "nemo_detect" in stages and not {"nemo_validate", "nemo_augment"}.intersection(stages)
           and driver.optional("//p[contains(@class,'review-path')][contains(.,'S2 n°2 expérimental')]"))
@@ -155,9 +181,13 @@ def exercise(args, driver, source_file, gold_file):
         check("acceptance_bad_pending_bounds", 0 <= start < end <= len(source))
         sensitive = [span for span in rows if span["status"] == "sensitive"
                      and start < span["end"] and span["start"] < end]
-        check("acceptance_pending_row_crosses_oracle_boundary", not sensitive or (
+        if sensitive and not (
             len(sensitive) == 1 and sensitive[0]["start"] <= start < end <= sensitive[0]["end"]
-        ))
+        ):
+            # A real, position-verified review row combines sensitive and
+            # preserved source bytes. The fixed oracle cannot safely resolve
+            # it as one occurrence; do not make a synthetic disclosure choice.
+            raise ProductFailure("mixed_unresolved_ranges")
         # A group is confirmed only when every actual visible contextual
         # excerpt maps to an exact gold span with the same unambiguous owner.
         group = driver.script("""
@@ -214,7 +244,9 @@ def exercise(args, driver, source_file, gold_file):
     driver.locate("//pre[@aria-label='Texte pseudonymisé']")
     projection = driver.script(
         "return document.querySelector('pre[aria-label=\"Texte pseudonymisé\"]').textContent;")
-    check("acceptance_invalid_projection", isinstance(projection, str) and projection and projection != body)
+    check("acceptance_invalid_projection", isinstance(projection, str) and projection)
+    if projection == body:
+        raise ProductFailure("approved_projection_has_no_replacements")
     driver.dialog(args.application, "//button[normalize-space(.)='Exporter le TXT']",
                   "Enregistrer le document pseudonymisé / Save pseudonymized document", destination, save=True)
     wait(driver, "acceptance_export_did_not_publish", """
@@ -223,16 +255,39 @@ def exercise(args, driver, source_file, gold_file):
         return expected && !!document.querySelector('.case-history .history-status.published');
     """, destination.name)
     written = destination.read_bytes()
-    check("acceptance_export_differs_from_approved_projection", written == projection.encode("utf-8"))
-    check("acceptance_source_altered", local_source.read_bytes() == source)
+    if written != projection.encode("utf-8"):
+        raise ProductFailure("published_export_differs_from_preview")
+    if local_source.read_bytes() != source:
+        raise ProductFailure("source_modified")
     critical = [span for span in rows if span["status"] == "sensitive" and span["critical"]]
     check("acceptance_critical_oracle_empty", critical)
     remaining_critical = sum(source[span["start"]:span["end"]] in written for span in critical)
     evidence(args, stage="restore", critical_verbatim_residuals=remaining_critical)
-    check("acceptance_critical_literal_remains", remaining_critical == 0)
+    if remaining_critical:
+        raise ProductFailure("critical_literal_remains")
     driver.button("Restaurer une réponse")
     choose_option(driver, "//select[@id='restoration-export']/option[contains(., " + literal(destination.name) + ")]")
-    qualify_restoration(driver, "//textarea[@id='llm-response']", destination.name,
-                        written.decode("utf-8"), body)
-    evidence(args, stage="complete", passed=True, export_written=True, restoration_exact=True)
+    restoration_input = written.decode("utf-8")
+    try:
+        qualify_restoration(driver, "//textarea[@id='llm-response']", destination.name,
+                            restoration_input, body)
+    except Failure:
+        # A locator/paste/timing failure is not a restore defect. Only a
+        # settled result tied to this chosen export and exact input can prove
+        # that the application's restoration refused or corrupted the text.
+        outcome = driver.script("""
+            const select = document.querySelector('#restoration-export');
+            const result = document.querySelector('[aria-label="Texte restauré"]');
+            if (!select?.selectedOptions[0]?.textContent.includes(arguments[2]) ||
+                document.querySelector('#llm-response')?.value !== arguments[0] ||
+                !result || result.getAttribute('aria-busy') === 'true'
+                || result.querySelector('.placeholder')) return null;
+            if (result.querySelector('[role=alert]')) return 'restoration_refused';
+            return result.textContent === arguments[1] ? null : 'restoration_not_exact';
+        """, restoration_input, body, destination.name)
+        if outcome in ("restoration_refused", "restoration_not_exact"):
+            raise ProductFailure(outcome) from None
+        raise
+    evidence(args, stage="complete", export_written=True, restoration_exact=True)
+    terminal(args, "pass", "complete")
     print("PASS: native Windows legal acceptance ACC-01", flush=True)

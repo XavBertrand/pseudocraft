@@ -96,3 +96,16 @@ Il n'y a pas de paragraphe long recopié à l'identique, mais certaines tournure
 de bordereau restent récurrentes : le corpus est conçu pour la pression sur les
 identités et sur le parcours de revue, pas pour représenter toute la diversité
 rédactionnelle des conclusions réelles.
+
+### Verdicts indépendants
+
+Le contrat technique est partagé avec la v1. Une qualification réussie de
+l'infrastructure prouve que les résultats sont exploitables, pas que le
+produit a passé les critères. Les blocs produit observés sont rapportés sans
+passer en vert. Les erreurs non classées, rapports manquants ou contrôles
+omis restent bloquants. Les seules PR de démarrage #47 et #49, sans
+modification du produit, utilisent #46 comme candidat épinglé et peuvent
+intégrer l'infrastructure malgré un résultat produit rouge. Pour une future
+PR, son SHA est testé comme bras candidat et le contrôle d'intégration exige
+aussi l'acceptation produit. Les comparateurs historiques et leurs critères
+restent épinglés.

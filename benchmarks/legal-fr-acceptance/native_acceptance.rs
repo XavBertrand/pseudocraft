@@ -82,11 +82,77 @@ fn mark(
 ) -> (&'static str, &'static str) {
     row["failed_stage"] = json!(stage);
     row["failure_kind"] = json!(detail);
+    row["execution_status"] = json!(if product_block(stage, detail) {
+        "product_blocked"
+    } else {
+        "infrastructure_error"
+    });
     (stage, detail)
 }
 
+// Only named, observed application failures complete an execution. A
+// fixture/asset/timing/serializer/runner error (including "other") does not.
+fn product_block(stage: &str, detail: &str) -> bool {
+    matches!(
+        (stage, detail),
+        ("import", "document_refused" | "review_route_unavailable")
+            | (
+                "detect",
+                "inference_input_limit"
+                    | "inference_input"
+                    | "inference_output"
+                    | "nemo_mapping_rejected"
+                    | "nemo_invalid_candidate_contract"
+                    | "nemo_detector_contract"
+                    | "nemo_final_entity_contract"
+                    | "nemo_context_limit"
+                    | "nemo_regex_budget"
+            )
+            | ("review", "mixed_unresolved_ranges")
+            | (
+                "prepare_review" | "resolve_review" | "prepare_substitutions" | "export",
+                "identity_conflict"
+                    | "invalid_span"
+                    | "review_required"
+                    | "unmasked_critical"
+                    | "unmasked_sensitive"
+                    | "integrity"
+                    | "no_substitutions"
+                    | "no_active_substitutions"
+                    | "pseudonym_collision"
+                    | "pseudonym_exhausted"
+                    | "intervention_required"
+            )
+            | (
+                "verify_export",
+                "integrity"
+                    | "artifact_missing"
+                    | "artifact_changed"
+                    | "missing"
+                    | "wrong_bytes_or_source_changed"
+            )
+            | ("restore", "byte_mismatch")
+            | ("verify_identity", "linked_owner_or_alias_mismatch")
+    )
+}
+
 fn safe_error(error: ExportError) -> &'static str {
+    use anonym_core::inference::InferenceError::*;
+    use anonym_core::txt::TxtError;
     match error {
+        ExportError::Txt(TxtError::Inference(MissingAsset | InvalidAsset | Initialization)) => {
+            "inference_assets"
+        }
+        ExportError::Txt(TxtError::Inference(InputLimit)) => "inference_input_limit",
+        ExportError::Txt(TxtError::Inference(InvalidInput)) => "inference_input",
+        ExportError::Txt(TxtError::Inference(Execution)) => "inference_execution",
+        ExportError::Txt(TxtError::Inference(InvalidOutput)) => "inference_output",
+        ExportError::Txt(TxtError::Inference(IncompleteAnalysis)) => "inference_incomplete",
+        ExportError::Txt(TxtError::PseudonymCollision) => "pseudonym_collision",
+        ExportError::Txt(TxtError::PseudonymExhausted) => "pseudonym_exhausted",
+        ExportError::InterventionRequired => "intervention_required",
+        ExportError::ArtifactMissing => "artifact_missing",
+        ExportError::ArtifactChanged => "artifact_changed",
         ExportError::Txt(anonym_core::txt::TxtError::IdentityConflict) => "identity_conflict",
         ExportError::Txt(anonym_core::txt::TxtError::InvalidSpan) => "invalid_span",
         ExportError::Txt(anonym_core::txt::TxtError::ReviewRequired) => "review_required",
@@ -95,6 +161,27 @@ fn safe_error(error: ExportError) -> &'static str {
         ExportError::Txt(anonym_core::txt::TxtError::Integrity) => "integrity",
         ExportError::NoSubstitutions => "no_substitutions",
         _ => "other",
+    }
+}
+
+fn diagnosed_nemo_failure(diagnostic: Option<Diagnostic>, error: ExportError) -> &'static str {
+    match diagnostic.map(|d| d.reason) {
+        Some(Reason::Product(_)) => "nemo_mapping_rejected",
+        Some(Reason::Runtime(NemoFailureContext::CandidateContract)) => {
+            "nemo_invalid_candidate_contract"
+        }
+        Some(Reason::Runtime(NemoFailureContext::DetectorContract)) => "nemo_detector_contract",
+        Some(Reason::Runtime(NemoFailureContext::FinalEntityContract)) => {
+            "nemo_final_entity_contract"
+        }
+        Some(Reason::Runtime(NemoFailureContext::ContextLimit)) => "nemo_context_limit",
+        Some(Reason::Runtime(
+            NemoFailureContext::RegexMatchLimit | NemoFailureContext::RegexTimedOut,
+        )) => "nemo_regex_budget",
+        Some(Reason::Runtime(
+            NemoFailureContext::OrtInitialization | NemoFailureContext::LocalModelUnavailable,
+        )) => "inference_assets",
+        _ => safe_error(error),
     }
 }
 
@@ -291,7 +378,13 @@ fn evaluate(
         .create_case(id)
         .map_err(|_| mark(row, "import", "case_create_failed"))?;
     let rev = &case.active_revision;
-    let loaded = document::load(&source).map_err(|_| mark(row, "import", "document_refused"))?;
+    let loaded = document::load(&source).map_err(|error| {
+        let detail = match error {
+            anonym_service::PdfInspectionError::Refused(_) => "document_refused",
+            anonym_service::PdfInspectionError::Export(error) => safe_error(error),
+        };
+        mark(row, "import", detail)
+    })?;
     let document::Loaded::Review(input) = loaded else {
         return Err(mark(row, "import", "review_route_unavailable"));
     };
@@ -313,7 +406,7 @@ fn evaluate(
         let result = inspection.inspect_loaded(input, &mut engine);
         row["inference_calls_ms"] = json!(engine.elapsed_ms);
         row["inspect_ms"] = json!(millis(started));
-        result
+        result.map_err(|e| mark(row, "detect", safe_error(e)))
     } else {
         let graph_dir = env_path("PSEUDOCRAFT_NEMO_TEST_GRAPH_DIR")
             .ok_or_else(|| mark(row, "assets", "nemo_missing"))?;
@@ -359,9 +452,8 @@ fn evaluate(
         }) {
             return Err(mark(row, "detect", "unexpected_backend_profile_or_llm"));
         }
-        result
-    }
-    .map_err(|e| mark(row, "detect", safe_error(e)))?;
+        result.map_err(|e| mark(row, "detect", diagnosed_nemo_failure(diagnostic.get(), e)))
+    }?;
     if draft.text().as_bytes() != bytes {
         return Err(mark(row, "import", "projection_differs_from_oracle"));
     }
@@ -643,7 +735,12 @@ fn legal_product_acceptance() {
     let profile = std::env::var("PSEUDOCRAFT_LEGAL_ACCEPTANCE_PROFILE").expect("pinned profile");
     let candidate =
         std::env::var("PSEUDOCRAFT_LEGAL_ACCEPTANCE_GIT_SHA").expect("pinned product revision");
-    assert!(candidate.len() == 40 && candidate.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(
+        candidate.len() == 40
+            && candidate
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
     assert!(matches!(profile.as_str(), "m8" | "s0" | "s2"));
     let root = tempfile::tempdir().expect("ephemeral synthetic case store");
     let mut store = Store::open_test_native(&root.path().join("product-acceptance.db"))
@@ -654,12 +751,22 @@ fn legal_product_acceptance() {
         let mut row = json!({"id":id,"exported":false,"restored_exact":false});
         let completed = evaluate(&mut store, &profile, root.path(), &input, &id, &mut row).is_ok();
         row["completed"] = json!(completed);
+        if completed {
+            row["execution_status"] = json!("completed");
+        }
         docs.push(row);
     }
     let all_complete = docs.iter().all(|d| d["completed"] == true);
+    let execution_complete = docs.iter().all(|d| {
+        matches!(
+            d["execution_status"].as_str(),
+            Some("completed" | "product_blocked")
+        )
+    });
     let report = json!({"version":1,"profile":profile,"git_sha":candidate,"input_scope":"public_synthetic_french_legal_acceptance",
         "timing_scope":"inference_calls_ms includes the real model entry points and may include NeMo model loading; inspect_ms includes service intake and detection postprocessing",
         "decision_scope":"synthetic oracle decisions, no real UI gestures collected here",
+        "execution_contract":1,"execution_complete":execution_complete,
         "all_documents_completed":all_complete,"documents":docs});
     fs::write(
         output,
@@ -667,8 +774,8 @@ fn legal_product_acceptance() {
     )
     .expect("write aggregate report");
     assert!(
-        all_complete,
-        "native acceptance pipeline incomplete: read the aggregate report"
+        execution_complete,
+        "native acceptance infrastructure incomplete: read the aggregate report"
     );
 }
 
@@ -680,4 +787,21 @@ fn legal_product_acceptance_counts_union_not_any_overlap() {
     assert!(!covers(span(3, 10), &[span(6, 10)]));
     assert!(!overlap(span(3, 6), span(6, 10)));
     assert!(contains(span(3, 10), span(5, 8)));
+}
+
+#[test]
+fn legal_product_acceptance_only_classifies_named_app_outcomes() {
+    assert!(product_block("review", "mixed_unresolved_ranges"));
+    assert!(product_block("prepare_substitutions", "identity_conflict"));
+    assert!(product_block("restore", "byte_mismatch"));
+    assert!(!product_block("input", "oracle_missing"));
+    assert!(!product_block("assets", "m8_load"));
+    assert!(!product_block("detect", "inference_assets"));
+    assert!(!product_block("export", "other"));
+    assert!(!product_block("review", "anchor_not_pending"));
+    let mut row = json!({});
+    mark(&mut row, "review", "mixed_unresolved_ranges");
+    assert_eq!(row["execution_status"], "product_blocked");
+    mark(&mut row, "review", "anchor_not_pending");
+    assert_eq!(row["execution_status"], "infrastructure_error");
 }

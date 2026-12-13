@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Source,
-    [Parameter(Mandatory)][ValidateSet('develop','pr46')][string]$Revision,
+    [Parameter(Mandatory)][ValidateSet('develop','candidate')][string]$Revision,
+    [string]$CandidateSha,
     [Parameter(Mandatory)][string]$ReportDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,14 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT 
 $Source = (Resolve-Path -LiteralPath $Source).Path
 $suite = $PSScriptRoot
 $ReportDirectory = (New-Item -ItemType Directory -Force -Path $ReportDirectory).FullName
-$sha = @{ develop = '1aeb67545bd7e5f0f34f7b537db7d541a3f1343b'; pr46 = '6f69bcc4d4b572995e11433fd6a0eb474b0d14f8' }[$Revision]
+$referenceSha = '1aeb67545bd7e5f0f34f7b537db7d541a3f1343b'
+if ($Revision -ceq 'candidate') {
+    if ($CandidateSha -cnotmatch '^[0-9a-f]{40}$') { throw 'A pinned, full candidate SHA is required.' }
+    $sha = $CandidateSha
+} else {
+    if ($CandidateSha) { throw 'The reference SHA may not be overridden.' }
+    $sha = $referenceSha
+}
 if ((git -C $Source rev-parse HEAD) -cne $sha -or (git -C $Source status --porcelain --untracked-files=no)) {
     throw 'The acceptance runner requires a clean pinned engine checkout.'
 }
@@ -58,7 +66,7 @@ mod product_acceptance {
         $failed = 0
         $profiles = if ($Revision -eq 'develop') { @('m8','s0','s2') } else { @('s2') }
         foreach ($profile in $profiles) {
-            $id = if ($Revision -eq 'pr46') { 's2-pr46' } elseif ($profile -eq 's2') { 's2-develop' } else { $profile }
+            $id = if ($Revision -eq 'candidate') { 's2-candidate' } elseif ($profile -eq 's2') { 's2-develop' } else { $profile }
             $env:PSEUDOCRAFT_LEGAL_ACCEPTANCE_PROFILE = $profile
             $env:PSEUDOCRAFT_LEGAL_ACCEPTANCE_OUTPUT = Join-Path $ReportDirectory "$id.json"
             $env:PSEUDOCRAFT_LEGAL_ACCEPTANCE_GIT_SHA = $sha
@@ -73,33 +81,74 @@ mod product_acceptance {
             $result | ForEach-Object { Write-Host "$_" }
             $log = $result | Out-String
             $present = Test-Path -LiteralPath $env:PSEUDOCRAFT_LEGAL_ACCEPTANCE_OUTPUT -PathType Leaf
-            $passed = $present -and $code -eq 0 -and $log -match 'test result: ok\. 1 passed; 0 failed'
-            if (!$passed) {
-                # Known reference failures are data, not a bypass for the candidate.
-                # A crash, missing report or skipped test still breaks the infrastructure.
-                $referenceProductFailure = $Revision -eq 'develop' -and $present -and $code -eq 101 -and
-                    $log -match 'native acceptance pipeline incomplete: read the aggregate report'
-                if ($referenceProductFailure) {
-                    Write-Host "Reference $id failed functional acceptance; report retained."
-                } else {
-                    $failed += 1
+            $valid = $false
+            if ($present) {
+                try {
+                    $report = Get-Content -Raw -LiteralPath $env:PSEUDOCRAFT_LEGAL_ACCEPTANCE_OUTPUT | ConvertFrom-Json -AsHashtable
+                    $docs = @($report.documents)
+                    $expected = @(1..6 | ForEach-Object { 'ACC-{0:00}' -f $_ })
+                    $actual = @($docs | ForEach-Object { $_.id } | Sort-Object)
+                    $statuses = @('completed','product_blocked')
+                    $bad = @($docs | Where-Object {
+                        $_.execution_status -cnotin $statuses -or
+                        $_.completed -isnot [bool] -or
+                        $_.exported -isnot [bool] -or
+                        $_.restored_exact -isnot [bool] -or
+                        $_.completed -ne ($_.execution_status -ceq 'completed') -or
+                        ($_.completed -and (!$_.exported -or !$_.restored_exact)) -or
+                        ($_.execution_status -ceq 'product_blocked' -and (!$_.failed_stage -or !$_.failure_kind))
+                    })
+                    $valid = $report.version -eq 1 -and $report.execution_contract -eq 1 -and
+                        $report.git_sha -ceq $sha -and $report.profile -ceq $profile -and
+                        $report.execution_complete -is [bool] -and $report.execution_complete -and
+                        $report.all_documents_completed -is [bool] -and
+                        $report.all_documents_completed -eq (@($docs | Where-Object { !$_.completed }).Count -eq 0) -and
+                        $docs.Count -eq 6 -and ($actual -join ',') -ceq ($expected -join ',') -and !$bad.Count
+                } catch {
+                    # Keep diagnostics aggregate. A malformed report is never interpreted as an observed product result.
+                    $valid = $false
                 }
             }
-        }
-        if ($Revision -eq 'pr46') {
-            # No exceptions: retain the frozen critical confidentiality witness.
-            $env:PSEUDOCRAFT_S2_TEST_CORPUS = Join-Path $root 'reg04'
-            python -B scripts/prepare-s2-reg04.py $env:PSEUDOCRAFT_S2_TEST_CORPUS
-            $PSNativeCommandUseErrorActionPreference = $false
-            $result = & cargo test --locked --release -p anonymapp --bin pseudocraft --features s2-portable --target $target experimental::nemo_engine::tests::s2_portable_known_critical_regression_reg04 -- --ignored --exact 2>&1
-            $code = $LASTEXITCODE
-            $PSNativeCommandUseErrorActionPreference = $true
-            $result | ForEach-Object { Write-Host "$_" }
-            if ($code -ne 0 -or ($result | Out-String) -notmatch 'test result: ok\. 1 passed; 0 failed') {
+            if (!$valid -or $code -ne 0 -or $log -notmatch 'test result: ok\. 1 passed; 0 failed') {
                 $failed += 1
+                Write-Host "Native execution incomplete for $id."
+            } else {
+                $blocks = @($docs | Where-Object { $_.execution_status -ceq 'product_blocked' }).Count
+                Write-Host "Native execution complete for $id; product blocks: $blocks. Independent acceptance verdict remains required."
             }
         }
-        if ($failed) { throw "$failed native profiles or frozen regressions failed; inspect the reports and log." }
+        if ($Revision -ceq 'candidate') {
+            # No exception and no native guard change. Only the exact synthetic
+            # critical-omission result constitutes a completed product block.
+            $reg04 = [ordered]@{
+                git_sha=$sha; execution_contract=1; execution_status='infrastructure_error'
+                passed=$false; failure_kind='missing_or_unclassified_reg04_evidence'
+            }
+            try {
+                $env:PSEUDOCRAFT_S2_TEST_CORPUS = Join-Path $root 'reg04'
+                python -B scripts/prepare-s2-reg04.py $env:PSEUDOCRAFT_S2_TEST_CORPUS
+                $PSNativeCommandUseErrorActionPreference = $false
+                try {
+                    $result = & cargo test --locked --release -p anonymapp --bin pseudocraft --features s2-portable --target $target experimental::nemo_engine::tests::s2_portable_known_critical_regression_reg04 -- --ignored --exact 2>&1
+                    $code = $LASTEXITCODE
+                } finally { $PSNativeCommandUseErrorActionPreference = $true }
+                $result | ForEach-Object { Write-Host "$_" }
+                $log = $result | Out-String
+                if ($code -eq 0 -and $log -match 'test result: ok\. 1 passed; 0 failed') {
+                    $reg04.execution_status = 'completed'
+                    $reg04.passed = $true
+                    $reg04.failure_kind = $null
+                } elseif ($code -eq 101 -and $log -match 'test result: FAILED\. 0 passed; 1 failed' -and
+                    $log -match '(?m)^known critical REG-04 omission in the S2 export\s*$') {
+                    $reg04.execution_status = 'product_blocked'
+                    $reg04.failure_kind = 'reg04_critical_omission'
+                }
+            } finally {
+                $reg04 | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ReportDirectory 'reg04.json') -Encoding utf8
+            }
+            if ($reg04.execution_status -ceq 'infrastructure_error') { $failed += 1 }
+        }
+        if ($failed) { throw "$failed native executions or frozen witnesses incomplete; inspect logs and structured reports." }
     } finally { Pop-Location }
 } finally {
     git -C $Source restore --worktree -- apps/desktop/src-tauri/src/experimental/nemo_engine.rs

@@ -39,10 +39,13 @@ try {
             throw 'The dense native probe did not produce its qualification report.'
         }
         $status = Get-Content -LiteralPath (Join-Path $work "target/$case") -Raw | ConvertFrom-Json
-        if (!$status.passed -or $status.document -cne 'ACC-02' -or
+        if ($status.schema -ne 1 -or $status.document -cne 'ACC-02' -or
             $status.scenario -cne 's2_offline_native_webview2_dense_v2' -or
-            $status.stage -cne 'complete' -or !$status.restoration_exact -or !$status.export_written) {
-            throw 'Dense native acceptance did not complete successfully.'
+            $status.verdict -cnotin @('pass','product_failure') -or
+            ($status.verdict -ceq 'pass' -and (!$status.passed -or $status.stage -cne 'complete' -or
+            !$status.restoration_exact -or !$status.export_written)) -or
+            ($status.verdict -ceq 'product_failure' -and $status.passed)) {
+            throw 'Dense native acceptance did not return a measured product verdict.'
         }
         $complete = $true
     } finally { Pop-Location }
@@ -53,9 +56,15 @@ try {
             $aggregate = Get-Content -LiteralPath $observed -Raw | ConvertFrom-Json -AsHashtable
             $aggregate.candidate_sha = $env:GITHUB_SHA
             $aggregate.application_sha256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
-            $aggregate.passed = $complete -and [bool]$aggregate.passed
+            if (!$complete) {
+                $aggregate.verdict = 'infrastructure_failure'
+                $aggregate.failure_reason = 'native_probe_not_completed'
+            }
+            $aggregate.passed = $complete -and $aggregate.verdict -ceq 'pass'
         } else {
-            $aggregate = @{schema = 1; document = 'ACC-02'; stage = 'native_probe_not_completed'; passed = $false; candidate_sha = $env:GITHUB_SHA}
+            $aggregate = @{schema = 1; document = 'ACC-02'; stage = 'native_probe_not_completed'; passed = $false;
+                           verdict = 'infrastructure_failure'; failure_reason = 'native_probe_not_completed';
+                           candidate_sha = $env:GITHUB_SHA}
         }
         $aggregate | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $proof -Encoding utf8NoBOM
     } finally {

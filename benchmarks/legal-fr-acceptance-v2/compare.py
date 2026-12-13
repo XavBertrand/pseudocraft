@@ -6,13 +6,19 @@ import json
 from pathlib import Path
 import sys
 
-_v1_spec = importlib.util.spec_from_file_location(
-    "legal_acceptance_v1_compare",
-    Path(__file__).resolve().parents[1] / "legal-fr-acceptance" / "compare.py",
-)
-_v1 = importlib.util.module_from_spec(_v1_spec)
-_v1_spec.loader.exec_module(_v1)
-ARMS, LIMITS, analyze, count = _v1.ARMS, _v1.LIMITS, _v1.analyze, _v1.count
+_v1_dir = str(Path(__file__).resolve().parents[1] / "legal-fr-acceptance")
+sys.path.insert(0, _v1_dir)
+try:
+    from validate_execution import FROZEN_CANDIDATE_SHA, arms, load, require
+
+    _v1_spec = importlib.util.spec_from_file_location(
+        "legal_acceptance_v1_compare", Path(_v1_dir) / "compare.py",
+    )
+    _v1 = importlib.util.module_from_spec(_v1_spec)
+    _v1_spec.loader.exec_module(_v1)
+finally:
+    sys.path.remove(_v1_dir)
+LIMITS, analyze, count = _v1.LIMITS, _v1.analyze, _v1.count
 
 
 LONG = {"ACC-01", "ACC-02", "ACC-03"}
@@ -83,14 +89,20 @@ def main():
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--candidate-sha", default=FROZEN_CANDIDATE_SHA)
+    parser.add_argument("--execution-verdict", type=Path, required=True)
     args = parser.parse_args()
+    execution = load(args.execution_verdict)
+    require(execution.get("infrastructure_complete") is True and
+            execution.get("candidate_sha") == args.candidate_sha and
+            execution.get("corpus_version") == 2, "Infrastructure verdict absent or not for this run")
     words = {p.stem: len(p.read_text(encoding="utf-8").split()) for p in args.corpus.glob("ACC-*.txt")}
     if set(words) != {f"ACC-{n:02}" for n in range(1, 7)}:
         raise SystemExit("Expected exactly the six frozen v2 documents")
     expected = {id_: load_identity_reference(args.corpus / f"{id_}.json") for id_ in words}
     digest = hashlib.sha256((args.corpus / "manifest.json").read_bytes()).hexdigest()
     result = {"corpus_version": 2, "corpus_manifest_sha256": digest, "limits": LIMITS, "arms": {}}
-    for arm, (sha, profile) in ARMS.items():
+    for arm, (sha, profile) in arms(args.candidate_sha).items():
         try:
             proof = json.loads((args.reports / f"{arm}.provenance.json").read_text(encoding="utf-8-sig"))
             report = json.loads((args.reports / f"{arm}.json").read_text(encoding="utf-8-sig"))
@@ -103,7 +115,12 @@ def main():
             result["arms"][arm] = row
         except (OSError, KeyError, TypeError, ValueError) as error:
             result["arms"][arm] = {"all_checks_pass": False, "failures": [str(error)]}
-    result["functional_candidate_pass"] = result["arms"]["s2-pr46"]["all_checks_pass"]
+    result["candidate_sha"] = args.candidate_sha
+    result["ui_product_verdict"] = execution["ui_verdict"]
+    result["reg04_pass"] = execution["reg04_pass"]
+    result["functional_candidate_pass"] = (result["arms"]["s2-candidate"]["all_checks_pass"]
+                                          and execution["ui_verdict"] == "pass"
+                                          and execution["reg04_pass"] is True)
     result["comparative_reports_complete"] = all("document_count" in arm for arm in result["arms"].values())
     args.output.parent.mkdir(exist_ok=True, parents=True)
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -116,7 +133,9 @@ def main():
         )]
         print("|", arm, f"| {restored}/{len(words)} |", " | ".join(map(str, stats)),
               "|", "PASS" if row["all_checks_pass"] else "FAIL", "|")
-    return 0 if result["functional_candidate_pass"] and result["comparative_reports_complete"] else 1
+    if not result["comparative_reports_complete"]:
+        return 1
+    return 0 if result["functional_candidate_pass"] else 42
 
 
 if __name__ == "__main__":

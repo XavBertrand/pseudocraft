@@ -16,10 +16,10 @@ OLD_GOLD = "fabb2b5fd736521b21cc29935c2321733a765f39a3dc4dd23a0ac969f7cd83c5"
 # Hashes refer to repository bytes. Only CRLF conversion of scripts checked
 # out on Windows is normalized before verifying these exact sources.
 SOURCES = {
-    "scripts/windows-model-cache-e2e/run-ci.ps1": "05968d76c69eee00e15ec5118b733b2e34685df1e364085a3ec861a3b3c57052",
-    "scripts/windows-model-cache-e2e/run.py": "41c05c65e3316a9b161dc8b4c02aedd070e1b92cbc41ee9ac88803d2c03a6af5",
+    "scripts/windows-model-cache-e2e/run-ci.ps1": "f5bab5e8d8a883ef2f75d2c9e50df6f4f9f6612a19bb02792bb68fe666f11f9a",
+    "scripts/windows-model-cache-e2e/run.py": "74349a17ab4cf855d0b989c3a4b83f6882d87d50294058ff073137a2cc85a195",
     "scripts/windows-webview-e2e/native-dialog.ps1": "4cfe709992e2e8cbe61d79f904c4709497877db389614bf516ec46d32cea5302",
-    "scripts/windows-legal-acceptance/run.py": "22d1cbe4d32f3634f4330e0391c270451a00a8b518615c3978b7de829e8e1027",
+    "scripts/windows-legal-acceptance/run.py": "a420fef036bede8778cecb29c92213c292508f94248bd7e3c44d1c73738169af",
     "scripts/windows-model-cache-e2e/native_token.py": "52ebe1fd7b535846711fe89c5992d0f9857bbf8004229971e5fdda84edb9475f",
     "scripts/windows-model-cache-e2e/run-limited.ps1": "cc42a29827e95fb85f292d6b985009e6260096cd08da2514a15fcc19b45da42d",
     "scripts/windows-model-cache-e2e/standard-launch.cs": "535831d41b2fcd6192f1f89fb8fcab5cc33d67ec75011f14bd7023097c2d7121",
@@ -36,8 +36,8 @@ NAME = ("synthetic-acceptance", "synthetic-acceptance-v2-acc02")
 CASE = ("ACC-01", "ACC-02")
 REPLACEMENTS = {
     "scripts/windows-model-cache-e2e/run-ci.ps1": [
-        (*CASE, 5), (OLD_TEXT, TEXT_PIN, 1), (OLD_GOLD, GOLD_PIN, 1),
-        ("legal-acceptance-webview.json", REPORT, 3),
+        (*CASE, 6), (OLD_TEXT, TEXT_PIN, 1), (OLD_GOLD, GOLD_PIN, 1),
+        ("legal-acceptance-webview.json", REPORT, 2),
         ("pseudocraft-s2-verified-graphs", "pseudocraft-s2-v2-acc02-verified-graphs", 1),
     ],
     "scripts/windows-model-cache-e2e/run.py": [(*CASE, 3)],
@@ -53,7 +53,7 @@ REPLACEMENTS = {
     "scripts/windows-legal-acceptance/run.py": [
         (*CASE, 3), (*NAME, 2), (OLD_TEXT, TEXT_PIN, 1),
         ("legal-acceptance-webview.json", REPORT, 1),
-        ('scenario="s2_offline_native_webview2"', 'scenario="s2_offline_native_webview2_dense_v2"', 1),
+        ('"s2_offline_native_webview2"', '"s2_offline_native_webview2_dense_v2"', 1),
         ('"Acceptation juridique fictive"', '"Acceptation juridique fictive V2"', 1),
         ("='Acceptation juridique fictive']", "='Acceptation juridique fictive V2']", 1),
     ],
