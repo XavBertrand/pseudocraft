@@ -21,7 +21,7 @@ fichiers du dépôt. Les dossiers, branches et étiquettes ne confèrent aucun d
 Pour les jalons suivants, le classificateur et le vérificateur sont lus depuis
 le **commit de base**, pas depuis la PR. L'introduction de la politique est
 réservée à la PR #50 sur la base historique exacte `02b698c` et au socle
-`d685aff` déjà audité : seuls les six fichiers de cette politique peuvent
+`d685aff` déjà audité : seuls les sept fichiers de cette politique et de ses tests peuvent
 différer de l'arbre du socle. Le contrôle Cargo vérifie aussi que le workspace
 du produit et ses dépendances directes n'incluent aucun des deux paquets Core V2.
 Tout raccordement futur requiert une PR normale et l'acceptation produit

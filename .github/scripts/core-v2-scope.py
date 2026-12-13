@@ -13,6 +13,7 @@ BOOTSTRAP_FILES = {
     ".github/scripts/test-core-v2-scope.py",
     ".github/scripts/core-v2-qualification.py",
     "benchmarks/core-v2/QUALIFICATION.md",
+    "benchmarks/legal-fr-acceptance/test_workflow_policy.py",
 }
 SOURCE = re.compile(
     r"(?:crates/pseudocraft-engine|tools/engine-v2-bench)/"
