@@ -1,0 +1,3 @@
+# The corpus freeze uses exact UTF-8 bytes on all runners.
+*.py text eol=lf
+*.json text eol=lf
