@@ -305,11 +305,15 @@ def nemo_eval_cache(args, driver):
             try:
                 legal.exercise(args, driver, ROOT / "acceptance/ACC-01.txt",
                                ROOT / "acceptance/ACC-01.json")
-            except (Failure, RuntimeError, OSError, ValueError, KeyError) as error:
-                # The standard-account wrapper only relays this fixed status;
-                # no traceback, locator, annotation or content is uploaded.
-                legal.evidence(args, failure_type=type(error).__name__, passed=False)
-                raise Failure("native Windows legal acceptance ACC-01 failed") from None
+            except legal.ProductFailure as error:
+                # A positively observed functional refusal has a valid report.
+                # Still require cache verification and native cleanup below.
+                legal.terminal(args, "product_failure", str(error))
+            except Exception:
+                # Locator/timeouts, Windows/driver errors and unclassified
+                # observations cannot establish a product verdict.
+                legal.terminal(args, "infrastructure_failure", "unclassified_probe_failure")
+                raise Failure("native Windows legal acceptance ACC-01 infrastructure failed") from None
         return paths
 
     paths = {}

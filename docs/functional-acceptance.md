@@ -67,3 +67,30 @@ Avec Python 3.12 : `python -B benchmarks/legal-fr-acceptance/corpus.py build --o
 Aucune règle de protection de branche n’est modifiée par cette PR. Pour une
 qualification de release, il faudra rattacher cette porte à la révision
 candidate et conserver les quatre références et les échecs du premier run.
+
+## 5. Deux verdicts et sélection du candidat
+
+- **Qualification infrastructure** : corpus intègre, harnais testé, six
+  scénarios réellement observés sur chacun des quatre profils, preuve du vrai
+  parcours WebView2 et exécution de REG-04, rapports complets rattachés au
+  commit et aux données attendus. Un blocage produit observé peut être un
+  résultat valable pour la mesure. Un test omis, un rapport absent, un
+  sélecteur WebView2 introuvable, un échec de compilation ou un incident
+  non classé ne constitue pas un résultat produit fiable.
+- **Acceptation fonctionnelle produit** : applique les critères ci-dessus à
+  l'issue de la qualification de l'infrastructure. Un échec constaté reste un
+  job rouge ; l'absence d'une mesure fiable laisse ce verdict non évalué.
+- **Contrôle d'intégration** : le gate exige l'infrastructure et vérifie que le
+  verdict produit a effectivement été rendu. L'exception de démarrage ne
+  concerne que les PR #47 et #49 issues du dépôt et dont le diff est limité
+  aux tests, fixtures et documentation autorisés. Elle autorise l'intégration
+  de l'infrastructure malgré un échec produit constaté ; elle ne change pas
+  le verdict produit. Une PR ultérieure est évaluée sur son SHA de tête et
+  doit passer les deux verdicts.
+
+Le lancement manuel accepte un SHA complet explicite. Les trois profils de
+référence M8, S0 et S2 restent épinglés. Le bootstrap des deux premières PR
+teste le moteur de #46 sans modifier les références et consigne toujours le
+SHA réellement compilé. Aucun run v1 antérieur n'est réécrit. Le dépôt peut
+requérir le contrôle d'intégration comme statut obligatoire, sans modifier
+ni contourner les règles de protection existantes.
