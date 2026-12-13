@@ -137,6 +137,31 @@ pub struct Observation<'doc> {
     pub provenance: Option<String>,
 }
 
+/// A frozen native row, including alternatives suppressed before the final
+/// detector output. A row is evidence, never authority to create a mention.
+pub struct NativeEvidence<'doc> {
+    pub observation: Observation<'doc>,
+    pub effective_label: Option<String>,
+    pub source_instance: Option<String>,
+    pub route: String,
+    pub admission: String,
+    pub reason: String,
+    pub arbitration: String,
+    pub result_id: String,
+    pub observation_id: String,
+}
+
+/// Stable reporting taxonomy. Raw and effective native labels stay in evidence.
+pub fn business_category(label: &str) -> &str {
+    match label {
+        "person_name" | "full_name" | "first_name" | "middle_name" | "last_name" => "person",
+        "company_name" | "organization_name" => "organization",
+        "email_address" => "email",
+        "credit_debit_card" | "payment_card" => "credit_card",
+        _ => label,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct IdentityId(pub u32);
 
@@ -159,6 +184,11 @@ pub struct Mention {
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
+    /// Effective categories supplied by the engine, not reconstructed by its caller.
+    pub categories: Vec<String>,
+    /// Indices of geometrically intersecting native evidence, including rejected rows.
+    /// An intersection alone does not corroborate a category or a boundary.
+    pub native_evidence: Vec<usize>,
 }
 
 /// Explicit replacement contract, independent of evidence, sensitivity, or
@@ -214,15 +244,33 @@ impl Analysis {
 /// Same span and kind coalesce; overlaps and competing kinds never pick a
 /// winner or produce an automatic identity, replacement, or export.
 pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analysis, Error> {
-    let mut grouped: BTreeMap<(Span, Kind), Vec<_>> = BTreeMap::new();
-    for (index, observation) in observations.iter().enumerate() {
-        if !std::ptr::eq(doc, observation.document) {
+    analyze_with_evidence(doc, observations, &[])
+}
+
+pub fn analyze_with_evidence(
+    doc: &Document,
+    observations: &[Observation<'_>],
+    native: &[NativeEvidence<'_>],
+) -> Result<Analysis, Error> {
+    fn validate(doc: &Document, row: &Observation<'_>) -> Result<(), Error> {
+        if !std::ptr::eq(doc, row.document) {
             return Err(Error::ForeignObservation);
         }
-        doc.slice(observation.span)?;
-        if observation.score.is_some_and(|score| !score.is_finite()) {
+        doc.slice(row.span)?;
+        if row.score.is_some_and(|score| !score.is_finite()) {
             return Err(Error::InvalidScore);
         }
+        Ok(())
+    }
+
+    let mut native_by_start: Vec<_> = (0..native.len()).collect();
+    for row in native {
+        validate(doc, &row.observation)?;
+    }
+    native_by_start.sort_unstable_by_key(|&i| (native[i].observation.span, i));
+    let mut grouped: BTreeMap<(Span, Kind), Vec<_>> = BTreeMap::new();
+    for (index, observation) in observations.iter().enumerate() {
+        validate(doc, observation)?;
         grouped
             .entry((observation.span, observation.kind))
             .or_default()
@@ -237,6 +285,20 @@ pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analy
             kind,
             sensitivity: Sensitivity::Unresolved,
             identity: None,
+            categories: evidence
+                .iter()
+                .filter_map(|&i| observations[i].label.as_deref())
+                .map(business_category)
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            native_evidence: native_by_start[..native_by_start
+                .partition_point(|&i| native[i].observation.span.start < span.end)]
+                .iter()
+                .copied()
+                .filter(|&i| native[i].observation.span.end > span.start)
+                .collect(),
             evidence,
         })
         .collect();
@@ -281,6 +343,37 @@ pub fn analyze(doc: &Document, observations: &[Observation<'_>]) -> Result<Analy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_alternatives_are_retained_without_becoming_mentions() {
+        let doc = Document::new("Zoé — rue".into());
+        let published_span = doc.span(0, 4).unwrap();
+        let other_span = doc.span(9, 12).unwrap();
+        let mut published = doc
+            .observe(published_span, Kind::Person, Source::Neural, Some(0.7))
+            .unwrap();
+        published.label = Some("full_name".into());
+        let evidence = |span, reference: &str| NativeEvidence {
+            observation: doc
+                .observe(span, Kind::Other, Source::Neural, Some(0.8))
+                .unwrap(),
+            effective_label: Some("last_name".into()),
+            source_instance: Some("unit".into()),
+            route: "llm_validation".into(),
+            admission: "fallback_protected".into(),
+            reason: "llm_disabled_review".into(),
+            arbitration: "suppressed_by_overlap".into(),
+            result_id: "r1".into(),
+            observation_id: reference.into(),
+        };
+        let native = [evidence(published_span, "o1"), evidence(other_span, "o2")];
+        let analysis = analyze_with_evidence(&doc, &[published], &native).unwrap();
+        assert_eq!(analysis.mentions().len(), 1);
+        assert_eq!(analysis.mentions()[0].categories, ["person"]);
+        assert_eq!(analysis.mentions()[0].native_evidence, [0]);
+        assert_eq!(analysis.mentions()[0].sensitivity, Sensitivity::Unresolved);
+        assert_eq!(analysis.review_items().len(), 1);
+    }
 
     #[test]
     fn exact_utf8_geometry_and_source_binding() {

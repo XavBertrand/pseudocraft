@@ -123,25 +123,106 @@ pub fn evaluate<'a>(gold: &'a Gold, rows: impl IntoIterator<Item = Row<'a>>) -> 
     quality
 }
 
-pub fn ratio(num: usize, denom: usize) -> Option<f64> {
-    (denom != 0).then(|| num as f64 / denom as f64)
+#[derive(Debug, Serialize)]
+pub struct CriticalDelta {
+    start: usize,
+    end: usize,
+    category: String,
+    lost_byte_ranges: Vec<(usize, usize)>,
 }
 
-/// Reporting-only alignment, not an engine policy/mapping. Unknown labels
-/// retain their native name so exact-category mismatches remain observable.
-pub fn category(label: &str) -> &str {
-    match label {
-        "person_name" | "full_name" | "first_name" | "middle_name" | "last_name" => "person",
-        "company_name" | "organization_name" => "organization",
-        "email_address" => "email",
-        "credit_debit_card" | "payment_card" => "credit_card",
-        _ => label,
+/// Compare the actual covered bytes per critical mention. A newly covered
+/// occurrence, or one still partly covered, cannot offset a lost byte.
+pub fn critical_losses(gold: &Gold, before: &[Row<'_>], after: &[Row<'_>]) -> Vec<CriticalDelta> {
+    fn clipped(rows: &[Row<'_>], start: usize, end: usize) -> Vec<(usize, usize)> {
+        let mut spans: Vec<_> = rows
+            .iter()
+            .map(|r| (r.start.max(start), r.end.min(end)))
+            .filter(|&(a, b)| a < b)
+            .collect();
+        spans.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (start, end) in spans {
+            if let Some(last) = merged.last_mut().filter(|last| start <= last.1) {
+                last.1 = last.1.max(end);
+            } else {
+                merged.push((start, end));
+            }
+        }
+        merged
     }
+
+    let mut result = Vec::new();
+    for span in gold
+        .spans
+        .iter()
+        .filter(|s| s.critical && s.status == "sensitive")
+    {
+        let previous = clipped(before, span.start, span.end);
+        let current = clipped(after, span.start, span.end);
+        let mut lost = Vec::new();
+        for (mut start, end) in previous {
+            for &(a, b) in &current {
+                if b <= start || a >= end {
+                    continue;
+                }
+                if a > start {
+                    lost.push((start, a));
+                }
+                start = start.max(b);
+                if start >= end {
+                    break;
+                }
+            }
+            if start < end {
+                lost.push((start, end));
+            }
+        }
+        if !lost.is_empty() {
+            result.push(CriticalDelta {
+                start: span.start,
+                end: span.end,
+                category: span.category.clone(),
+                lost_byte_ranges: lost,
+            });
+        }
+    }
+    result
+}
+
+pub fn ratio(num: usize, denom: usize) -> Option<f64> {
+    (denom != 0).then(|| num as f64 / denom as f64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_partial_coverage_cannot_hide_new_critical_loss() {
+        let row = |start, end| Row {
+            start,
+            end,
+            category: "person",
+        };
+        let gold = Gold {
+            id: "synthetic".into(),
+            text_sha256: String::new(),
+            complete_sensitivity: true,
+            spans: vec![GoldSpan {
+                start: 5,
+                end: 15,
+                category: "person".into(),
+                status: "sensitive".into(),
+                critical: true,
+                surface: String::new(),
+            }],
+        };
+        let lost = critical_losses(&gold, &[row(5, 11)], &[row(7, 14)]);
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].lost_byte_ranges, [(5, 7)]);
+        assert!(critical_losses(&gold, &[row(5, 11)], &[row(4, 8), row(8, 14)]).is_empty());
+    }
 
     #[test]
     fn union_and_exact_label_are_different_measures() {
