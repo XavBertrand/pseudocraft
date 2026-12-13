@@ -319,6 +319,7 @@ pub enum TxtError {
     StaleReport,
     Inference(InferenceError),
     RandomnessUnavailable,
+    InvalidPseudonymSurface,
     PseudonymExhausted,
     PseudonymCollision,
     IdentityConflict,
@@ -339,6 +340,9 @@ impl std::fmt::Display for TxtError {
             Self::StaleReport => f.write_str("detection report belongs to different TXT input"),
             Self::Inference(error) => error.fmt(f),
             Self::RandomnessUnavailable => f.write_str("local randomness unavailable"),
+            Self::InvalidPseudonymSurface => {
+                f.write_str("source does not meet the pseudonym generator requirements")
+            }
             Self::PseudonymExhausted => {
                 f.write_str("could not allocate a new reversible pseudonym")
             }

@@ -49,7 +49,7 @@ export type ServiceError =
   | "nemo_analysis_incomplete" | "nemo_model_missing"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
-  | "pseudonym_collision" | "review_values_changed"
+  | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
@@ -307,7 +307,7 @@ export interface ApprovedReview {
 
 export interface ReviewConflict {
   conflict: Pick<ManualSpan, "start" | "end">;
-  issue: "identity" | "reversal";
+  issue: "identity" | "reversal" | "replacement";
 }
 
 export interface PreparedReview {

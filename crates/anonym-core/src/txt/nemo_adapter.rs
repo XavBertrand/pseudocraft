@@ -2,7 +2,8 @@
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
     arbitration::reconcile, export_guard::name_hits, observations::ObservationRegistry,
-    protected::ProtectedRanges, review::identity_category, surface::restoration_boundary,
+    protected::ProtectedRanges, pseudonyms::generator_accepts, review::identity_category,
+    surface::restoration_boundary,
 };
 use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProductFailure, NemoProfile};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,8 @@ pub enum NemoDisposition {
     PreservedByProfile,
     CoveredByIndependentRule,
     ReviewRequired,
+    /// A typed generator cannot handle the surface. Review an exact neutral mask.
+    NeutralGeneratorReview,
     /// Only the non-covered parts become neutral, mandatory review items.
     PartialIndependentCoverage {
         neutral_fragments: usize,
@@ -398,6 +401,30 @@ pub(super) fn integrate(
                     pending.extend(gaps.into_iter().map(neutral_review));
                     NemoDisposition::PartialIndependentCoverage { neutral_fragments }
                 }
+            } else if !generator_accepts(category, span.slice(text)?) {
+                // Treat the label as unverified, but keep the exact range under
+                // the critical export guard. Use the same boundaries as other
+                // neutral NeMo reviews and keep the original label in evidence.
+                match neutral_gaps(
+                    text,
+                    span,
+                    &[],
+                    protected.get_or_init(|| ProtectedRanges::find(text)),
+                ) {
+                    Ok(gaps) if !gaps.is_empty() => {
+                        pending.extend(gaps.into_iter().map(neutral_review));
+                        NemoDisposition::NeutralGeneratorReview
+                    }
+                    result => {
+                        let reason = result
+                            .err()
+                            .unwrap_or(NemoProductFailure::IndependentRuleUnsafeBoundary);
+                        if first_unresolved.is_none_or(|(_, earlier)| index < earlier) {
+                            first_unresolved = Some((reason, index));
+                        }
+                        continue;
+                    }
+                }
             } else {
                 let item = Detection {
                     span,
@@ -529,6 +556,68 @@ mod tests {
             source: "detector".to_owned(),
             score: Some(0.82),
         }
+    }
+
+    #[test]
+    fn digitless_neural_phone_stays_protected_and_rewrites_reversibly() {
+        let input = "Mention : Formule confidentielle.\r\n";
+        let mut phone = entity(input, "Formule confidentielle", "phone_number");
+        phone.source = "fallback".to_owned();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![phone],
+                })),
+            )
+            .unwrap();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(plan.pending.len(), 1);
+        let mut guarded = report.clone();
+        guarded
+            .resolve_export_review(
+                input.as_bytes(),
+                &plan,
+                &[ReviewDecision::Automatic],
+                &report,
+            )
+            .unwrap();
+        let prepared = session.rewrite(input.as_bytes(), guarded).unwrap();
+        assert_eq!(prepared.substitution_count, 1);
+        let output = std::str::from_utf8(&prepared.bytes).unwrap();
+        assert!(!output.contains("Formule confidentielle"));
+        assert_eq!(
+            session.restore(output).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+
+        assert_eq!(
+            report.identifier_reviews()[0].category(),
+            Category::SensitiveData
+        );
+        assert_eq!(
+            report.nemo_product_observations()[0].mapped_category,
+            Some(Category::PhoneNumber)
+        );
+        assert_eq!(
+            report.nemo_product_observations()[0].disposition,
+            NemoDisposition::NeutralGeneratorReview
+        );
+        assert!(matches!(
+            report.clone().resolve_export_review(
+                input.as_bytes(),
+                &plan,
+                &[ReviewDecision::Keep],
+                &report,
+            ),
+            Err(TxtError::UnmaskedCritical)
+        ));
     }
 
     #[test]

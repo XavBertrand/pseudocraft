@@ -584,6 +584,25 @@ fn assign_report(
             _ => None,
         })
         .collect();
+    let mut assign_choice = |item: &Detection, choice: &IdentityChoice| {
+        assign_reviewed(
+            seed,
+            dictionary,
+            text,
+            original,
+            item,
+            choice,
+            &mut reserved,
+        )
+        .inspect_err(|error| {
+            if matches!(
+                error,
+                TxtError::PseudonymExhausted | TxtError::PseudonymCollision
+            ) {
+                conflicts.spans.push(item.span);
+            }
+        })
+    };
     let mut prepared_anchors = BTreeMap::new();
     report
         .entities
@@ -599,25 +618,9 @@ fn assign_report(
                     && let std::collections::btree_map::Entry::Vacant(slot) =
                         prepared_anchors.entry(anchor.span)
                 {
-                    slot.insert(assign_reviewed(
-                        seed,
-                        dictionary,
-                        text,
-                        original,
-                        anchor,
-                        anchor_choice,
-                        &mut reserved,
-                    )?);
+                    slot.insert(assign_choice(anchor, anchor_choice)?);
                 }
-                assign_reviewed(
-                    seed,
-                    dictionary,
-                    text,
-                    original,
-                    item,
-                    choice,
-                    &mut reserved,
-                )
+                assign_choice(item, choice)
             }
             None => Ok(automatic.next().expect("assigned automatic occurrence")),
         })
@@ -721,6 +724,10 @@ fn assign(
         {
             replacements.push(existing.clone());
             continue;
+        }
+        if !generator_accepts(detection.category, surface) {
+            conflicts.spans.push(detection.span);
+            return Err(TxtError::InvalidPseudonymSurface);
         }
         let owner = if let Some(identity) = identity {
             match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
@@ -829,7 +836,10 @@ fn assign(
                 }
                 Category::Date => {
                     shifted_date_surface(surface, dictionary.date_shift.expect("date shift"))
-                        .ok_or(TxtError::PseudonymExhausted)?
+                        .ok_or_else(|| {
+                            conflicts.spans.push(detection.span);
+                            TxtError::PseudonymExhausted
+                        })?
                 }
                 Category::Address => address(surface, number),
                 _ => preserve_whitespace(surface, generate(detection.category, surface, number)),
@@ -849,7 +859,10 @@ fn assign(
                 break;
             }
         }
-        let (candidate, folded, new_base) = accepted.ok_or(TxtError::PseudonymExhausted)?;
+        let (candidate, folded, new_base) = accepted.ok_or_else(|| {
+            conflicts.spans.push(detection.span);
+            TxtError::PseudonymExhausted
+        })?;
         if let Some(base) = new_base {
             dictionary.reserved_names.insert(canonical(&base));
             if detection.category == Category::Person {
@@ -1451,6 +1464,45 @@ fn french_phone_key(text: &str) -> Option<String> {
     (payload.len() == 9 && !payload.starts_with('0')).then(|| payload.to_owned())
 }
 
+/// Check the input requirements of renderers that depend on source shape.
+/// This is a technical check, independent of confidence and sensitivity.
+pub(super) fn generator_accepts(category: Category, surface: &str) -> bool {
+    use Category::*;
+    let digit = || surface.bytes().any(|byte| byte.is_ascii_digit());
+    let digit_only_payload = || {
+        surface
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || !ch.is_alphanumeric())
+    };
+    match category {
+        PhoneNumber => {
+            let digits: String = surface.chars().filter(char::is_ascii_digit).collect();
+            digits.len() > phone_prefix(surface, &digits).len() && digit_only_payload()
+        }
+        Siren | Siret | CreditCard => digit() && digit_only_payload(),
+        Iban => surface.chars().any(char::is_alphanumeric),
+        Username | CaseId | LicensePlate | Passport | Address => {
+            digit() || surface.chars().any(char::is_alphabetic)
+        }
+        Date => parse_date(surface).is_some() || ParsedDate::parse(surface).is_some(),
+        _ => true,
+    }
+}
+
+fn phone_prefix(surface: &str, digits: &str) -> &'static str {
+    match (
+        surface.starts_with('+') && digits.starts_with("33"),
+        digits.starts_with("0033") && digits.len() >= 13,
+        surface.contains("(0)"),
+    ) {
+        (true, _, true) => "3300",
+        (true, _, false) => "330",
+        (_, true, true) => "003300",
+        (_, true, false) => "00330",
+        _ => "00",
+    }
+}
+
 fn generate(category: Category, original: &str, number: u64) -> String {
     use Category::*;
     match category {
@@ -1468,22 +1520,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 .map(char::from)
                 .collect();
             let mut digits = format!("{number:020}")[12..].to_owned();
-            let prefix = if original.starts_with('+') && compact.starts_with("33") {
-                if original.contains("(0)") {
-                    "3300"
-                } else {
-                    "330"
-                }
-            } else if compact.starts_with("0033") && compact.len() >= 13 {
-                if original.contains("(0)") {
-                    "003300"
-                } else {
-                    "00330"
-                }
-            } else {
-                "00"
-            };
-            digits.insert_str(0, prefix);
+            digits.insert_str(0, phone_prefix(original, &compact));
             digits_surface(original, &digits)
         }
         Iban => {

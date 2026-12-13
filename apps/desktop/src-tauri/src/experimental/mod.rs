@@ -93,6 +93,7 @@ enum Error {
     UnmaskedCritical,
     IdentityConflict,
     PseudonymCollision,
+    ReplacementUnavailable,
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
@@ -120,6 +121,9 @@ impl From<TxtError> for Error {
             TxtError::ReviewRequired => Self::IdentifierReviewRequired,
             TxtError::IdentityConflict => Self::IdentityConflict,
             TxtError::PseudonymCollision => Self::PseudonymCollision,
+            TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
+                Self::ReplacementUnavailable
+            }
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
             TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
