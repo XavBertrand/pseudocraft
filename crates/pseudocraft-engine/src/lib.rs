@@ -85,6 +85,11 @@ pub enum CategoryReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NominativeValidation {
+    pub title_inclusive: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     InvalidSpan,
     InvalidScore,
@@ -217,6 +222,7 @@ pub struct Mention {
     pub initial_extension: Option<InitialExtension>,
     pub boundary_competition: Option<BoundaryCompetition>,
     pub category_reason: Option<CategoryReason>,
+    pub nominative_validation: Option<NominativeValidation>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -326,6 +332,7 @@ pub fn analyze_with_evidence(
             initial_extension: None,
             boundary_competition: None,
             category_reason: None,
+            nominative_validation: None,
             identity: None,
             categories: evidence
                 .iter()
@@ -426,6 +433,42 @@ pub fn analyze_with_evidence(
         }
     }
 
+    for i in 0..mentions.len() {
+        let mention = &mentions[i];
+        if !matches!(mention.categories.as_slice(), [c] if c == "person")
+            || mention.boundary_competition.is_some()
+            || mention.initial_extension.is_some()
+            || mention
+                .evidence
+                .iter()
+                .any(|&j| observations[j].source != Source::Neural)
+        {
+            continue;
+        }
+        let previous = mention.span;
+        let Some(nominal) = admission::titled_nominative(doc, previous) else {
+            continue;
+        };
+        let dropped = |span: Span| span.start < nominal.start && previous.start < span.end;
+        // Never narrow protection if independent proof intersects the removed
+        // prefix or if another candidate starts/ends in the title.
+        if mentions
+            .iter()
+            .enumerate()
+            .any(|(j, row)| j != i && dropped(row.span))
+            || native.iter().any(|row| {
+                row.observation.source != Source::Neural && dropped(row.observation.span)
+            })
+        {
+            continue;
+        }
+        let mention = &mut mentions[i];
+        mention.span = nominal;
+        mention.nominative_validation = Some(NominativeValidation {
+            title_inclusive: previous,
+        });
+    }
+
     let mut leftmost_overlap_end = 0;
     let competing: Vec<_> = mentions
         .iter()
@@ -516,6 +559,35 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nominative_validation_separates_title_syntax_and_refuses_generic_roles() {
+        for (text, source, expected) in [
+            ("Mme Zoé de Merle", Source::Neural, "Zoé de Merle"),
+            ("Me É. Lefort", Source::Neural, "É. Lefort"),
+            (
+                "Madame la directrice",
+                Source::Neural,
+                "Madame la directrice",
+            ),
+            (
+                "Monsieur Dumas, témoin",
+                Source::Neural,
+                "Monsieur Dumas, témoin",
+            ),
+            ("Mme Zoé de Merle", Source::Rule, "Mme Zoé de Merle"),
+        ] {
+            let doc = Document::new(text.into());
+            let mut item = doc
+                .observe(doc.span(0, text.len()).unwrap(), Kind::Person, source, None)
+                .unwrap();
+            item.label = Some("person_name".into());
+            let result = analyze(&doc, &[item]).unwrap();
+            assert_eq!(doc.slice(result.mentions()[0].span), Ok(expected));
+            assert_eq!(result.review_items().len(), 1);
+            assert!(result.mentions()[0].identity.is_none());
+        }
+    }
 
     #[test]
     fn checksum_and_exact_independent_card_evidence_reclassify_without_touching_bounds() {

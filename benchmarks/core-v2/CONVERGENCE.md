@@ -242,3 +242,17 @@ Aucune comparaison de scores, aucun changement de bornes ni de sensibilité.
 **Retenu** : deux erreurs exactes de catégorie corrigées (ACC-01, ACC-05),
 FN 135 → 133, FP 317 → 315, loss 6 562 → 6 514, 874 lignes inchangées.
 Couverture critique géométrique 532/545, aucune perte vs essai 7 ou socle.
+
+### Essai 9 / 10 : valider une forme nominative introduite par une civilité
+
+Une civilité à l'intérieur d'une mention Personne est traitée comme un indice
+documentaire, pas comme une partie du nom. Le reste de la plage doit présenter
+une syntaxe nominative cohérente. Les rôles génériques et les clauses ne sont
+pas acceptés comme noms ; lorsqu'un autre candidat ou une preuve indépendante
+touche le préfixe, aucune réduction n'est faite. Les observations et la
+sensibilité sont inchangées ; aucune identité n'est déduite.
+
+**Retenu** : 21 mentions deviennent exactement bornées, FN 133 → 112,
+FP 315 → 294, loss 6 514 → 6 010. Les 874 lignes restent en revue et aucun
+octet critique précédemment couvert n'est perdu (532/545). La différence
+est un gain de justesse, pas de nombre d'actions.

@@ -314,3 +314,60 @@ pub(crate) fn corroborated_payment_card(
                 )
         })
 }
+
+/// Positive nominative syntax: a civil title followed by a plausible name.
+/// An isolated title, role phrase, or joint clause is not a name. The title
+/// itself is syntax and does not become part of the name's byte span.
+pub(crate) fn titled_nominative(doc: &Document, span: Span) -> Option<Span> {
+    let source = doc.slice(span).ok()?;
+    let boundary = source.find([' ', '\t', '\u{a0}', '\u{202f}'])?;
+    if !matches!(
+        source[..boundary].to_lowercase().as_str(),
+        "m." | "mme"
+            | "mme."
+            | "mlle"
+            | "mlle."
+            | "monsieur"
+            | "madame"
+            | "mademoiselle"
+            | "me"
+            | "me."
+            | "maître"
+    ) {
+        return None;
+    }
+    let rest = source[boundary..].trim_start_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+    if rest.contains(['\n', '\r']) {
+        return None;
+    }
+    let tokens: Vec<_> = rest.split_whitespace().collect();
+    if !(1..=5).contains(&tokens.len())
+        || !tokens
+            .first()
+            .is_some_and(|p| p.starts_with(char::is_uppercase))
+        || !tokens
+            .last()
+            .is_some_and(|p| p.starts_with(char::is_uppercase) && p.chars().count() > 1)
+    {
+        return None;
+    }
+    for token in tokens {
+        if matches!(
+            token,
+            "de" | "du" | "des" | "d'" | "d’" | "le" | "la" | "van" | "von"
+        ) {
+            continue;
+        }
+        let base = token.strip_suffix('.').unwrap_or(token);
+        let initial = base.len() < token.len() && base.chars().count() == 1;
+        if !base.starts_with(char::is_uppercase)
+            || (!initial && base != token)
+            || !base
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'))
+        {
+            return None;
+        }
+    }
+    doc.span(span.end - rest.len(), span.end).ok()
+}
