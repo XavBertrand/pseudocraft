@@ -192,6 +192,10 @@ fn organization_form(s: &str) -> bool {
         && tokens.last().is_some_and(|s| name_token(s, false))
         && tokens.iter().all(|s| {
             name_token(s, false)
+                || ["d'", "d’", "l'", "l’"].iter().any(|prefix| {
+                    s.strip_prefix(prefix)
+                        .is_some_and(|tail| name_token(tail, false))
+                })
                 || matches!(
                     *s,
                     "de" | "du" | "des" | "la" | "le" | "les" | "et" | "d’" | "d'"
@@ -600,6 +604,110 @@ fn category_proposals(doc: &Document, index: &EvidenceIndex, incumbent: &Mention
     }
 }
 
+fn organization_bounds(
+    doc: &Document,
+    index: &EvidenceIndex,
+    incumbent: &Mention,
+) -> Vec<Proposal> {
+    let old = incumbent.span;
+    let (begin, _, right) = context(doc, old);
+    let Some(line) = doc.span(begin, old.end + right.len()).ok() else {
+        return Vec::new();
+    };
+    let mut choices = Vec::new();
+    for reading in index.within(line) {
+        let span = reading.span;
+        if reading.category != Category::Organization
+            || span == old
+            || !((span.start <= old.start && old.end <= span.end)
+                || (old.start <= span.start && span.end <= old.end))
+            || !complete(doc, span)
+            || index.independent_overlap(span)
+        {
+            continue;
+        }
+        let Ok(value) = doc.slice(span) else { continue };
+        if !organization_form(value) {
+            continue;
+        }
+        // A reduction must remove only the explicit introducer. Never trim
+        // words that may themselves be part of the actual legal name.
+        if old.start <= span.start && span.end <= old.end {
+            let removed = &doc.text()[old.start..span.start];
+            if span.end != old.end
+                || !matches!(
+                    removed.trim().to_lowercase().as_str(),
+                    "avis de"
+                        | "rapport de"
+                        | "rapport établi par"
+                        | "fiche de"
+                        | "courrier de"
+                        | "note émise par"
+                        | "document établi par"
+                )
+            {
+                continue;
+            }
+        }
+        let mut proof = Vec::new();
+        if let Some(local) = direct_role(doc, reading) {
+            proof.push(local);
+        } else if let Some(local) = role_compatible(doc, reading) {
+            if let Some(anchor) = index.anchor(doc, reading) {
+                proof.extend([anchor, local]);
+            } else if organizational_designator(value) && value.split_whitespace().count() >= 3 {
+                // A formal institutional head + local issuer/actor syntax,
+                // never a mere prefix match to a coincidentally shared suffix.
+                proof.push(local);
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        choices.push(Proposal {
+            parts: vec![reading],
+            proof,
+            reason: ProposalReason::DocumentedOrganizationBounds,
+        });
+    }
+    choices
+}
+
+fn organizational_designator(value: &str) -> bool {
+    legal_form(value)
+        || matches!(
+            value.split_whitespace().next(),
+            Some(
+                "Administration"
+                    | "Agence"
+                    | "Atelier"
+                    | "Ateliers"
+                    | "Bureau"
+                    | "Bureaux"
+                    | "Centre"
+                    | "Collectivité"
+                    | "Direction"
+                    | "École"
+                    | "Institut"
+                    | "Laboratoire"
+                    | "Maison"
+                    | "Office"
+                    | "Régie"
+                    | "Service"
+                    | "Syndicat"
+                    | "Université"
+            )
+        )
+}
+
+fn footprint(original: Span, proposal: &Proposal) -> Span {
+    proposal.parts.iter().fold(original, |extent, part| Span {
+        start: extent.start.min(part.span.start),
+        end: extent.end.max(part.span.end),
+    })
+}
+
 /// An edit is accepted only when there is one distinct reading for the
 /// incumbent and its footprint is independent of every other proposed edit.
 /// All choices see the same immutable originals.
@@ -633,11 +741,35 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
         if alternatives.is_empty() {
             alternatives = category_proposals(doc, index, incumbent);
         }
+        if alternatives.is_empty() {
+            alternatives = organization_bounds(doc, index, incumbent);
+        }
         if let [only] = alternatives.as_slice() {
-            choices.push((i, only.clone()));
+            let area = footprint(span, only);
+            if !index.independent_overlap(area)
+                && !mentions
+                    .iter()
+                    .enumerate()
+                    .any(|(j, m)| i != j && intersects(m.span, area))
+            {
+                choices.push((i, area, only.clone()));
+            }
         }
     }
-    for (i, choice) in choices.into_iter().rev() {
+    let competing: BTreeSet<_> = choices
+        .iter()
+        .flat_map(|(i, a, _)| {
+            choices
+                .iter()
+                .filter(move |(j, b, _)| i != j && intersects(*a, *b))
+                .map(|(j, _, _)| *j)
+        })
+        .collect();
+    for (i, _, choice) in choices
+        .into_iter()
+        .rev()
+        .filter(|(i, _, _)| !competing.contains(i))
+    {
         let old = &mentions[i];
         let decision = ProposalDecision {
             previous: Some(old.span),
@@ -680,6 +812,55 @@ mod tests {
         let mut row = doc.observe(span, kind, source, Some(0.05)).unwrap();
         row.label = Some(label.into());
         row
+    }
+
+    #[test]
+    fn organization_bounds_need_a_unique_full_local_reading() {
+        let doc =
+            Document::new("Au dossier : L’avis de Bureau des Nuages cite le règlement.".into());
+        let target = obs(&doc, "Nuages", "city", Source::Neural);
+        let full = obs(
+            &doc,
+            "Bureau des Nuages",
+            "organization_name",
+            Source::Neural,
+        );
+        let output = analyze_with_signals(&doc, &[target], &[], &[full]).unwrap();
+        assert_eq!(
+            doc.slice(output.mentions()[0].span).unwrap(),
+            "Bureau des Nuages"
+        );
+        assert_eq!(output.mentions()[0].sensitivity, Sensitivity::Unresolved);
+        let doc = Document::new("Société des Nuages Boréaux est distincte de Bureau des Nuages. Les Nuages sont visibles.".into());
+        let start = doc.text().rfind("Nuages").unwrap();
+        let target = at(
+            &doc,
+            doc.span(start, start + "Nuages".len()).unwrap(),
+            "city",
+            Source::Neural,
+        );
+        let a = obs(
+            &doc,
+            "Société des Nuages Boréaux",
+            "organization_name",
+            Source::Neural,
+        );
+        let b = obs(
+            &doc,
+            "Bureau des Nuages",
+            "organization_name",
+            Source::Neural,
+        );
+        let output = analyze_with_signals(&doc, &[target], &[], &[a, b]).unwrap();
+        assert_eq!(output.mentions()[0].categories, ["city"]);
+        assert!(output.mentions()[0].proposal.is_none());
+        let doc = Document::new(
+            "Le groupe Nuages, à distinguer de sa filiale Nuages Boréaux, a signé.".into(),
+        );
+        let target = obs(&doc, "Nuages", "organization_name", Source::Neural);
+        let full = obs(&doc, "Nuages Boréaux", "organization_name", Source::Neural);
+        let output = analyze_with_signals(&doc, &[target], &[], &[full]).unwrap();
+        assert!(output.mentions()[0].proposal.is_none());
     }
 
     #[test]
