@@ -626,7 +626,11 @@ impl Workspace {
             .iter()
             .zip(&decisions)
             .filter(|(item, decision)| match decision {
-                Some(ReviewDecision::Link { .. } | ReviewDecision::Separate) => true,
+                Some(
+                    ReviewDecision::Link { .. }
+                    | ReviewDecision::LinkS2 { .. }
+                    | ReviewDecision::Separate,
+                ) => true,
                 Some(ReviewDecision::ReclassifyIdentity { category }) => {
                     matches!(
                         *category,
@@ -1502,6 +1506,31 @@ fn apply_edits(
         }
     }
     report.entities.sort_by_key(Detection::span);
+    let s2_group_spans: BTreeSet<_> = draft
+        .report()
+        .identifier_reviews()
+        .iter()
+        .zip(&edits.decisions)
+        .filter_map(|(item, decision)| match decision {
+            ReviewDecision::LinkS2 { anchor } => Some([item.span(), *anchor]),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    // A group link is bound to the explicit, separate anchor choice. A
+    // simultaneous map edit may replace that owner; require a fresh decision
+    // rather than applying the group against what would become a stale anchor.
+    if edits
+        .mapping
+        .iter()
+        .any(|edit| s2_group_spans.contains(&edit.span))
+        || edits
+            .unassigned
+            .iter()
+            .any(|span| s2_group_spans.contains(span))
+    {
+        return Err(Error::InvalidReview);
+    }
     let automatic_masks = draft.resolve_safe_export_review(&mut report, plan, &edits.decisions)?;
     let mut end = 0;
     for entity in &report.entities {

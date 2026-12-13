@@ -24,6 +24,10 @@ pub enum ReviewDecision {
     Link {
         candidate: usize,
     },
+    /// A separately confirmed S2 anchor in the same prepared review.
+    LinkS2 {
+        anchor: ByteSpan,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -50,6 +54,10 @@ pub struct IdentityCandidate {
 pub struct PendingReview {
     pub reason: ReviewReason,
     pub candidates: Vec<IdentityCandidate>,
+    #[serde(rename = "s2IdentityAnchor", skip_serializing_if = "Option::is_none")]
+    pub s2_identity_anchor: Option<ByteSpan>,
+    #[serde(skip)]
+    pub(super) s2_identity_evidence: Option<super::s2_identity::Link>,
     #[serde(rename = "canMaskAmbiguousPerson")]
     pub(super) can_mask_ambiguous_person: bool,
     #[serde(rename = "canExcludeAsFalsePositive")]
@@ -204,6 +212,38 @@ impl DetectionReport {
                         .identity
                         .clone(),
                 )),
+                ReviewDecision::LinkS2 { anchor } if name => {
+                    let evidence = pending.s2_identity_evidence.ok_or(TxtError::InvalidSpan)?;
+                    if plan.source_digest != self.source_digest
+                        || plan.dictionary_digest != self.dictionary_digest
+                    {
+                        return Err(TxtError::StaleReport);
+                    }
+                    if self.nemo_profile() != Some(crate::inference::NemoProfile::ExperimentalS2)
+                        || anchor != evidence.anchor
+                        || anchor.end > item.span.start
+                        || !evidence.form.valid_for(item.category)
+                    {
+                        return Err(TxtError::InvalidSpan);
+                    }
+                    let anchor_index = plan
+                        .pending
+                        .binary_search_by_key(&anchor, |row| row.span)
+                        .map_err(|_| TxtError::InvalidSpan)?;
+                    if !matches!(decisions[anchor_index], ReviewDecision::Separate)
+                        || self.identifier_reviews[anchor_index].span != anchor
+                        || self.identifier_reviews[anchor_index].category != item.category
+                        || self.identifier_reviews[anchor_index].source
+                            != super::DetectionSource::Nemo
+                        || item.source != super::DetectionSource::Nemo
+                    {
+                        return Err(TxtError::InvalidSpan);
+                    }
+                    Some(IdentityChoice::Link(Identity {
+                        canonical: self.separate_choice(anchor)?.owner_and_form().0.to_owned(),
+                        form: evidence.form,
+                    }))
+                }
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
                 ReviewDecision::MaskAmbiguousPerson
@@ -388,7 +428,7 @@ impl DetectionReport {
         Ok(())
     }
 
-    fn separate_choice(&self, span: ByteSpan) -> Result<IdentityChoice, TxtError> {
+    pub(super) fn separate_choice(&self, span: ByteSpan) -> Result<IdentityChoice, TxtError> {
         Ok(IdentityChoice::Separate(format!(
             "{SEPARATE_PREFIX}{}",
             self.occurrence_id(span)?
@@ -455,12 +495,22 @@ pub(super) fn valid_custom_alias(alias: &str, category: Category) -> bool {
 pub struct ReviewKeys {
     identities: BTreeMap<usize, (Category, String)>,
     pending: Vec<(ByteSpan, Vec<Identity>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    s2_evidence: Vec<(ByteSpan, super::s2_identity::Link)>,
 }
 
 impl ReviewPlan {
     pub fn historical_keys(&self) -> ReviewKeys {
         ReviewKeys {
             identities: self.identities.clone(),
+            s2_evidence: self
+                .pending
+                .iter()
+                .filter_map(|row| {
+                    row.s2_identity_evidence
+                        .map(|evidence| (row.span, evidence))
+                })
+                .collect(),
             pending: self
                 .pending
                 .iter()
@@ -522,6 +572,21 @@ impl ReviewPlan {
                             current.compatible && &current.identity == identity
                         })?;
                         Some(ReviewDecision::Link { candidate })
+                    }
+                    ReviewDecision::LinkS2 { anchor } => {
+                        let historical = keys
+                            .s2_evidence
+                            .iter()
+                            .find(|(span, _)| *span == item.span)?
+                            .1;
+                        let prior_anchor =
+                            keys.pending.iter().position(|(span, _)| *span == anchor)?;
+                        let current_anchor = self.pending.iter().find(|row| row.span == anchor)?;
+                        (historical.anchor == anchor
+                            && item.s2_identity_evidence == Some(historical)
+                            && current_anchor.s2_identity_evidence.is_none()
+                            && matches!(old.get(prior_anchor), Some(ReviewDecision::Separate)))
+                        .then_some(ReviewDecision::LinkS2 { anchor })
                     }
                     decision => Some(decision),
                 }

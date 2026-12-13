@@ -129,6 +129,57 @@ function matchingPassages(current: Occurrence, occurrences: Occurrence[], decisi
       && item.candidates.every((candidate, i) => candidate.compatible && candidate.id === current.candidates[i].id));
 }
 
+function currentS2Decisions(pending: readonly PendingOccurrence[], choices: Record<number, ReviewDecision>) {
+  if (!Object.values(choices).some(choice => choice.action === "link_s2")) return choices;
+  const anchors = new Map(pending.map((item, index) => [spanKey(item), index]));
+  return Object.fromEntries(Object.entries(choices).filter(([index, choice]) => {
+    if (choice.action !== "link_s2") return true;
+    const target = pending[Number(index)]?.s2IdentityAnchor;
+    const owner = anchors.get(spanKey(choice.anchor));
+    return target && spanKey(target) === spanKey(choice.anchor) && owner !== undefined
+      && choices[owner]?.action === "separate";
+  }));
+}
+
+function S2LinkCard({ anchor, members, text, units, copy, english, busy, onConfirm }: {
+  anchor: Occurrence;
+  members: Occurrence[];
+  text: string;
+  units: Uint32Array;
+  copy: Copy;
+  english: boolean;
+  busy: boolean;
+  onConfirm(members: Occurrence[]): void;
+}) {
+  const [omitted, setOmitted] = useState<Set<number>>(() => new Set());
+  const selected = members.filter(item => !omitted.has(item.index));
+  const tr = (fr: string, en: string) => english ? en : fr;
+  return <section className="review-disclosure" aria-label={tr("Rattachement groupé proposé", "Suggested identity group")}>
+    <p>{tr("Même identité proposée. Vérifie chaque contexte avant de confirmer.", "Suggested same identity. Check each context before confirming.")}</p>
+    <p><strong>{tr("Identité de référence", "Anchor identity")} :</strong></p>
+    <Excerpt text={text} start={units[anchor.start]} end={units[anchor.end]} />
+    <ul className="review-occurrences">
+      {members.map(item => <li key={item.index}>
+        <label>
+          <input type="checkbox" checked={!omitted.has(item.index)} disabled={busy}
+            onChange={event => {
+              const next = new Set(omitted);
+              if (event.target.checked) next.delete(item.index);
+              else next.add(item.index);
+              setOmitted(next);
+            }} />
+          {" "}{location(copy, item.line, item.page)} · {item.value}
+        </label>
+        <Excerpt text={text} start={units[item.start]} end={units[item.end]} />
+      </li>)}
+    </ul>
+    <button type="button" className="button" disabled={busy || selected.length === 0}
+      onClick={() => onConfirm(selected)}>
+      {tr(`Confirmer le rattachement (${selected.length})`, `Confirm identity links (${selected.length})`)}
+    </button>
+  </section>;
+}
+
 function ReviewError({ text }: { text: string | null }) {
   return text && <p className="feedback error" role="alert">{text}</p>;
 }
@@ -260,9 +311,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
   const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
   const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
-  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>(() =>
-    Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) =>
-      decision ? [[index, decision]] : [])));
+  const [decisions, storeDecisions] = useState<Record<number, ReviewDecision>>(() =>
+    currentS2Decisions(draft.identifierReviews ?? [],
+      Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) =>
+        decision ? [[index, decision]] : []))));
+  function setDecisions(choices: Record<number, ReviewDecision>) {
+    storeDecisions(currentS2Decisions(draft.identifierReviews ?? [], choices));
+  }
   const [mapping, setMapping] = useState<MappingEdit[]>(() => draft.historicalEdits?.mapping ?? []);
   const [reclassified, setReclassified] = useState<ManualSpan[]>(() => draft.historicalEdits?.reclassified ?? []);
   const [merged, setMerged] = useState<MergedReviewMention[]>(() => draft.historicalEdits?.merged ?? []);
@@ -296,6 +351,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     replaced: new Set(merged.flatMap(item => item.fragments.map(spanKey))),
     types: new Map(reclassified.map(item => [spanKey(item), item.category])),
   }), [reclassified, merged]);
+  const anchorKey = current && spanKey(current.s2IdentityAnchor ?? current);
+  const s2Anchor = anchorKey && occurrences.find(item => spanKey(item) === anchorKey && (item.category === "person" || item.category === "organization")
+    && item.reason === "ambiguous_identity" && (!decisions[item.index] || decisions[item.index].action === "separate")
+    && !structural.replaced.has(anchorKey) && !structural.types.has(anchorKey) && !unassignedKeys.has(anchorKey)
+    && !mapping.some(edit => spanKey(edit.span) === anchorKey));
+  const s2Members = s2Anchor ? unresolved.filter(item => item.index !== s2Anchor.index && item.category === s2Anchor.category
+    && !structural.replaced.has(spanKey(item)) && !structural.types.has(spanKey(item)) && !unassignedKeys.has(spanKey(item))
+    && item.reason === "ambiguous_identity" && item.s2IdentityAnchor && spanKey(item.s2IdentityAnchor) === anchorKey) : [];
+
   const automatic = draft.entities.filter(item => !omitted.has(item.index) && !structural.replaced.has(spanKey(item)));
   const active = [...automatic, ...pending.filter((_, i) => decisions[i] && !preservesSource(decisions[i])),
     ...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged];
@@ -484,6 +548,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const keys = new Set(rows.map(row => row.key));
     setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
     const next = { ...decisions };
+    // An explicit map reassignment of an S2 anchor withdraws its dependants.
+    // They return to review rather than silently following a different owner.
+    for (const [index, choice] of Object.entries(next)) {
+      if (choice.action === "link_s2" && keys.has(spanKey(choice.anchor))) delete next[Number(index)];
+    }
     for (const item of occurrences) {
       if (!keys.has(spanKey(item)) || next[item.index]?.action === "reclassify_identity"
         || (preserveChoices && next[item.index]?.action === "link")) continue;
@@ -1335,7 +1404,24 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }
               }}
               decisionKey={current && spanKey(current)}
-              decisionAdvice={contextualAdvice}
+              decisionAdvice={<>
+                {s2Anchor && s2Members.length > 0 && <S2LinkCard
+                  key={`${draft.token}:${anchorKey}:${s2Members.map(item => item.index).join(",")}`}
+                  anchor={s2Anchor} members={s2Members} text={draft.text} units={offsets.units}
+                  copy={copy} english={language === "en"} busy={busy}
+                  onConfirm={members => {
+                    if (busy || members.length === 0) return;
+                    const selected = new Set(members.map(item => item.index));
+                    const next: Record<number, ReviewDecision> = { ...decisions, [s2Anchor.index]: { action: "separate" } };
+                    const anchor = { start: s2Anchor.start, end: s2Anchor.end };
+                    for (const item of s2Members) {
+                      if (selected.has(item.index) && !next[item.index]) next[item.index] = { action: "link_s2", anchor };
+                    }
+                    saveMapEdit();
+                    resolve(next);
+                  }} />}
+                {contextualAdvice}
+              </>}
               decisionCard={current && <>
                 {onPrepare && current.reason !== "identifier" && <div className="review-controls">
                   <button type="button" className="text-button" aria-expanded={showSuggestions}

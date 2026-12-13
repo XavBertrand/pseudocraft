@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   linux:
-    if: github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+    if: >-
+      github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+      || github.head_ref == 'feat/s2-identity-resolution' || github.ref == 'refs/heads/feat/s2-identity-resolution'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -48,7 +50,9 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
   windows-s2-portable:
-    if: github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+    if: >-
+      github.head_ref == 'integration/nemo-s2-develop' || github.ref == 'refs/heads/integration/nemo-s2-develop'
+      || github.head_ref == 'feat/s2-identity-resolution' || github.ref == 'refs/heads/feat/s2-identity-resolution'
     runs-on: windows-2025
     timeout-minutes: 150
     env:
@@ -106,6 +110,10 @@ jobs:
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/test-nemo-s2-native.ps1 -Reg04
+      - name: S2 identity links and guarded output on frozen public DEV and REG
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' && (github.head_ref == 'feat/s2-identity-resolution' || github.ref == 'refs/heads/feat/s2-identity-resolution') }}
+        shell: pwsh
+        run: ./scripts/test-nemo-s2-native.ps1 -Identity
       - name: Archive package and cache proof, never the ZIP or content
         if: always()
         uses: actions/upload-artifact@v7
@@ -117,3 +125,4 @@ jobs:
             target/eval-windows-package.json
             target/eval-windows-model-cache.json
             target/windows-pe-imports.json
+            target/s2-identity-qualification.json

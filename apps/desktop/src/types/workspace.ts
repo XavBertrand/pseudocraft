@@ -120,11 +120,13 @@ export interface PendingOccurrence extends ManualSpan {
   canMaskAmbiguousPerson?: boolean;
   canExcludeAsFalsePositive?: boolean;
   canReclassifyIdentity?: boolean;
+  s2IdentityAnchor?: Pick<ManualSpan, "start" | "end">;
 }
 
 export type ReviewDecision =
   | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" | "exclude_false_positive" }
   | { action: "link"; candidate: number }
+  | { action: "link_s2"; anchor: Pick<ManualSpan, "start" | "end"> }
   | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
 export interface AugmentationAdvice {

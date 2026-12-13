@@ -1,4 +1,5 @@
-//! Surface-free, local audit evidence. Never consulted by review or masking.
+//! Surface-free, local evidence. S2 may use its labels as input to advisory
+//! review links, never to change protection or grant an automatic identity.
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_ROWS: usize = 8_192;

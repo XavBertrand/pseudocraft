@@ -21,6 +21,7 @@ mod review;
 mod review_snapshot;
 pub use review_snapshot::ReviewBasis;
 mod rules;
+mod s2_identity;
 mod surface;
 mod validation;
 

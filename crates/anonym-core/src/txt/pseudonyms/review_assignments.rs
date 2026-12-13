@@ -157,7 +157,7 @@ impl TxtSession {
                     );
             }
         }
-        let pending = report
+        let mut pending: Vec<_> = report
             .identifier_reviews
             .iter()
             .map(|item| {
@@ -304,6 +304,8 @@ impl TxtSession {
                 Ok(PendingReview {
                     reason,
                     candidates,
+                    s2_identity_anchor: None,
+                    s2_identity_evidence: None,
                     span: item.span,
                     can_mask_ambiguous_person,
                     can_exclude_as_false_positive,
@@ -312,6 +314,7 @@ impl TxtSession {
                 })
             })
             .collect::<Result<_, TxtError>>()?;
+        crate::txt::s2_identity::proposals(text, report, &mut pending);
         Ok(ReviewPlan {
             proposed,
             pending,

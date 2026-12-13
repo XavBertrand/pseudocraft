@@ -335,6 +335,8 @@ mod tests {
                 .map(|(start, end, reason)| PendingReview {
                     reason: *reason,
                     candidates: Vec::new(),
+                    s2_identity_anchor: None,
+                    s2_identity_evidence: None,
                     can_mask_ambiguous_person: true,
                     can_exclude_as_false_positive: false,
                     can_reclassify_identity: false,

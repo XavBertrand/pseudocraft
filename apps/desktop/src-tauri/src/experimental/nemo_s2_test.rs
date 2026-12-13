@@ -16,39 +16,46 @@ fn inspect_s2_test(
     source: &std::path::Path,
     profile: NemoProfile,
 ) -> TxtDraft {
+    inspect_s2_test_result(store, case, revision, source, profile)
+        .expect("live Windows product inspection")
+}
+
+fn inspect_s2_test_result(
+    store: &Store,
+    case: &str,
+    revision: &str,
+    source: &std::path::Path,
+    profile: NemoProfile,
+) -> Result<TxtDraft, ExportError> {
     let last = Cell::new(None);
     let diagnostic = Cell::new(None);
     let cancel = AtomicBool::new(false);
     let mut cpu_detected = false;
-    let draft = store
-        .txt_inspection(case, revision)
-        .unwrap()
-        .inspect_txt(
-            source,
-            &mut Engine {
-                models: s2_test_models(),
-                profile,
-                llm: None,
-                detection_device: anonym_core::inference::device::DevicePreference::Cpu,
-                cancel: &cancel,
-                progress: |p: NemoProgress| {
-                    last.set(Some(p));
-                    cpu_detected |= p.stage == NemoStage::Detection
-                        && p.backend == Some(anonym_core::nemo_runtime::NemoBackend::Cpu);
-                    assert!(!matches!(
-                        p.stage,
-                        NemoStage::Validation | NemoStage::Augmentation
-                    ));
-                },
-                last_progress: &last,
-                diagnostic: &diagnostic,
+    let draft = store.txt_inspection(case, revision).unwrap().inspect_txt(
+        source,
+        &mut Engine {
+            models: s2_test_models(),
+            profile,
+            llm: None,
+            detection_device: anonym_core::inference::device::DevicePreference::Cpu,
+            cancel: &cancel,
+            progress: |p: NemoProgress| {
+                last.set(Some(p));
+                cpu_detected |= p.stage == NemoStage::Detection
+                    && p.backend == Some(anonym_core::nemo_runtime::NemoBackend::Cpu);
+                assert!(!matches!(
+                    p.stage,
+                    NemoStage::Validation | NemoStage::Augmentation
+                ));
             },
-        )
-        .expect("live Windows product inspection");
+            last_progress: &last,
+            diagnostic: &diagnostic,
+        },
+    )?;
     assert!(cpu_detected);
     assert_eq!(draft.report().nemo_profile(), Some(profile));
     assert_eq!(draft.report().nemo_llm_enabled(), Some(false));
-    draft
+    Ok(draft)
 }
 
 #[test]
@@ -189,4 +196,11 @@ fn s2_portable_known_critical_regression_reg04() {
         "S0 no longer reproduces the pinned synthetic comparator"
     );
     assert!(masks[1], "known critical REG-04 omission in the S2 export");
+}
+
+mod s2_identity_qualification {
+    use super::{Category, NemoProfile, ReviewDecision, Store, inspect_s2_test_result};
+    use std::{fs, path::PathBuf};
+
+    include!("nemo_s2_identity_test.rs");
 }
