@@ -522,6 +522,7 @@ fn run(
             .map(|m| {
                 json!({
                     "start":m.span.start(), "end":m.span.end(), "categories":m.categories,
+                    "documentary_evidence": m.documentary_evidence.map(|p| json!({"start":p.span.start(),"end":p.span.end(),"role":format!("{:?}",p.role)})),
                     "reason": match m.preservation_reason {
                         Some(pseudocraft_engine::PreservationReason::ExplicitExhibitHeading) =>
                             "explicit_exhibit_heading",
@@ -531,6 +532,7 @@ fn run(
                             "explicit_folio_index",
                         Some(pseudocraft_engine::PreservationReason::DocumentedExhibitReference) =>
                             "documented_exhibit_reference",
+                        Some(pseudocraft_engine::PreservationReason::DocumentedValueRole) => "documented_value_role",
                         None => unreachable!("filtered"),
                     }
                 })

@@ -2,6 +2,8 @@ use crate::{Document, Mention, Span};
 
 /// Independent document cues; a code is not learned from detector outputs.
 pub(crate) struct LegalContext<'a> {
+    text: &'a str,
+    line_starts: Vec<usize>,
     exhibit_codes: std::collections::BTreeSet<&'a str>,
 }
 
@@ -17,7 +19,13 @@ impl<'a> LegalContext<'a> {
                 .then_some(token)
             })
             .collect();
-        Self { exhibit_codes }
+        let mut line_starts = vec![0];
+        line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        Self {
+            text,
+            line_starts,
+            exhibit_codes,
+        }
     }
 
     pub(crate) fn is_exhibit_reference(&self, doc: &Document, span: Span) -> bool {
@@ -52,6 +60,352 @@ impl<'a> LegalContext<'a> {
             Some("repère" | "cote" | "pièce")
         ) || matches!(prefix.as_slice(), [number, piece, ..]
                 if matches!(number.as_str(), "n°" | "nº") && piece == "pièce")
+    }
+}
+
+/// Evidence is a source span, not a second vote from the model.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DocumentaryEvidence {
+    pub span: Span,
+    pub role: DocumentaryRole,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentaryRole {
+    ActDate,
+    ScheduledProcedureDate,
+    AllocatedAmount,
+}
+
+impl LegalContext<'_> {
+    fn line_context(&self, span: Span) -> Option<(usize, &str, &str)> {
+        let start = *self.line_starts.get(
+            self.line_starts
+                .partition_point(|&i| i <= span.start)
+                .checked_sub(1)?,
+        )?;
+        let left = self.text.get(start..span.start)?;
+        let right = self.text.get(span.end..)?.split('\n').next()?;
+        Some((start, left, right))
+    }
+
+    pub(crate) fn value_role(
+        &self,
+        doc: &Document,
+        mention: &Mention,
+    ) -> Option<DocumentaryEvidence> {
+        let (start, left, right) = self.line_context(mention.span)?;
+        if !left.ends_with(char::is_whitespace)
+            || right.starts_with(|c: char| {
+                c.is_alphanumeric() || matches!(c, '/' | '-' | '_' | '€' | '%')
+            })
+            || right.starts_with(|c: char| {
+                !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | ')' | ']' | '»')
+            })
+        {
+            return None;
+        }
+        // Scope the relationship to the current clause. Periods in abbreviations
+        // inside the left context are conservative boundaries, not separators
+        // inside the prospective value.
+        let left_clause = left.rsplit(['.', ';', '!', '?']).next()?;
+        let right_clause = right.split(['.', ';', '!', '?']).next()?;
+        let left_tokens = words(left_clause);
+        let right_tokens = words(right_clause);
+        let personal = |w: &String| {
+            matches!(
+                w.as_str(),
+                "naissance"
+                    | "né"
+                    | "née"
+                    | "nés"
+                    | "nées"
+                    | "décès"
+                    | "mariage"
+                    | "médical"
+                    | "médicale"
+                    | "consultation"
+                    | "hospitalisation"
+                    | "patient"
+                    | "salaire"
+                    | "salaires"
+                    | "rémunération"
+                    | "indemnité"
+                    | "indemnités"
+                    | "pension"
+                    | "allocation"
+                    | "compte"
+                    | "iban"
+                    | "paie"
+                    | "personnel"
+                    | "individuel"
+                    | "individuelle"
+            )
+        };
+        if left_tokens.iter().chain(&right_tokens).any(personal) {
+            return None;
+        }
+        let value = doc.slice(mention.span).ok()?;
+        let tail: Vec<_> = left_tokens
+            .iter()
+            .rev()
+            .take(6)
+            .map(String::as_str)
+            .collect();
+        let role = match mention.categories.as_slice() {
+            [c] if matches!(c.as_str(), "date" | "document_date" | "transaction_date")
+                && civil_date(value) =>
+            {
+                match tail.as_slice() {
+                    ["du", noun, ..]
+                        if matches!(
+                            *noun,
+                            "rapport"
+                                | "avis"
+                                | "ordonnance"
+                                | "jugement"
+                                | "arrêt"
+                                | "loi"
+                                | "décret"
+                                | "version"
+                                | "fiche"
+                                | "procès-verbal"
+                                | "circulaire"
+                        ) =>
+                    {
+                        DocumentaryRole::ActDate
+                    }
+                    [
+                        "du",
+                        "datée" | "daté",
+                        "copie" | "projet" | "rapport" | "avis" | "document" | "jugement",
+                        ..,
+                    ] => DocumentaryRole::ActDate,
+                    ["le" | "au", "prévue" | "prévu" | "fixée" | "fixé", noun, ..]
+                        if matches!(
+                            *noun,
+                            "audience" | "contre-épreuve" | "expertise" | "contrôle" | "délibéré"
+                        ) =>
+                    {
+                        DocumentaryRole::ScheduledProcedureDate
+                    }
+                    ["du", "audience" | "délibéré", ..] => {
+                        DocumentaryRole::ScheduledProcedureDate
+                    }
+                    _ => return None,
+                }
+            }
+            [c] if c == "monetary_amount" && money(value) => {
+                let next: Vec<_> = right_tokens.iter().take(7).map(String::as_str).collect();
+                match (tail.as_slice(), next.as_slice()) {
+                    (
+                        ["de", "poste" | "montant" | "prix" | "coût" | "total", ..],
+                        ["figure" | "apparaît" | "est", ..],
+                    ) if next
+                        .iter()
+                        .any(|w| matches!(*w, "lot" | "budget" | "barème"))
+                        && !right_tokens.iter().take(7).any(|w| {
+                            matches!(
+                                w.as_str(),
+                                "son" | "sa" | "ses" | "versé" | "versée" | "dû" | "due"
+                            )
+                        }) =>
+                    {
+                        DocumentaryRole::AllocatedAmount
+                    }
+                    (["à" | "de", "public" | "collectif", "tarif" | "budget", ..], _) => {
+                        DocumentaryRole::AllocatedAmount
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let from = start + left.len() - left_clause.len();
+        let to = mention.span.end + right_clause.len();
+        Some(DocumentaryEvidence {
+            span: doc.span(from, to).ok()?,
+            role,
+        })
+    }
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphabetic() && c != '-')
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn civil_date(value: &str) -> bool {
+    use std::str::FromStr;
+    let valid = |d: &str, m: &str, y: &str| {
+        if y.len() != 4 || !y.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(year) = u32::from_str(y) else {
+            return false;
+        };
+        let month = match m.to_lowercase().as_str() {
+            "janvier" => 1,
+            "février" => 2,
+            "mars" => 3,
+            "avril" => 4,
+            "mai" => 5,
+            "juin" => 6,
+            "juillet" => 7,
+            "août" => 8,
+            "septembre" => 9,
+            "octobre" => 10,
+            "novembre" => 11,
+            "décembre" => 12,
+            _ if m.len() <= 2 && m.bytes().all(|b| b.is_ascii_digit()) => {
+                u32::from_str(m).unwrap_or(0)
+            }
+            _ => 0,
+        };
+        let days = match month {
+            2 if year.is_multiple_of(4)
+                && (!year.is_multiple_of(100) || year.is_multiple_of(400)) =>
+            {
+                29
+            }
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            1..=12 => 31,
+            _ => 0,
+        };
+        (d == "1er"
+            || (d.len() <= 2
+                && d.bytes().all(|b| b.is_ascii_digit())
+                && u32::from_str(d).is_ok_and(|day| (1..=days).contains(&day))))
+            && days > 0
+    };
+    let parts: Vec<_> = value.split_whitespace().collect();
+    if let [d, m, y] = parts.as_slice() {
+        return valid(d, m, y);
+    }
+    for separator in ['/', '-', '.'] {
+        let parts: Vec<_> = value.split(separator).collect();
+        if let [d, m, y] = parts.as_slice() {
+            return if d.len() == 4 {
+                valid(y, m, d)
+            } else {
+                valid(d, m, y)
+            };
+        }
+    }
+    false
+}
+
+fn money(value: &str) -> bool {
+    let Some(value) = ["€", " EUR", " euros", " euro"]
+        .iter()
+        .find_map(|s| value.strip_suffix(s))
+    else {
+        return false;
+    };
+    let value = value.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
+    let (main, fraction) = value
+        .split_once(',')
+        .map_or((value, None), |(a, b)| (a, Some(b)));
+    if fraction.is_some_and(|s| s.len() != 2 || !s.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    let mut groups = main.split([' ', '\u{a0}', '\u{202f}']);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    groups.next().is_some_and(digits) && groups.all(|s| s.len() == 3 && digits(s))
+}
+
+#[cfg(test)]
+mod roles_tests {
+    use super::*;
+    #[test]
+    fn role_requires_grammar_complete_value_and_no_personal_attribution() {
+        let date = "29 février 2024";
+        let amount = "1\u{202f}200,00 €";
+        for (text, value, category, expected) in [
+            (
+                "Le projet de loi du 29 février 2024 applicable au litige",
+                date,
+                "date",
+                Some(DocumentaryRole::ActDate),
+            ),
+            (
+                "La date de naissance constatée par le jugement du 29 février 2024",
+                date,
+                "date",
+                None,
+            ),
+            (
+                "Le jugement du 29 février 2024 porte sur une consultation médicale",
+                date,
+                "date",
+                None,
+            ),
+            (
+                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
+                date,
+                "date",
+                Some(DocumentaryRole::ScheduledProcedureDate),
+            ),
+            (
+                "L’audience fixée au 29 février 2024 ; elle est née le 4 mai 1970.",
+                "4 mai 1970",
+                "date",
+                None,
+            ),
+            (
+                "Le rapport du 31 février 2024.",
+                "31 février 2024",
+                "date",
+                None,
+            ),
+            (
+                "Le montant de 1\u{202f}200,00 € figure sous le lot 8.",
+                amount,
+                "monetary_amount",
+                Some(DocumentaryRole::AllocatedAmount),
+            ),
+            (
+                "Le salaire, d’un montant de 1\u{202f}200,00 € figure au budget.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "Le montant de 1\u{202f}200,00 € est versé sur son compte.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "L’indemnité individuelle, montant de 1\u{202f}200,00 € figure au budget.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+            (
+                "Le poste de 1\u{202f}200,00 € figure dans le relevé de paie.",
+                amount,
+                "monetary_amount",
+                None,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut candidate = doc
+                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                .unwrap();
+            candidate.label = Some(category.into());
+            let analysis = crate::analyze(&doc, &[candidate]).unwrap();
+            assert_eq!(
+                analysis.mentions()[0].documentary_evidence.map(|p| p.role),
+                expected,
+                "{text}"
+            );
+        }
     }
 }
 

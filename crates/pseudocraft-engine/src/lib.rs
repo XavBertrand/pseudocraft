@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+pub use admission::{DocumentaryEvidence, DocumentaryRole};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -61,6 +62,7 @@ pub enum PreservationReason {
     DocumentedExhibitReference,
     ExplicitDepartmentCode,
     ExplicitFolioIndex,
+    DocumentedValueRole,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -218,6 +220,7 @@ pub struct Mention {
     pub kind: Kind,
     pub sensitivity: Sensitivity,
     pub preservation_reason: Option<PreservationReason>,
+    pub documentary_evidence: Option<DocumentaryEvidence>,
     pub protection_reason: Option<ProtectionReason>,
     pub initial_extension: Option<InitialExtension>,
     pub boundary_competition: Option<BoundaryCompetition>,
@@ -338,6 +341,7 @@ pub fn analyze_with_signals(
             kind,
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
+            documentary_evidence: None,
             protection_reason: None,
             initial_extension: None,
             boundary_competition: None,
@@ -526,6 +530,7 @@ pub fn analyze_with_signals(
             kind: Kind::Person,
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
+            documentary_evidence: None,
             protection_reason: None,
             initial_extension: None,
             boundary_competition: None,
@@ -594,6 +599,9 @@ pub fn analyze_with_signals(
                     Some(PreservationReason::ExplicitDepartmentCode)
                 } else if admission::explicit_folio_index(doc, mention) {
                     Some(PreservationReason::ExplicitFolioIndex)
+                } else if let Some(proof) = legal_context.value_role(doc, mention) {
+                    mention.documentary_evidence = Some(proof);
+                    Some(PreservationReason::DocumentedValueRole)
                 } else {
                     None
                 };
