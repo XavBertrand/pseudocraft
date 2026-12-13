@@ -1,0 +1,375 @@
+{
+  "arms": {
+    "m8": {
+      "all_checks_pass": false,
+      "blocked_documents": [],
+      "counts_at_available_stages": {
+        "active": 292,
+        "common_name_false_positives": 27,
+        "critical": 170,
+        "critical_protected": 169,
+        "decisions": 13,
+        "exported": 6,
+        "fully_protected": 180,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 9,
+        "gold": 181,
+        "identity_false_merges": 1,
+        "identity_false_splits": 30,
+        "preserve_touched": 35,
+        "ready": 6,
+        "reported": 279,
+        "restored": 6,
+        "sensitive": 181,
+        "tp_predictions": 168,
+        "tp_reference": 168
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: explicit preservation violated",
+        "ACC-01: false identity merge found",
+        "ACC-02: explicit preservation violated",
+        "ACC-03: explicit preservation violated",
+        "ACC-04: explicit preservation violated",
+        "ACC-05: critical sensitive data not fully protected",
+        "ACC-05: full sensitive coverage below acceptance floor",
+        "precision_exact_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "repeated same surface; unlike forms not scored",
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 60.22,
+      "recall_exact_pct_on_measured": 92.82,
+      "sensitive_full_pct_on_measured": 99.45,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 23314.0949,
+          "prepare_review_ms": 68.2885,
+          "prepare_substitutions_ms": 3.9058
+        },
+        {
+          "inspect_ms": 19887.7788,
+          "prepare_review_ms": 3.1464000000000003,
+          "prepare_substitutions_ms": 3.7114000000000003
+        },
+        {
+          "inspect_ms": 19775.6592,
+          "prepare_review_ms": 2.6871,
+          "prepare_substitutions_ms": 3.1538
+        },
+        {
+          "inspect_ms": 1079.6961999999999,
+          "prepare_review_ms": 1.026,
+          "prepare_substitutions_ms": 1.1345999999999998
+        },
+        {
+          "inspect_ms": 937.2067,
+          "prepare_review_ms": 0.955,
+          "prepare_substitutions_ms": 0.9694
+        },
+        {
+          "inspect_ms": 884.1465,
+          "prepare_review_ms": 0.9378000000000001,
+          "prepare_substitutions_ms": 0.94
+        }
+      ]
+    },
+    "s0": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "resolve_review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "resolve_review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 19,
+        "common_name_false_positives": 9,
+        "critical": 13,
+        "critical_protected": 6,
+        "decisions": 206,
+        "exported": 2,
+        "fully_protected": 8,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 0,
+        "gold": 181,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 2,
+        "reported": 216,
+        "restored": 2,
+        "sensitive": 15,
+        "tp_predictions": 45,
+        "tp_reference": 45
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-02: review budget exceeded",
+        "ACC-04: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "ACC-05: critical sensitive data not fully protected",
+        "ACC-05: full sensitive coverage below acceptance floor",
+        "ACC-06: critical sensitive data not fully protected",
+        "ACC-06: full sensitive coverage below acceptance floor",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "recall_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "repeated same surface; unlike forms not scored",
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 20.83,
+      "recall_exact_pct_on_measured": 24.86,
+      "sensitive_full_pct_on_measured": 53.33,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 89586.4045,
+          "prepare_review_ms": 2.5228,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 74909.1406,
+          "prepare_review_ms": 2.3018,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 75668.2497,
+          "prepare_review_ms": 2.2967999999999997,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7649.0386,
+          "prepare_review_ms": 0.9583,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7616.0979,
+          "prepare_review_ms": 0.9592,
+          "prepare_substitutions_ms": 1.3658
+        },
+        {
+          "inspect_ms": 7475.5909,
+          "prepare_review_ms": 0.8450000000000001,
+          "prepare_substitutions_ms": 0.9395
+        }
+      ]
+    },
+    "s2-candidate": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-05",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-06",
+          "stage": "review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 0,
+        "common_name_false_positives": 5,
+        "critical": 0,
+        "critical_protected": 0,
+        "decisions": 208,
+        "exported": 0,
+        "fully_protected": 0,
+        "gestures_additional_upper_bound": 37,
+        "gestures_historical_upper_bound": 0,
+        "gold": 181,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 0,
+        "reported": 218,
+        "restored": 0,
+        "sensitive": 0,
+        "tp_predictions": 147,
+        "tp_reference": 147
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "repeated same surface; unlike forms not scored",
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 67.43,
+      "recall_exact_pct_on_measured": 81.22,
+      "sensitive_full_pct_on_measured": null,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 91400.55189999999,
+          "prepare_review_ms": 7.0679,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 75972.85130000001,
+          "prepare_review_ms": 5.3086,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 77305.4482,
+          "prepare_review_ms": 4.934799999999999,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 9063.804,
+          "prepare_review_ms": 1.1647,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 8900.5636,
+          "prepare_review_ms": 1.6074,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 8946.9077,
+          "prepare_review_ms": 1.2593999999999999,
+          "prepare_substitutions_ms": null
+        }
+      ]
+    },
+    "s2-develop": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-05",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-06",
+          "stage": "review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 0,
+        "common_name_false_positives": 5,
+        "critical": 0,
+        "critical_protected": 0,
+        "decisions": 208,
+        "exported": 0,
+        "fully_protected": 0,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 0,
+        "gold": 181,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 0,
+        "reported": 218,
+        "restored": 0,
+        "sensitive": 0,
+        "tp_predictions": 147,
+        "tp_reference": 147
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "repeated same surface; unlike forms not scored",
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 67.43,
+      "recall_exact_pct_on_measured": 81.22,
+      "sensitive_full_pct_on_measured": null,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 81117.081,
+          "prepare_review_ms": 2.4946,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 68978.2847,
+          "prepare_review_ms": 2.2796000000000003,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 68772.21710000001,
+          "prepare_review_ms": 2.3326000000000002,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7216.193200000001,
+          "prepare_review_ms": 0.8748,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7243.138199999999,
+          "prepare_review_ms": 0.8919,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7119.3159000000005,
+          "prepare_review_ms": 0.9224,
+          "prepare_substitutions_ms": null
+        }
+      ]
+    }
+  },
+  "candidate_sha": "6f69bcc4d4b572995e11433fd6a0eb474b0d14f8",
+  "comparative_reports_complete": true,
+  "corpus_manifest_sha256": "768c8ec7ee466323c7bd0c8cb80a699786f3883bb8151843fe502a1b49c668de",
+  "functional_candidate_pass": false,
+  "limits": {
+    "max_decisions_per_1000_words": 12,
+    "precision_exact_pct": 85,
+    "recall_exact_pct": 80,
+    "sensitive_full_pct": 98,
+    "short_document_decision_allowance": 6
+  },
+  "reg04_pass": true,
+  "ui_product_verdict": "product_failure"
+}
