@@ -596,6 +596,10 @@ fn run(
             "reference_sensitive_mentions": potential.reference,
             "candidate_geometry":candidate_geometry,
             "residual_sensitive_errors":residual,
+            "identity_oracle_inventory": {
+                "person":evaluate::identity_oracle(&gold, "person"),
+                "organization":evaluate::identity_oracle(&gold, "organization"),
+            },
             "safety_pass":dossier_safety_pass,
             "critical_coverage_loss_vs_foundation": critical_losses,
             "critical_coverage_loss_vs_previous": previous_critical_losses,

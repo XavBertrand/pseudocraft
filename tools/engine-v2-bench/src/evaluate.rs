@@ -17,6 +17,40 @@ pub struct GoldSpan {
     pub status: String,
     pub critical: bool,
     pub surface: String,
+    pub identity: Option<String>,
+    #[serde(default)]
+    pub possible_identities: Vec<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct IdentityOracle {
+    annotated_mentions: usize,
+    ambiguous_mentions: usize,
+    same_identity_pairs: usize,
+    distinct_identity_pairs: usize,
+}
+
+/// Inventory of evaluable gold pairs, by legal category. No predictions,
+/// links, candidate identities, or identity keys are emitted.
+pub fn identity_oracle(gold: &Gold, category: &str) -> IdentityOracle {
+    let mut groups = BTreeMap::new();
+    let mut counts = IdentityOracle::default();
+    for span in gold
+        .spans
+        .iter()
+        .filter(|s| s.status == "sensitive" && s.category == category)
+    {
+        if !span.possible_identities.is_empty() {
+            counts.ambiguous_mentions += 1;
+        } else if let Some(identity) = span.identity.as_deref() {
+            *groups.entry(identity).or_insert(0usize) += 1;
+            counts.annotated_mentions += 1;
+        }
+    }
+    let pairs = |n: usize| n * n.saturating_sub(1) / 2;
+    counts.same_identity_pairs = groups.into_values().map(pairs).sum();
+    counts.distinct_identity_pairs = pairs(counts.annotated_mentions) - counts.same_identity_pairs;
+    counts
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -233,6 +267,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn identity_inventory_never_turns_ambiguity_or_another_category_into_a_pair() {
+        let span =
+            |status: &str, category: &str, identity: Option<&str>, ambiguous: bool| GoldSpan {
+                start: 0,
+                end: 1,
+                category: category.into(),
+                status: status.into(),
+                critical: false,
+                surface: "F".into(),
+                identity: identity.map(str::to_owned),
+                possible_identities: if ambiguous {
+                    vec!["a".into(), "b".into()]
+                } else {
+                    vec![]
+                },
+            };
+        let gold = Gold {
+            id: "fixture".into(),
+            text_sha256: String::new(),
+            complete_sensitivity: true,
+            spans: vec![
+                span("sensitive", "person", Some("a"), false),
+                span("sensitive", "person", Some("a"), false),
+                span("sensitive", "person", Some("b"), false),
+                span("sensitive", "person", None, true),
+                span("sensitive", "organization", Some("b"), false),
+                span("preserve", "person", Some("b"), false),
+            ],
+        };
+        assert_eq!(
+            identity_oracle(&gold, "person"),
+            IdentityOracle {
+                annotated_mentions: 3,
+                ambiguous_mentions: 1,
+                same_identity_pairs: 1,
+                distinct_identity_pairs: 2,
+            }
+        );
+    }
+
+    #[test]
     fn retained_partial_coverage_cannot_hide_new_critical_loss() {
         let row = |start, end| Row {
             start,
@@ -250,6 +325,8 @@ mod tests {
                 status: "sensitive".into(),
                 critical: true,
                 surface: String::new(),
+                identity: None,
+                possible_identities: Vec::new(),
             }],
         };
         let lost = critical_losses(&gold, &[row(5, 11)], &[row(7, 14)]);
@@ -267,6 +344,8 @@ mod tests {
             category: category.into(),
             critical,
             surface: String::new(),
+            identity: None,
+            possible_identities: Vec::new(),
         };
         let gold = Gold {
             id: "A".into(),

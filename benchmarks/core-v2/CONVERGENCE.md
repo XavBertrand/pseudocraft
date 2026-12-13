@@ -165,3 +165,39 @@ les 12 courriels concernés restent dans les 935 lignes, désormais avec le moti
 couverture critique 531/545. Aucune perte critique vs socle ou essai 4.
 Les deux observations regex de carte écartées à la réconciliation ne sont pas
 réadmises par cette règle ; leur traitement reste à qualifier séparément.
+
+## Bilan du jalon
+
+Sur les six dossiers, sans nouvelle inférence et avant revue : loss
+**8 664 → 7 379 (−14,8 %)**, 556/692 correspondances exactes (+1),
+précision **59,47 %** (+5,69 points) et rappel **80,35 %** (+0,14 point).
+La couverture géométrique intégrale des mentions critiques passe de 530 à
+531 sur 545. Aucune perte critique contrôlée à chaque essai ni recul parmi
+les protections automatiques historiques capturées. **935 lignes restent en
+revue** contre 1 032 au socle et 766 chez S2 historique. Rien ne permet encore
+de convertir ce comptage en décisions distinctes, gestes, ou durée de revue.
+
+Les 136 faux négatifs exacts se ventilent en 38 erreurs de catégorie à bornes
+exactes, 56 de bornes avec la bonne catégorie, 9 mêlant bornes et catégorie,
+20 sans recouvrement en sortie mais avec une observation amont enregistrée,
+et 13 sans recouvrement observé dans les entrées capturées. La dernière
+catégorie ne prouve pas une absence dans des tenseurs non archivés. Le résidu
+dominant de revue est nominatif (494 lignes Personne) ; il ne justifie pas
+une suppression de règles ni une attribution d'identité.
+
+Les références d'identité du corpus sont maintenant dénombrées séparément
+pour les personnes et les organisations, à l'intérieur d'un même dossier.
+Les alternatives humaines ambiguës sont exclues des paires certaines. Ce
+n'est pas une résolution ni un score de regroupement.
+
+Coût local du binaire chaud, sept rejeux des six dossiers : médiane 33,4 ms
+pour le rapport complet (27,8–46,8 ms), dont 4,6 ms cumulés pour l'analyse du
+moteur. Mesures indicatives, hors compilation et construction du corpus.
+Les 15 tests Rust, Rustfmt et Clippy strict passent ; deux relectures complètes
+sous blocage réseau donnent le même rapport hors temps. Le test négatif
+d'instrumentation vérifie qu'un recul par rapport à une référence précédente
+fait échouer le processus tout en produisant les six diagnostics.
+
+Aucun scénario réel, export, restauration, règle ou seuil de production
+modifié. Les tests historiques et le contrôle strict restent hors de ce
+benchmark rapide. Le budget des cinq essais est consommé.
