@@ -419,6 +419,187 @@ fn split_proof(
     None
 }
 
+// A grammatical role is not a detection. A repeated spelling by itself
+// does not transfer a category; the target occurrence must also support it.
+fn role_compatible(doc: &Document, reading: Reading) -> Option<Span> {
+    let (line, left, right) = context(doc, reading.span);
+    let s = doc.slice(reading.span).ok()?;
+    if !complete(doc, reading.span) {
+        return None;
+    }
+    let before = left.trim_end().to_lowercase();
+    let after = right.trim_start().to_lowercase();
+    let inside_org = [
+        "société",
+        "groupe",
+        "commune",
+        "ville",
+        "association",
+        "cour",
+        "tribunal",
+        "établissement",
+        "agence",
+        "service",
+        "fondation",
+        "entreprise",
+    ]
+    .iter()
+    .any(|head| {
+        before
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|x| !x.is_empty())
+            .rev()
+            .take(2)
+            .any(|w| w == *head)
+    });
+    let before_word = |pattern: &str| {
+        before
+            .strip_suffix(pattern)
+            .is_some_and(|p| p.is_empty() || p.ends_with(|c: char| !c.is_alphanumeric()))
+    };
+    let verbal = |patterns: &[&str]| patterns.iter().any(|verb| after.starts_with(verb));
+    let branch = match reading.category {
+        Category::Person if person_form(s) && !inside_org => {
+            before_word("signé par")
+                || before_word("signée par")
+                || before_word("note de")
+                || [
+                    "adressé à",
+                    "adressée à",
+                    "transmis à",
+                    "transmise à",
+                    "remis à",
+                    "remise à",
+                    "par l'intermédiaire de",
+                    "par l’intermédiaire de",
+                ]
+                .iter()
+                .any(|p| before_word(p))
+                || ((before.is_empty() || before.ends_with([',', ';', ':', '.', '—']))
+                    && verbal(&[
+                        "déclare ",
+                        "affirme ",
+                        "soutient ",
+                        "maintient ",
+                        "demande ",
+                        "confirme ",
+                        "répond ",
+                        "communique ",
+                        "annexe ",
+                        "transmet ",
+                        "signe ",
+                        "précise ",
+                    ]))
+        }
+        Category::Organization if organization_form(s) => {
+            inside_org
+                || before_word("pour")
+                || [
+                    "avis de",
+                    "siège de",
+                    "agence de",
+                    "établi par",
+                    "établie par",
+                    "communiqué par",
+                    "communiquée par",
+                ]
+                .iter()
+                .any(|p| before_word(p))
+                || (before.is_empty() || before.ends_with([',', ';', ':', '.', '—']))
+                    && verbal(&[
+                        "classe ",
+                        "a confirmé ",
+                        "reçoit ",
+                        "a transmis ",
+                        "intervient ",
+                        "ne conteste ",
+                    ])
+        }
+        _ => false,
+    };
+    if !branch {
+        return None;
+    }
+    // Both sides are margin-bounded on UTF-8 boundaries. The cited
+    // span lets downstream audit see the actual local cue.
+    let start = left
+        .char_indices()
+        .rev()
+        .nth(56)
+        .map_or(line, |(p, _)| line + p);
+    let end = right
+        .char_indices()
+        .nth(35)
+        .map_or(reading.span.end + right.len(), |(p, _)| {
+            reading.span.end + p
+        });
+    doc.span(start, end).ok()
+}
+
+fn category_proposals(doc: &Document, index: &EvidenceIndex, incumbent: &Mention) -> Vec<Proposal> {
+    if !matches!(incumbent.categories.as_slice(), [c] if matches!(c.as_str(), "person" | "city" | "organization" | "court_name"))
+    {
+        return Vec::new();
+    }
+    let choices: Vec<_> = index
+        .within(incumbent.span)
+        .filter(|r| r.span == incumbent.span)
+        .collect();
+    let mut endorsed = Vec::new();
+    for reading in choices {
+        let local = direct_role(doc, reading);
+        let mut proof = Vec::new();
+        if let Some(span) = local {
+            proof.push(span);
+        } else if let (Some(anchor), Some(target)) =
+            (index.anchor(doc, reading), role_compatible(doc, reading))
+        {
+            proof.extend([anchor, target]);
+        } else {
+            // Inverted printed surname followed by a first name has a local
+            // recipient argument; it is not just two capitalized place names.
+            let inverted = doc.slice(reading.span).is_ok_and(|s| {
+                let t: Vec<_> = s.split_whitespace().collect();
+                matches!(t.as_slice(), [a,b] if a.chars().filter(|c| c.is_alphabetic()).all(char::is_uppercase) &&
+                    a.contains('-') && name_token(b,false) && b.chars().skip(1).all(char::is_lowercase))
+            });
+            if reading.category != Category::Person || !inverted {
+                continue;
+            }
+            let (_, left, _) = context(doc, reading.span);
+            let tokens: Vec<_> = left
+                .split_whitespace()
+                .rev()
+                .take(2)
+                .map(str::to_lowercase)
+                .collect();
+            if !matches!(tokens.as_slice(), [to, act] if to=="à" && matches!(act.as_str(),
+                "adressé" | "adressée" | "transmis" | "transmise" | "remis" | "remise" | "notifié" | "notifiée"))
+            {
+                continue;
+            }
+            if let Some(context) = role_compatible(doc, reading) {
+                proof.push(context);
+            } else {
+                continue;
+            }
+        }
+        endorsed.push(Proposal {
+            parts: vec![reading],
+            proof,
+            reason: ProposalReason::DocumentedCategory,
+        });
+    }
+    // Keep ambiguity even when one supported category is the incumbent.
+    if let [winner] = endorsed.as_slice()
+        && incumbent.categories[0] != winner.parts[0].category.label()
+    {
+        endorsed
+    } else {
+        Vec::new()
+    }
+}
+
 /// An edit is accepted only when there is one distinct reading for the
 /// incumbent and its footprint is independent of every other proposed edit.
 /// All choices see the same immutable originals.
@@ -432,7 +613,7 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
             || incumbent.nominative_validation.is_some()
             || incumbent.category_reason.is_some()
             || incumbent.evidence.is_empty()
-            || !matches!(incumbent.categories.as_slice(), [c] if c == "person" || c == "organization")
+            || !matches!(incumbent.categories.as_slice(), [c] if matches!(c.as_str(), "person" | "organization" | "city" | "court_name"))
         {
             continue;
         }
@@ -443,7 +624,15 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
         {
             continue;
         }
-        let alternatives = split_proposals(doc, index, span);
+        let mut alternatives =
+            if matches!(incumbent.categories[0].as_str(), "person" | "organization") {
+                split_proposals(doc, index, span)
+            } else {
+                Vec::new()
+            };
+        if alternatives.is_empty() {
+            alternatives = category_proposals(doc, index, incumbent);
+        }
         if let [only] = alternatives.as_slice() {
             choices.push((i, only.clone()));
         }
@@ -491,6 +680,41 @@ mod tests {
         let mut row = doc.observe(span, kind, source, Some(0.05)).unwrap();
         row.label = Some(label.into());
         row
+    }
+
+    #[test]
+    fn same_geometry_category_uses_target_context_and_independent_anchor() {
+        let surface = "Aurore";
+        let document = |part| format!("Mme Aurore Boréal témoigne.\n{part}");
+        for (sentence, expected) in [
+            ("Aurore soutient avoir vu la pièce.", "person"),
+            ("La commune d’Aurore a transmis la délibération.", "city"),
+            ("La société Aurore signe une convention.", "city"),
+            ("Aurore.", "city"),
+        ] {
+            let text = document(sentence);
+            let doc = Document::new(text);
+            let start = doc.text().rfind(surface).unwrap();
+            let span = doc.span(start, start + surface.len()).unwrap();
+            let original = at(&doc, span, "city", Source::Neural);
+            let alternative = at(&doc, span, "first_name", Source::Neural);
+            let attestation = obs(&doc, "Aurore Boréal", "full_name", Source::Neural);
+            let output =
+                analyze_with_signals(&doc, &[original], &[], &[alternative, attestation]).unwrap();
+            let row = &output.mentions()[0];
+            assert_eq!(row.span, span);
+            assert_eq!(row.categories, [expected], "{sentence}");
+            assert_eq!(row.sensitivity, Sensitivity::Unresolved);
+        }
+        let doc = Document::new("Maître Noé Clair répond au courrier.".into());
+        let target = obs(&doc, "Noé Clair", "company_name", Source::Neural);
+        let right = obs(&doc, "Noé Clair", "full_name", Source::Neural);
+        let output = analyze_with_signals(&doc, &[target], &[], &[right]).unwrap();
+        assert_eq!(output.mentions()[0].categories, ["person"]);
+        assert_eq!(
+            output.mentions()[0].proposal.as_ref().unwrap().reason,
+            ProposalReason::DocumentedCategory
+        );
     }
 
     #[test]
