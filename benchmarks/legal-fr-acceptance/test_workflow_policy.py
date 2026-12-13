@@ -47,20 +47,51 @@ class Policy(unittest.TestCase):
                         self.assertTrue(actual["candidate_sha"].startswith(expected))
                         self.assertEqual(actual["infrastructure_only"] == "true", expected == "6f69bcc")
 
-    def test_product_red_is_only_waived_after_a_real_verdict_on_bootstrap(self):
+    def test_verified_product_failure_is_allowed_only_in_qualified_modes(self):
         for workflow in self.workflows():
-            step = script(workflow, "Require infrastructure, and product acceptance outside the two bootstrap PRs")
-            for infra, product, bootstrap, verdict, enforced, allowed in (
-                ("success", "failure", "true", "product_failure", "product_failure", True),
-                ("success", "failure", "false", "product_failure", "product_failure", False),
-                ("failure", "failure", "true", "product_failure", "product_failure", False),
-                ("success", "failure", "true", "product_failure", "", False),
-                ("success", "skipped", "true", "product_failure", "product_failure", False),
-                ("success", "success", "false", "pass", "pass", True),
-            ):
-                with self.subTest(workflow=workflow.name, product=product, bootstrap=bootstrap, enforced=enforced):
+            # The integration job is a stable CI contract; its display labels aren't.
+            step = script(workflow, "\n  integration:\n")
+            v2 = workflow.name.endswith("-v2.yml")
+            cases = [
+                # infra, product, bootstrap, mode, core check, verdict, enforced, allowed
+                ("success", "failure", "true", "", "skipped", "product_failure", "product_failure", True),
+                ("success", "failure", "false", "", "skipped", "product_failure", "product_failure", False),
+                ("success", "failure", "false", "product", "skipped", "product_failure", "product_failure", False),
+                ("success", "failure", "false", "feat/engine-v2-foundation", "success", "product_failure", "product_failure", False),
+                ("failure", "failure", "true", "", "skipped", "product_failure", "product_failure", False),
+                ("success", "failure", "true", "", "skipped", "product_failure", "", False),
+                ("success", "skipped", "true", "", "skipped", "product_failure", "product_failure", False),
+                ("success", "success", "false", "product", "skipped", "pass", "pass", True),
+            ]
+            for mode in ("core_v2", "core_v2_foundation"):
+                cases.extend([
+                    ("success", "failure", "false", mode, "success", "product_failure", "product_failure", True),
+                    ("failure", "failure", "false", mode, "success", "product_failure", "product_failure", False),
+                    ("success", "failure", "false", mode, "success", "product_failure", "", False),
+                    ("success", "success", "false", mode, "success", "product_failure", "product_failure", False),
+                    ("success", "cancelled", "false", mode, "success", "product_failure", "product_failure", False),
+                ])
+                if v2:
+                    for missing in ("failure", "skipped", "cancelled", ""):
+                        cases.extend([
+                            ("success", "failure", "false", mode, missing, "product_failure", "product_failure", False),
+                            ("success", "success", "false", mode, missing, "pass", "pass", False),
+                        ])
+            for infra, product, bootstrap, mode, core, verdict, enforced, allowed in cases:
+                with self.subTest(workflow=workflow.name, mode=mode, infra=infra,
+                                  product=product, core=core, enforced=enforced):
                     e = dict(os.environ, INFRASTRUCTURE=infra, PRODUCT=product,
-                             BOOTSTRAP=bootstrap, VERDICT=verdict, ENFORCED=enforced)
+                             BOOTSTRAP=bootstrap, CORE_MODE=mode, CORE_CHECK=core,
+                             VERDICT=verdict, ENFORCED=enforced)
                     result = subprocess.run(["bash", "-ec", step], env=e,
+                                            stdout=subprocess.DEVNULL, check=False)
+                    self.assertEqual(result.returncode == 0, allowed)
+
+    def test_product_job_stays_red_on_verified_failure(self):
+        for workflow in self.workflows():
+            step = script(workflow, "Keep a failed product red")
+            for verdict, allowed in (("product_failure", False), ("", False), ("pass", True)):
+                with self.subTest(workflow=workflow.name, verdict=verdict):
+                    result = subprocess.run(["bash", "-ec", step], env=dict(os.environ, VERDICT=verdict),
                                             stdout=subprocess.DEVNULL, check=False)
                     self.assertEqual(result.returncode == 0, allowed)

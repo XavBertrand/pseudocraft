@@ -1,0 +1,9 @@
+[package]
+name = "pseudocraft-engine"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Deliberately isolated: the application and its lockfile do not depend on Core V2.
+[workspace]

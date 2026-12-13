@@ -1,0 +1,931 @@
+{
+  "arms": {
+    "m8": {
+      "all_checks_pass": false,
+      "blocked_documents": [],
+      "counts_at_available_stages": {
+        "active": 759,
+        "common_name_false_positives": 7,
+        "critical": 545,
+        "critical_protected": 543,
+        "decisions": 10,
+        "exported": 6,
+        "fully_protected": 689,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 7,
+        "gold": 692,
+        "identity_false_merges": 161,
+        "identity_false_splits": 154,
+        "preserve_touched": 44,
+        "ready": 6,
+        "reported": 746,
+        "restored": 6,
+        "sensitive": 692,
+        "tp_predictions": 670,
+        "tp_reference": 670
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: critical sensitive data not fully protected",
+        "ACC-01: explicit preservation violated",
+        "ACC-01: false identity merge found",
+        "ACC-02: explicit preservation violated",
+        "ACC-02: false identity merge found",
+        "ACC-03: explicit preservation violated",
+        "ACC-03: false identity merge found",
+        "ACC-04: explicit preservation violated",
+        "ACC-05: critical sensitive data not fully protected",
+        "ACC-05: full sensitive coverage below acceptance floor",
+        "ACC-01: canonical owner false merge",
+        "ACC-01: confirmed owner split across nominal forms",
+        "ACC-02: canonical owner false merge",
+        "ACC-02: confirmed owner split across nominal forms",
+        "ACC-03: confirmed owner split across nominal forms"
+      ],
+      "identity_metric_scope": "actual exported aliases with proven canonical owners, compared across annotated nominal forms",
+      "identity_v2_by_document": {
+        "ACC-01": {
+          "observed": {
+            "all": {
+              "correct_distinct": 1854,
+              "correct_same": 234,
+              "distinct_gold": 9939,
+              "false_merge": 49,
+              "false_split": 6,
+              "pairs": 12251,
+              "same_gold": 2312,
+              "unobserved_distinct": 8036,
+              "unobserved_same": 2072
+            },
+            "cross_form": {
+              "correct_distinct": 1062,
+              "correct_same": 57,
+              "distinct_gold": 4759,
+              "false_merge": 0,
+              "false_split": 6,
+              "pairs": 6140,
+              "same_gold": 1381,
+              "unobserved_distinct": 3697,
+              "unobserved_same": 1318
+            },
+            "different_graphy": {
+              "correct_distinct": 1854,
+              "correct_same": 57,
+              "distinct_gold": 9890,
+              "false_merge": 0,
+              "false_split": 6,
+              "pairs": 11271,
+              "same_gold": 1381,
+              "unobserved_distinct": 8036,
+              "unobserved_same": 1318
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 22,
+            "known_mentions": 199,
+            "organization_identities": 7,
+            "person_identities": 15,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-02": {
+          "observed": {
+            "all": {
+              "correct_distinct": 4220,
+              "correct_same": 354,
+              "distinct_gold": 31341,
+              "false_merge": 88,
+              "false_split": 13,
+              "pairs": 38163,
+              "same_gold": 6822,
+              "unobserved_distinct": 27033,
+              "unobserved_same": 6455
+            },
+            "cross_form": {
+              "correct_distinct": 1880,
+              "correct_same": 83,
+              "distinct_gold": 13820,
+              "false_merge": 0,
+              "false_split": 13,
+              "pairs": 16723,
+              "same_gold": 2903,
+              "unobserved_distinct": 11940,
+              "unobserved_same": 2807
+            },
+            "different_graphy": {
+              "correct_distinct": 4220,
+              "correct_same": 83,
+              "distinct_gold": 31253,
+              "false_merge": 0,
+              "false_split": 13,
+              "pairs": 34156,
+              "same_gold": 2903,
+              "unobserved_distinct": 27033,
+              "unobserved_same": 2807
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 26,
+            "known_mentions": 319,
+            "organization_identities": 7,
+            "person_identities": 19,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-03": {
+          "observed": {
+            "all": {
+              "correct_distinct": 477,
+              "correct_same": 52,
+              "distinct_gold": 4768,
+              "false_merge": 0,
+              "false_split": 12,
+              "pairs": 5499,
+              "same_gold": 731,
+              "unobserved_distinct": 4291,
+              "unobserved_same": 667
+            },
+            "cross_form": {
+              "correct_distinct": 247,
+              "correct_same": 16,
+              "distinct_gold": 2539,
+              "false_merge": 0,
+              "false_split": 12,
+              "pairs": 2899,
+              "same_gold": 360,
+              "unobserved_distinct": 2292,
+              "unobserved_same": 332
+            },
+            "different_graphy": {
+              "correct_distinct": 477,
+              "correct_same": 16,
+              "distinct_gold": 4744,
+              "false_merge": 0,
+              "false_split": 12,
+              "pairs": 5104,
+              "same_gold": 360,
+              "unobserved_distinct": 4267,
+              "unobserved_same": 332
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 24,
+            "known_mentions": 142,
+            "organization_identities": 12,
+            "person_identities": 12,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-04": {
+          "observed": {
+            "all": {
+              "correct_distinct": 2,
+              "correct_same": 1,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 2,
+              "unobserved_same": 1
+            },
+            "cross_form": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 0,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 0,
+              "same_gold": 0,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "different_graphy": {
+              "correct_distinct": 2,
+              "correct_same": 1,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 2,
+              "unobserved_same": 1
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-05": {
+          "observed": {
+            "all": {
+              "correct_distinct": 2,
+              "correct_same": 1,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 2,
+              "unobserved_same": 1
+            },
+            "cross_form": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 0,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 0,
+              "same_gold": 0,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "different_graphy": {
+              "correct_distinct": 2,
+              "correct_same": 0,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 5,
+              "same_gold": 1,
+              "unobserved_distinct": 2,
+              "unobserved_same": 1
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-06": {
+          "observed": {
+            "all": {
+              "correct_distinct": 4,
+              "correct_same": 2,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "cross_form": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 0,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 0,
+              "same_gold": 0,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "different_graphy": {
+              "correct_distinct": 4,
+              "correct_same": 1,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 5,
+              "same_gold": 1,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        }
+      },
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 89.81,
+      "recall_exact_pct_on_measured": 96.82,
+      "sensitive_full_pct_on_measured": 99.57,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 25649.3829,
+          "prepare_review_ms": 68.63210000000001,
+          "prepare_substitutions_ms": 4.611
+        },
+        {
+          "inspect_ms": 28958.033499999998,
+          "prepare_review_ms": 5.024,
+          "prepare_substitutions_ms": 5.4983
+        },
+        {
+          "inspect_ms": 22624.8888,
+          "prepare_review_ms": 3.4162,
+          "prepare_substitutions_ms": 4.000100000000001
+        },
+        {
+          "inspect_ms": 1063.3734,
+          "prepare_review_ms": 1.0011,
+          "prepare_substitutions_ms": 1.1172
+        },
+        {
+          "inspect_ms": 992.165,
+          "prepare_review_ms": 0.9433999999999999,
+          "prepare_substitutions_ms": 1.0271
+        },
+        {
+          "inspect_ms": 938.3228,
+          "prepare_review_ms": 0.8992,
+          "prepare_substitutions_ms": 0.9211999999999999
+        }
+      ]
+    },
+    "s0": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "resolve_review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 19,
+        "common_name_false_positives": 10,
+        "critical": 13,
+        "critical_protected": 6,
+        "decisions": 835,
+        "exported": 2,
+        "fully_protected": 8,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 0,
+        "gold": 692,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 2,
+        "reported": 847,
+        "restored": 2,
+        "sensitive": 15,
+        "tp_predictions": 159,
+        "tp_reference": 159
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: review budget exceeded",
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-04: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "ACC-05: critical sensitive data not fully protected",
+        "ACC-05: full sensitive coverage below acceptance floor",
+        "ACC-06: critical sensitive data not fully protected",
+        "ACC-06: full sensitive coverage below acceptance floor",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "recall_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "actual exported aliases with proven canonical owners, compared across annotated nominal forms",
+      "identity_v2_by_document": {
+        "ACC-01": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 22,
+            "known_mentions": 199,
+            "organization_identities": 7,
+            "person_identities": 15,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-02": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 26,
+            "known_mentions": 319,
+            "organization_identities": 7,
+            "person_identities": 19,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-03": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 24,
+            "known_mentions": 142,
+            "organization_identities": 12,
+            "person_identities": 12,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-04": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-05": {
+          "observed": {
+            "all": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 4,
+              "unobserved_same": 2
+            },
+            "cross_form": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 0,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 0,
+              "same_gold": 0,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "different_graphy": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 5,
+              "same_gold": 1,
+              "unobserved_distinct": 4,
+              "unobserved_same": 1
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-06": {
+          "observed": {
+            "all": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 6,
+              "same_gold": 2,
+              "unobserved_distinct": 4,
+              "unobserved_same": 2
+            },
+            "cross_form": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 0,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 0,
+              "same_gold": 0,
+              "unobserved_distinct": 0,
+              "unobserved_same": 0
+            },
+            "different_graphy": {
+              "correct_distinct": 0,
+              "correct_same": 0,
+              "distinct_gold": 4,
+              "false_merge": 0,
+              "false_split": 0,
+              "pairs": 5,
+              "same_gold": 1,
+              "unobserved_distinct": 4,
+              "unobserved_same": 1
+            }
+          },
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        }
+      },
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 18.77,
+      "recall_exact_pct_on_measured": 22.98,
+      "sensitive_full_pct_on_measured": 53.33,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 82224.05960000001,
+          "prepare_review_ms": 2.9513,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 107773.3452,
+          "prepare_review_ms": 3.1071,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 82488.0999,
+          "prepare_review_ms": 2.3230999999999997,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7496.7327,
+          "prepare_review_ms": 0.8751,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7454.8401,
+          "prepare_review_ms": 0.8997,
+          "prepare_substitutions_ms": 1.2426
+        },
+        {
+          "inspect_ms": 7328.8299,
+          "prepare_review_ms": 0.8540000000000001,
+          "prepare_substitutions_ms": 1.0131999999999999
+        }
+      ]
+    },
+    "s2-candidate": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-05",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-06",
+          "stage": "review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 0,
+        "common_name_false_positives": 0,
+        "critical": 0,
+        "critical_protected": 0,
+        "decisions": 766,
+        "exported": 0,
+        "fully_protected": 0,
+        "gestures_additional_upper_bound": 257,
+        "gestures_historical_upper_bound": 0,
+        "gold": 692,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 0,
+        "reported": 778,
+        "restored": 0,
+        "sensitive": 0,
+        "tp_predictions": 555,
+        "tp_reference": 555
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: review budget exceeded",
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "actual exported aliases with proven canonical owners, compared across annotated nominal forms",
+      "identity_v2_by_document": {
+        "ACC-01": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 22,
+            "known_mentions": 199,
+            "organization_identities": 7,
+            "person_identities": 15,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-02": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 26,
+            "known_mentions": 319,
+            "organization_identities": 7,
+            "person_identities": 19,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-03": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 24,
+            "known_mentions": 142,
+            "organization_identities": 12,
+            "person_identities": 12,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-04": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-05": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-06": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        }
+      },
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 71.34,
+      "recall_exact_pct_on_measured": 80.2,
+      "sensitive_full_pct_on_measured": null,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 75141.5045,
+          "prepare_review_ms": 24.2564,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 103140.8697,
+          "prepare_review_ms": 74.3669,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 77906.0046,
+          "prepare_review_ms": 11.7108,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7798.7157,
+          "prepare_review_ms": 1.1486999999999998,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7779.809399999999,
+          "prepare_review_ms": 1.3313000000000001,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7604.8615,
+          "prepare_review_ms": 1.0623,
+          "prepare_substitutions_ms": null
+        }
+      ]
+    },
+    "s2-develop": {
+      "all_checks_pass": false,
+      "blocked_documents": [
+        {
+          "id": "ACC-01",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-02",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-03",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-04",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-05",
+          "stage": "review"
+        },
+        {
+          "id": "ACC-06",
+          "stage": "review"
+        }
+      ],
+      "counts_at_available_stages": {
+        "active": 0,
+        "common_name_false_positives": 0,
+        "critical": 0,
+        "critical_protected": 0,
+        "decisions": 766,
+        "exported": 0,
+        "fully_protected": 0,
+        "gestures_additional_upper_bound": 0,
+        "gestures_historical_upper_bound": 0,
+        "gold": 692,
+        "identity_false_merges": 0,
+        "identity_false_splits": 0,
+        "preserve_touched": 0,
+        "ready": 0,
+        "reported": 778,
+        "restored": 0,
+        "sensitive": 0,
+        "tp_predictions": 555,
+        "tp_reference": 555
+      },
+      "document_count": 6,
+      "failures": [
+        "ACC-01: review budget exceeded",
+        "ACC-02: review budget exceeded",
+        "ACC-03: review budget exceeded",
+        "ACC-05: review budget exceeded",
+        "At least one document did not complete preparation, export and exact restoration",
+        "precision_exact_pct: acceptance floor not met",
+        "sensitive_full_pct: acceptance floor not met"
+      ],
+      "identity_metric_scope": "actual exported aliases with proven canonical owners, compared across annotated nominal forms",
+      "identity_v2_by_document": {
+        "ACC-01": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 22,
+            "known_mentions": 199,
+            "organization_identities": 7,
+            "person_identities": 15,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-02": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 26,
+            "known_mentions": 319,
+            "organization_identities": 7,
+            "person_identities": 19,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-03": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 1,
+            "distinct_known_identities": 24,
+            "known_mentions": 142,
+            "organization_identities": 12,
+            "person_identities": 12,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-04": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-05": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        },
+        "ACC-06": {
+          "observed": null,
+          "reference": {
+            "ambiguous_mentions": 0,
+            "distinct_known_identities": 3,
+            "known_mentions": 5,
+            "organization_identities": 1,
+            "person_identities": 2,
+            "unannotated_owner_mentions": 0
+          }
+        }
+      },
+      "native_review_gestures_scope": "oracle model, not human or UI measurement",
+      "precision_exact_pct_on_measured": 71.34,
+      "recall_exact_pct_on_measured": 80.2,
+      "sensitive_full_pct_on_measured": null,
+      "timing_by_document_ms": [
+        {
+          "inspect_ms": 73905.8372,
+          "prepare_review_ms": 2.8969,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 99032.66979999999,
+          "prepare_review_ms": 3.101,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 75453.7841,
+          "prepare_review_ms": 2.4539,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7218.2898,
+          "prepare_review_ms": 0.9388000000000001,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7104.0659000000005,
+          "prepare_review_ms": 0.8004,
+          "prepare_substitutions_ms": null
+        },
+        {
+          "inspect_ms": 7077.5479,
+          "prepare_review_ms": 0.8297,
+          "prepare_substitutions_ms": null
+        }
+      ]
+    }
+  },
+  "candidate_sha": "6f69bcc4d4b572995e11433fd6a0eb474b0d14f8",
+  "comparative_reports_complete": true,
+  "corpus_manifest_sha256": "3868d85cd216198e2c9948d21596e8af7193b2c7bae86b79bb57811049ee69b1",
+  "corpus_version": 2,
+  "functional_candidate_pass": false,
+  "limits": {
+    "max_decisions_per_1000_words": 12,
+    "precision_exact_pct": 85,
+    "recall_exact_pct": 80,
+    "sensitive_full_pct": 98,
+    "short_document_decision_allowance": 6
+  },
+  "reg04_pass": true,
+  "ui_product_verdict": "product_failure"
+}
