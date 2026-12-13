@@ -105,3 +105,36 @@ pub(crate) fn initial_before_surname(doc: &Document, surname: Span) -> Option<Sp
     }
     doc.span(initial, surname.end).ok()
 }
+
+/// A syntactically complete folio index is not a date merely because it
+/// contains a slash. Require an explicit label and a plausible n/total.
+pub(crate) fn explicit_folio_index(doc: &Document, mention: &Mention) -> bool {
+    if !matches!(mention.categories.as_slice(), [c] if c == "date") {
+        return false;
+    }
+    let Span { start, end } = mention.span;
+    let left = &doc.text()[..start];
+    if !left.ends_with([' ', '\t', '\u{a0}', '\u{202f}'])
+        || left
+            .rsplit('\n')
+            .next()
+            .and_then(|line| line.split_whitespace().next_back())
+            .is_none_or(|word| !word.eq_ignore_ascii_case("folio"))
+    {
+        return false;
+    }
+    if doc.text()[end..].chars().next().is_some_and(|c| {
+        c.is_alphanumeric() || matches!(c, '/' | '-' | '_' | '\u{200c}' | '\u{200d}')
+    }) {
+        return false;
+    }
+    let Some((number, total)) = doc.slice(mention.span).ok().and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    let parse = |s: &str| {
+        (s.len() <= 5 && s.bytes().all(|c| c.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    matches!((parse(number), parse(total)), (Some(n), Some(t)) if 0 < n && n <= t)
+}

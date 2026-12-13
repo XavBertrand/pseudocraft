@@ -59,6 +59,7 @@ pub enum Sensitivity {
 pub enum PreservationReason {
     ExplicitExhibitHeading,
     ExplicitDepartmentCode,
+    ExplicitFolioIndex,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -383,6 +384,8 @@ pub fn analyze_with_evidence(
                     Some(PreservationReason::ExplicitExhibitHeading)
                 } else if admission::explicit_department_code(doc, mention) {
                     Some(PreservationReason::ExplicitDepartmentCode)
+                } else if admission::explicit_folio_index(doc, mention) {
+                    Some(PreservationReason::ExplicitFolioIndex)
                 } else {
                     None
                 };
@@ -422,6 +425,56 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_labelled_and_complete_folio_index_is_preserved() {
+        for (text, value, source, expected) in [
+            (
+                "Bordereau folio 04/12.",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Le 04/12.",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12/2025",
+                "04/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12/2025",
+                "04/12/2025",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 13/12",
+                "13/12",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Folio 04/12",
+                "04/12",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut item = doc.observe(span, Kind::Other, source, None).unwrap();
+            item.label = Some("date".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
 
     #[test]
     fn surname_extension_only_covers_a_local_initial_and_does_not_cross_other_evidence() {

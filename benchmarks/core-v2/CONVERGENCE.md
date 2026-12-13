@@ -130,3 +130,22 @@ Retenu pour la couverture, pas pour l'ergonomie : une extension observée
 (ACC-02) recouvre exactement une mention critique sans couvrir d'invariant
 supplémentaire, sans perte d'octets au socle ou à l'essai 2 et sans changement
 du nombre de lignes. Aucun lien d'identité proposé ni appliqué.
+
+## Essai 4 / 5 : folios pris pour des dates
+
+Un index entier du type « folio 04/12 », identifié par son libellé et de forme
+numéro/total cohérente, est préservé. Une date complète ou découpée, un simple
+« 04/12 », un ratio incohérent, une autre preuve ou un chevauchement restent
+inchangés. Cette règle n'établit aucune politique générale de préservation
+des dates.
+
+| État | FN exacts | FP exacts | Invariants intersectés | Lignes en revue | Loss | Critiques couvertes |
+|---|---:|---:|---:|---:|---:|---:|
+| Après l'essai 3 | 136 | 430 | 327 | 986 | 8 042 | 531/545 |
+| Essai 4 | 136 | 379 | 276 | 935 | 7 379 | 531/545 |
+
+Retenu : les 51 folios sont des invariants annotés (18 / 11 / 13 / 3 / 3 / 3).
+Aucune perte de couverture critique par rapport au socle ni à l'essai 3, aucun
+chevauchement avec une annotation sensible ou une protection automatique
+historique capturée. Reste 935 lignes (50,5 / 1 000 mots, −9,4 % vs socle,
++22,1 % vs historique).
