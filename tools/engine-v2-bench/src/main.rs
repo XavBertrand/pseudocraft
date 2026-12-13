@@ -596,6 +596,12 @@ fn run(
             "span":[m.span.start(),m.span.end()], "categories": m.categories,
             "previous":p.previous.map(|s| [s.start(),s.end()]), "reason":format!("{:?}",p.reason),
             "raw_indices": m.corroborated_raw_indices,
+            "corroboration": p.corroboration.map(|c| json!({
+                "source_type":"document_grammar", "source_occurrence":[c.source.occurrence.start(),c.source.occurrence.end()],
+                "source_kernel":[c.source.kernel.start(),c.source.kernel.end()],
+                "target_occurrence":[c.target.occurrence.start(),c.target.occurrence.end()],
+                "target_kernel":[c.target.kernel.start(),c.target.kernel.end()]
+            })),
             "documentary_spans":p.documentary_spans.iter().map(|s| [s.start(),s.end()]).collect::<Vec<_>>(),
         }))).collect::<Vec<_>>();
         let nominations = analysis

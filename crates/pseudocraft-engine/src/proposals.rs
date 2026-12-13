@@ -18,6 +18,7 @@ pub enum ProposalReason {
 pub struct ProposalDecision {
     pub previous: Option<Span>,
     pub documentary_spans: Vec<Span>,
+    pub corroboration: Option<Corroboration>,
     pub reason: ProposalReason,
 }
 
@@ -57,6 +58,32 @@ impl Category {
     }
 }
 
+/// A text role is keyed by the occurrence and the grammatical cue,
+/// not by a window or an observation from the detector.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Attestation {
+    pub occurrence: Span,
+    pub kernel: Span,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Corroboration {
+    pub source: Attestation,
+    pub target: Attestation,
+}
+
+impl Corroboration {
+    fn new(source: Attestation, target: Attestation) -> Option<Self> {
+        (!intersects(source.occurrence, target.occurrence)
+            && !intersects(source.kernel, target.kernel)
+            && !intersects(source.occurrence, target.kernel)
+            && !intersects(source.kernel, target.occurrence))
+        .then_some(Self { source, target })
+    }
+}
+
+type Anchors = BTreeMap<String, BTreeMap<Category, BTreeSet<Attestation>>>;
+
 #[derive(Clone)]
 struct Proposal {
     parts: Vec<Reading>,
@@ -68,8 +95,8 @@ pub(crate) struct EvidenceIndex<'doc> {
     pub(crate) context: crate::admission::LegalContext<'doc>,
     readings: Vec<Reading>,
     independent: Vec<Span>,
-    anchors: BTreeMap<String, BTreeMap<Category, Span>>,
-    recovery_anchors: BTreeMap<String, BTreeMap<Category, Span>>,
+    anchors: Anchors,
+    recovery_anchors: Anchors,
 }
 
 impl<'doc> EvidenceIndex<'doc> {
@@ -95,8 +122,8 @@ impl<'doc> EvidenceIndex<'doc> {
                 });
             }
         }
-        let mut anchors = BTreeMap::<String, BTreeMap<Category, Span>>::new();
-        let mut recovery_anchors = BTreeMap::<String, BTreeMap<Category, Span>>::new();
+        let mut anchors = Anchors::new();
+        let mut recovery_anchors = Anchors::new();
         for reading in &readings {
             let direct = direct_role(doc, *reading);
             let Some(proof) = direct.or_else(|| qualified_local_form(doc, *reading)) else {
@@ -124,13 +151,21 @@ impl<'doc> EvidenceIndex<'doc> {
                         .entry(form.clone())
                         .or_default()
                         .entry(reading.category)
-                        .or_insert(direct);
+                        .or_default()
+                        .insert(Attestation {
+                            occurrence: reading.span,
+                            kernel: direct,
+                        });
                 }
                 recovery_anchors
                     .entry(form)
                     .or_default()
                     .entry(reading.category)
-                    .or_insert(proof);
+                    .or_default()
+                    .insert(Attestation {
+                        occurrence: reading.span,
+                        kernel: proof,
+                    });
             }
         }
         Self {
@@ -155,21 +190,44 @@ impl<'doc> EvidenceIndex<'doc> {
         self.independent.iter().any(|&s| intersects(s, span))
     }
 
-    fn anchor(&self, doc: &Document, reading: Reading) -> Option<Span> {
-        let key = doc.slice(reading.span).ok()?.to_lowercase();
-        let categories = self.anchors.get(&key)?;
+    fn candidates<'a>(
+        doc: &Document,
+        reading: Reading,
+        anchors: &'a Anchors,
+    ) -> Option<&'a BTreeSet<Attestation>> {
+        let categories = anchors.get(&doc.slice(reading.span).ok()?.to_lowercase())?;
         if categories.len() != 1 {
             return None;
         }
-        categories.get(&reading.category).copied()
+        categories.get(&reading.category)
     }
-    fn recovery_anchor(&self, doc: &Document, reading: Reading) -> Option<Span> {
-        let key = doc.slice(reading.span).ok()?.to_lowercase();
-        let categories = self.recovery_anchors.get(&key)?;
-        if categories.len() != 1 {
-            return None;
-        }
-        categories.get(&reading.category).copied()
+
+    fn anchor(&self, doc: &Document, reading: Reading) -> Option<Span> {
+        Self::candidates(doc, reading, &self.anchors)?
+            .iter()
+            .find(|a| {
+                !intersects(a.occurrence, reading.span) && !intersects(a.kernel, reading.span)
+            })
+            .map(|a| a.kernel)
+    }
+
+    fn recovery_proof(
+        &self,
+        doc: &Document,
+        reading: Reading,
+        kernel: Span,
+    ) -> Option<Corroboration> {
+        Self::candidates(doc, reading, &self.recovery_anchors)?
+            .iter()
+            .find_map(|&source| {
+                Corroboration::new(
+                    source,
+                    Attestation {
+                        occurrence: reading.span,
+                        kernel,
+                    },
+                )
+            })
     }
     // Only independently attested input forms become search hints.
     // Previously recovered forms cannot become new authorities.
@@ -532,82 +590,131 @@ fn role_compatible(doc: &Document, reading: Reading) -> Option<Span> {
             .is_some_and(|p| p.is_empty() || p.ends_with(|c: char| !c.is_alphanumeric()))
     };
     let verbal = |patterns: &[&str]| patterns.iter().any(|verb| after.starts_with(verb));
-    let branch = match reading.category {
-        Category::Person if person_form(s) && !inside_org => {
-            before_word("signé par")
-                || before_word("signée par")
-                || before_word("note de")
-                || [
-                    "adressé à",
-                    "adressée à",
-                    "transmis à",
-                    "transmise à",
-                    "remis à",
-                    "remise à",
-                    "par l'intermédiaire de",
-                    "par l’intermédiaire de",
-                ]
-                .iter()
-                .any(|p| before_word(p))
-                || ((before.is_empty() || before.ends_with([',', ';', ':', '.', '—']))
-                    && verbal(&[
-                        "déclare ",
-                        "affirme ",
-                        "soutient ",
-                        "maintient ",
-                        "demande ",
-                        "confirme ",
-                        "répond ",
-                        "communique ",
-                        "annexe ",
-                        "transmet ",
-                        "signe ",
-                        "précise ",
-                    ]))
+    let roles: &[&str] = match reading.category {
+        Category::Person
+            if person_form(s)
+                && !inside_org
+                && !matches!(
+                    s.to_lowercase().as_str(),
+                    "m" | "me" | "mme" | "mlle" | "maître" | "madame" | "monsieur" | "mademoiselle"
+                ) =>
+        {
+            &[
+                "signé par",
+                "signée par",
+                "note de",
+                "adressé à",
+                "adressée à",
+                "transmis à",
+                "transmise à",
+                "remis à",
+                "remise à",
+                "par l'intermédiaire de",
+                "par l’intermédiaire de",
+            ]
         }
-        Category::Organization if organization_form(s) => {
-            inside_org
-                || before_word("pour")
-                || [
-                    "avis de",
-                    "siège de",
-                    "agence de",
-                    "établi par",
-                    "établie par",
-                    "communiqué par",
-                    "communiquée par",
-                ]
-                .iter()
-                .any(|p| before_word(p))
-                || (before.is_empty() || before.ends_with([',', ';', ':', '.', '—']))
-                    && verbal(&[
-                        "classe ",
-                        "a confirmé ",
-                        "reçoit ",
-                        "a transmis ",
-                        "intervient ",
-                        "ne conteste ",
-                    ])
-        }
-        _ => false,
+        Category::Organization if organization_form(s) => &[
+            "pour",
+            "avis de",
+            "siège de",
+            "agence de",
+            "établi par",
+            "établie par",
+            "communiqué par",
+            "communiquée par",
+        ],
+        _ => return None,
     };
-    if !branch {
+    if let Some(role) = roles.iter().find(|r| before_word(r)) {
+        let end = line + left.trim_end().len();
+        return doc.span(end.checked_sub(role.len())?, end).ok();
+    }
+    if reading.category == Category::Organization && inside_org {
+        return doc
+            .span(
+                line + left
+                    .trim_end()
+                    .char_indices()
+                    .rev()
+                    .nth(20)
+                    .map_or(0, |(i, _)| i),
+                line + left.trim_end().len(),
+            )
+            .ok();
+    }
+    if !(before.is_empty() || before.ends_with([',', ';', ':', '.', '—'])) {
         return None;
     }
-    // Both sides are margin-bounded on UTF-8 boundaries. The cited
-    // span lets downstream audit see the actual local cue.
-    let start = left
-        .char_indices()
-        .rev()
-        .nth(56)
-        .map_or(line, |(p, _)| line + p);
-    let end = right
-        .char_indices()
-        .nth(35)
-        .map_or(reading.span.end + right.len(), |(p, _)| {
-            reading.span.end + p
-        });
-    doc.span(start, end).ok()
+    let predicates: &[&str] = if reading.category == Category::Person {
+        &[
+            "déclare ",
+            "affirme ",
+            "soutient ",
+            "maintient ",
+            "demande ",
+            "confirme ",
+            "répond ",
+            "communique ",
+            "annexe ",
+            "transmet ",
+            "signe ",
+            "précise ",
+        ]
+    } else {
+        &[
+            "classe ",
+            "a confirmé ",
+            "reçoit ",
+            "a transmis ",
+            "intervient ",
+            "ne conteste ",
+        ]
+    };
+    if let Some(verb) = predicates.iter().find(|p| verbal(&[p])) {
+        let start = reading.span.end + right.len() - right.trim_start().len();
+        return doc.span(start, start + verb.trim_end().len()).ok();
+    }
+    (reading.category == Category::Person && s.split_whitespace().count() == 1)
+        .then(|| coordination_kernel(doc, reading.span))
+        .flatten()
+}
+
+/// Initial singular actor + explicit (unmodelled) organizational constituent
+/// + inflected plural predicate. The whole region is the proof kernel;
+/// a lexical 'et' or a plural word elsewhere is not sufficient.
+fn coordination_kernel(doc: &Document, first: Span) -> Option<Span> {
+    let (_, _, right) = context(doc, first);
+    let tail = right.trim_start_matches([' ', '\t', '\u{a0}', '\u{202f}']);
+    let rest = tail.strip_prefix("et ")?;
+    let tokens: Vec<_> = rest.split_whitespace().take(13).collect();
+    for (i, pair) in tokens.windows(2).enumerate() {
+        let [aux, act] = pair else { continue };
+        if !matches!(
+            (*aux, *act),
+            (
+                "ont",
+                "signé" | "visé" | "déposé" | "adressé" | "transmis" | "confirmé" | "présenté"
+            ) | (
+                "sont",
+                "intervenus" | "intervenues" | "présents" | "présentes"
+            )
+        ) {
+            continue;
+        }
+        let start = first.end + right.len() - rest.len();
+        let noun_end = rest.find(&format!(" {aux} {act}"))?;
+        let second = rest.get(..noun_end)?;
+        if i < 2
+            || !organization_form(second)
+            || !organizational_designator(second)
+            || second.split_whitespace().any(|w| w == "et")
+        {
+            return None;
+        }
+        let end = start + noun_end + 2 + aux.len() + act.len();
+        return doc.span(first.end + right.len() - tail.len(), end).ok();
+    }
+    None
 }
 
 // Two textual signals, not two model rows: a multipart nominative
@@ -656,23 +763,18 @@ pub(crate) fn recover(
         if index.independent_overlap(span) || mentions.iter().any(|m| intersects(m.span, span)) {
             continue;
         }
-        let mut proof = Vec::new();
-        if let Some(local) =
+        let (proof, pair) = if let Some(local) =
             direct_role(doc, reading).or_else(|| qualified_local_form(doc, reading))
         {
-            proof.push(local);
-        } else if let (Some(anchor), Some(local)) = (
-            index.recovery_anchor(doc, reading),
-            role_compatible(doc, reading),
-        ) {
-            if anchor == local {
-                continue;
-            }
-            proof.extend([anchor, local]);
+            (vec![local], None)
+        } else if let Some(pair) = role_compatible(doc, reading)
+            .and_then(|local| index.recovery_proof(doc, reading, local))
+        {
+            (vec![pair.source.kernel, pair.target.kernel], Some(pair))
         } else {
             continue;
-        }
-        hypotheses.push((reading, proof));
+        };
+        hypotheses.push((reading, (proof, pair)));
     }
     let dominated: BTreeSet<_> = hypotheses
         .iter()
@@ -699,7 +801,7 @@ pub(crate) fn recover(
             .iter()
             .any(|(other, _)| other != candidate && intersects(other.span, candidate.span))
     });
-    for (reading, proof) in accepted {
+    for (reading, (proof, pair)) in accepted {
         let span = reading.span;
         mentions.push(Mention {
             id: crate::MentionId(0),
@@ -716,6 +818,7 @@ pub(crate) fn recover(
             proposal: Some(ProposalDecision {
                 previous: None,
                 documentary_spans: proof.clone(),
+                corroboration: *pair,
                 reason: ProposalReason::ContextualRecovery,
             }),
             corroborated_raw_indices: raw
@@ -874,7 +977,8 @@ fn organizational_designator(value: &str) -> bool {
         || matches!(
             value.split_whitespace().next(),
             Some(
-                "Administration"
+                "Dépôt"
+                    | "Administration"
                     | "Agence"
                     | "Atelier"
                     | "Ateliers"
@@ -969,6 +1073,7 @@ pub(crate) fn reconcile(doc: &Document, index: &EvidenceIndex, mentions: &mut Ve
         let decision = ProposalDecision {
             previous: Some(old.span),
             documentary_spans: choice.proof,
+            corroboration: None,
             reason: choice.reason,
         };
         let parts: Vec<_> = choice
@@ -1009,6 +1114,55 @@ mod tests {
         row
     }
 
+    #[test]
+    fn coordination_requires_an_external_role_and_a_plural_predicate() {
+        for (sentence, expected) in [
+            ("Éloïse et Centre des Forges ont signé la pièce.", true),
+            ("Éloïse et Centre des Forges a signé la pièce.", false),
+            (
+                "La société Éloïse et Centre des Forges ont signé la pièce.",
+                false,
+            ),
+            ("Éloïse et le dossier ont été déposés.", false),
+        ] {
+            let doc = Document::new(format!("Mme Éloïse Vernet témoigne.\n{sentence}"));
+            let start = doc.text().rfind("Éloïse").unwrap();
+            let span = doc.span(start, start + "Éloïse".len()).unwrap();
+            let a = obs(&doc, "Éloïse Vernet", "full_name", Source::Neural);
+            let b = at(&doc, span, "first_name", Source::Neural);
+            let got = analyze_with_signals(&doc, &[], &[], &[a, b]).unwrap();
+            let row = got.mentions().iter().find(|m| m.span == span);
+            assert_eq!(row.is_some(), expected, "{sentence}");
+            if let Some(row) = row {
+                assert!(row.proposal.as_ref().unwrap().corroboration.is_some());
+            }
+        }
+        let doc = Document::new("Me Camille Valin transmet la pièce.".into());
+        let a = obs(&doc, "Me Camille Valin", "full_name", Source::Neural);
+        let b = obs(&doc, "Me", "first_name", Source::Neural);
+        assert!(
+            analyze_with_signals(&doc, &[], &[], &[a, b])
+                .unwrap()
+                .mentions()
+                .iter()
+                .all(|m| m.span != doc.span(0, 2).unwrap())
+        );
+        let span = doc.span(3, 10).unwrap();
+        let other = doc.span(3, 16).unwrap();
+        assert!(
+            Corroboration::new(
+                Attestation {
+                    occurrence: other,
+                    kernel: doc.span(17, 25).unwrap()
+                },
+                Attestation {
+                    occurrence: span,
+                    kernel: doc.span(17, 33).unwrap()
+                }
+            )
+            .is_none()
+        );
+    }
     #[test]
     fn recovery_requires_local_corroboration_even_when_a_detector_is_confident() {
         let doc = Document::new("Mme Céliane Rivage-Serein témoigne.\nCéliane déclare être partie.\nLa société Céliane signe.\nLe registre contient Boréal.\nAlex Orme-Perron demande la copie.".into());
