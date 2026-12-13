@@ -53,3 +53,26 @@ socle. Ces données et positions ne concernent que les six dossiers fictifs.
 La préparation ne compte pas comme un essai d'optimisation : elle ne change
 aucune admission ni proposition de protection. Les essais suivants se limitent
 à cinq mécanismes significatifs, avec résultats conservés même en cas de rejet.
+
+## Essai 1 / 5 : cotes de pièces dans un titre explicite
+
+Une ligne autonome `Pièce AB-123` apporte une preuve de contexte positive
+qu'un bref code de série est une cote de pièce et non un identifiant de compte.
+Le moteur conserve uniquement les candidats de type compte dans cette géométrie
+stricte, sans preuve indépendante concurrente et sans chevauchement avec un
+autre candidat. « Repère », une « pièce d'identité », une ligne de prose, et
+les autres formats ou preuves restent soumis au comportement inchangé.
+
+| État | FN exacts | FP exacts | Invariants intersectés | Lignes en revue | Loss |
+|---|---:|---:|---:|---:|---:|
+| Préparation | 137 | 477 | 373 | 1 032 | 8 664 |
+| Essai 1 | 137 | 455 | 351 | 1 010 | 8 378 |
+
+Retenu sur les six dossiers : les 22 cotes correspondent toutes à un invariant
+annoté ; aucune intersection avec une mention sensible, une protection
+automatique historique capturée ou une perte de couverture critique par
+occurrence. La couverture pleine reste 530/545. Les 22 lignes évitées sont
+réparties 2 / 11 / 9 / 0 / 0 / 0 (ACC-01 à ACC-06) : 54,5 lignes pour 1 000
+mots, soit 2,1 % de moins que le socle, mais 31,9 % de plus que S2 historique.
+Ce ne sont pas 22 décisions utilisateur observées. La comparaison porte sur
+des candidats, non une nouvelle preuve de non-fuite après export.

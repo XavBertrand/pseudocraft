@@ -5,6 +5,8 @@
 //! and kind into an unresolved mention, with an explicit review obligation.
 #![forbid(unsafe_code)]
 
+mod admission;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
@@ -51,6 +53,11 @@ pub enum Sensitivity {
     Unresolved,
     Protect,
     Preserve,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreservationReason {
+    ExplicitExhibitHeading,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -181,6 +188,7 @@ pub struct Mention {
     pub span: Span,
     pub kind: Kind,
     pub sensitivity: Sensitivity,
+    pub preservation_reason: Option<PreservationReason>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -276,7 +284,7 @@ pub fn analyze_with_evidence(
             .or_default()
             .push(index);
     }
-    let mentions: Vec<_> = grouped
+    let mut mentions: Vec<_> = grouped
         .into_iter()
         .enumerate()
         .map(|(index, ((span, kind), evidence))| Mention {
@@ -284,6 +292,7 @@ pub fn analyze_with_evidence(
             span,
             kind,
             sensitivity: Sensitivity::Unresolved,
+            preservation_reason: None,
             identity: None,
             categories: evidence
                 .iter()
@@ -303,7 +312,7 @@ pub fn analyze_with_evidence(
         })
         .collect();
     let mut leftmost_overlap_end = 0;
-    let review_items: Vec<_> = mentions
+    let competing: Vec<_> = mentions
         .iter()
         .enumerate()
         .map(|(index, mention)| {
@@ -312,14 +321,34 @@ pub fn analyze_with_evidence(
                     .get(index + 1)
                     .is_some_and(|next| next.span.start() < mention.span.end());
             leftmost_overlap_end = leftmost_overlap_end.max(mention.span.end());
-            ReviewItem {
+            competing
+        })
+        .collect();
+    let review_items: Vec<_> = mentions
+        .iter_mut()
+        .zip(competing)
+        .filter_map(|(mention, competing)| {
+            let competing_proof = mention
+                .evidence
+                .iter()
+                .any(|&i| observations[i].source != Source::Neural)
+                || mention
+                    .native_evidence
+                    .iter()
+                    .any(|&i| native[i].observation.source != Source::Neural);
+            if !competing && !competing_proof && admission::exhibit_heading(doc, mention) {
+                mention.sensitivity = Sensitivity::Preserve;
+                mention.preservation_reason = Some(PreservationReason::ExplicitExhibitHeading);
+                return None;
+            }
+            Some(ReviewItem {
                 mention: mention.id,
                 reason: if competing {
                     ReviewReason::CompetingGeometry
                 } else {
                     ReviewReason::AdmissionRequired
                 },
-            }
+            })
         })
         .collect();
     let stats = StageStats {
@@ -343,6 +372,42 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clear_exhibit_heading_is_preserved_and_rules_take_priority() {
+        for (text, source, expected) in [
+            ("Pièce AB-123\nTexte", Source::Neural, Sensitivity::Preserve),
+            (
+                "PIÈCE n° AB-123\r\nSuite",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            ("Repère AB-123\n", Source::Neural, Sensitivity::Unresolved),
+            (
+                "Pièce AB-123 émise le 7",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Pièce d’identité AB-123\n",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            ("Pièce AB-123\n", Source::Rule, Sensitivity::Unresolved),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find("AB-123").unwrap();
+            let span = doc.span(start, start + 6).unwrap();
+            let mut item = doc.observe(span, Kind::Identifier, source, None).unwrap();
+            item.label = Some("sensitive_account_id".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+            assert_eq!(
+                analysis.review_items().is_empty(),
+                expected == Sensitivity::Preserve
+            );
+        }
+    }
 
     #[test]
     fn native_alternatives_are_retained_without_becoming_mentions() {

@@ -445,6 +445,47 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
         let potential = evaluate::evaluate(&gold, rows.iter().copied());
         let baseline = fixture.entities.iter().map(Entity::row).collect::<Vec<_>>();
         let critical_losses = evaluate::critical_losses(&gold, &baseline, &rows);
+        let preserved = analysis
+            .mentions()
+            .iter()
+            .filter(|m| m.preservation_reason.is_some())
+            .collect::<Vec<_>>();
+        let preserves: Vec<_> = preserved
+            .iter()
+            .map(|m| {
+                json!({
+                    "start":m.span.start(), "end":m.span.end(), "categories":m.categories,
+                    "reason": match m.preservation_reason {
+                        Some(pseudocraft_engine::PreservationReason::ExplicitExhibitHeading) =>
+                            "explicit_exhibit_heading",
+                        None => unreachable!("filtered"),
+                    }
+                })
+            })
+            .collect();
+        let intersects_preserved = |start, end| {
+            preserved
+                .iter()
+                .any(|m| start < m.span.end() && m.span.start() < end)
+        };
+        let suspect_historical_intersections = fixture
+            .historical_replay
+            .automatic
+            .iter()
+            .filter(|row| intersects_preserved(row.start, row.end))
+            .count();
+        let sensitive_preserved = gold
+            .spans
+            .iter()
+            .filter(|row| row.status == "sensitive" && intersects_preserved(row.start, row.end))
+            .count();
+        if !critical_losses.is_empty()
+            || sensitive_preserved != 0
+            || suspect_historical_intersections != 0
+        {
+            return Err(format!("{}: privacy regression: {} critical byte losses, {} sensitive overlaps with preservation, {} overlaps with historical automatic protection",
+                fixture.id, critical_losses.len(), sensitive_preserved, suspect_historical_intersections).into());
+        }
         let stats = analysis.stats();
         review_count += stats.unresolved_reviews;
         let historic = &fixture.historical_replay;
@@ -505,7 +546,7 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":null, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us
