@@ -149,3 +149,19 @@ Aucune perte de couverture critique par rapport au socle ni à l'essai 3, aucun
 chevauchement avec une annotation sensible ou une protection automatique
 historique capturée. Reste 935 lignes (50,5 / 1 000 mots, −9,4 % vs socle,
 +22,1 % vs historique).
+
+## Essai 5 / 5 : rendre explicite l'obligation de protéger un courriel reconnu
+
+Une regex de courriel NeMo indépendante, publiée avec des bornes exactement
+identiques et la catégorie inchangée, rend la mention `Protect`. Une preuve
+neuronale seule, une observation réconciliée hors sortie ou un simple
+chevauchement ne suffit pas. L'obligation ne disparaît pas de la revue et
+n'autorise ni remplacement automatique, ni allocation de pseudonyme, ni export.
+Cela ne remplace pas les protections déterministes historiques.
+
+Retenu pour rendre le contrat de protection explicite, sans gain de loss :
+les 12 courriels concernés restent dans les 935 lignes, désormais avec le motif
+« protection obligatoire ». FN 136, FP 379, invariants 276, loss 7 379,
+couverture critique 531/545. Aucune perte critique vs socle ou essai 4.
+Les deux observations regex de carte écartées à la réconciliation ne sont pas
+réadmises par cette règle ; leur traitement reste à qualifier séparément.

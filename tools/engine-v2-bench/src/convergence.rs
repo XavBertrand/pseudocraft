@@ -99,6 +99,7 @@ impl Ergonomics {
             let reason = match row.reason {
                 ReviewReason::AdmissionRequired => "admission_required",
                 ReviewReason::CompetingGeometry => "competing_geometry",
+                ReviewReason::ProtectionRequired => "protection_required",
             };
             *self.rows_by_category.entry(category.into()).or_default() += 1;
             *self.rows_by_review_reason.entry(reason.into()).or_default() += 1;

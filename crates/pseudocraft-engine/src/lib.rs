@@ -63,6 +63,11 @@ pub enum PreservationReason {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtectionReason {
+    PublishedEmailRule,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InitialExtension {
     pub original_surname: Span,
 }
@@ -196,6 +201,7 @@ pub struct Mention {
     pub kind: Kind,
     pub sensitivity: Sensitivity,
     pub preservation_reason: Option<PreservationReason>,
+    pub protection_reason: Option<ProtectionReason>,
     pub initial_extension: Option<InitialExtension>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
@@ -218,6 +224,7 @@ pub struct Replacement {
 pub enum ReviewReason {
     AdmissionRequired,
     CompetingGeometry,
+    ProtectionRequired,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -301,6 +308,7 @@ pub fn analyze_with_evidence(
             kind,
             sensitivity: Sensitivity::Unresolved,
             preservation_reason: None,
+            protection_reason: None,
             initial_extension: None,
             identity: None,
             categories: evidence
@@ -371,6 +379,20 @@ pub fn analyze_with_evidence(
         .iter_mut()
         .zip(competing)
         .filter_map(|(mention, competing)| {
+            // Confirmed independent exact geometry is a protection mandate,
+            // not a grant to replace, allocate a pseudonym, or skip review.
+            if admission::published_email_rule(mention, native) {
+                mention.sensitivity = Sensitivity::Protect;
+                mention.protection_reason = Some(ProtectionReason::PublishedEmailRule);
+                return Some(ReviewItem {
+                    mention: mention.id,
+                    reason: if competing {
+                        ReviewReason::CompetingGeometry
+                    } else {
+                        ReviewReason::ProtectionRequired
+                    },
+                });
+            }
             let competing_proof = mention
                 .evidence
                 .iter()
@@ -425,6 +447,54 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_published_email_rule_is_a_mandate_not_a_replacement() {
+        let doc = Document::new("x@y.example".into());
+        let span = doc.span(0, 11).unwrap();
+        let other_span = doc.span(2, 11).unwrap();
+        let mut candidate = doc
+            .observe(span, Kind::Identifier, Source::Neural, None)
+            .unwrap();
+        candidate.label = Some("email".into());
+        for (reference_span, family, arbitration, status) in [
+            (span, Source::Rule, "published", Sensitivity::Protect),
+            (
+                span,
+                Source::Rule,
+                "suppressed_by_overlap",
+                Sensitivity::Unresolved,
+            ),
+            (
+                other_span,
+                Source::Rule,
+                "published",
+                Sensitivity::Unresolved,
+            ),
+            (span, Source::Neural, "published", Sensitivity::Unresolved),
+        ] {
+            let mut proof = doc
+                .observe(reference_span, Kind::Identifier, family, None)
+                .unwrap();
+            proof.label = Some("email".into());
+            let native = [NativeEvidence {
+                observation: proof,
+                effective_label: Some("email".into()),
+                source_instance: Some("nemo-anonymizer.email.v1".into()),
+                route: "llm_validation".into(),
+                admission: "fallback_protected".into(),
+                reason: "llm_disabled_review".into(),
+                arbitration: arbitration.into(),
+                result_id: "r1".into(),
+                observation_id: "o1".into(),
+            }];
+            let analysis =
+                analyze_with_evidence(&doc, std::slice::from_ref(&candidate), &native).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, status);
+            assert_eq!(analysis.review_items().len(), 1);
+            assert_eq!(analysis.stats().replacements_prepared, 0);
+        }
+    }
 
     #[test]
     fn only_a_labelled_and_complete_folio_index_is_preserved() {
