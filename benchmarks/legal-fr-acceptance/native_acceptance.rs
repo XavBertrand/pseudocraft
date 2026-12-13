@@ -300,12 +300,12 @@ fn evaluate(
         .ok_or_else(|| mark(row, "assets", "ort_missing"))?;
     let inspection = store
         .txt_inspection(&case.id, rev)
-        .map_err(|e| mark(row, "import", safe_error(e.into())))?;
+        .map_err(|e| mark(row, "import", safe_error(e)))?;
     let load_start = Instant::now();
     let mut draft = if profile == "m8" {
         let path = env_path("PSEUDOCRAFT_LEGAL_ACCEPTANCE_GLINER_DIR")
             .ok_or_else(|| mark(row, "assets", "m8_missing"))?;
-        let mut engine =
+        let engine =
             ProductionModel::load(&path, &ort).map_err(|_| mark(row, "assets", "m8_load"))?;
         row["model_load_ms"] = json!(millis(load_start));
         let started = Instant::now();
@@ -615,7 +615,7 @@ fn evaluate(
     row["output_coverage"] = json!({"sensitive_total":sensitive.len(),"sensitive_complete":complete,
         "sensitive_partial":partial,"critical_total":critical,"critical_complete":critical_complete,
         "explicit_non_sensitive_touched":touched_non_sensitive,
-        "replacements_without_sensitive_overlap":published.iter().filter(|s| !sensitive.iter().any(|g| overlap(*s,g.span()))).count()});
+        "replacements_without_sensitive_overlap":published.iter().filter(|s| !sensitive.iter().any(|g| overlap(**s,g.span()))).count()});
     alias_pairs(&gold, &output, row);
     row["review_gestures"]["oracle_selected_links"] = json!(group_links.len());
     let owner_count = confirm_grouped_owners(&exported_dictionary, &output, text, &group_links)
