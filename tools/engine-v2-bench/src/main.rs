@@ -510,6 +510,8 @@ fn run(
                     "reason": match m.preservation_reason {
                         Some(pseudocraft_engine::PreservationReason::ExplicitExhibitHeading) =>
                             "explicit_exhibit_heading",
+                        Some(pseudocraft_engine::PreservationReason::ExplicitDepartmentCode) =>
+                            "explicit_department_code",
                         None => unreachable!("filtered"),
                     }
                 })

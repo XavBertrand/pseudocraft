@@ -93,3 +93,22 @@ Les faux négatifs sont ventilés par catégorie exacte erronée, bornes erroné
 avec ou sans catégorie correcte, et absence de recouvrement en sortie, avec
 ou sans observation amont enregistrée. Ce dernier comptage n'établit pas à lui
 seul qu'un candidat était au-dessus du seuil ou exploitable.
+
+## Essai 2 / 5 : code de département explicitement désigné
+
+Un code court introduit immédiatement par « département » n'est pas assimilé à
+un code postal. Le motif reste borné aux candidats géographiques, sur la même
+ligne, sans preuve concurrente. Un code postal complet, un numéro sans contexte,
+une plage suivie du reste d'un mot/code et les formats non reconnus restent en
+revue. Le moteur ne valide pas une nomenclature administrative.
+
+| État | FN exacts | FP exacts | Invariants intersectés | Lignes en revue | Loss |
+|---|---:|---:|---:|---:|---:|
+| Après l'essai 1 | 137 | 455 | 351 | 1 010 | 8 378 |
+| Essai 2 | 137 | 431 | 327 | 986 | 8 066 |
+
+Retenu : les 24 codes supplémentaires correspondent à un invariant annoté
+(1 / 22 / 0 / 0 / 1 / 0). Aucune perte de couverture critique par rapport au
+socle ni à l'essai 1, aucun chevauchement avec une annotation sensible ou une
+protection automatique historique capturée. Couverture critique : 530/545.
+Reste 986 lignes (53,2 / 1 000 mots, −4,5 % vs socle, +28,7 % vs historique).

@@ -58,6 +58,7 @@ pub enum Sensitivity {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreservationReason {
     ExplicitExhibitHeading,
+    ExplicitDepartmentCode,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -336,10 +337,18 @@ pub fn analyze_with_evidence(
                     .native_evidence
                     .iter()
                     .any(|&i| native[i].observation.source != Source::Neural);
-            if !competing && !competing_proof && admission::exhibit_heading(doc, mention) {
-                mention.sensitivity = Sensitivity::Preserve;
-                mention.preservation_reason = Some(PreservationReason::ExplicitExhibitHeading);
-                return None;
+            if !competing && !competing_proof {
+                mention.preservation_reason = if admission::exhibit_heading(doc, mention) {
+                    Some(PreservationReason::ExplicitExhibitHeading)
+                } else if admission::explicit_department_code(doc, mention) {
+                    Some(PreservationReason::ExplicitDepartmentCode)
+                } else {
+                    None
+                };
+                if mention.preservation_reason.is_some() {
+                    mention.sensitivity = Sensitivity::Preserve;
+                    return None;
+                }
             }
             Some(ReviewItem {
                 mention: mention.id,
@@ -372,6 +381,62 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_department_from_ambiguous_numbers_and_postcodes() {
+        for (text, value, source, expected) in [
+            (
+                "Le département 82.",
+                "82",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "DÉPARTEMENT 2A.",
+                "2A",
+                Source::Neural,
+                Sensitivity::Preserve,
+            ),
+            (
+                "Le numéro 82.",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82000.",
+                "82000",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82000.",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "département\n82",
+                "82",
+                Source::Neural,
+                Sensitivity::Unresolved,
+            ),
+            (
+                "Le département 82.",
+                "82",
+                Source::Rule,
+                Sensitivity::Unresolved,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut item = doc.observe(span, Kind::Other, source, None).unwrap();
+            item.label = Some("postcode".into());
+            let analysis = analyze(&doc, &[item]).unwrap();
+            assert_eq!(analysis.mentions()[0].sensitivity, expected, "{text}");
+        }
+    }
 
     #[test]
     fn only_a_clear_exhibit_heading_is_preserved_and_rules_take_priority() {
