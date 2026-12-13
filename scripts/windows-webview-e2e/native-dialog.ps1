@@ -27,15 +27,20 @@ if ($saveDialog) {
     # Validate the target before using its parent or accessing any fixture.
     # Never submit an existing file or another document with this synthetic harness.
     $stage = 'save_destination'
+    $acceptance = [IO.Path]::GetFileName($Path) -ceq 'synthetic-acceptance.anon.txt'
     if (![IO.Path]::IsPathRooted($Path) -or [IO.Path]::GetFullPath($Path) -cne $Path -or
-        [IO.Path]::GetFileName($Path) -cnotin @('synthetic-new.anon.md', 'synthetic-v2.anon.md') -or
+        [IO.Path]::GetFileName($Path) -cnotin @('synthetic-new.anon.md', 'synthetic-v2.anon.md', 'synthetic-acceptance.anon.txt') -or
         (Test-Path -LiteralPath $Path)) {
         Write-Output 'Native picker: rejected non-synthetic or existing Save destination'
         exit 4
     }
     $stage = 'save_fixture_join'
-    $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) 'synthetic-webview.pdf'
-    $fixtureSha = 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33'
+    $fixture = Join-Path ([IO.Path]::GetDirectoryName($Path)) $(if ($acceptance) {
+        'synthetic-acceptance.txt'
+    } else { 'synthetic-webview.pdf' })
+    $fixtureSha = if ($acceptance) {
+        '470d733f65ab9a344a8b495d87176353ed071d5d41d948ef7c7dd88a92504257'
+    } else { 'c22ae01cab3a79737a8b9c87f15d6166badb2ac2ae697dfe9dddeaaaa858df33' }
     $stage = 'save_fixture_exists'
     $fixtureExists = Test-Path -LiteralPath $fixture -PathType Leaf
     $actualSha = $null
@@ -55,7 +60,8 @@ if ($saveDialog) {
         }
     }
     if ($actualSha -ine $fixtureSha) {
-        Write-Output 'Native picker: rejected missing or unverified synthetic PDF'
+        if ($acceptance) { Write-Output 'Native picker: rejected missing or unverified synthetic acceptance TXT' }
+        else { Write-Output 'Native picker: rejected missing or unverified synthetic PDF' }
         exit 4
     }
     Write-Output 'Native picker: synthetic Save target and source verified'
@@ -128,7 +134,10 @@ public static class PcSaveKeyboard {
         return SendMessageTimeout(hwnd, 13, (IntPtr)s.Capacity, s, 2, 600, out result) == IntPtr.Zero
             ? null : s.ToString();
     }
-    private static bool FixtureDefault(string value) {
+    private static bool FixtureDefault(string value, bool acceptance) {
+        if (acceptance)
+            return String.Equals(value, "synthetic-acceptance.anon.txt", StringComparison.OrdinalIgnoreCase)
+                || String.Equals(value, "synthetic-acceptance.anon", StringComparison.OrdinalIgnoreCase);
         return String.Equals(value, "synthetic-webview.anon.md", StringComparison.OrdinalIgnoreCase)
             || String.Equals(value, "synthetic-webview.anon", StringComparison.OrdinalIgnoreCase);
     }
@@ -150,14 +159,14 @@ public static class PcSaveKeyboard {
         }, IntPtr.Zero);
         return found.Count == 1 ? found[0] : IntPtr.Zero;
     }
-    public static IntPtr FixtureEdit(IntPtr dialog, int expectedPid) {
+    public static IntPtr FixtureEdit(IntPtr dialog, int expectedPid, bool acceptance) {
         var hits = new List<IntPtr>();
         EnumChildWindows(dialog, (child, data) => {
             int pid; GetWindowThreadProcessId(child, out pid);
             string type = Class(child);
             if (pid == expectedPid && IsWindowVisible(child) && IsWindowEnabled(child) &&
                 (type == "Edit" || type.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase)) &&
-                FixtureDefault(Read(child))) hits.Add(child);
+                FixtureDefault(Read(child), acceptance)) hits.Add(child);
             return true;
         }, IntPtr.Zero);
         return hits.Count == 1 ? hits[0] : IntPtr.Zero;
@@ -184,14 +193,14 @@ public static class PcSaveKeyboard {
     private static bool Send(List<Input> keys) {
         return SendInput((uint)keys.Count, keys.ToArray(), Marshal.SizeOf(typeof(Input))) == (uint)keys.Count;
     }
-    public static string Type(IntPtr dialog, IntPtr edit, int pid, string title, string path) {
+    public static string Type(IntPtr dialog, IntPtr edit, int pid, string title, string path, bool acceptance) {
         var keys = new List<Input>();
         // Real keystrokes: select the single filename line using Home, Shift+End.
         keys.Add(Key(0x24, 0, 1)); keys.Add(Key(0x24, 0, 3));
         keys.Add(Key(0x10, 0, 0)); keys.Add(Key(0x23, 0, 1));
         keys.Add(Key(0x23, 0, 3)); keys.Add(Key(0x10, 0, 2));
         foreach (char ch in path) { keys.Add(Key(0, ch, 4)); keys.Add(Key(0, ch, 6)); }
-        if (!FixtureDefault(Read(edit)) || !NoHeldModifiers() || !Focus(dialog, edit, pid, title))
+        if (!FixtureDefault(Read(edit), acceptance) || !NoHeldModifiers() || !Focus(dialog, edit, pid, title))
             return "input-precondition-lost";
         return Send(keys) ? "typed" : "input-not-fully-queued";
     }
@@ -218,7 +227,7 @@ do {
     $dialog = [PcSaveKeyboard]::Find($ExpectedPid, $Title)
     if ($dialog -ne [IntPtr]::Zero) {
         $reason = 'unique-synthetic-field-unavailable'
-        $edit = [PcSaveKeyboard]::FixtureEdit($dialog, $ExpectedPid)
+        $edit = [PcSaveKeyboard]::FixtureEdit($dialog, $ExpectedPid, $acceptance)
         if ($edit -ne [IntPtr]::Zero) {
             $reason = 'verified-field-not-focused'
             if ([PcSaveKeyboard]::Focus($dialog, $edit, $ExpectedPid, $Title)) { break }
@@ -232,7 +241,7 @@ if ($edit -eq [IntPtr]::Zero -or ![PcSaveKeyboard]::Focus($dialog, $edit, $Expec
 if (Test-Path -LiteralPath $Path) { Write-Output 'SAVE-PROBE no input: target exists'; exit 4 }
 Write-Output 'SAVE-PROBE owner, unique synthetic filename and focus verified'
 $stage = 'type_destination'
-$typed = [PcSaveKeyboard]::Type($dialog, $edit, $ExpectedPid, $Title, $Path)
+$typed = [PcSaveKeyboard]::Type($dialog, $edit, $ExpectedPid, $Title, $Path, $acceptance)
 if ($typed -ne 'typed') { Write-Output "SAVE-PROBE $typed"; exit 5 }
 $deadline = [DateTime]::UtcNow.AddSeconds(4)
 do {
