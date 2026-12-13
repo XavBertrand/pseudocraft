@@ -4,7 +4,7 @@ mod convergence;
 mod evaluate;
 use evaluate::{Gold, Quality, Row};
 use pseudocraft_engine::{
-    Document, Kind, NativeEvidence, Sensitivity, Source, analyze_with_evidence,
+    Document, Kind, NativeEvidence, Sensitivity, Source, analyze_with_signals,
     business_category as category,
 };
 use serde::Deserialize;
@@ -438,7 +438,22 @@ fn run(
             .iter()
             .map(|row| row.to_native(&doc))
             .collect::<Result<Vec<_>>>()?;
-        let analysis = analyze_with_evidence(&doc, &observations, &native)?;
+        let raw = fixture
+            .neural
+            .iter()
+            .map(|e| {
+                let mut item = doc.observe(
+                    doc.span(e.start, e.end)?,
+                    kind(&e.label),
+                    Source::Neural,
+                    e.score,
+                )?;
+                item.label = Some(e.label.clone());
+                item.provenance = Some(e.source.clone());
+                Ok(item)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let analysis = analyze_with_signals(&doc, &observations, &native, &raw)?;
         let core_us = micros(start);
         // Gold is read only after Core V2 completes. The engine cannot access the path or oracle.
         let gold = read_gold(
@@ -587,6 +602,11 @@ fn run(
                 })
             })
             .collect::<Vec<_>>();
+        let corroborated_recoveries = analysis.mentions().iter()
+            .filter(|m| !m.corroborated_raw_indices.is_empty())
+            .map(|m| json!({"start":m.span.start(), "end":m.span.end(), "category":"person",
+                "raw_indices":m.corroborated_raw_indices,"reason":"documentary_nominal_corroboration"}))
+            .collect::<Vec<_>>();
         let initial_extensions = analysis.mentions().iter().filter_map(|m| m.initial_extension.map(|e| json!({
             "original_start":e.original_surname.start(),
             "start":m.span.start(), "end":m.span.end(), "reason":"local_initial_before_admitted_surname"
@@ -659,7 +679,7 @@ fn run(
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"corroborated_recoveries":corroborated_recoveries,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us

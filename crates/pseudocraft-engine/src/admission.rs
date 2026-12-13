@@ -371,3 +371,54 @@ pub(crate) fn titled_nominative(doc: &Document, span: Span) -> Option<Span> {
     }
     doc.span(span.end - rest.len(), span.end).ok()
 }
+
+/// Positive textual proof for a raw proposal: an explicit signature cue or
+/// a strictly parsed civil title, plus a multi-part nominative shape.
+/// The raw score is never consulted and a textual cue alone does not search.
+pub(crate) fn nominal_document_corroboration(doc: &Document, span: Span) -> Option<Span> {
+    let source = doc.slice(span).ok()?;
+    if source.contains(['\n', '\r']) {
+        return None;
+    }
+    let titled = titled_nominative(doc, span);
+    let known = titled.unwrap_or(span);
+    let label = doc.slice(known).ok()?;
+    let tokens: Vec<_> = label.split_whitespace().collect();
+    let mut significant = 0;
+    for token in &tokens {
+        if matches!(*token, "de" | "du" | "des" | "d'" | "d’" | "van" | "von") {
+            continue;
+        }
+        let base = token.strip_suffix('.').unwrap_or(token);
+        if !base.starts_with(char::is_uppercase)
+            || !base
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'))
+            || (base != *token && base.chars().count() != 1)
+        {
+            return None;
+        }
+        significant += 1;
+    }
+    if !(2..=4).contains(&significant)
+        || !tokens
+            .last()
+            .is_some_and(|last| last.chars().count() > 2 && !last.ends_with('.'))
+    {
+        return None;
+    }
+    if titled.is_some() {
+        return Some(known);
+    }
+    let context = doc.text().get(..span.start)?.rsplit('\n').next()?;
+    let words: Vec<_> = context
+        .split_whitespace()
+        .rev()
+        .take(2)
+        .map(str::to_lowercase)
+        .collect();
+    let positive = matches!(words.as_slice(), [detail, role]
+        if (role == "signature" && matches!(detail.as_str(), "de" | "réduite" | "abrégée" | "manuscrite"))
+            || (detail == "par" && matches!(role.as_str(), "signé" | "signée")));
+    positive.then_some(known)
+}

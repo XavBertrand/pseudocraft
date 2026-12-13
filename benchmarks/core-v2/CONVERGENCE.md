@@ -256,3 +256,69 @@ sensibilité sont inchangées ; aucune identité n'est déduite.
 FP 315 → 294, loss 6 514 → 6 010. Les 874 lignes restent en revue et aucun
 octet critique précédemment couvert n'est perdu (532/545). La différence
 est un gain de justesse, pas de nombre d'actions.
+
+### Essai 10 / 10 : récupérer une observation amont corroborée
+
+Un indice nominal archivé peut rejoindre la revue uniquement si un contexte
+textuel indépendant le corrobore : titre civil syntaxiquement validé, ou
+formule explicite de signature suivie d'une forme nominative complète. Aucun
+seuil n'est réévalué. Un score élevé sans cet indice indépendant ne suffit
+pas ; un chevauchement avec un candidat existant, une règle indépendante ou
+une proposition de récupération concurrente empêche l'ajout.
+
+**Retenu** : une mention critique d'ACC-01 retrouvée exactement grâce à une
+formule de signature ; le score enregistré de son observation était 0,1166,
+mais n'a participé à aucune admission. FN 112 → 111, FP 294 inchangés, loss
+6 010 → 5 991, lignes 874 → 875. Il s'agit d'une revue utile de plus,
+sans identité attribuée, sans protection retirée et sans décision simulée.
+Couverture 533/545, aucune perte contre l'essai 9, le premier cycle ou le socle.
+
+## Convergence cumulée : deux cycles, dix essais
+
+| Étape | Loss | Lignes en revue | Critiques intégralement couvertes |
+|---|---:|---:|---:|
+| Socle Core V2 | 8 664 | 1 032 | 530/545 |
+| 1 — titres de pièces | 8 378 | 1 010 | 530/545 |
+| 2 — codes de département | 8 066 | 986 | 530/545 |
+| 3 — initiale contiguë | 8 042 | 986 | 531/545 |
+| 4 — folios | 7 379 | 935 | 531/545 |
+| 5 — obligation courriel | 7 379 | 935 | 531/545 |
+| 6 — références de pièces corroborées | 6 586 | 874 | 531/545 |
+| 7 — bornage du destinataire inversé | 6 562 | 874 | 532/545 |
+| 8 — catégorie carte corroborée | 6 514 | 874 | 532/545 |
+| 9 — forme nominative avec civilité | 6 010 | 874 | 532/545 |
+| 10 — proposition amont corroborée | 5 991 | 875 | 533/545 |
+| S2 historique apparié | 5 438 | 766 | 530/545 |
+
+Les cinq essais du deuxième cycle ont été mesurés et retenus. Le cycle 2
+réduit la loss de 18,8 % supplémentaires et les lignes en revue de 6,4 %
+par rapport au cycle 1. Par rapport au socle : −30,8 % de loss et −15,2 %
+de lignes. S2 historique n'est **pas dépassé** sur ces deux objectifs :
+Core V2 est encore à +10,2 % de loss et +14,2 % de lignes. En revanche,
+il couvre intégralement trois mentions critiques supplémentaires, et le
+rappel exact passe à 83,96 % (581/692, précision 66,40 %).
+
+| Dossier | Loss finale | Lignes (socle → fin) | Lignes / 1 000 mots |
+|---|---:|---:|---:|
+| ACC-01 | 1 539 | 299 → 255 | 42,7 |
+| ACC-02 | 2 538 | 472 → 410 | 61,1 |
+| ACC-03 | 1 843 | 228 → 187 | 36,2 |
+| ACC-04 | 30 | 9 → 6 | 27,5 |
+| ACC-05 | 21 | 13 → 9 | 39,0 |
+| ACC-06 | 20 | 11 → 8 | 35,4 |
+| Total | 5 991 | 1 032 → 875 | 47,2 |
+
+Les 111 faux négatifs exacts restants : 36 erreurs de catégorie à
+bornes justes, 34 erreurs de bornes à catégorie juste, 9 combinant les
+deux, 19 sans recouvrement en sortie avec une observation amont, 13 sans
+recouvrement dans les entrées archivées. Les 495 lignes Personne restent
+le principal facteur de revue ; 861 lignes relèvent de l'admission,
+2 de la concurrence géométrique et 12 d'une obligation de protection.
+Les gestes et les décisions utilisateur distinctes ne sont pas mesurés.
+
+Vingt tests Rust (15 moteur et 5 bencheur), Rustfmt et Clippy strict passent.
+Deux rejeux reconstruits à neuf sous blocage réseau ont produit le même
+rapport hors temps. Binaire chaud, sept répétitions : médiane 21,0 ms
+(17,9–33,8 ms) pour les six dossiers, dont 4,0 ms cumulés dans le moteur.
+Pas de nouvelle inférence, pas de test sur documents réels, pas de preuve
+après export, ni de conclusion hors de ces six captures. Aucun onzième essai.

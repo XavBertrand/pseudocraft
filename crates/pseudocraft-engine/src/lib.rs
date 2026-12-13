@@ -223,6 +223,7 @@ pub struct Mention {
     pub boundary_competition: Option<BoundaryCompetition>,
     pub category_reason: Option<CategoryReason>,
     pub nominative_validation: Option<NominativeValidation>,
+    pub corroborated_raw_indices: Vec<usize>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -295,6 +296,15 @@ pub fn analyze_with_evidence(
     observations: &[Observation<'_>],
     native: &[NativeEvidence<'_>],
 ) -> Result<Analysis, Error> {
+    analyze_with_signals(doc, observations, native, &[])
+}
+
+pub fn analyze_with_signals(
+    doc: &Document,
+    observations: &[Observation<'_>],
+    native: &[NativeEvidence<'_>],
+    raw: &[Observation<'_>],
+) -> Result<Analysis, Error> {
     fn validate(doc: &Document, row: &Observation<'_>) -> Result<(), Error> {
         if !std::ptr::eq(doc, row.document) {
             return Err(Error::ForeignObservation);
@@ -333,6 +343,7 @@ pub fn analyze_with_evidence(
             boundary_competition: None,
             category_reason: None,
             nominative_validation: None,
+            corroborated_raw_indices: Vec::new(),
             identity: None,
             categories: evidence
                 .iter()
@@ -469,6 +480,69 @@ pub fn analyze_with_evidence(
         });
     }
 
+    let mut recovered: BTreeMap<Span, Vec<usize>> = BTreeMap::new();
+    for (index, row) in raw.iter().enumerate() {
+        validate(doc, row)?;
+        if row.source != Source::Neural
+            || !matches!(
+                row.label.as_deref(),
+                Some("person" | "full_name" | "person_name")
+            )
+        {
+            continue;
+        }
+        let Some(span) = admission::nominal_document_corroboration(doc, row.span) else {
+            continue;
+        };
+        let overlaps = |other: Span| other.start < span.end && span.start < other.end;
+        if mentions.iter().any(|m| overlaps(m.span))
+            || native
+                .iter()
+                .any(|r| r.observation.source != Source::Neural && overlaps(r.observation.span))
+        {
+            continue;
+        }
+        recovered.entry(span).or_default().push(index);
+    }
+    for (span, indexes) in &recovered {
+        // Competing recoveries are not silently expanded or selected.
+        if recovered
+            .keys()
+            .any(|other| other != span && other.start < span.end && span.start < other.end)
+        {
+            continue;
+        }
+        let native_indices = native_by_start
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let other = native[i].observation.span;
+                other.start < span.end && span.start < other.end
+            })
+            .collect();
+        mentions.push(Mention {
+            id: MentionId(0),
+            span: *span,
+            kind: Kind::Person,
+            sensitivity: Sensitivity::Unresolved,
+            preservation_reason: None,
+            protection_reason: None,
+            initial_extension: None,
+            boundary_competition: None,
+            category_reason: None,
+            nominative_validation: None,
+            corroborated_raw_indices: indexes.clone(),
+            identity: None,
+            evidence: Vec::new(),
+            categories: vec!["person".into()],
+            native_evidence: native_indices,
+        });
+    }
+    mentions.sort_by_key(|m| (m.span, m.kind));
+    for (i, m) in mentions.iter_mut().enumerate() {
+        m.id = MentionId(i);
+    }
+
     let mut leftmost_overlap_end = 0;
     let competing: Vec<_> = mentions
         .iter()
@@ -559,6 +633,35 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_name_requires_independent_context_regardless_of_score() {
+        for (text, score, expected) in [
+            ("Signature abrégée Z. du Castel", 0.06, 1),
+            ("Formulaire Z. du Castel", 0.95, 0),
+            ("Signature abrégée Bureau", 0.95, 0),
+            ("Avertissement Mme Zoé du Castel", 0.12, 1),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text
+                .find("Z.")
+                .or_else(|| text.find("Mme"))
+                .or_else(|| text.find("Bureau"))
+                .unwrap();
+            let span = doc.span(start, text.len()).unwrap();
+            let mut raw = doc
+                .observe(span, Kind::Person, Source::Neural, Some(score))
+                .unwrap();
+            raw.label = Some("full_name".into());
+            let analysis = analyze_with_signals(&doc, &[], &[], &[raw]).unwrap();
+            assert_eq!(analysis.mentions().len(), expected, "{text}");
+            if let Some(mention) = analysis.mentions().first() {
+                assert_eq!(mention.sensitivity, Sensitivity::Unresolved);
+                assert_eq!(analysis.review_items().len(), 1);
+                assert!(mention.identity.is_none());
+            }
+        }
+    }
 
     #[test]
     fn nominative_validation_separates_title_syntax_and_refuses_generic_roles() {
