@@ -549,6 +549,21 @@ fn run(
                     pseudocraft_engine::ProtectionReason::PublishedEmailRule => "published_email_rule"
                 },
             }))).collect::<Vec<_>>();
+        let category_arbitrations = analysis
+            .mentions()
+            .iter()
+            .filter_map(|m| {
+                m.category_reason.map(|reason| {
+                    json!({
+                        "start":m.span.start(), "end":m.span.end(), "categories": m.categories,
+                        "reason":match reason {
+                            pseudocraft_engine::CategoryReason::CorroboratedPaymentCard =>
+                                "corroborated_payment_card"
+                        },
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
         let boundary_competitions = analysis
             .mentions()
             .iter()
@@ -632,7 +647,7 @@ fn run(
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"category_arbitrations":category_arbitrations,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us

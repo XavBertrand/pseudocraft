@@ -230,3 +230,15 @@ plage ou une preuve indépendante entre en conflit.
 loss 6 586 → 6 562, revues 874 inchangées (deux lignes en motif
 « concurrence de bornes »), couverture critique 532/545. Zéro recul par
 rapport à l'essai 6, au premier cycle et au socle.
+
+### Essai 8 / 10 : arbitrer la catégorie d'une carte à bornes fixes
+
+Un candidat « numéro de carte » prend la catégorie métier « carte de paiement »
+si une règle indépendante versionnée l'a reconnu à bornes identiques et que
+les chiffres satisfont le contrôle de Luhn. Une alternative de règle écartée
+ne crée pas une mention ; elle ne fait que corroborer cette catégorie.
+Aucune comparaison de scores, aucun changement de bornes ni de sensibilité.
+
+**Retenu** : deux erreurs exactes de catégorie corrigées (ACC-01, ACC-05),
+FN 135 → 133, FP 317 → 315, loss 6 562 → 6 514, 874 lignes inchangées.
+Couverture critique géométrique 532/545, aucune perte vs essai 7 ou socle.

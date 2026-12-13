@@ -80,6 +80,11 @@ pub struct BoundaryCompetition {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CategoryReason {
+    CorroboratedPaymentCard,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     InvalidSpan,
     InvalidScore,
@@ -211,6 +216,7 @@ pub struct Mention {
     pub protection_reason: Option<ProtectionReason>,
     pub initial_extension: Option<InitialExtension>,
     pub boundary_competition: Option<BoundaryCompetition>,
+    pub category_reason: Option<CategoryReason>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
     pub evidence: Vec<usize>,
@@ -319,6 +325,7 @@ pub fn analyze_with_evidence(
             protection_reason: None,
             initial_extension: None,
             boundary_competition: None,
+            category_reason: None,
             identity: None,
             categories: evidence
                 .iter()
@@ -412,6 +419,13 @@ pub fn analyze_with_evidence(
         given.boundary_competition = Some(evidence);
     }
 
+    for mention in &mut mentions {
+        if admission::corroborated_payment_card(doc, mention, native) {
+            mention.categories = vec!["credit_card".into()];
+            mention.category_reason = Some(CategoryReason::CorroboratedPaymentCard);
+        }
+    }
+
     let mut leftmost_overlap_end = 0;
     let competing: Vec<_> = mentions
         .iter()
@@ -502,6 +516,43 @@ pub fn analyze_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_and_exact_independent_card_evidence_reclassify_without_touching_bounds() {
+        for (text, family, exact, expected) in [
+            ("4111 1111 1111 1111", Source::Rule, true, "credit_card"),
+            ("4111 1111 1111 1112", Source::Rule, true, "card_number"),
+            ("4111 1111 1111 1111", Source::Rule, false, "card_number"),
+            ("4111 1111 1111 1111", Source::Neural, true, "card_number"),
+        ] {
+            let doc = Document::new(text.into());
+            let span = doc.span(0, text.len()).unwrap();
+            let proof_span = doc.span(usize::from(!exact), text.len()).unwrap();
+            let mut item = doc
+                .observe(span, Kind::Identifier, Source::Neural, None)
+                .unwrap();
+            item.label = Some("card_number".into());
+            let mut proof = doc
+                .observe(proof_span, Kind::Identifier, family, None)
+                .unwrap();
+            proof.label = Some("credit_debit_card".into());
+            let native = [NativeEvidence {
+                observation: proof,
+                effective_label: Some("credit_debit_card".into()),
+                source_instance: Some("nemo-anonymizer.credit-debit-card.v1".into()),
+                route: "llm_validation".into(),
+                admission: "fallback_protected".into(),
+                reason: "llm_disabled_review".into(),
+                arbitration: "suppressed_by_overlap".into(),
+                result_id: "r1".into(),
+                observation_id: "o1".into(),
+            }];
+            let result = analyze_with_evidence(&doc, &[item], &native).unwrap();
+            assert_eq!(result.mentions()[0].categories, [expected]);
+            assert_eq!(result.mentions()[0].span, span);
+            assert_eq!(result.mentions()[0].sensitivity, Sensitivity::Unresolved);
+        }
+    }
 
     #[test]
     fn inverted_addressee_expands_geometry_without_deciding_the_companion_category() {

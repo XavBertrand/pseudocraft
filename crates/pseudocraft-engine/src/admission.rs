@@ -260,3 +260,57 @@ pub(crate) fn inverted_addressee(doc: &Document, left: Span, right: Span) -> Opt
     }
     doc.span(left.start, right.end).ok()
 }
+
+/// Reclassify only an exactly bounded numeric card number backed by the pinned
+/// independent card rule and a checksum. The source rule can be suppressed by
+/// overlap; this uses it as corroboration, not as a second mention.
+pub(crate) fn corroborated_payment_card(
+    doc: &Document,
+    mention: &Mention,
+    native: &[crate::NativeEvidence<'_>],
+) -> bool {
+    if !matches!(mention.categories.as_slice(), [c] if c == "card_number") {
+        return false;
+    }
+    let Ok(value) = doc.slice(mention.span) else {
+        return false;
+    };
+    let mut digits = Vec::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_digit() {
+            digits.push(byte - b'0');
+        } else if !matches!(byte, b' ' | b'-') {
+            return false;
+        }
+    }
+    if !(13..=19).contains(&digits.len()) || digits.iter().all(|n| *n == 0) {
+        return false;
+    }
+    let sum: u32 = digits
+        .into_iter()
+        .rev()
+        .enumerate()
+        .map(|(i, n)| {
+            let n = u32::from(n);
+            if i % 2 == 0 {
+                n
+            } else {
+                (n * 2) / 10 + (n * 2) % 10
+            }
+        })
+        .sum();
+    sum.is_multiple_of(10)
+        && mention.native_evidence.iter().any(|&i| {
+            let row = &native[i];
+            row.observation.span == mention.span
+                && row.observation.source == crate::Source::Rule
+                && row.observation.label.as_deref() == Some("credit_debit_card")
+                && row.effective_label.as_deref() == Some("credit_debit_card")
+                && row.source_instance.as_deref() == Some("nemo-anonymizer.credit-debit-card.v1")
+                && row.admission == "fallback_protected"
+                && matches!(
+                    row.arbitration.as_str(),
+                    "published" | "suppressed_by_overlap"
+                )
+        })
+}
