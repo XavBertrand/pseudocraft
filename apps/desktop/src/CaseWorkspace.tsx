@@ -465,11 +465,11 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         if (edits) {
           const result = stamp === undefined ? await backend.approve(draft.selection, draft.token, edits)
             : await backend.approve(draft.selection, draft.token, edits, stamp);
+          if (!sameSelection(selectionRef.current, draft.selection)) return;
           if ("conflict" in result) {
             setReviewConflict(result);
             return;
           }
-          if (!sameSelection(selectionRef.current, draft.selection)) return;
           if ("prepared" in result) {
             refreshed = result.prepared;
             setReviewError("review_values_changed");
