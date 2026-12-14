@@ -324,7 +324,7 @@ impl LegalContext<'_> {
                     {
                         DocumentaryRole::CalendarLinkedDate
                     }
-                    _ => return None,
+                    _ => composition_date_role(left_clause, right_clause)?,
                 }
             }
             [c] if c == "monetary_amount" && money(value) => {
@@ -386,6 +386,86 @@ impl LegalContext<'_> {
             role,
         })
     }
+}
+
+/// Closed grammatical relation between a civil date and an explicit
+/// instrument or procedural event. No free-text skipping: the event and
+/// its predicate must be in the same clause, without a second attachment.
+fn composition_date_role(left: &str, right: &str) -> Option<DocumentaryRole> {
+    fn predicate(tokens: &[String], participle: bool) -> Option<DocumentaryRole> {
+        let tokens: Vec<_> = tokens.iter().map(String::as_str).collect();
+        let body = match tokens.as_slice() {
+            [
+                "le" | "la" | "l" | "un" | "une" | "ce" | "cet" | "cette",
+                rest @ ..,
+            ] => rest,
+            rest => rest,
+        };
+        use DocumentaryRole::*;
+        match body {
+            [noun, verb] | [noun, "a", "été", verb] | [noun, "est", verb]
+                if matches!(
+                    (*noun, *verb),
+                    ("jugement" | "arrêt", "rendu" | "prononcé")
+                        | ("ordonnance", "rendue" | "prononcée")
+                        | ("loi", "promulguée" | "publiée")
+                        | ("décret", "publié" | "édicté")
+                ) && (body.len() != 2 || participle) =>
+            {
+                Some(ActDate)
+            }
+            [
+                "tribunal" | "cour" | "juridiction",
+                "a",
+                "rendu" | "prononcé",
+                det,
+                noun,
+            ] if matches!(
+                (*det, *noun),
+                ("le" | "son" | "un", "jugement" | "arrêt")
+                    | ("l" | "son" | "une", "ordonnance")
+                    | ("l", "arrêt")
+            ) =>
+            {
+                Some(ActDate)
+            }
+            ["audience" | "délibéré", "se", "tiendra" | "tient"]
+            | ["audience" | "délibéré", "a", "eu", "lieu"]
+            | ["audience" | "délibéré", "aura", "lieu"]
+            | ["audience", "s", "est", "tenue"]
+            | ["délibéré", "s", "est", "tenu"] => Some(ScheduledProcedureDate),
+            _ => None,
+        }
+    }
+
+    fn plain(text: &str) -> bool {
+        text.chars()
+            .all(|c| c.is_alphabetic() || c.is_whitespace() || matches!(c, '\'' | '’'))
+    }
+
+    let left = left.trim();
+    let right = right.trim();
+    if plain(left) && right.is_empty() {
+        let words = words(left);
+        if let [body @ .., "le"] = words
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            return predicate(&words[..body.len()], true);
+        }
+    }
+
+    // Framing the same proposition by fronting the date requires an actual
+    // comma and a finite predicate. A bare date never gets a role.
+    if left.eq_ignore_ascii_case("le")
+        && let Some(clause) = right.strip_prefix(',')
+        && plain(clause)
+    {
+        return predicate(&words(clause), false);
+    }
+    None
 }
 
 fn calendar_reference(tokens: &[String]) -> bool {
@@ -929,6 +1009,78 @@ mod roles_tests {
                 expected,
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn procedural_predicate_composes_across_forms_and_resists_role_changes() {
+        // Contrasts intentionally written without using any corpus examples.
+        for value in ["7 avril 2027", "07/04/2027", "2027-04-07"] {
+            for (pattern, expected) in [
+                (
+                    "Le jugement a été rendu le {}.",
+                    Some(DocumentaryRole::ActDate),
+                ),
+                ("Jugement prononcé le {}.", Some(DocumentaryRole::ActDate)),
+                (
+                    "L’ordonnance est rendue le {}.",
+                    Some(DocumentaryRole::ActDate),
+                ),
+                (
+                    "Le {}, la loi a été promulguée.",
+                    Some(DocumentaryRole::ActDate),
+                ),
+                (
+                    "L'audience se tiendra le {}.",
+                    Some(DocumentaryRole::ScheduledProcedureDate),
+                ),
+                (
+                    "Le {}, l’audience s’est tenue.",
+                    Some(DocumentaryRole::ScheduledProcedureDate),
+                ),
+                (
+                    "La cour a rendu son arrêt le\u{00a0}{}.",
+                    Some(DocumentaryRole::ActDate),
+                ),
+                (
+                    "Le {}, la juridiction a rendu l’ordonnance.",
+                    Some(DocumentaryRole::ActDate),
+                ),
+                ("La cliente a rendu son ordonnance le {}.", None),
+                ("La cour a cité l’ordonnance le {}.", None),
+                (
+                    "Le jugement a été rendu le {}, jour de son accouchement.",
+                    None,
+                ),
+                ("L’ordonnance a été signée le {}.", None),
+                (
+                    "L’audience s’est poursuivie après une rencontre le {}.",
+                    None,
+                ),
+                ("Le {}, la mère a vu l’enfant.", None),
+                ("Le {} le jugement est rendu.", None),
+                ("Le jugement a été rendu le {} et le délibéré suit.", None),
+                ("Le jugement, a été rendu le {}.", None),
+                (
+                    "Le décret est publié le {} à la suite de son embauche.",
+                    None,
+                ),
+            ] {
+                let text = pattern.replace("{}", value);
+                let doc = Document::new(text.clone());
+                let start = text.find(value).unwrap();
+                let span = doc.span(start, start + value.len()).unwrap();
+                let mut row = doc
+                    .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                    .unwrap();
+                row.label = Some("date".into());
+                let result = crate::analyze(&doc, &[row]).unwrap();
+                assert_eq!(
+                    result.mentions()[0].documentary_evidence.map(|p| p.role),
+                    expected,
+                    "{text}"
+                );
+            }
         }
     }
 
