@@ -532,66 +532,6 @@ pub fn analyze_with_mandates(
     let index = proposals::EvidenceIndex::new(doc, observations, native, raw);
     proposals::reconcile(doc, &index, &mut mentions);
 
-    let mut recovered: BTreeMap<Span, Vec<usize>> = BTreeMap::new();
-    for (index, row) in raw.iter().enumerate() {
-        if row.source != Source::Neural
-            || !matches!(
-                row.label.as_deref(),
-                Some("person" | "full_name" | "person_name")
-            )
-        {
-            continue;
-        }
-        let Some(span) = admission::nominal_document_corroboration(doc, row.span) else {
-            continue;
-        };
-        let overlaps = |other: Span| other.start < span.end && span.start < other.end;
-        if mentions.iter().any(|m| overlaps(m.span))
-            || native
-                .iter()
-                .any(|r| r.observation.source != Source::Neural && overlaps(r.observation.span))
-        {
-            continue;
-        }
-        recovered.entry(span).or_default().push(index);
-    }
-    for (span, indexes) in &recovered {
-        // Competing recoveries are not silently expanded or selected.
-        if recovered
-            .keys()
-            .any(|other| other != span && other.start < span.end && span.start < other.end)
-        {
-            continue;
-        }
-        let native_indices = native_by_start
-            .iter()
-            .copied()
-            .filter(|&i| {
-                let other = native[i].observation.span;
-                other.start < span.end && span.start < other.end
-            })
-            .collect();
-        mentions.push(Mention {
-            id: MentionId(0),
-            span: *span,
-            kind: Kind::Person,
-            sensitivity: Sensitivity::Unresolved,
-            preservation_reason: None,
-            documentary_evidence: None,
-            proposal: None,
-            protection_reason: None,
-            initial_extension: None,
-            boundary_competition: None,
-            category_reason: None,
-            nominative_validation: None,
-            composed_value: None,
-            corroborated_raw_indices: indexes.clone(),
-            identity: None,
-            evidence: Vec::new(),
-            categories: vec!["person".into()],
-            native_evidence: native_indices,
-        });
-    }
     proposals::recover(doc, &index, &mut mentions, raw);
     geometry::postal_values(doc, &mut mentions);
     mentions.sort_by_key(|m| (m.span, m.kind));
