@@ -6,8 +6,6 @@
 #![forbid(unsafe_code)]
 
 mod admission;
-mod arbitration;
-pub use arbitration::PreservationConsensus;
 mod geometry;
 mod mandates;
 mod proposals;
@@ -279,7 +277,6 @@ pub struct StageStats {
 }
 
 pub struct Analysis {
-    preservation_consensuses: Vec<PreservationConsensus>,
     mentions: Vec<Mention>,
     review_items: Vec<ReviewItem>,
     stats: StageStats,
@@ -287,9 +284,6 @@ pub struct Analysis {
 }
 
 impl Analysis {
-    pub fn preservation_consensuses(&self) -> &[PreservationConsensus] {
-        &self.preservation_consensuses
-    }
     pub fn mentions(&self) -> &[Mention] {
         &self.mentions
     }
@@ -625,35 +619,10 @@ pub fn analyze_with_mandates(
         })
         .collect();
     let legal_context = &index.context;
-    let prove = |m: &Mention| {
-        legal_context
-            .structural_role(doc, m)
-            .map(|p| (p, None))
-            .or_else(|| {
-                legal_context
-                    .value_role(doc, m)
-                    .map(|p| (PreservationReason::DocumentedValueRole, Some(p)))
-            })
-    };
-    let (preservation_consensus, preservation_consensuses) = arbitration::unanimous_preservation(
-        doc,
-        &mentions,
-        observations,
-        native,
-        raw,
-        |span| {
-            mandates
-                .iter()
-                .any(|m| mandates::intersects(m.span(), span))
-        },
-        prove,
-    );
-
     let review_items: Vec<_> = mentions
         .iter_mut()
         .zip(competing)
-        .zip(preservation_consensus)
-        .filter_map(|((mention, competing), consensus)| {
+        .filter_map(|(mention, competing)| {
             // Confirmed independent exact geometry is a protection mandate,
             // not a grant to replace, allocate a pseudonym, or skip review.
             if mandates.iter().any(|m| {
@@ -679,16 +648,25 @@ pub fn analyze_with_mandates(
                     .native_evidence
                     .iter()
                     .any(|&i| native[i].observation.source != Source::Neural);
-            if !competing_proof
+            if !competing
+                && !competing_proof
                 && !mandates
                     .iter()
                     .any(|m| mandates::intersects(m.span(), mention.span))
-                && let Some((reason, proof)) = if competing { consensus } else { prove(mention) }
             {
-                mention.preservation_reason = Some(reason);
-                mention.documentary_evidence = proof;
-                mention.sensitivity = Sensitivity::Preserve;
-                return None;
+                mention.preservation_reason =
+                    if let Some(role) = legal_context.structural_role(doc, mention) {
+                        Some(role)
+                    } else if let Some(proof) = legal_context.value_role(doc, mention) {
+                        mention.documentary_evidence = Some(proof);
+                        Some(PreservationReason::DocumentedValueRole)
+                    } else {
+                        None
+                    };
+                if mention.preservation_reason.is_some() {
+                    mention.sensitivity = Sensitivity::Preserve;
+                    return None;
+                }
             }
             Some(ReviewItem {
                 mention: mention.id,
@@ -712,7 +690,6 @@ pub fn analyze_with_mandates(
         replacements_prepared: 0,
     };
     Ok(Analysis {
-        preservation_consensuses,
         mentions,
         review_items,
         stats,
