@@ -4,7 +4,7 @@ mod convergence;
 mod evaluate;
 use evaluate::{Gold, Quality, Row};
 use pseudocraft_engine::{
-    Document, Kind, NativeEvidence, Sensitivity, Source, analyze_with_signals,
+    Document, Kind, NativeEvidence, ProtectionMandate, Sensitivity, Source, analyze_with_mandates,
     business_category as category,
 };
 use serde::Deserialize;
@@ -156,6 +156,49 @@ struct HistoricRow {
     start: usize,
     end: usize,
     category: String,
+    #[serde(default)]
+    source: Option<String>,
+}
+
+// Admission authority is the pinned product's independent Rule + mandatory
+// export category, not a heuristic inferred from a neutral model label.
+// Keep this boundary identical to S2 02b698c's Category::requires_masking.
+fn historic_mandates<'a>(doc: &'a Document, h: &Historic) -> Result<Vec<ProtectionMandate<'a>>> {
+    if h.status != "ready" {
+        return Err("unavailable pinned independent protection ledger".into());
+    }
+    h.automatic
+        .iter()
+        .filter(|r| {
+            r.source.as_deref() == Some("rule")
+                && matches!(
+                    r.category.as_str(),
+                    "iban"
+                        | "nir"
+                        | "credit_card"
+                        | "bank_account"
+                        | "phone_number"
+                        | "email"
+                        | "passport"
+                        | "student_id"
+                        | "driving_licence"
+                        | "identity_card"
+                        | "employee_id"
+                        | "license_plate"
+                        | "sensitive_data"
+                )
+        })
+        .map(|row| {
+            let mut proof = doc.observe(
+                doc.span(row.start, row.end)?,
+                Kind::Other,
+                Source::Rule,
+                None,
+            )?;
+            proof.provenance = Some(format!("historical.export_mandate.{}", row.category));
+            Ok(ProtectionMandate::from_authorized_rule(&proof)?)
+        })
+        .collect()
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -453,7 +496,8 @@ fn run(
                 Ok(item)
             })
             .collect::<Result<Vec<_>>>()?;
-        let analysis = analyze_with_signals(&doc, &observations, &native, &raw)?;
+        let obligations = historic_mandates(&doc, &fixture.historical_replay)?;
+        let analysis = analyze_with_mandates(&doc, &observations, &native, &raw, &obligations)?;
         let core_us = micros(start);
         // Gold is read only after Core V2 completes. The engine cannot access the path or oracle.
         let gold = read_gold(
@@ -573,13 +617,11 @@ fn run(
             && sensitive_preserved == 0
             && suspect_historical_intersections == 0;
         safety_pass &= dossier_safety_pass;
-        let protection_mandates = analysis.mentions().iter()
-            .filter_map(|m| m.protection_reason.map(|reason| json!({
-                "start":m.span.start(), "end":m.span.end(), "categories":m.categories,
-                "reason":match reason {
-                    pseudocraft_engine::ProtectionReason::PublishedEmailRule => "published_email_rule"
-                },
-            }))).collect::<Vec<_>>();
+        let protection_mandates = analysis
+            .mandates()
+            .iter()
+            .map(|m| json!({"start":m.span().start(),"end":m.span().end(),"reason":m.authority()}))
+            .collect::<Vec<_>>();
         let category_arbitrations = analysis
             .mentions()
             .iter()

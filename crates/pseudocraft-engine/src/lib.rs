@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+mod mandates;
 mod proposals;
 pub use admission::{DocumentaryEvidence, DocumentaryRole};
+pub use mandates::{Mandate, ProtectionMandate};
 pub use proposals::{ProposalDecision, ProposalReason};
 
 use std::collections::BTreeMap;
@@ -69,7 +71,7 @@ pub enum PreservationReason {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProtectionReason {
-    PublishedEmailRule,
+    IndependentRule,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +99,7 @@ pub struct NominativeValidation {
 pub enum Error {
     InvalidSpan,
     InvalidScore,
+    InvalidMandate,
     ForeignObservation,
 }
 
@@ -104,6 +107,7 @@ impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::InvalidSpan => "invalid UTF-8 source span",
+            Self::InvalidMandate => "mandate requires authenticated independent rule provenance",
             Self::InvalidScore => "observation score is not finite",
             Self::ForeignObservation => "observation belongs to another document",
         })
@@ -274,6 +278,7 @@ pub struct Analysis {
     mentions: Vec<Mention>,
     review_items: Vec<ReviewItem>,
     stats: StageStats,
+    mandates: Vec<Mandate>,
 }
 
 impl Analysis {
@@ -283,6 +288,10 @@ impl Analysis {
 
     pub fn review_items(&self) -> &[ReviewItem] {
         &self.review_items
+    }
+
+    pub fn mandates(&self) -> &[Mandate] {
+        &self.mandates
     }
 
     pub fn stats(&self) -> StageStats {
@@ -311,6 +320,27 @@ pub fn analyze_with_signals(
     native: &[NativeEvidence<'_>],
     raw: &[Observation<'_>],
 ) -> Result<Analysis, Error> {
+    analyze_with_mandates(doc, observations, native, raw, &[])
+}
+
+pub fn analyze_with_mandates(
+    doc: &Document,
+    observations: &[Observation<'_>],
+    native: &[NativeEvidence<'_>],
+    raw: &[Observation<'_>],
+    verified: &[ProtectionMandate<'_>],
+) -> Result<Analysis, Error> {
+    let mandates: Vec<_> = verified
+        .iter()
+        .map(|m| {
+            if !std::ptr::eq(doc, m.document) {
+                return Err(Error::ForeignObservation);
+            }
+            Ok(m.obligation.clone())
+        })
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?
+        .into_iter()
+        .collect();
     fn validate(doc: &Document, row: &Observation<'_>) -> Result<(), Error> {
         if !std::ptr::eq(doc, row.document) {
             return Err(Error::ForeignObservation);
@@ -585,9 +615,12 @@ pub fn analyze_with_signals(
         .filter_map(|(mention, competing)| {
             // Confirmed independent exact geometry is a protection mandate,
             // not a grant to replace, allocate a pseudonym, or skip review.
-            if admission::published_email_rule(mention, native) {
+            if mandates.iter().any(|m| {
+                let m = m.span();
+                m.start <= mention.span.start && mention.span.end <= m.end
+            }) {
                 mention.sensitivity = Sensitivity::Protect;
-                mention.protection_reason = Some(ProtectionReason::PublishedEmailRule);
+                mention.protection_reason = Some(ProtectionReason::IndependentRule);
                 return Some(ReviewItem {
                     mention: mention.id,
                     reason: if competing {
@@ -605,7 +638,12 @@ pub fn analyze_with_signals(
                     .native_evidence
                     .iter()
                     .any(|&i| native[i].observation.source != Source::Neural);
-            if !competing && !competing_proof {
+            if !competing
+                && !competing_proof
+                && !mandates
+                    .iter()
+                    .any(|m| mandates::intersects(m.span(), mention.span))
+            {
                 mention.preservation_reason =
                     if let Some(role) = legal_context.structural_role(doc, mention) {
                         Some(role)
@@ -645,6 +683,7 @@ pub fn analyze_with_signals(
         mentions,
         review_items,
         stats,
+        mandates,
     })
 }
 
@@ -823,51 +862,70 @@ mod tests {
     }
 
     #[test]
-    fn exact_published_email_rule_is_a_mandate_not_a_replacement() {
-        let doc = Document::new("x@y.example".into());
-        let span = doc.span(0, 11).unwrap();
-        let other_span = doc.span(2, 11).unwrap();
-        let mut candidate = doc
-            .observe(span, Kind::Identifier, Source::Neural, None)
-            .unwrap();
-        candidate.label = Some("email".into());
-        for (reference_span, family, arbitration, status) in [
-            (span, Source::Rule, "published", Sensitivity::Protect),
-            (
-                span,
-                Source::Rule,
-                "suppressed_by_overlap",
-                Sensitivity::Unresolved,
-            ),
-            (
-                other_span,
-                Source::Rule,
-                "published",
-                Sensitivity::Unresolved,
-            ),
-            (span, Source::Neural, "published", Sensitivity::Unresolved),
-        ] {
-            let mut proof = doc
-                .observe(reference_span, Kind::Identifier, family, None)
-                .unwrap();
-            proof.label = Some("email".into());
-            let native = [NativeEvidence {
-                observation: proof,
-                effective_label: Some("email".into()),
-                source_instance: Some("nemo-anonymizer.email.v1".into()),
-                route: "llm_validation".into(),
-                admission: "fallback_protected".into(),
-                reason: "llm_disabled_review".into(),
-                arbitration: arbitration.into(),
-                result_id: "r1".into(),
-                observation_id: "o1".into(),
-            }];
-            let analysis =
-                analyze_with_evidence(&doc, std::slice::from_ref(&candidate), &native).unwrap();
-            assert_eq!(analysis.mentions()[0].sensitivity, status);
-            assert_eq!(analysis.review_items().len(), 1);
-            assert_eq!(analysis.stats().replacements_prepared, 0);
+    fn caller_authorized_mandates_are_independent_of_category_and_geometry() {
+        let doc = Document::new("☎ A-32, fin".into());
+        let span = doc.span(4, 8).unwrap();
+        let other_doc = Document::new("☎ A-32, fin".into());
+        let mut rule = doc.observe(span, Kind::Other, Source::Rule, None).unwrap();
+        assert!(ProtectionMandate::from_authorized_rule(&rule).is_err());
+        rule.provenance = Some("verified local rule".into());
+        let mandate = ProtectionMandate::from_authorized_rule(&rule).unwrap();
+        let missing = analyze_with_mandates(&doc, &[], &[], &[], &[mandate.clone()]).unwrap();
+        assert_eq!(missing.mandates()[0].span(), span);
+        assert!(missing.mentions().is_empty());
+        assert!(matches!(
+            analyze_with_mandates(&other_doc, &[], &[], &[], &[mandate.clone()]),
+            Err(Error::ForeignObservation)
+        ));
+        for source in [Source::Neural, Source::Manual] {
+            let mut imitation = doc.observe(span, Kind::Identifier, source, None).unwrap();
+            imitation.provenance = Some("verified local rule".into());
+            assert!(ProtectionMandate::from_authorized_rule(&imitation).is_err());
         }
+        let mut fragment = doc
+            .observe(doc.span(4, 5).unwrap(), Kind::Person, Source::Neural, None)
+            .unwrap();
+        fragment.label = Some("unknown_effective_label".into());
+        let a = analyze_with_mandates(&doc, &[fragment], &[], &[], &[mandate.clone(), mandate])
+            .unwrap();
+        assert_eq!(a.mandates().len(), 1);
+        assert_eq!(a.mandates()[0].span(), span);
+        assert_eq!(a.review_items()[0].reason, ReviewReason::ProtectionRequired);
+        assert_eq!(a.stats().replacements_prepared, 0);
+    }
+
+    #[test]
+    fn overlapping_mandate_vetoes_even_a_well_formed_exhibit_heading() {
+        let doc = Document::new("Pièce n° Q-03".into());
+        let a = doc.text().find("Q-03").unwrap();
+        let mut candidate = doc
+            .observe(
+                doc.span(a, a + 4).unwrap(),
+                Kind::Identifier,
+                Source::Neural,
+                None,
+            )
+            .unwrap();
+        candidate.label = Some("employee_id".into());
+        let mut rule = doc
+            .observe(
+                doc.span(a + 2, a + 4).unwrap(),
+                Kind::Other,
+                Source::Rule,
+                None,
+            )
+            .unwrap();
+        rule.provenance = Some("other independent authority".into());
+        let analysis = analyze_with_mandates(
+            &doc,
+            &[candidate],
+            &[],
+            &[],
+            &[ProtectionMandate::from_authorized_rule(&rule).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(analysis.mandates()[0].span(), rule.span);
+        assert_eq!(analysis.mentions()[0].sensitivity, Sensitivity::Unresolved);
     }
 
     #[test]

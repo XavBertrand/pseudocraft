@@ -679,23 +679,6 @@ pub(crate) fn explicit_folio_index(doc: &Document, mention: &Mention) -> bool {
 
 /// Honor only the exact, published, independent e-mail recognition result.
 /// A neural label, an alternative, or an overlapping span is not equivalent.
-pub(crate) fn published_email_rule(
-    mention: &Mention,
-    native: &[crate::NativeEvidence<'_>],
-) -> bool {
-    matches!(mention.categories.as_slice(), [c] if c == "email")
-        && mention.native_evidence.iter().any(|&i| {
-            let row = &native[i];
-            row.observation.span == mention.span
-                && row.observation.source == crate::Source::Rule
-                && row.observation.label.as_deref() == Some("email")
-                && row.effective_label.as_deref() == Some("email")
-                && row.source_instance.as_deref() == Some("nemo-anonymizer.email.v1")
-                && row.admission == "fallback_protected"
-                && row.arbitration == "published"
-        })
-}
-
 /// Two competing boundaries for an inverted printed addressee. A geographic
 /// reading of the first token is kept separately; the geometry step changes no category.
 pub(crate) fn inverted_addressee(doc: &Document, left: Span, right: Span) -> Option<Span> {
