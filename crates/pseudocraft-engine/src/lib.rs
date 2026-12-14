@@ -7,7 +7,6 @@
 
 mod admission;
 mod geometry;
-mod intervals;
 mod mandates;
 mod proposals;
 pub use admission::{DocumentaryEvidence, DocumentaryRole};
@@ -358,10 +357,11 @@ pub fn analyze_with_mandates(
     for row in raw {
         validate(doc, row)?;
     }
+    let mut native_by_start: Vec<_> = (0..native.len()).collect();
     for row in native {
         validate(doc, &row.observation)?;
     }
-    let native_index = intervals::IntervalIndex::new(native.iter().map(|r| r.observation.span));
+    native_by_start.sort_unstable_by_key(|&i| (native[i].observation.span, i));
     let mut grouped: BTreeMap<(Span, Kind), Vec<_>> = BTreeMap::new();
     for (index, observation) in observations.iter().enumerate() {
         validate(doc, observation)?;
@@ -397,7 +397,12 @@ pub fn analyze_with_mandates(
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            native_evidence: native_index.overlapping(span).collect(),
+            native_evidence: native_by_start[..native_by_start
+                .partition_point(|&i| native[i].observation.span.start < span.end)]
+                .iter()
+                .copied()
+                .filter(|&i| native[i].observation.span.end > span.start)
+                .collect(),
             evidence,
         })
         .collect();
@@ -558,7 +563,14 @@ pub fn analyze_with_mandates(
         {
             continue;
         }
-        let native_indices = native_index.overlapping(*span).collect();
+        let native_indices = native_by_start
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let other = native[i].observation.span;
+                other.start < span.end && span.start < other.end
+            })
+            .collect();
         mentions.push(Mention {
             id: MentionId(0),
             span: *span,
@@ -585,7 +597,12 @@ pub fn analyze_with_mandates(
     mentions.sort_by_key(|m| (m.span, m.kind));
     for (i, m) in mentions.iter_mut().enumerate() {
         m.id = MentionId(i);
-        m.native_evidence = native_index.overlapping(m.span).collect();
+        m.native_evidence = native_by_start
+            [..native_by_start.partition_point(|&j| native[j].observation.span.start < m.span.end)]
+            .iter()
+            .copied()
+            .filter(|&j| native[j].observation.span.end > m.span.start)
+            .collect();
     }
 
     let mut leftmost_overlap_end = 0;
