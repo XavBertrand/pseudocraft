@@ -23,3 +23,9 @@ modèle. VAL-08 à VAL-12 et TEST restent fermés. Loss historique inchangée.
   occurrence vs S2, socle, E20 ; zéro perte de mandat/règle ; zéro
   préservation sensible injustifiée. Ni la loss, ni une opinion sur la
   sémantique de la ponctuation, ne permet d'ignorer un garde-fou rouge.
+
+A6 (DEV uniquement, avant mesure finale A5) : retirer l'ancien chemin de
+récupération nominative directe en gardant la seule récupération indexée,
+pour tester sa redondance. A7 (DEV uniquement) : borner les recherches
+d'intersection natives par un index partagé, sans changer l'ordre des
+preuves. Aucun élargissement de la politique linguistique après le pilote A1.
