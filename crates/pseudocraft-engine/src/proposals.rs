@@ -990,6 +990,7 @@ pub(crate) fn recover(
             boundary_competition: None,
             category_reason: None,
             nominative_validation: None,
+            composed_value: None,
             proposal: Some(ProposalDecision {
                 previous: None,
                 documentary_spans: proof.clone(),

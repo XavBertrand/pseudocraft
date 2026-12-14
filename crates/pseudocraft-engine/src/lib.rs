@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod admission;
+mod geometry;
 mod mandates;
 mod proposals;
 pub use admission::{DocumentaryEvidence, DocumentaryRole};
@@ -233,6 +234,7 @@ pub struct Mention {
     pub boundary_competition: Option<BoundaryCompetition>,
     pub category_reason: Option<CategoryReason>,
     pub nominative_validation: Option<NominativeValidation>,
+    pub composed_value: Option<[Span; 3]>,
     pub corroborated_raw_indices: Vec<usize>,
     pub identity: Option<IdentityId>,
     /// Indices into the observation slice, in original input order.
@@ -384,6 +386,7 @@ pub fn analyze_with_mandates(
             boundary_competition: None,
             category_reason: None,
             nominative_validation: None,
+            composed_value: None,
             corroborated_raw_indices: Vec::new(),
             identity: None,
             categories: evidence
@@ -501,6 +504,11 @@ pub fn analyze_with_mandates(
         let Some(nominal) = admission::titled_nominative(doc, previous) else {
             continue;
         };
+        // A stand-alone abbreviated referent is not a full lexical name.
+        // Leave the original anchored span intact rather than cutting it.
+        if geometry::abbreviated_referent(doc, nominal) {
+            continue;
+        }
         let dropped = |span: Span| span.start < nominal.start && previous.start < span.end;
         // Never narrow protection if independent proof intersects the removed
         // prefix or if another candidate starts/ends in the title.
@@ -576,6 +584,7 @@ pub fn analyze_with_mandates(
             boundary_competition: None,
             category_reason: None,
             nominative_validation: None,
+            composed_value: None,
             corroborated_raw_indices: indexes.clone(),
             identity: None,
             evidence: Vec::new(),
@@ -584,6 +593,7 @@ pub fn analyze_with_mandates(
         });
     }
     proposals::recover(doc, &index, &mut mentions, raw);
+    geometry::postal_values(doc, &mut mentions);
     mentions.sort_by_key(|m| (m.span, m.kind));
     for (i, m) in mentions.iter_mut().enumerate() {
         m.id = MentionId(i);
@@ -690,6 +700,75 @@ pub fn analyze_with_mandates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postal_coverage_needs_a_complete_ordered_value_not_nearby_numbers() {
+        for (sep, expected) in [
+            (", ", true),
+            ("\u{a0}", true),
+            (" ; ", false),
+            ("\n", false),
+            (" compte ", false),
+        ] {
+            let text = format!("Plage : 7 avenue du Belvédère{sep}43210 Saint-Orme.");
+            let doc = Document::new(text.clone());
+            let mk = |value: &str, label: &str| {
+                let i = text.find(value).unwrap();
+                let mut o = doc
+                    .observe(
+                        doc.span(i, i + value.len()).unwrap(),
+                        Kind::Other,
+                        Source::Neural,
+                        None,
+                    )
+                    .unwrap();
+                o.label = Some(label.into());
+                o
+            };
+            let obs = [
+                mk("Saint-Orme", "city"),
+                mk("43210", "postal_code"),
+                mk("7 avenue du Belvédère", "address"),
+            ];
+            let a = analyze(&doc, &obs).unwrap();
+            assert_eq!(a.mentions().len(), if expected { 4 } else { 3 });
+            if expected {
+                let m = a
+                    .mentions()
+                    .iter()
+                    .find(|m| m.composed_value.is_some())
+                    .unwrap();
+                assert_eq!(
+                    doc.slice(m.span).unwrap(),
+                    format!("7 avenue du Belvédère{sep}43210 Saint-Orme")
+                );
+                assert_eq!(m.sensitivity, Sensitivity::Unresolved);
+            }
+        }
+    }
+
+    #[test]
+    fn preserve_geometry_of_an_abbreviated_referent_without_assigning_identity() {
+        for (text, expected) in [
+            ("Mme É.", "Mme É."),
+            ("M. J. K.", "M. J. K."),
+            ("Mme Élise", "Élise"),
+        ] {
+            let doc = Document::new(text.into());
+            let mut o = doc
+                .observe(
+                    doc.span(0, text.len()).unwrap(),
+                    Kind::Person,
+                    Source::Neural,
+                    None,
+                )
+                .unwrap();
+            o.label = Some("person_name".into());
+            let a = analyze(&doc, &[o]).unwrap();
+            assert_eq!(doc.slice(a.mentions()[0].span).unwrap(), expected);
+            assert!(a.mentions()[0].identity.is_none());
+        }
+    }
 
     #[test]
     fn raw_name_requires_independent_context_regardless_of_score() {
