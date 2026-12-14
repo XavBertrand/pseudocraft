@@ -229,7 +229,9 @@ impl LegalContext<'_> {
                     | "individuelle"
             )
         };
-        if left_tokens.iter().chain(&right_tokens).any(personal) {
+        // A sensitive attribute of the left nominal phrase may bind to
+        // the date. There is no exception for it.
+        if left_tokens.iter().any(personal) {
             return None;
         }
         let value = doc.slice(mention.span).ok()?;
@@ -379,13 +381,120 @@ impl LegalContext<'_> {
             }
             _ => return None,
         };
+        // Keep the existing positive grammar. Only an independently
+        // established predicate can detach financial vocabulary in its object.
+        let right_veto = right_tokens.iter().any(personal);
+        if right_veto
+            && (role != DocumentaryRole::ActDate
+                || !separate_financial_predicate(right_clause, &right_tokens, personal))
+        {
+            return None;
+        }
         let from = start + left.len() - left_clause.len();
-        let to = mention.span.end + right_clause.len();
+        let to = if right_veto {
+            mention.span.end
+        } else {
+            mention.span.end + right_clause.len()
+        };
         Some(DocumentaryEvidence {
             span: doc.span(from, to).ok()?,
             role,
         })
     }
+}
+
+/// Dated nominal subject → matrix verb → its determiner-led direct object.
+/// Clause-local financial words are not predicates of the subject's date.
+/// Unknown voice, coordination, apposition or temporal attachment abstains.
+fn separate_financial_predicate(
+    raw: &str,
+    tokens: &[String],
+    personal: impl Fn(&String) -> bool,
+) -> bool {
+    let Some((verb, object)) = tokens.split_first() else {
+        return false;
+    };
+    if !matches!(
+        verb.as_str(),
+        "fixe"
+            | "fixait"
+            | "fixera"
+            | "détermine"
+            | "déterminait"
+            | "déterminera"
+            | "précise"
+            | "précisait"
+            | "précisera"
+            | "arrête"
+            | "arrêtait"
+            | "arrêtera"
+    ) || !matches!(
+        object.first().map(String::as_str),
+        Some("le" | "la" | "les" | "l" | "un" | "une" | "des")
+    ) || raw.contains([',', ':', '(', ')', '[', ']', '"', '«', '»'])
+        || raw
+            .chars()
+            .any(|c| c.is_numeric() || matches!(c, '-' | '‐' | '‑' | '–' | '—'))
+        || !raw.trim_start().starts_with(char::is_alphabetic)
+    {
+        return false;
+    }
+    // Only the monetary cues that belong to this object are detachable.
+    // Leave medical/personal cues and potentially shared temporal anchors
+    // under the original fail-closed policy. No changes for monetary values.
+    object.iter().all(|w| {
+        let cue = personal(w);
+        let w = w.as_str();
+        (!cue
+            || matches!(
+                w,
+                "salaire"
+                    | "salaires"
+                    | "rémunération"
+                    | "indemnité"
+                    | "indemnités"
+                    | "pension"
+                    | "allocation"
+                    | "paie"
+            ))
+            && !matches!(
+                w,
+                "que"
+                    | "qui"
+                    | "dont"
+                    | "où"
+                    | "lorsque"
+                    | "quand"
+                    | "puis"
+                    | "et"
+                    | "mais"
+                    | "jour"
+                    | "jours"
+                    | "date"
+                    | "même"
+                    | "lendemain"
+                    | "veille"
+                    | "aujourd"
+                    | "dès"
+                    | "depuis"
+                    | "compter"
+                    | "avant"
+                    | "après"
+                    | "lors"
+                    | "survenu"
+                    | "survenue"
+                    | "intervenu"
+                    | "intervenue"
+                    | "partir"
+                    | "jusqu"
+                    | "pendant"
+                    | "courant"
+                    | "examen"
+                    | "clinique"
+                    | "alors"
+                    | "simultanément"
+            )
+    })
 }
 
 fn calendar_reference(tokens: &[String]) -> bool {
@@ -995,6 +1104,106 @@ mod roles_tests {
             assert_eq!(
                 out.mentions()[0].documentary_evidence.map(|p| p.role),
                 expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn dated_act_does_not_inherit_the_object_financial_role() {
+        for (text, value, expected) in [
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de l’indemnité versée au salarié.",
+                "12 mars 2024",
+                true,
+            ),
+            (
+                "Le rapport du 8 juin 2023 précisait la rémunération brute.",
+                "8 juin 2023",
+                true,
+            ),
+            (
+                "L’ordonnance du 7 juillet 2025 déterminera le salaire de base.",
+                "7 juillet 2025",
+                true,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe les indemnités.",
+                "12 mars 2024",
+                true,
+            ),
+            (
+                "L’arrêt du 1 août 2024 ARRÊTE LA pension.",
+                "1 août 2024",
+                true,
+            ),
+            (
+                "La date de naissance constatée par le jugement du 12 mars 2024 fixe le salaire applicable.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024, date de naissance de l’intéressé, fixe le montant de l’indemnité.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le salaire à compter de cette date.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de l’indemnité versée le même jour.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de la pension liée à l’hospitalisation.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant que précise l’intéressée dans son dossier de paie.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le rendez-vous du 12 mars 2024 fixe le montant de l’indemnité.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de l’indemnité dont le patient a bénéficié.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de l’indemnité versée ce jour-là.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 fixe le montant de l’indemnité après examen clinique.",
+                "12 mars 2024",
+                false,
+            ),
+            (
+                "Le jugement du 12 mars 2024 : fixe le montant de l’indemnité.",
+                "12 mars 2024",
+                false,
+            ),
+        ] {
+            let doc = Document::new(text.into());
+            let start = text.find(value).unwrap();
+            let span = doc.span(start, start + value.len()).unwrap();
+            let mut row = doc
+                .observe(span, crate::Kind::Other, crate::Source::Neural, None)
+                .unwrap();
+            row.label = Some("date".into());
+            let out = crate::analyze(&doc, &[row]).unwrap();
+            assert_eq!(
+                out.mentions()[0].documentary_evidence.map(|p| p.role),
+                expected.then_some(DocumentaryRole::ActDate),
                 "{text}"
             );
         }
