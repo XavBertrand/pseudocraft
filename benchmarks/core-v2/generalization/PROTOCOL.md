@@ -29,3 +29,9 @@ récupération nominative directe en gardant la seule récupération indexée,
 pour tester sa redondance. A7 (DEV uniquement) : borner les recherches
 d'intersection natives par un index partagé, sans changer l'ordre des
 preuves. Aucun élargissement de la politique linguistique après le pilote A1.
+
+Configuration A5 arrêtée avant lecture du pilote final : A1 seulement
+(mandats + deux corrections géométriques bornées). A2/A3/A4 sont sans
+effet mesuré sur DEV ; A6 retire un chemin nécessaire à un contre-exemple
+de rappel ; l'index A7 n'améliore pas le temps mesuré sur DEV. A5
+n'est pas une nouvelle règle. C'est le comparateur de sûreté à figer.

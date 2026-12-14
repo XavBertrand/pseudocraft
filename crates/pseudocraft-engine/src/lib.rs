@@ -949,11 +949,12 @@ mod tests {
         assert!(ProtectionMandate::from_authorized_rule(&rule).is_err());
         rule.provenance = Some("verified local rule".into());
         let mandate = ProtectionMandate::from_authorized_rule(&rule).unwrap();
-        let missing = analyze_with_mandates(&doc, &[], &[], &[], &[mandate.clone()]).unwrap();
+        let missing =
+            analyze_with_mandates(&doc, &[], &[], &[], std::slice::from_ref(&mandate)).unwrap();
         assert_eq!(missing.mandates()[0].span(), span);
         assert!(missing.mentions().is_empty());
         assert!(matches!(
-            analyze_with_mandates(&other_doc, &[], &[], &[], &[mandate.clone()]),
+            analyze_with_mandates(&other_doc, &[], &[], &[], std::slice::from_ref(&mandate)),
             Err(Error::ForeignObservation)
         ));
         for source in [Source::Neural, Source::Manual] {
