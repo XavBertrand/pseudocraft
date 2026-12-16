@@ -1,8 +1,15 @@
 //! Explicit product policy, applied only after NeMo final_entities.
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource, TxtError,
-    arbitration::reconcile, export_guard::name_hits, observations::ObservationRegistry,
-    protected::ProtectedRanges, pseudonyms::generator_accepts, review::identity_category,
+    arbitration::reconcile,
+    export_guard::name_hits,
+    identity::{
+        incompatible_full_names, name_component, person_name, person_title_end, surname_particle,
+    },
+    observations::ObservationRegistry,
+    protected::ProtectedRanges,
+    pseudonyms::generator_accepts,
+    review::identity_category,
     surface::restoration_boundary,
 };
 use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProductFailure, NemoProfile};
@@ -14,6 +21,8 @@ pub enum NemoDisposition {
     PreservedByProfile,
     CoveredByIndependentRule,
     ReviewRequired,
+    /// The civil title stays in the source; the name still requires review.
+    CivilTitleReview,
     /// A typed generator cannot handle the surface. Review an exact neutral mask.
     NeutralGeneratorReview,
     /// Only the non-covered parts become neutral, mandatory review items.
@@ -238,6 +247,38 @@ fn neutral_review(span: ByteSpan) -> Detection {
     }
 }
 
+fn titled_fallback_name(
+    text: &str,
+    span: ByteSpan,
+    protected: &ProtectedRanges,
+) -> Option<ByteSpan> {
+    let surface = span.slice(text).ok()?;
+    if !surface.starts_with(char::is_uppercase) || !restoration_boundary(text, span.start, span.end)
+    {
+        return None;
+    }
+    let start = person_title_end(surface)?;
+    if surface[..start].contains('\t') {
+        return None;
+    }
+    let value = &surface[start..];
+    let candidate = ByteSpan {
+        start: span.start + start,
+        end: span.end,
+    };
+    let plain = value.starts_with(char::is_uppercase)
+        && value.split(' ').all(|word| {
+            name_component(word) && (word.starts_with(char::is_uppercase) || surname_particle(word))
+        });
+    let bounded = !value.contains(' ') || person_name(value).is_some();
+    (plain
+        && bounded
+        && !protected.overlaps(candidate)
+        && restoration_boundary(text, candidate.start, candidate.end)
+        && generator_accepts(Category::Person, value))
+    .then_some(candidate)
+}
+
 pub(super) fn integrate(
     input: &[u8],
     text: &str,
@@ -426,14 +467,28 @@ pub(super) fn integrate(
                     }
                 }
             } else {
-                let item = Detection {
+                let mut item = Detection {
                     span,
                     category,
                     confidence: Confidence(raw.score.unwrap_or_default() as f32),
                     source: DetectionSource::Nemo,
                     identity: None,
                 };
-                if identity_category(category) || (!output.llm_enabled && raw.source == "fallback")
+                if output.profile == NemoProfile::ExperimentalS2
+                    && !output.llm_enabled
+                    && raw.label == "person_name"
+                    && raw.source == "fallback"
+                    && let Some(name) = titled_fallback_name(
+                        text,
+                        span,
+                        protected.get_or_init(|| ProtectedRanges::find(text)),
+                    )
+                {
+                    item.span = name;
+                    pending.push(item);
+                    NemoDisposition::CivilTitleReview
+                } else if identity_category(category)
+                    || (!output.llm_enabled && raw.source == "fallback")
                 {
                     // Fallback-only output does not become an automatic mask
                     // in the explicit no-Qwen mode. A coalesced candidate
@@ -506,6 +561,11 @@ pub(super) fn integrate(
             return Err(bad());
         }
     }
+    let homonym_reviews = if output.profile == NemoProfile::ExperimentalS2 {
+        incompatible_full_names(text, &pending)
+    } else {
+        Default::default()
+    };
     Ok(DetectionReport {
         entities: accepted,
         observations: observations.into_observations(),
@@ -515,7 +575,7 @@ pub(super) fn integrate(
         nemo_product_observations: product_observations.into(),
         nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,
-        homonym_reviews: Default::default(),
+        homonym_reviews,
         reviewed_aliases: Vec::new(),
         identity_claims: Default::default(),
         review_choices: Default::default(),
@@ -556,6 +616,216 @@ mod tests {
             source: "detector".to_owned(),
             score: Some(0.82),
         }
+    }
+
+    fn s2_fallback(text: &str, mentions: &[&str]) -> Replay {
+        Replay(Some(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            evidence: Default::default(),
+            entities: mentions
+                .iter()
+                .map(|value| {
+                    let mut row = entity(text, value, "person_name");
+                    row.source = "fallback".to_owned();
+                    row.score = Some(0.0);
+                    row
+                })
+                .collect(),
+        }))
+    }
+
+    #[test]
+    fn s2_civil_title_stays_visible_and_only_the_name_requires_review() {
+        let text = "Mme\u{a0}Élodie Terval a signé. Référence : RC-4728.";
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(bytes, &mut s2_fallback(text, &["Mme\u{a0}Élodie Terval"]))
+            .unwrap();
+        assert_eq!(report.identifier_reviews().len(), 1);
+        assert_eq!(
+            report.identifier_reviews()[0].span().slice(text).unwrap(),
+            "Élodie Terval"
+        );
+        assert_eq!(
+            report.nemo_product_observations()[0].disposition,
+            NemoDisposition::CivilTitleReview
+        );
+        let plan = session.prepare_review(bytes, &mut report).unwrap();
+        let known = report.clone();
+        report
+            .resolve_export_review(bytes, &plan, &[ReviewDecision::Automatic], &known)
+            .unwrap();
+        let result = session.rewrite(bytes, report).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(output.starts_with("Mme\u{a0}"));
+        assert!(output.ends_with("a signé. Référence : RC-4728."));
+        assert!(!output.contains("Élodie Terval"));
+        assert_eq!(result.restore(output).plain_text, text);
+    }
+
+    #[test]
+    fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
+        for value in [
+            "Mme Élodie Terval et Luc Mirande",
+            "Mme Élodie Terval, pour la Société Boréale",
+            "Mme\tÉlodie Terval",
+        ] {
+            let text = format!("Comparution : {value}.");
+            let report = TxtSession::with_seed([42; 32])
+                .detect(text.as_bytes(), &mut s2_fallback(&text, &[value]))
+                .unwrap();
+            assert_eq!(report.identifier_reviews().len(), 1);
+            assert_eq!(
+                report.identifier_reviews()[0].span().slice(&text).unwrap(),
+                value
+            );
+        }
+    }
+
+    #[test]
+    fn s2_title_refinement_does_not_authorize_keeping_another_critical_range() {
+        let text = "Mme Élodie Terval signe. Référence : DP 82-2025-006.";
+        let bytes = text.as_bytes();
+        let mut engine = s2_fallback(text, &["Mme Élodie Terval"]);
+        let mut critical = entity(text, "DP 82-2025-006", "unknown");
+        critical.source = "fallback".to_owned();
+        critical.score = Some(0.0);
+        engine.0.as_mut().unwrap().entities.push(critical);
+        let session = TxtSession::with_seed([42; 32]);
+        let mut report = session.detect(bytes, &mut engine).unwrap();
+        let plan = session.prepare_review(bytes, &mut report).unwrap();
+        assert_eq!(
+            report.identifier_reviews()[0].span().slice(text).unwrap(),
+            "Élodie Terval"
+        );
+        let known = report.clone();
+        assert_eq!(
+            report.resolve_export_review(
+                bytes,
+                &plan,
+                &[ReviewDecision::Automatic, ReviewDecision::Keep],
+                &known
+            ),
+            Err(TxtError::UnmaskedCritical)
+        );
+    }
+
+    #[test]
+    fn s2_proposes_a_saved_full_name_variant_but_requires_explicit_confirmation() {
+        struct Legacy(EntitySpan);
+        impl InferenceEngine for Legacy {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                Ok(vec![self.0.clone()])
+            }
+        }
+        let mut session = TxtSession::with_seed([42; 32]);
+        let first = "Mme Élodie Terval, signataire.";
+        let row = entity(first, "Élodie Terval", "person");
+        let report = session
+            .detect(
+                first.as_bytes(),
+                &mut Legacy(EntitySpan {
+                    start: row.start,
+                    end: row.end,
+                    label: row.label,
+                    score: 0.99,
+                }),
+            )
+            .unwrap();
+        let first_result = session.rewrite(first.as_bytes(), report).unwrap();
+        let first_alias = first_result.replacement_spans()[0]
+            .output
+            .slice(std::str::from_utf8(&first_result.bytes).unwrap())
+            .unwrap();
+
+        let second = "Mme Elodie Terval, a relu.";
+        let mut report = session
+            .detect(
+                second.as_bytes(),
+                &mut s2_fallback(second, &["Mme Elodie Terval"]),
+            )
+            .unwrap();
+        let plan = session
+            .prepare_review(second.as_bytes(), &mut report)
+            .unwrap();
+        assert!(plan.proposed.is_empty());
+        let [pending] = plan.pending.as_slice() else {
+            panic!("expected one mandatory decision")
+        };
+        let [candidate] = pending.candidates.as_slice() else {
+            panic!("expected a saved owner")
+        };
+        assert!(candidate.saved && candidate.compatible);
+        assert_eq!(candidate.pseudonym, first_alias);
+        let known = report.clone();
+        report
+            .resolve_export_review(
+                second.as_bytes(),
+                &plan,
+                &[ReviewDecision::Link { candidate: 0 }],
+                &known,
+            )
+            .unwrap();
+        let result = session.rewrite(second.as_bytes(), report).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        let alias = result.replacement_spans()[0].output.slice(output).unwrap();
+        // Distinct spellings need different inverse keys, even for one owner.
+        assert_ne!(alias, first_alias);
+        let snapshot = serde_json::to_value(session.snapshot()).unwrap();
+        let [reviewed] = snapshot["reviewed"].as_array().unwrap().as_slice() else {
+            panic!("expected exactly one reviewed variant");
+        };
+        assert_eq!(reviewed["pseudonym"], alias);
+        assert!(
+            snapshot["name_bases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|base| {
+                    base["original"] == reviewed["owner"] && base["pseudonym"] == first_alias
+                })
+        );
+        assert_eq!(result.restore(output).plain_text, second);
+        assert_eq!(
+            first_result
+                .restore(std::str::from_utf8(&first_result.bytes).unwrap())
+                .plain_text,
+            first
+        );
+    }
+
+    #[test]
+    fn s2_conflicting_civil_titles_keep_same_name_in_neutral_review() {
+        let text = "Mme Camille Terval, puis M. Camille Terval, signent.";
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                bytes,
+                &mut s2_fallback(text, &["Mme Camille Terval", "M. Camille Terval"]),
+            )
+            .unwrap();
+        let plan = session.prepare_review(bytes, &mut report).unwrap();
+        assert_eq!(plan.pending.len(), 2);
+        assert!(plan.pending.iter().all(|row| row.candidates.is_empty()
+            && matches!(row.reason, super::super::ReviewReason::IdentityConflict)));
+        let known = report.clone();
+        report
+            .resolve_export_review(bytes, &plan, &[ReviewDecision::Automatic; 2], &known)
+            .unwrap();
+        let result = session.rewrite(bytes, report).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(!output.contains("Camille Terval"));
+        let [first, second] = result.replacement_spans() else {
+            panic!("expected two outputs")
+        };
+        assert_ne!(
+            first.output.slice(output).unwrap(),
+            second.output.slice(output).unwrap()
+        );
+        assert_eq!(result.restore(output).plain_text, text);
     }
 
     #[test]
