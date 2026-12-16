@@ -120,6 +120,7 @@ jobs:
           diff -rq "$RUNNER_TEMP/accept-a" "$RUNNER_TEMP/accept-b"
           python -B -m unittest discover -s benchmarks/legal-fr-acceptance-v2 -p 'test_*.py'
           python -B -m unittest discover -s benchmarks/legal-fr-acceptance -p 'test_*.py'
+          python -B benchmarks/functional-baseline/corpus.py
 
   native:
     name: Moteur Rust réel · ${{ matrix.revision }}
