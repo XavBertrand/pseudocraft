@@ -1,8 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod convergence;
 mod evaluate;
-use evaluate::{Gold, Quality, Row, category};
-use pseudocraft_engine::{Document, Kind, Source, analyze};
+use evaluate::{Gold, Quality, Row};
+use pseudocraft_engine::{
+    Document, Kind, NativeEvidence, Sensitivity, Source, analyze_with_signals,
+    business_category as category,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,6 +32,7 @@ struct ManifestDocument {
     id: String,
     sha256: String,
     ground_truth_sha256: String,
+    words: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,11 +74,69 @@ struct CapturedDocument {
     entities: Vec<Entity>,
     projected_neural: Vec<Entity>,
     neural: Vec<Entity>,
+    observations: EvidenceLedger,
     windows_examined: usize,
     neural_passes: usize,
     historical_replay: Historic,
     parity: Parity,
     timings_us: Value,
+}
+
+#[derive(Deserialize)]
+struct EvidenceLedger {
+    availability: String,
+    observations: Vec<CapturedEvidence>,
+}
+
+#[derive(Deserialize)]
+struct CapturedEvidence {
+    start: usize,
+    end: usize,
+    proposed_label: String,
+    effective_label: Option<String>,
+    native_score: Option<f64>,
+    source: String,
+    source_instance: Option<String>,
+    route: String,
+    admission: String,
+    reason: String,
+    arbitration: String,
+    reference: EvidenceReference,
+}
+
+#[derive(Deserialize)]
+struct EvidenceReference {
+    detection_result_id: String,
+    observation_id: String,
+}
+
+impl CapturedEvidence {
+    fn to_native<'a>(&self, doc: &'a Document) -> Result<NativeEvidence<'a>> {
+        let source = match self.source.as_str() {
+            "initial_detector" => Source::Neural,
+            "regex_builtin" => Source::Rule,
+            _ => return Err("unrecognized native evidence source or score domain".into()),
+        };
+        let mut observation = doc.observe(
+            doc.span(self.start, self.end)?,
+            kind(&self.proposed_label),
+            source,
+            self.native_score,
+        )?;
+        observation.label = Some(self.proposed_label.clone());
+        observation.provenance = Some(self.source.clone());
+        Ok(NativeEvidence {
+            observation,
+            effective_label: self.effective_label.clone(),
+            source_instance: self.source_instance.clone(),
+            route: self.route.clone(),
+            admission: self.admission.clone(),
+            reason: self.reason.clone(),
+            arbitration: self.arbitration.clone(),
+            result_id: self.reference.detection_result_id.clone(),
+            observation_id: self.reference.observation_id.clone(),
+        })
+    }
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -272,7 +335,12 @@ fn micros(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
 }
 
-fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
+fn run(
+    corpus: &Path,
+    capture_path: &Path,
+    comparison: bool,
+    previous: Option<&Value>,
+) -> Result<Value> {
     let total = Instant::now();
     if fs::metadata(capture_path)?.len() > 32 * 1024 * 1024 {
         return Err("capture exceeds the benchmark reader's 32 MiB limit".into());
@@ -307,6 +375,19 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     {
         return Err("unrecognized S2 pack, label schema or Linux CPU runtime".into());
     }
+    if let Some(previous) = previous
+        && (previous["report_version"] != 1
+            || previous["capture_sha256"] != sha(&capture_bytes)
+            || previous["corpus_manifest_sha256"] != sha(MANIFEST.as_bytes())
+            || previous["safety_pass"] != true
+            || !previous["documents"].as_array().is_some_and(|docs| {
+                docs.iter()
+                    .map(|d| d["id"].as_str().unwrap_or_default())
+                    .eq(DOC_IDS)
+            }))
+    {
+        return Err("previous report is not an accepted replay of the same frozen inputs".into());
+    }
     let manifest: Manifest = serde_json::from_str(MANIFEST)?;
     if !manifest.documents.iter().map(|d| d.id.as_str()).eq(DOC_IDS) {
         return Err("unrecognized frozen corpus manifest".into());
@@ -318,6 +399,8 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     let mut historical_reviews = 0;
     let mut proposed_delta = 0isize;
     let mut review_count = 0;
+    let mut convergence = convergence::Convergence::new()?;
+    let mut safety_pass = true;
     for (fixture, expected) in capture.documents.iter().zip(&manifest.documents) {
         if fixture.source_sha256 != expected.sha256 {
             return Err(format!(
@@ -346,7 +429,31 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
                 Ok(item)
             })
             .collect::<Result<Vec<_>>>()?;
-        let analysis = analyze(&doc, &observations)?;
+        if fixture.observations.availability != "complete" {
+            return Err(format!("{}: native evidence is incomplete", fixture.id).into());
+        }
+        let native = fixture
+            .observations
+            .observations
+            .iter()
+            .map(|row| row.to_native(&doc))
+            .collect::<Result<Vec<_>>>()?;
+        let raw = fixture
+            .neural
+            .iter()
+            .map(|e| {
+                let mut item = doc.observe(
+                    doc.span(e.start, e.end)?,
+                    kind(&e.label),
+                    Source::Neural,
+                    e.score,
+                )?;
+                item.label = Some(e.label.clone());
+                item.provenance = Some(e.source.clone());
+                Ok(item)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let analysis = analyze_with_signals(&doc, &observations, &native, &raw)?;
         let core_us = micros(start);
         // Gold is read only after Core V2 completes. The engine cannot access the path or oracle.
         let gold = read_gold(
@@ -357,16 +464,181 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
         )?;
         let metrics_started = Instant::now();
         let neuronal = evaluate::evaluate(&gold, fixture.projected_neural.iter().map(Entity::row));
-        let potential = evaluate::evaluate(
-            &gold,
-            analysis.mentions().iter().flat_map(|m| {
-                m.evidence.iter().map(|&i| Row {
+        let rows: Vec<_> = analysis
+            .mentions()
+            .iter()
+            .filter(|m| m.sensitivity != Sensitivity::Preserve)
+            .flat_map(|m| {
+                m.categories.iter().map(|category| Row {
                     start: m.span.start(),
                     end: m.span.end(),
-                    category: category(&fixture.entities[i].label),
+                    category,
                 })
-            }),
-        );
+            })
+            .collect();
+        let mut review_composition = BTreeMap::from([
+            ("exact_sensitive", 0usize),
+            ("inexact_sensitive_overlap", 0),
+            ("invariant_overlap", 0),
+            ("standalone_false_positive", 0),
+        ]);
+        for review in analysis.review_items() {
+            let mention = &analysis.mentions()[review.mention.0];
+            let (start, end) = (mention.span.start(), mention.span.end());
+            let kind = evaluate::review_class(&gold, start, end, &mention.categories);
+            *review_composition
+                .get_mut(kind)
+                .expect("known review class") += 1;
+        }
+        let potential = evaluate::evaluate(&gold, rows.iter().copied());
+        let baseline = fixture.entities.iter().map(Entity::row).collect::<Vec<_>>();
+        let critical_losses = evaluate::critical_losses(&gold, &baseline, &rows);
+        let upstream = fixture
+            .neural
+            .iter()
+            .chain(&fixture.entities)
+            .map(Entity::row)
+            .collect::<Vec<_>>();
+        let residual = evaluate::residual_errors(&gold, &rows, &upstream);
+        let candidate_geometry = rows
+            .iter()
+            .map(|r| (r.start, r.end))
+            .collect::<BTreeSet<_>>();
+        let previous_critical_losses = previous
+            .map(|p| -> Result<_> {
+                let last = &p["documents"][reports.len()];
+                let geometry: BTreeSet<(usize, usize)> =
+                    serde_json::from_value(last["candidate_geometry"].clone())?;
+                if geometry.is_empty() && last["core_v2_unresolved_mentions"]["predictions"] != 0 {
+                    return Err("previous report has missing candidate geometry".into());
+                }
+                let previous_rows = geometry
+                    .into_iter()
+                    .map(|(start, end)| {
+                        doc.span(start, end)?;
+                        Ok(Row {
+                            start,
+                            end,
+                            category: "",
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(evaluate::critical_losses(&gold, &previous_rows, &rows))
+            })
+            .transpose()?;
+        let preserved = analysis
+            .mentions()
+            .iter()
+            .filter(|m| m.preservation_reason.is_some())
+            .collect::<Vec<_>>();
+        let preserves: Vec<_> = preserved
+            .iter()
+            .map(|m| {
+                json!({
+                    "start":m.span.start(), "end":m.span.end(), "categories":m.categories,
+                    "documentary_evidence": m.documentary_evidence.map(|p| json!({"start":p.span.start(),"end":p.span.end(),"role":format!("{:?}",p.role)})),
+                    "reason": match m.preservation_reason {
+                        Some(pseudocraft_engine::PreservationReason::ExplicitExhibitHeading) =>
+                            "explicit_exhibit_heading",
+                        Some(pseudocraft_engine::PreservationReason::ExplicitDepartmentCode) =>
+                            "explicit_department_code",
+                        Some(pseudocraft_engine::PreservationReason::ExplicitFolioIndex) =>
+                            "explicit_folio_index",
+                        Some(pseudocraft_engine::PreservationReason::DocumentedExhibitReference) =>
+                            "documented_exhibit_reference",
+                        Some(pseudocraft_engine::PreservationReason::DocumentedValueRole) => "documented_value_role",
+                        None => unreachable!("filtered"),
+                    }
+                })
+            })
+            .collect();
+        let intersects_preserved = |start, end| {
+            preserved
+                .iter()
+                .any(|m| start < m.span.end() && m.span.start() < end)
+        };
+        let suspect_historical_intersections = fixture
+            .historical_replay
+            .automatic
+            .iter()
+            .filter(|row| intersects_preserved(row.start, row.end))
+            .count();
+        let sensitive_preserved = gold
+            .spans
+            .iter()
+            .filter(|row| row.status == "sensitive" && intersects_preserved(row.start, row.end))
+            .count();
+        let dossier_safety_pass = critical_losses.is_empty()
+            && previous_critical_losses.as_ref().is_none_or(Vec::is_empty)
+            && sensitive_preserved == 0
+            && suspect_historical_intersections == 0;
+        safety_pass &= dossier_safety_pass;
+        let protection_mandates = analysis.mentions().iter()
+            .filter_map(|m| m.protection_reason.map(|reason| json!({
+                "start":m.span.start(), "end":m.span.end(), "categories":m.categories,
+                "reason":match reason {
+                    pseudocraft_engine::ProtectionReason::PublishedEmailRule => "published_email_rule"
+                },
+            }))).collect::<Vec<_>>();
+        let category_arbitrations = analysis
+            .mentions()
+            .iter()
+            .filter_map(|m| {
+                m.category_reason.map(|reason| {
+                    json!({
+                        "start":m.span.start(), "end":m.span.end(), "categories": m.categories,
+                        "reason":match reason {
+                            pseudocraft_engine::CategoryReason::CorroboratedPaymentCard =>
+                                "corroborated_payment_card"
+                        },
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        let boundary_competitions = analysis
+            .mentions()
+            .iter()
+            .filter_map(|m| {
+                m.boundary_competition.map(|b| json!({
+                "previous_start": b.previous.start(), "previous_end": b.previous.end(),
+                "competing_start": b.complementary.start(), "competing_end": b.complementary.end(),
+                "start":m.span.start(), "end":m.span.end(), "reason":"local_inverted_addressee"
+            }))
+            })
+            .collect::<Vec<_>>();
+        let proposal_decisions = analysis.mentions().iter().filter_map(|m| m.proposal.as_ref().map(|p| json!({
+            "span":[m.span.start(),m.span.end()], "categories": m.categories,
+            "previous":p.previous.map(|s| [s.start(),s.end()]), "reason":format!("{:?}",p.reason),
+            "raw_indices": m.corroborated_raw_indices,
+            "corroboration": p.corroboration.map(|c| json!({
+                "source_type":"document_grammar", "source_occurrence":[c.source.occurrence.start(),c.source.occurrence.end()],
+                "source_kernel":[c.source.kernel.start(),c.source.kernel.end()],
+                "target_occurrence":[c.target.occurrence.start(),c.target.occurrence.end()],
+                "target_kernel":[c.target.kernel.start(),c.target.kernel.end()]
+            })),
+            "documentary_spans":p.documentary_spans.iter().map(|s| [s.start(),s.end()]).collect::<Vec<_>>(),
+        }))).collect::<Vec<_>>();
+        let nominations = analysis
+            .mentions()
+            .iter()
+            .filter_map(|m| {
+                m.nominative_validation.map(|v| {
+                    json!({
+                        "previous_start":v.title_inclusive.start(), "start":m.span.start(),
+                        "end":m.span.end(), "reason":"civil_title_before_valid_nominative"
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        let corroborated_recoveries = analysis.mentions().iter()
+            .filter(|m| !m.corroborated_raw_indices.is_empty() && m.proposal.is_none())
+            .map(|m| json!({"start":m.span.start(), "end":m.span.end(), "category":"person",
+                "raw_indices":m.corroborated_raw_indices,"reason":"documentary_nominal_corroboration"}))
+            .collect::<Vec<_>>();
+        let initial_extensions = analysis.mentions().iter().filter_map(|m| m.initial_extension.map(|e| json!({
+            "original_start":e.original_surname.start(),
+            "start":m.span.start(), "end":m.span.end(), "reason":"local_initial_before_admitted_surname"
+        }))).collect::<Vec<_>>();
         let stats = analysis.stats();
         review_count += stats.unresolved_reviews;
         let historic = &fixture.historical_replay;
@@ -386,9 +658,18 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
         });
         if let Some(review_count) = historic.review_count {
             historical_reviews += review_count;
-            proposed_delta +=
-                isize::try_from(stats.unresolved_reviews)? - isize::try_from(review_count)?;
+            // This field belongs to the frozen historical comparison. The
+            // current iteration delta lives in convergence.review instead.
+            proposed_delta += isize::try_from(convergence.foundation_rows(&fixture.id)?)?
+                - isize::try_from(review_count)?;
         }
+        convergence.record(
+            &fixture.id,
+            expected.words,
+            &analysis,
+            &potential,
+            historic.review_count,
+        )?;
         let doc_delta = historic_quality.as_ref().map(|h| {
             json!({
                 "exact_matches":potential.exact_matches as i64 - h.exact_matches as i64,
@@ -401,6 +682,15 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
             "projected_neural_candidates": neuronal,
             "core_v2_unresolved_mentions": potential,
             "reference_sensitive_mentions": potential.reference,
+            "candidate_geometry":candidate_geometry,
+            "residual_sensitive_errors":residual,
+            "identity_oracle_inventory": {
+                "person":evaluate::identity_oracle(&gold, "person"),
+                "organization":evaluate::identity_oracle(&gold, "organization"),
+            },
+            "safety_pass":dossier_safety_pass,
+            "critical_coverage_loss_vs_foundation": critical_losses,
+            "critical_coverage_loss_vs_previous": previous_critical_losses,
             "native_evidence_rows_before_s2_projection": fixture.neural.len(),
             "gliner2_windows":fixture.windows_examined,
             "historic_replay_pre_review": {
@@ -416,8 +706,9 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
             "core_v2": {
                 "observations":stats.observations, "mentions":stats.mentions,
                 "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
+                "review_composition":review_composition,
                 "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
-                "business_admission":null, "identity_coherence":null, "review_gestures":null,
+                "business_admission":{"preserved":preserves,"historical_automatic_intersections":suspect_historical_intersections,"sensitive_intersections":sensitive_preserved,"initial_extensions":initial_extensions,"boundary_competitions":boundary_competitions,"proposals":proposal_decisions,"category_arbitrations":category_arbitrations,"nominative_validations":nominations,"corroborated_recoveries":corroborated_recoveries,"protection_mandates":protection_mandates}, "identity_coherence":null, "review_gestures":null,
                 "sensitive_protected":null, "critical_residual":null,
                 "preservation_after_rewrite":null, "restored_exact":null,
                 "after_synthetic_review":null, "runtime_us":core_us
@@ -448,8 +739,16 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
     } else {
         Value::Null
     };
+    let candidate_totals = sum(candidates.iter());
+    let convergence = convergence.finish(
+        &candidate_totals,
+        (historical_candidates.len() == DOC_IDS.len()).then_some(historical_reviews),
+    )?;
     Ok(json!({
         "report_version":1,
+        "safety_pass":safety_pass,
+        "compared_previous":previous.is_some(),
+        "convergence":convergence,
         "scope":"synthetic TXT / deterministic shadow, not qualification or export",
         "capture_sha256":sha(&capture_bytes),
         "corpus_manifest_sha256":sha(MANIFEST.as_bytes()),
@@ -457,7 +756,7 @@ fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
         "detector_profile":capture.profile,
         "model_provenance":capture.model_provenance,
         "projected_neural_candidates":sum(neural.iter()),
-        "core_v2_unresolved_mentions":sum(candidates.iter()),
+        "core_v2_unresolved_mentions":candidate_totals,
         "core_v2_unresolved_review_items":review_count,
         "historic_replay_pre_review": {
             "measured_documents":historical_candidates.len(),
@@ -488,11 +787,32 @@ fn main() -> Result<()> {
     let capture = args
         .next()
         .map_or_else(|| PathBuf::from(DEFAULT_CAPTURE), PathBuf::from);
-    if args.next().is_some() {
-        return Err("usage: pseudocraft-bench replay|compare [corpus-dir] [capture.json]".into());
-    }
-    let report = run(&corpus, &capture, comparison)?;
+    let previous = if let Some(flag) = args.next() {
+        if flag != "--previous" {
+            return Err("expected optional --previous <previous-report.json>".into());
+        }
+        let path = PathBuf::from(args.next().ok_or("missing previous report path")?);
+        if args.next().is_some() {
+            return Err("too many arguments".into());
+        }
+        Some(serde_json::from_slice(&fs::read(path)?)?)
+    } else {
+        None
+    };
+    let report = run(&corpus, &capture, comparison, previous.as_ref())?;
+    convergence::print_table(&report["convergence"]);
     println!("{}", serde_json::to_string_pretty(&report)?);
+    if report["safety_pass"] != true {
+        let rejected = report["documents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|doc| doc["safety_pass"] == false)
+            .filter_map(|doc| doc["id"].as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!("privacy gate rejected: {rejected}; full diagnostic on stdout").into());
+    }
     Ok(())
 }
 
@@ -516,6 +836,10 @@ mod tests {
             }],
             projected_neural: vec![],
             neural: vec![],
+            observations: EvidenceLedger {
+                availability: "complete".into(),
+                observations: vec![],
+            },
             windows_examined: 1,
             neural_passes: 1,
             historical_replay: Historic {
