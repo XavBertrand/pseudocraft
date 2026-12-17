@@ -100,7 +100,8 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
             # Never copy stdout, exception messages, paths, or document content.
             try {
                 $diagnostics = @(Get-Content -LiteralPath $probeLog | Where-Object {
-                    $_ -cmatch '^PC_DIAG (button|type|locate|click|dialog|script|start|stop|legal_exercise|probe) (begin|ok|error) (none|Failure|RuntimeError|TimeoutError|OSError|ValueError|KeyError|TypeError|ProductFailure|other) (none|http_[0-9]{3}_(no_such_element|stale_element_reference|element_click_intercepted|invalid_argument|invalid_session_id|unknown_error|element_not_interactable|timeout)) (none_0|cache_[0-9]+|legal_[0-9]+|driver_[0-9]+)$'
+                    $_ -cmatch '^PC_DIAG (button|type|locate|click|dialog|script|start|stop|legal_exercise|probe) (begin|ok|error) (none|Failure|RuntimeError|TimeoutError|OSError|ValueError|KeyError|TypeError|ProductFailure|other) (none|http_[0-9]{3}_(no_such_element|stale_element_reference|element_click_intercepted|invalid_argument|invalid_session_id|unknown_error|element_not_interactable|timeout)) (none_0|cache_[0-9]+|legal_[0-9]+|driver_[0-9]+)$' -or
+                    $_ -cmatch '^PC_STATE (identity|card|other) [01]{5}$'
                 })
                 if ($diagnostics.Count) {
                     $diagnostics | Set-Content -LiteralPath "target/legal-v1-diagnostic-$Phase.txt" -Encoding ascii
