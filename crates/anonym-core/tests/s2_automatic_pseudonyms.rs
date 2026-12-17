@@ -1,0 +1,313 @@
+use anonym_core::{
+    inference::{
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+        NemoProfile,
+    },
+    txt::{Category, DetectionReport, DetectionSource, TxtError, TxtSession},
+};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fs, path::PathBuf};
+
+struct Replay(Option<NemoOutput>);
+
+impl InferenceEngine for Replay {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        panic!("this fixture must use final NeMo observations")
+    }
+
+    fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        Ok(self.0.take())
+    }
+}
+
+fn detect(session: &TxtSession, text: &str, mentions: &[(&str, &str, f64)]) -> DetectionReport {
+    let mut end = 0;
+    let entities = mentions
+        .iter()
+        .map(|&(surface, label, score)| {
+            let start = end + text[end..].find(surface).unwrap();
+            end = start + surface.len();
+            NemoEntity {
+                start,
+                end,
+                label: label.into(),
+                source: "fallback".into(),
+                score: Some(score),
+            }
+        })
+        .collect();
+    session
+        .detect(
+            text.as_bytes(),
+            &mut Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                entities,
+                evidence: Default::default(),
+            })),
+        )
+        .unwrap()
+}
+
+#[test]
+fn civil_title_anchors_full_name_and_its_repeated_spelling() {
+    let input = "Mme Élodie Varnel signe. Élodie Varnel répond. Courriel : preuve@example.invalid. Montant : 6,40 €. Audience le 12 janvier 2024.\r\n";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        input,
+        &[
+            ("Mme Élodie Varnel", "person_name", 0.0),
+            ("Élodie Varnel", "person_name", 0.0),
+        ],
+    );
+    assert!(report.identifier_reviews().is_empty());
+    let result = session.rewrite(input.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&result.bytes).unwrap();
+    let people: Vec<_> = result
+        .replacement_spans()
+        .iter()
+        .filter(|item| &input[item.source.start..item.source.end] == "Élodie Varnel")
+        .map(|item| &rendered[item.output.start..item.output.end])
+        .collect();
+    assert_eq!(people.len(), 2);
+    assert_eq!(people[0], people[1]);
+    assert!(rendered.starts_with("Mme "));
+    assert!(!rendered.contains("Élodie Varnel"));
+    assert!(!rendered.contains("preuve@example.invalid"));
+    assert!(rendered.contains("6,40 €"));
+    assert!(rendered.contains("12 janvier 2024"));
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        input.as_bytes()
+    );
+}
+
+#[test]
+fn historical_spelling_variant_shares_the_established_owner() {
+    let input = "Mme Élodie Varnel signe. Elodie Varnel répond.";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        input,
+        &[
+            ("Élodie Varnel", "person_name", 0.95),
+            ("Elodie Varnel", "person_name", 0.80),
+        ],
+    );
+    assert!(report.identifier_reviews().is_empty());
+    let plan = session
+        .prepare_review(input.as_bytes(), &mut report.clone())
+        .unwrap();
+    assert_eq!(plan.proposed[0].group, plan.proposed[1].group);
+    let output = session.rewrite(input.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    assert_eq!(
+        session.restore(rendered).plain_text.as_bytes(),
+        input.as_bytes()
+    );
+}
+
+#[test]
+fn a_reopened_dossier_keeps_an_already_assigned_owner_for_a_spelling_variant() {
+    let first = "Mme Elodie Varnel signe.";
+    let next = "Mme Élodie Varnel signe. Elodie Varnel répond.";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(&session, first, &[("Elodie Varnel", "person_name", 0.95)]);
+    let output = session.rewrite(first.as_bytes(), report).unwrap();
+    let old = output.replacement_spans()[0].output;
+    let old = &output.bytes[old.start..old.end];
+    let mut reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    let report = detect(
+        &reopened,
+        next,
+        &[
+            ("Élodie Varnel", "person_name", 0.95),
+            ("Elodie Varnel", "person_name", 0.95),
+        ],
+    );
+    assert!(report.identifier_reviews().is_empty());
+    let output = reopened.rewrite(next.as_bytes(), report).unwrap();
+    assert_eq!(output.replacement_spans().len(), 2);
+    let repeated = output.replacement_spans()[1].output;
+    assert_eq!(&output.bytes[repeated.start..repeated.end], old);
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        next.as_bytes()
+    );
+}
+
+#[test]
+fn conflicting_titles_coordinated_homonyms_and_unanchored_names_require_review() {
+    for (input, a, b) in [
+        (
+            "Mme Alex Varnel signe. M. Alex Varnel répond.",
+            "Alex Varnel",
+            "Alex Varnel",
+        ),
+        (
+            "Mme Élodie Varnel et Mme Elodie Varnel signent.",
+            "Élodie Varnel",
+            "Elodie Varnel",
+        ),
+        (
+            "Mme Alex Varnel et Mme Alex Varnel signent.",
+            "Alex Varnel",
+            "Alex Varnel",
+        ),
+        (
+            "Alex Varnel signe. Alex Varnel répond.",
+            "Alex Varnel",
+            "Alex Varnel",
+        ),
+    ] {
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = detect(
+            &session,
+            input,
+            &[(a, "person_name", 0.95), (b, "person_name", 0.95)],
+        );
+        assert_eq!(report.identifier_reviews().len(), 2);
+        assert!(matches!(
+            session.rewrite(input.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+    }
+}
+
+#[test]
+fn a_shared_surname_does_not_establish_a_partial_mention_owner() {
+    let input = "Mme Alice Varnel signe. M. Luc Varnel répond. Varnel revient.";
+    let session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        input,
+        &[
+            ("Alice Varnel", "person_name", 0.95),
+            ("Luc Varnel", "person_name", 0.95),
+            ("Varnel", "last_name", 0.99),
+        ],
+    );
+    assert_eq!(report.identifier_reviews().len(), 1);
+    let plan = session
+        .prepare_review(input.as_bytes(), &mut report.clone())
+        .unwrap();
+    let groups: Vec<_> = plan
+        .proposed
+        .iter()
+        .filter_map(|row| row.pseudonym.as_ref().map(|_| row.group))
+        .collect();
+    assert_eq!(groups.len(), 2);
+    assert_ne!(groups[0], groups[1]);
+}
+
+#[test]
+#[ignore = "requires the pinned public ACC V2 capture materialized by benchmarks/core-v2/run.py"]
+fn measure_automatic_people_on_public_panel() {
+    let root = PathBuf::from(std::env::var_os("PSEUDOCRAFT_IDENTITY_REPLAY").unwrap());
+    let bytes = fs::read(root.join("s2-acceptance-v2.json")).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&bytes)),
+        "ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9"
+    );
+    let capture: Value = serde_json::from_slice(&bytes).unwrap();
+    let panel: Value = serde_json::from_str(include_str!(
+        "../../../benchmarks/functional-baseline/expected.json"
+    ))
+    .unwrap();
+    let docs = capture["documents"].as_array().unwrap();
+    assert_eq!(docs.len(), 6);
+    for (index, doc) in docs.iter().enumerate() {
+        let id = format!("ACC-{:02}", index + 1);
+        assert_eq!(doc["id"], id);
+        let source = fs::read(root.join(format!("corpus/{id}.txt"))).unwrap();
+        assert_eq!(
+            doc["source_sha256"],
+            format!("{:x}", Sha256::digest(&source))
+        );
+        let annotation = fs::read(root.join(format!("corpus/{id}.json"))).unwrap();
+        assert_eq!(panel["documents"][index]["id"], id);
+        assert_eq!(
+            panel["documents"][index]["annotation_sha256"],
+            format!("{:x}", Sha256::digest(&annotation))
+        );
+        let gold: Value = serde_json::from_slice(&annotation).unwrap();
+        let session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                &source,
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    entities: doc["entities"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| NemoEntity {
+                            start: row["start"].as_u64().unwrap() as usize,
+                            end: row["end"].as_u64().unwrap() as usize,
+                            label: row["label"].as_str().unwrap().into(),
+                            source: row["source"].as_str().unwrap().into(),
+                            score: row["score"].as_f64(),
+                        })
+                        .collect(),
+                    evidence: serde_json::from_value(doc["observations"].clone()).unwrap(),
+                })),
+            )
+            .unwrap();
+        let plan = session.prepare_review(&source, &mut report).unwrap();
+        let mut groups = BTreeMap::<_, Vec<&str>>::new();
+        let (mut automatic, mut unmatched, mut preserved) = (0, 0, 0);
+        for (item, proposed) in report.entities.iter().zip(&plan.proposed) {
+            if item.category() != Category::Person
+                || item.source() != DetectionSource::Nemo
+                || proposed.pseudonym.is_none()
+            {
+                continue;
+            }
+            automatic += 1;
+            let span = item.span();
+            let annotations = gold["spans"].as_array().unwrap();
+            preserved += usize::from(annotations.iter().any(|g| {
+                g["status"] == "preserve"
+                    && g["start"].as_u64().unwrap() < span.end as u64
+                    && g["end"].as_u64().unwrap() > span.start as u64
+            }));
+            let owner = annotations
+                .iter()
+                .find(|g| {
+                    g["status"] == "sensitive" && g["start"] == span.start && g["end"] == span.end
+                })
+                .and_then(|g| g["identity"].as_str());
+            if let Some(owner) = owner {
+                groups.entry(proposed.group).or_default().push(owner);
+            } else {
+                unmatched += 1;
+            }
+        }
+        let (mut same, mut distinct) = (0, 0);
+        for members in groups.values() {
+            for (index, left) in members.iter().enumerate() {
+                for right in &members[index + 1..] {
+                    if left == right {
+                        same += 1;
+                    } else {
+                        distinct += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "{id} pending={} auto={automatic} unscored={unmatched} preserve={preserved} same={same} distinct={distinct}",
+            plan.pending.len()
+        );
+        assert_eq!(distinct, 0, "{id} incorrect automatic owner pairs");
+        assert_eq!(
+            preserved, 0,
+            "{id} automatic changes on annotated preserved text"
+        );
+    }
+}
