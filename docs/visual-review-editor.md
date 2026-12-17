@@ -1,4 +1,4 @@
-# Éditeur de substitutions : associations, affichage et validation
+codex# Éditeur de substitutions : associations, affichage et validation
 
 La carte présente la mention source à gauche et le remplacement à droite. Les
 courbes convergent vers l’alias canonique ; le contexte et le survol indiquent le
