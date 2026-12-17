@@ -241,7 +241,7 @@ pub(super) fn detect_with_history(
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
     if let Some(output) = model.final_nemo_entities(text)? {
-        return super::nemo_adapter::integrate(
+        let mut report = super::nemo_adapter::integrate(
             input,
             text,
             output,
@@ -249,7 +249,11 @@ pub(super) fn detect_with_history(
             identifier_reviews,
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
-        );
+        )?;
+        if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
+            super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
+        }
+        return Ok(report);
     }
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
