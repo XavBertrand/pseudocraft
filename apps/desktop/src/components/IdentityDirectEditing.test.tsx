@@ -146,3 +146,36 @@ it("folds a large batch of repeats but keeps the same spelling under distinct ow
   expect(map.getByRole("button", { name: "MARTEL : 50 occurrences" })).toBeTruthy();
   expect(map.getByText(/350 substitutions actives/)).toBeTruthy();
 });
+
+it("finds a late page and alias among 350 mentions while preserving selection", () => {
+  const values = Array.from({ length: 350 }, (_, index) => `Personne ${index}`);
+  const source = values.join("\n");
+  let start = 0;
+  const synthetic = values.map((value, index): MapRow => {
+    const from = start;
+    start += value.length + 1;
+    return {
+      ...rows[0], key: String(index), span: { start: from, end: from + value.length },
+      units: [from, from + value.length], value, page: index + 1,
+      target: index < 175 ? first : second,
+      replacement: index < 175 ? "Élise" : "Martin",
+      ...(index === 349 ? { decision: true, status: "pending" as const, exportState: "pending" as const } : {}),
+    };
+  });
+  render(<IdentityMap aliases={aliases} rows={synthetic} text={source} disabled={false} english={false}
+    undo={false} redo={false} onUndo={noop} onRedo={noop} onLink={noop} onExclude={noop} onRestore={noop} onAdd={noop}
+    onAddBatch={noop} onOriginal={noop} onAlias={noop} onFocusMention={noop} categoryLabels={categories} />);
+  const map = within(screen.getByRole("region", { name: "Carte des identités" }));
+  const search = map.getByLabelText("Rechercher une mention");
+  fireEvent.change(search, { target: { value: "349" } });
+  const late = map.getByRole("button", { name: /^Personne 348/ });
+  fireEvent.click(late);
+  expect(late.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.change(search, { target: { value: "Élise Mirot" } });
+  expect(map.getByRole("button", { name: /^Personne 0/ })).toBeTruthy();
+  fireEvent.change(search, { target: { value: "349" } });
+  expect(map.getByRole("button", { name: /^Personne 348/ }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(map.getByRole("button", { name: "À décider (1)" }));
+  expect(map.getByRole("button", { name: /^Personne 349/ })).toBeTruthy();
+  expect(map.queryByRole("button", { name: /^Personne 348/ })).toBeNull();
+});
