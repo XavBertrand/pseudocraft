@@ -194,8 +194,9 @@ impl DetectionReport {
                 kept.insert(item.span());
             }
         }
-        let (verified, suspicious) = rules::account_identifiers(text);
-        let protected = ProtectedRanges::find(text);
+        let iban_splits = rules::iban_amount_boundaries(text)?;
+        let (verified, suspicious) = rules::account_identifiers(text, &iban_splits);
+        let protected = ProtectedRanges::find_with_iban_splits(text, &iban_splits);
         let mut required: Vec<_> = verified
             .iter()
             .chain(&suspicious)

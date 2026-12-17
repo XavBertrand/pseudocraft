@@ -1357,39 +1357,282 @@ mod tests {
         );
     }
 
-    // Existing defect, tracked separately from adoption of the default profile
-    // policy. Run explicitly; a clean nominal suite cannot qualify this case.
     #[test]
-    #[ignore = "Known baseline defect: ambiguous numeric continuation of explicit IBAN"]
     fn s2_monetary_policy_unseparated_iban_and_amount_must_not_export_clear_iban() {
         let iban = "FR76 3000 6000 0112 3456 7890 189";
+        for (separator, amount) in [
+            (" ", "100 EUR"),
+            (" ", "100€"),
+            (" ", "1 234,56 EUR"),
+            ("\u{202f}", "150,20 €"),
+            ("\u{a0}", "500 euros"),
+            ("\u{2003}", "200 USD"),
+            ("\t", "100 EUR"),
+            (" ; ", "100 EUR"),
+            ("\r\n", "100 EUR"),
+            (" ", "EUR 100"),
+            (" ", "CHF 500"),
+            (" ", "€ 100"),
+            (" ", "-50,25 €"),
+            (" ", "100 EUR. Suite de la procédure"),
+        ] {
+            let input = format!("IBAN : {iban}{separator}{amount}");
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session
+                .detect(
+                    input.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![],
+                    })),
+                )
+                .unwrap_or_else(|e| panic!("{input}: {e:?}"));
+            let known = report.clone();
+            assert!(
+                known
+                    .entities
+                    .iter()
+                    .any(|d| d.category() == Category::Iban
+                        && d.span().slice(&input).unwrap() == iban),
+                "{input}"
+            );
+            let plan = session
+                .prepare_review(input.as_bytes(), &mut report)
+                .unwrap();
+            assert!(plan.pending.is_empty(), "{input}");
+            report
+                .resolve_export_review(input.as_bytes(), &plan, &[], &known)
+                .unwrap();
+            let output = session.rewrite(input.as_bytes(), report).unwrap();
+            let written = std::str::from_utf8(&output.bytes).unwrap();
+            assert!(!written.contains(iban), "{input}");
+            assert!(written.starts_with("IBAN : "));
+            assert!(
+                written.ends_with(&format!("{separator}{amount}")),
+                "{input}: {written}"
+            );
+            assert_eq!(output.substitution_count, 1, "{input}");
+            assert_eq!(
+                output.restore(written).plain_text.as_bytes(),
+                input.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn s2_iban_amount_ambiguous_continuations_fail_closed() {
+        let iban = "FR76 3000 6000 0112 3456 7890 189";
+        for tail in [
+            "100 EUR",
+            "EUR100",
+            "€100",
+            ",50 EUR",
+            "-100 EUR",
+            " 100 12 EUR",
+            " 100,123 EUR",
+            " 100 EURX",
+            " 100",
+            " 100 EUR 200",
+        ] {
+            let input = format!("IBAN : {iban}{tail}");
+            let session = TxtSession::with_seed([42; 32]);
+            let result = session.detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![],
+                })),
+            );
+            assert!(matches!(result, Err(TxtError::UnmaskedCritical)), "{input}");
+        }
+        let invalid = "IBAN : FR75 3000 6000 0112 3456 7890 189 100 EUR";
+        let session = TxtSession::with_seed([42; 32]);
+        assert!(matches!(
+            session.detect(
+                invalid.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![]
+                }))
+            ),
+            Err(TxtError::UnmaskedCritical)
+        ));
+    }
+
+    #[test]
+    fn s2_iban_amount_proven_split_cannot_be_removed_from_an_old_plan() {
         let input = "IBAN : FR76 3000 6000 0112 3456 7890 189 100 EUR";
         let mut session = TxtSession::with_seed([42; 32]);
-        let result = session.detect(
-            input.as_bytes(),
-            &mut Replay(Some(NemoOutput {
-                profile: NemoProfile::ExperimentalS2,
-                llm_enabled: false,
-                evidence: Default::default(),
-                entities: vec![],
-            })),
-        );
-        // If safe separation is not proved, a blocked export is acceptable.
-        let Ok(mut report) = result else { return };
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![],
+                })),
+            )
+            .unwrap();
+        report.entities.clear();
+        report.export_guard.clear();
         let known = report.clone();
-        let Ok(plan) = session.prepare_review(input.as_bytes(), &mut report) else {
-            return;
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(
+            report.resolve_export_review(input.as_bytes(), &plan, &[], &known),
+            Err(TxtError::UnmaskedCritical)
+        );
+        assert!(matches!(
+            session.rewrite(input.as_bytes(), report),
+            Err(TxtError::UnmaskedCritical)
+        ));
+    }
+
+    #[test]
+    fn s2_iban_amount_both_filters_are_independently_addressed() {
+        let iban = "FR76 3000 6000 0112 3456 7890 1 89";
+        let input = format!("IBAN : {iban} 100 EUR");
+        let span = ByteSpan {
+            start: 7,
+            end: 7 + iban.len(),
         };
-        let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
-        if report
-            .resolve_export_review(input.as_bytes(), &plan, &decisions, &known)
-            .is_ok()
-        {
-            if let Ok(output) = session.rewrite(input.as_bytes(), report) {
-                let written = std::str::from_utf8(&output.bytes).unwrap();
-                assert!(!written.contains(iban), "known IBAN exported clear");
-            }
-        }
+        // This grouping forces the legacy monetary regex to overlap the
+        // actual IBAN tail. Only the checksum-proven split releases that prefix
+        // from the monetary preservation range, not from other safety rules.
+        assert!(ProtectedRanges::find(&input).overlaps(span));
+        let splits = super::super::rules::iban_amount_boundaries(&input).unwrap();
+        assert_eq!(splits, vec![span]);
+        assert!(!ProtectedRanges::find_with_iban_splits(&input, &splits).overlaps(span));
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![],
+                })),
+            )
+            .unwrap();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        report
+            .resolve_export_review(input.as_bytes(), &plan, &[], &known)
+            .unwrap();
+        let output = session.rewrite(input.as_bytes(), report).unwrap();
+        let written = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(!written.contains(iban));
+        assert!(written.ends_with(" 100 EUR"));
+        assert_eq!(
+            output.restore(written).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+    }
+
+    #[test]
+    fn s2_iban_amount_shared_currency_without_separate_number_blocks() {
+        let input = "IBAN : FR76 3000 6000 0112 3456 7890 1 89 EUR";
+        let span = ByteSpan {
+            start: 7,
+            end: input.find(" EUR").unwrap(),
+        };
+        assert!(ProtectedRanges::find(input).overlaps(span));
+        let session = TxtSession::with_seed([42; 32]);
+        assert!(matches!(
+            session.detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![]
+                }))
+            ),
+            Err(TxtError::UnmaskedCritical)
+        ));
+    }
+
+    #[test]
+    fn s2_iban_amount_wrong_monetary_label_cannot_release_verified_account() {
+        let input = "IBAN : FR76 3000 6000 0112 3456 7890 189 100 EUR";
+        let iban = "FR76 3000 6000 0112 3456 7890 189";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![entity(
+                        input,
+                        "FR76 3000 6000 0112 3456 7890 189 100 EUR",
+                        "monetary_amount",
+                    )],
+                })),
+            )
+            .unwrap();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert!(plan.pending.is_empty());
+        report
+            .resolve_export_review(input.as_bytes(), &plan, &[], &known)
+            .unwrap();
+        let output = session.rewrite(input.as_bytes(), report).unwrap();
+        let written = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(!written.contains(iban));
+        assert!(written.ends_with(" 100 EUR"));
+        assert_eq!(
+            output.restore(written).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+    }
+
+    #[test]
+    fn s2_iban_amount_no_new_mask_on_ordinary_amounts() {
+        let input = "Total : 1\u{202f}234,56 EUR ; indemnité 100 € ; GBP 225 ; référence 3000 6000 0112 3456 7890 189.";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![],
+                })),
+            )
+            .unwrap();
+        assert!(report.entities.is_empty() && report.identifier_reviews().is_empty());
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        report
+            .resolve_export_review(input.as_bytes(), &plan, &[], &known)
+            .unwrap();
+        let output = session.rewrite(input.as_bytes(), report).unwrap();
+        assert_eq!(output.bytes, input.as_bytes());
+        assert_eq!(
+            output
+                .restore(std::str::from_utf8(&output.bytes).unwrap())
+                .plain_text
+                .as_bytes(),
+            input.as_bytes()
+        );
     }
 
     #[test]

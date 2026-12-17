@@ -314,6 +314,17 @@ impl TxtSession {
         }
 
         report.verify_export_coverage()?;
+        // Direct rewrite (including an old report) must not bypass the new
+        // ambiguity guard or omit a checksum-proven independent IBAN.
+        for span in super::rules::iban_amount_boundaries(text)? {
+            if !report
+                .entities
+                .iter()
+                .any(|d| d.category() == Category::Iban && d.span() == span)
+            {
+                return Err(TxtError::UnmaskedCritical);
+            }
+        }
 
         let dictionary = &self.revision.dictionary;
         if !report.reviewed_aliases.is_empty() {

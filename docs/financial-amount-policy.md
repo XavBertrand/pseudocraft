@@ -33,15 +33,27 @@ géométrie et les états de protection, les obligations de revue, la sortie
 réécrite et sa restauration byte-à-byte. Ils ne constituent pas une
 qualification native Windows ou de la détection neuronale réelle.
 
-Limite préexistante à traiter séparément : lorsqu'un IBAN numérique est suivi
-d'un montant sans séparateur, la détection déterministe peut refuser la plage
-comme prolongement numérique et aucun autre indice ne reconstitue l'IBAN.
-Le témoin synthétique
-`s2_monetary_policy_unseparated_iban_and_amount_must_not_export_clear_iban`
-est marqué ignoré dans la suite nominale car il échoue sur cette base.
-Le lancer explicitement avec `-- --ignored`. Une réussite nominale ne
-qualifie pas cette anomalie ; ne pas retirer le témoin sans correction ou
-arbitrage explicite. Les cas comprenant un identifiant suivi d'un suffixe de
-devise ambigu ne doivent pas être convertis en un filtrage générique des
-identifiants. Le correctif de cette frontière relève d'une qualification
-de sûreté distincte, pas d'une modification du profil monétaire.
+## Frontière IBAN / montant adjacent
+
+Le jalon de sûreté suivant la formalisation traite une omission historique :
+une continuation numérique faisait rejeter le candidat IBAN, et une plage
+monétaire lexicale pouvait également recouvrir ses derniers chiffres. Le
+contrôle de publication reprenait ce même filtrage.
+
+La séparation est désormais admise seulement pour un IBAN de longueur et
+structure nationales inchangées, checksum mod 97 valide, bornes UTF-8 et
+séparateur horizontal, suivi d'un montant lexical complet avec devise explicite.
+La preuve ne retire que les octets IBAN de l'exclusion monétaire ; les autres
+gardes restent inchangés. Les cas classiques séparés, y compris les IBAN
+français formellement complets à clé invalide historiquement masqués, conservent
+leurs règles d'origine. Une continuation numérique ambiguë dans un champ IBAN
+ou après un préfixe checksum-valide délimité est bloquée, sans masquer un
+préfixe arbitrairement tronqué. Le contrôle est rejoué lors de l'approbation et
+avant la réécriture directe, y compris pour un ancien plan.
+
+Le témoin précédemment ignoré est actif : il vérifie un IBAN masqué, montant et
+séparateurs inchangés, restauration exacte. Des contrastes contrôlent les
+espaces Unicode, devises, absence de séparateur, prolongements numériques,
+checksum erroné, faux libellé monétaire, retrait d'une protection et montants
+ordinaires. Toutes les fixtures sont fictives ; pas de nouvelle inférence.
+Le traitement ne s'étend ni aux SIREN, ni aux NIR, ni à d'autres identifiants.

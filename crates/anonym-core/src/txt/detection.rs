@@ -114,10 +114,12 @@ pub(super) fn detect_with_history(
 ) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
-    let protected = ProtectedRanges::find(text);
+    let iban_splits = rules::iban_amount_boundaries(text)?;
+    let protected = ProtectedRanges::find_with_iban_splits(text, &iban_splits);
     let mut observations = ObservationRegistry::default();
     let mut candidates = rules::detections_observed(text, Some(&mut observations));
-    let (mut verified_identifiers, mut identifier_reviews) = rules::account_identifiers(text);
+    let (mut verified_identifiers, mut identifier_reviews) =
+        rules::account_identifiers(text, &iban_splits);
     for (items, admission) in [
         (&verified_identifiers, Admission::Accepted),
         (&identifier_reviews, Admission::ReviewRequired),
