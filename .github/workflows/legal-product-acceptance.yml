@@ -233,6 +233,14 @@ jobs:
           path: engine/target/legal-acceptance-webview.json
           if-no-files-found: warn
           retention-days: 30
+      - name: Archive fixed technical probe diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: legal-v1-probe-diagnostics
+          path: engine/target/legal-v1-diagnostic-*.txt
+          if-no-files-found: warn
+          retention-days: 30
 
   infrastructure:
     name: Qualification infrastructure · v1

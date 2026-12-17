@@ -95,6 +95,19 @@ function Invoke-CacheProbe([string[]]$Arguments, [string]$Phase) {
     Write-Host ('Cache bootstrap: ' + ($result | Select-Object spec_read,same_sid,administrator,integrity,uac,same_profile,profile_readable,files,python,exit_code | ConvertTo-Json -Compress))
     $probeLog = Join-Path $phaseDirectory 'probe.log'
     if (Test-Path -LiteralPath $probeLog) {
+        if ($LegalAcceptanceFixture) {
+            # Only fixed, allowlisted tokens can cross out of the disposable profile.
+            # Never copy stdout, exception messages, paths, or document content.
+            try {
+                $diagnostics = @(Get-Content -LiteralPath $probeLog | Where-Object {
+                    $_ -cmatch '^PC_DIAG (button|type|locate|click|dialog|script|start|stop|legal_exercise|probe) (begin|ok|error) (none|Failure|RuntimeError|TimeoutError|OSError|ValueError|KeyError|TypeError|ProductFailure|other) (none|http_[0-9]{3}_(no_such_element|stale_element_reference|element_click_intercepted|invalid_argument|invalid_session_id|unknown_error|element_not_interactable|timeout)) (none_0|cache_[0-9]+|legal_[0-9]+|driver_[0-9]+)$' -or
+                    $_ -cmatch '^PC_STATE (identity|card|other) [01]{5}$'
+                })
+                if ($diagnostics.Count) {
+                    $diagnostics | Set-Content -LiteralPath "target/legal-v1-diagnostic-$Phase.txt" -Encoding ascii
+                }
+            } catch { Write-Warning 'Fixed diagnostic evidence could not be archived.' }
+        }
         Get-Content -LiteralPath $probeLog | Where-Object {
             $_ -match '^Verified same-user standard Medium token: (python|edgedriver|pseudocraft)$' -or
             $_ -match '^PASS: native Windows cache (cold|offline); expected model hashes verified$' -or

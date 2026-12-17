@@ -32,6 +32,34 @@ class ProductFailure(RuntimeError):
 
 
 IMPORT_REFUSAL = "Aucun export n’est possible pour cette analyse"
+SUGGESTIONS = "//button[normalize-space(.)='Suggestions facultatives']"
+
+
+def open_false_positive_choices(driver, choice_xpath):
+    """Use only offered controls; an unresolvable case remains a failure."""
+    if driver.optional(choice_xpath):
+        return
+    if driver.optional(SUGGESTIONS):
+        driver.click(SUGGESTIONS)
+        return
+    # Fixed DOM facts only; never emit text, selectors, values or document data.
+    state = driver.script("""
+        const card = document.querySelector('#review-inline-decision');
+        const enabled = label => [...(card?.querySelectorAll('button') ?? [])].some(b =>
+          b.getClientRects().length > 0 && !b.disabled && b.textContent.trim() === label);
+        return {kind: card?.classList.contains('identity-pending-actions') ? 'identity' :
+          card?.classList.contains('review-card') ? 'card' : 'other',
+          exclude: enabled('Écarter le faux positif'),
+          keep: enabled('Conserver en clair'),
+          link: enabled('Associer à une identité existante'),
+          create: enabled('Créer une nouvelle identité'),
+          mask: enabled('Masquer sans attribuer d’identité')};
+    """)
+    if isinstance(state, dict) and state.get('kind') in ('identity', 'card', 'other'):
+        flags = ('exclude', 'keep', 'link', 'create', 'mask')
+        if all(type(state.get(key)) is bool for key in flags):
+            print('PC_STATE ' + state['kind'] + ' ' + ''.join('1' if state[key] else '0' for key in flags), flush=True)
+    raise RuntimeError('acceptance_no_safe_false_positive_action')
 
 
 def terminal(args, verdict, reason):
@@ -215,8 +243,8 @@ def exercise(args, driver, source_file, gold_file):
             choice_xpath = INLINE + "//button[" + " or ".join(
                 "normalize-space(.)=" + literal(label) for label in choices
             ) + "]"
-            if not sensitive and not driver.optional(choice_xpath):
-                driver.click("//button[normalize-space(.)='Suggestions facultatives']")
+            if not sensitive:
+                open_false_positive_choices(driver, choice_xpath)
             driver.click(choice_xpath)
         approval_clicks += 1
         wait(driver, "acceptance_decision_had_no_effect", """

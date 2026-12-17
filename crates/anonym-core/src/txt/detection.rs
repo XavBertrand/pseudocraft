@@ -252,6 +252,9 @@ pub(super) fn detect_with_history(
         )?;
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
             super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
+            if let Some(history) = history {
+                suggest_nemo_history(text, &protected, history, &mut report);
+            }
         }
         return Ok(report);
     }
@@ -640,9 +643,6 @@ pub(super) fn without_review_overlaps(candidates: &mut Vec<Detection>, reviews: 
 }
 
 fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
-    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
-    });
     static ORGANIZATION_FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
         r"(?i)^(?:(?:établissement|dénomination|raison sociale)[ \t]*[:\t][ \t]*|pôle[ \t]+conformité[ \t]*\r?\n)"
@@ -656,13 +656,14 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
     });
     let surface = &text[detection.span.start..detection.span.end];
     let pattern = match detection.category {
-        Category::Person => Some(&*TITLE),
         Category::Organization => Some(&*ORGANIZATION_FIELD),
         Category::Location => Some(&*LOCATION_FIELD),
         _ => None,
     };
-    let prefix = pattern
-        .and_then(|pattern| pattern.find(surface))
+    let prefix = (detection.category == Category::Person)
+        .then(|| super::identity::person_title_end(surface))
+        .flatten()
+        .or_else(|| pattern.and_then(|pattern| pattern.find(surface).map(|prefix| prefix.end())))
         .or_else(|| {
             (detection.category == Category::Organization)
                 .then(|| CABINET_ROLE.find(surface))
@@ -673,9 +674,10 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
                         end: detection.span.start + prefix.end(),
                     })
                 })
+                .map(|prefix| prefix.end())
         });
     if let Some(prefix) = prefix {
-        let value = &surface[prefix.end()..];
+        let value = &surface[prefix..];
         if value.starts_with(char::is_uppercase)
             || (detection.category == Category::Person
                 && value
@@ -684,7 +686,7 @@ fn refine(text: &str, detection: &mut Detection, protected: &ProtectedRanges) {
                     .is_some_and(surname_particle)
                 && value.chars().any(char::is_uppercase))
         {
-            detection.span.start += prefix.end();
+            detection.span.start += prefix;
         }
     }
     let surface = &text[detection.span.start..detection.span.end];
@@ -1169,6 +1171,61 @@ fn reconcile_history(
         }
     }
     conflicts
+}
+
+fn suggest_nemo_history(
+    text: &str,
+    protected: &ProtectedRanges,
+    history: &Dictionary,
+    report: &mut DetectionReport,
+) {
+    // Use the historical full-person comparison with the current document's
+    // competing spellings. Only confirmed dictionary owners can be proposed.
+    // No detection is promoted out of mandatory review.
+    let seeds: Vec<_> = report
+        .identifier_reviews
+        .iter()
+        .filter(|item| {
+            let raw = &report.nemo_product_observations;
+            let row = raw.get(raw.partition_point(|row| row.raw.end <= item.span.start));
+            item.source == DetectionSource::Nemo
+                && item.category == Category::Person
+                && row.is_some_and(|row| {
+                    row.raw.label == "person_name"
+                        && row.raw.start <= item.span.start
+                        && row.raw.end == item.span.end
+                        && matches!(
+                            row.disposition,
+                            super::NemoDisposition::ReviewRequired
+                                | super::NemoDisposition::CivilTitleReview
+                        )
+                })
+                && !protected.overlaps(item.span)
+                && restoration_boundary(text, item.span.start, item.span.end)
+                && person_name(&text[item.span.start..item.span.end]).is_some()
+        })
+        .cloned()
+        .collect();
+    if seeds.is_empty() || seeds.windows(2).any(|p| p[0].span.end > p[1].span.start) {
+        return;
+    }
+    let mut people = NameOwners::new();
+    let conflicts = reconcile_history(text, &seeds, history, &mut people, &mut NameOwners::new());
+    for seed in seeds {
+        if conflicts.contains_key(&seed.span) || report.homonym_reviews.contains(&seed.span) {
+            continue;
+        }
+        let spelling = canonical(&text[seed.span.start..seed.span.end]);
+        if let Some(owner) = people.get(&spelling).filter(|owner| **owner != spelling) {
+            report.identity_claims.insert(
+                seed.span,
+                vec![Identity {
+                    canonical: owner.clone(),
+                    form: Form::Full,
+                }],
+            );
+        }
+    }
 }
 
 fn match_key(text: &str) -> String {

@@ -58,7 +58,7 @@ fn civil_title_anchors_full_name_and_its_repeated_spelling() {
         &session,
         input,
         &[
-            ("Mme Élodie Varnel", "person_name", 0.0),
+            ("Élodie Varnel", "person_name", 0.0),
             ("Élodie Varnel", "person_name", 0.0),
         ],
     );
@@ -83,6 +83,22 @@ fn civil_title_anchors_full_name_and_its_repeated_spelling() {
         reopened.restore(rendered).plain_text.as_bytes(),
         input.as_bytes()
     );
+}
+
+#[test]
+fn refined_civil_title_keeps_the_whole_name_group_in_review() {
+    let input = "Mme Élodie Varnel signe. Élodie Varnel répond.";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        input,
+        &[
+            ("Mme Élodie Varnel", "person_name", 0.0),
+            ("Élodie Varnel", "person_name", 0.0),
+        ],
+    );
+    assert_eq!(report.identifier_reviews().len(), 2);
+    assert!(session.rewrite(input.as_bytes(), report).is_err());
 }
 
 #[test]

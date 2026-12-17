@@ -40,19 +40,21 @@ pub(super) struct PersonName<'a> {
     pub middle: &'a str,
 }
 
+pub(super) fn name_component(part: &str) -> bool {
+    part.chars().any(char::is_alphabetic)
+        && part.chars().all(|ch| {
+            ch.is_alphabetic()
+                || is_combining_mark(ch)
+                || name_hyphen(ch)
+                || matches!(ch, '\'' | '’')
+        })
+}
+
 pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
     let parts: Vec<_> = value.split_whitespace().collect();
     if !(2..=6).contains(&parts.len())
         || surname_particle(parts[0])
-        || parts.iter().any(|part| {
-            !part.chars().any(char::is_alphabetic)
-                || !part.chars().all(|ch| {
-                    ch.is_alphabetic()
-                        || is_combining_mark(ch)
-                        || name_hyphen(ch)
-                        || matches!(ch, '\'' | '’')
-                })
-        })
+        || parts.iter().any(|part| !name_component(part))
     {
         return None;
     }
@@ -72,6 +74,13 @@ pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
         surname,
         middle: value[parts[0].len()..surname_start].trim(),
     })
+}
+
+pub(super) fn person_title_end(surface: &str) -> Option<usize> {
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
+    });
+    TITLE.find(surface).map(|prefix| prefix.end())
 }
 
 pub(super) fn surname_particle(part: &str) -> bool {
