@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -18,6 +19,64 @@ from run import Driver, Failure, check, process_ids  # noqa: E402
 from native_token import verify_medium_process  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def diagnostic_event(operation, outcome, error=None, caller=None):
+    """Fixed vocabulary only: never emit arguments, exception text or paths."""
+    operations = {"button", "type", "locate", "dialog", "script", "start", "stop",
+                  "legal_exercise", "probe"}
+    if operation not in operations or outcome not in {"begin", "ok", "error"}:
+        return
+    error_type = "none"
+    detail = "none"
+    if error is not None:
+        error_type = type(error).__name__
+        if error_type not in {"Failure", "RuntimeError", "TimeoutError", "OSError",
+                              "ValueError", "KeyError", "TypeError", "ProductFailure"}:
+            error_type = "other"
+        if isinstance(error, Failure):
+            match = re.fullmatch(r"WebDriver HTTP (\d{3}): (no such element|stale element reference|element click intercepted|invalid argument|invalid session id|unknown error|element not interactable|timeout)", str(error))
+            if match:
+                detail = "http_" + match.group(1) + "_" + match.group(2).replace(" ", "_")
+    location = "none_0"
+    frames = []
+    if caller is not None:
+        frames.append((caller, caller.f_lineno))
+    trace = error.__traceback__ if error is not None else None
+    while trace is not None:
+        frames.append((trace.tb_frame, trace.tb_lineno))
+        trace = trace.tb_next
+    for frame, line in frames:
+        filename = Path(frame.f_code.co_filename).as_posix()
+        for marker, tag in (("/windows-model-cache-e2e/run.py", "cache"),
+                            ("/windows-legal-acceptance/run.py", "legal"),
+                            ("/windows-webview-e2e/run.py", "driver")):
+            if filename.endswith(marker):
+                location = f"{tag}_{line}"
+                break
+    try:
+        print(f"PC_DIAG {operation} {outcome} {error_type} {detail} {location}", flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def instrument_driver(driver):
+    """Observe method boundaries without changing arguments, return values or failures."""
+    for name in ("button", "type", "locate", "dialog", "script", "start", "stop"):
+        original = getattr(driver, name)
+
+        def observed(*args, _name=name, _original=original, **kwargs):
+            caller = sys._getframe(1)
+            diagnostic_event(_name, "begin", caller=caller)
+            try:
+                result = _original(*args, **kwargs)
+            except Exception as error:
+                diagnostic_event(_name, "error", error, caller)
+                raise
+            diagnostic_event(_name, "ok", caller=caller)
+            return result
+
+        setattr(driver, name, observed)
 
 
 def wait_ready(driver, all_models):
@@ -302,18 +361,23 @@ def nemo_eval_cache(args, driver):
                 "windows_legal_acceptance", ROOT / "scripts/windows-legal-acceptance/run.py")
             legal = module_from_spec(legal_spec)
             legal_spec.loader.exec_module(legal)
+            diagnostic_event("legal_exercise", "begin", caller=sys._getframe())
             try:
                 legal.exercise(args, driver, ROOT / "acceptance/ACC-01.txt",
                                ROOT / "acceptance/ACC-01.json")
             except legal.ProductFailure as error:
+                diagnostic_event("legal_exercise", "error", error, sys._getframe())
                 # A positively observed functional refusal has a valid report.
                 # Still require cache verification and native cleanup below.
                 legal.terminal(args, "product_failure", str(error))
-            except Exception:
+            except Exception as error:
+                diagnostic_event("legal_exercise", "error", error, sys._getframe())
                 # Locator/timeouts, Windows/driver errors and unclassified
                 # observations cannot establish a product verdict.
                 legal.terminal(args, "infrastructure_failure", "unclassified_probe_failure")
                 raise Failure("native Windows legal acceptance ACC-01 infrastructure failed") from None
+            else:
+                diagnostic_event("legal_exercise", "ok", caller=sys._getframe())
         return paths
 
     paths = {}
@@ -512,6 +576,8 @@ def main():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     controller = Driver(f"http://127.0.0.1:{port}", diagnose_session_start=True)
+    if args.s2:
+        instrument_driver(controller)
     with subprocess.Popen([str(args.driver), f"--port={port}", "--allowed-ips=127.0.0.1"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
         try:
@@ -540,4 +606,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        frame = None
+        trace = error.__traceback__
+        while trace is not None:
+            frame = trace.tb_frame
+            trace = trace.tb_next
+        diagnostic_event("probe", "error", error, frame)
+        raise
