@@ -13,6 +13,21 @@ GOLD_PIN = "ddaa2495e5e83e1fd272ce8d96765027d5b386d5f39df9b09fc44101582f9abd"
 OLD_TEXT = "470d733f65ab9a344a8b495d87176353ed071d5d41d948ef7c7dd88a92504257"
 OLD_GOLD = "fabb2b5fd736521b21cc29935c2321733a765f39a3dc4dd23a0ac969f7cd83c5"
 
+# V1 instrumentation must not silently change the separately qualified V2
+# journey. These three files are the exact 5c77d13 versions; SOURCES below
+# still verifies every byte before any fixture or script is staged.
+FROZEN_V1 = {
+    "scripts/windows-model-cache-e2e/run-ci.ps1",
+    "scripts/windows-model-cache-e2e/run.py",
+    "scripts/windows-legal-acceptance/run.py",
+}
+
+
+def source_path(root: Path, path: str) -> Path:
+    if path in FROZEN_V1:
+        return root / "benchmarks/legal-fr-acceptance-v2/frozen-v1" / path
+    return root / path
+
 # Hashes refer to repository bytes. Only CRLF conversion of scripts checked
 # out on Windows is normalized before verifying these exact sources.
 SOURCES = {
@@ -84,7 +99,7 @@ def stage(root: Path, corpus: Path, destination: Path) -> None:
         raise ValueError("the pinned oracle has incorrect provenance")
     tree = {}
     for path, digest in SOURCES.items():
-        data = read_regular(root / path).replace(b"\r\n", b"\n")
+        data = read_regular(source_path(root, path)).replace(b"\r\n", b"\n")
         if sha(data) != digest:
             raise ValueError(f"the v1 probe changed: {path}")
         for old, new, expected in REPLACEMENTS.get(path, []):

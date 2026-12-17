@@ -29,7 +29,7 @@ class StageWebviewTests(unittest.TestCase):
         destination = self.temp / "staging"
         overlay.stage(overlay.ROOT, self.corpus, destination)
         for name, digest in overlay.SOURCES.items():
-            source = (overlay.ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+            source = overlay.source_path(overlay.ROOT, name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual(overlay.sha(source), digest, name)
             staged = (destination / name).read_bytes()
             if name in overlay.REPLACEMENTS:
@@ -57,9 +57,9 @@ class StageWebviewTests(unittest.TestCase):
         destination = self.temp / "staging"
         root = self.temp / "fake"
         source_path = next(iter(overlay.SOURCES))
-        path = root / source_path
+        path = overlay.source_path(root, source_path)
         path.parent.mkdir(parents=True)
-        path.write_bytes((overlay.ROOT / source_path).read_bytes() + b"\n")
+        path.write_bytes(overlay.source_path(overlay.ROOT, source_path).read_bytes() + b"\n")
         with self.assertRaisesRegex(ValueError, "v1 probe changed"):
             overlay.stage(root, self.corpus, destination)
         self.assertFalse(destination.exists())
