@@ -13,6 +13,7 @@ mod identity;
 pub mod identity_diagnostics;
 mod name_recovery;
 mod nemo_adapter;
+mod nemo_identity;
 pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
 pub mod observations;
 mod protected;

@@ -250,10 +250,11 @@ pub(super) fn detect_with_history(
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
-        if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2)
-            && let Some(history) = history
-        {
-            suggest_nemo_history(text, &protected, history, &mut report);
+        if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
+            super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
+            if let Some(history) = history {
+                suggest_nemo_history(text, &protected, history, &mut report);
+            }
         }
         return Ok(report);
     }
