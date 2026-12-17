@@ -1024,7 +1024,11 @@ mod tests {
             entity(input, "6,40 €", "monetary_amount"),
             entity(input, "preuve@example.test", "email"),
         ];
-        for profile in [NemoProfile::LegalFr, NemoProfile::Reference] {
+        for profile in [
+            NemoProfile::LegalFr,
+            NemoProfile::ExperimentalS2,
+            NemoProfile::Reference,
+        ] {
             let mut session = TxtSession::with_seed([42; 32]);
             let mut report = session
                 .detect(
@@ -1032,7 +1036,7 @@ mod tests {
                     &mut Replay(Some(NemoOutput {
                         evidence: Default::default(),
                         profile,
-                        llm_enabled: true,
+                        llm_enabled: profile != NemoProfile::ExperimentalS2,
                         entities: entities.clone(),
                     })),
                 )
@@ -1077,11 +1081,314 @@ mod tests {
             ] {
                 assert!(!written.contains(value));
             }
-            assert_eq!(written.contains("6,40 €"), profile == NemoProfile::LegalFr);
+            assert_eq!(
+                written.contains("6,40 €"),
+                profile != NemoProfile::Reference
+            );
             assert_eq!(
                 output.restore(written).plain_text.as_bytes(),
                 input.as_bytes()
             );
+        }
+    }
+
+    #[test]
+    fn s2_monetary_policy_preserves_amounts_and_independent_identifiers() {
+        let input = concat!(
+            "IBAN : FR14 2004 1010 0505 0001 3M02 606\r\n",
+            "SIREN : 000 000 000\r\n",
+            "SIRET : 000 000 000 00000\r\n",
+            "NIR : 2 90 01 75 000 100 74\r\n",
+            "Matricule : EMP-0042\r\n",
+            "Date de naissance : 29 février 2000\r\n",
+            "Courriel : contact@example.invalid\r\n",
+            "Salaire : 1\u{202f}234,56 EUR ; indemnité : 75,40 € ; total : CHF 500\r\n",
+            "Audience : 31/12/2030\r\n"
+        );
+        let independent = [
+            ("FR14 2004 1010 0505 0001 3M02 606", Category::Iban),
+            ("000 000 000\r\n", Category::Siren),
+            ("000 000 000 00000", Category::Siret),
+            ("2 90 01 75 000 100 74", Category::Nir),
+            ("EMP-0042", Category::EmployeeId),
+            ("29 février 2000", Category::Date),
+            ("contact@example.invalid", Category::Email),
+        ];
+        let amounts = ["1\u{202f}234,56 EUR", "75,40 €", "CHF 500"];
+        let mut baseline = None;
+        for mislabel in [false, true] {
+            let mut entities = Vec::new();
+            if mislabel {
+                // A wrong monetary label is not a waiver of an independent rule.
+                for (value, _) in independent {
+                    entities.push(entity(input, value.trim_end(), "monetary_amount"));
+                }
+            }
+            entities.extend(amounts.into_iter().map(|value| {
+                let mut e = entity(input, value, "monetary_amount");
+                e.source = "fallback".to_owned();
+                e
+            }));
+            entities.push(entity(input, "31/12/2030", "date"));
+            entities.sort_by_key(|e| e.start);
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session
+                .detect(
+                    input.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities,
+                    })),
+                )
+                .unwrap();
+            let known = report.clone();
+            let contract = (
+                serde_json::to_value(&known.entities).unwrap(),
+                serde_json::to_value(known.identifier_reviews()).unwrap(),
+                known.export_guard.clone(),
+                known.guard_context_conflicts.clone(),
+            );
+            if let Some(first) = &baseline {
+                assert_eq!(
+                    &contract, first,
+                    "A false monetary label changed the protection plan"
+                );
+            } else {
+                baseline = Some(contract);
+            }
+            for (value, category) in independent {
+                let value = value.trim_end();
+                let start = input.find(value).unwrap();
+                // Exact category/range remains independently protected.
+                // For the SIREN, assert the exact shorter value, not the SIRET prefix.
+                assert!(
+                    known
+                        .entities
+                        .iter()
+                        .chain(known.identifier_reviews())
+                        .any(|d| d.span().start == start
+                            && d.span().end == start + value.len()
+                            && d.category() == category),
+                    "{category:?} {value}"
+                );
+            }
+            for value in amounts {
+                let start = input.find(value).unwrap();
+                assert!(
+                    !known
+                        .entities
+                        .iter()
+                        .chain(known.identifier_reviews())
+                        .any(|d| intersects(
+                            d.span(),
+                            ByteSpan {
+                                start,
+                                end: start + value.len()
+                            }
+                        ))
+                );
+            }
+            let plan = session
+                .prepare_review(input.as_bytes(), &mut report)
+                .unwrap();
+            let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+            report
+                .resolve_export_review(input.as_bytes(), &plan, &decisions, &known)
+                .unwrap();
+            let output = session.rewrite(input.as_bytes(), report).unwrap();
+            let written = std::str::from_utf8(&output.bytes).unwrap();
+            for (value, _) in independent {
+                assert!(!written.contains(value.trim_end()), "{value}");
+            }
+            for value in amounts.into_iter().chain(["31/12/2030"]) {
+                assert!(written.contains(value), "{value}");
+            }
+            assert_eq!(
+                output.restore(written).plain_text.as_bytes(),
+                input.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn s2_monetary_policy_does_not_release_mixed_protected_span() {
+        let input = "Paiement : contact@example.invalid ; 80,20 €.";
+        let value = "contact@example.invalid";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    evidence: Default::default(),
+                    llm_enabled: false,
+                    entities: vec![entity(
+                        input,
+                        "contact@example.invalid ; 80,20 €",
+                        "monetary_amount",
+                    )],
+                })),
+            )
+            .unwrap();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        report
+            .resolve_export_review(
+                input.as_bytes(),
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+                &known,
+            )
+            .unwrap();
+        let output = session.rewrite(input.as_bytes(), report).unwrap();
+        let written = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(!written.contains(value));
+        assert!(written.contains("80,20 €"));
+        assert_eq!(
+            output.restore(written).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+    }
+
+    #[test]
+    fn s2_monetary_policy_mixed_name_preserves_existing_protection_or_fails_closed() {
+        let input = "Mme Alba Fictive 80,20 €.";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let result = session.detect(
+            input.as_bytes(),
+            &mut Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                evidence: Default::default(),
+                llm_enabled: false,
+                entities: vec![entity(input, "Alba Fictive 80,20 €", "person_name")],
+            })),
+        );
+        // A mixed observation is not an amount-only observation. Existing guard
+        // is allowed to reject an unsafe boundary instead of partly releasing it.
+        match result {
+            Err(TxtError::Inference(InferenceError::IncompleteAnalysis)) => {}
+            Ok(report) => {
+                let start = input.find("Alba Fictive").unwrap();
+                assert!(
+                    report
+                        .entities
+                        .iter()
+                        .chain(report.identifier_reviews())
+                        .any(|d| d.span().start <= start
+                            && d.span().end >= start + "Alba Fictive".len())
+                );
+                // Still use existing approval; no decision is injected here.
+                if !report.identifier_reviews().is_empty() {
+                    assert!(matches!(
+                        session.rewrite(input.as_bytes(), report),
+                        Err(TxtError::ReviewRequired)
+                    ));
+                }
+            }
+            Err(e) => panic!("unexpected failure: {e:?}"),
+        }
+    }
+
+    #[test]
+    fn s2_monetary_policy_does_not_exclude_other_native_sensitive_types() {
+        let input = "Santé : interdiction de port de charge ; date privée : printemps 1982 ; compte : ACCT-0037X ; somme 800,00 €.";
+        let candidates = [
+            ("interdiction de port de charge", "medical_condition"),
+            ("printemps 1982", "date_of_birth"),
+            ("ACCT-0037X", "sensitive_account_id"),
+        ];
+        let entities = candidates
+            .into_iter()
+            .chain([("800,00 €", "monetary_amount")])
+            .map(|(value, label)| {
+                let mut e = entity(input, value, label);
+                e.source = "fallback".to_owned();
+                e
+            })
+            .collect();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities,
+                })),
+            )
+            .unwrap();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(plan.pending.len(), 3);
+        assert!(
+            known
+                .identifier_reviews()
+                .iter()
+                .all(|d| d.category() == Category::SensitiveData)
+        );
+        assert!(matches!(
+            session.rewrite(input.as_bytes(), known.clone()),
+            Err(TxtError::ReviewRequired)
+        ));
+        report
+            .resolve_export_review(
+                input.as_bytes(),
+                &plan,
+                &[ReviewDecision::Substitute; 3],
+                &known,
+            )
+            .unwrap();
+        let output = session.rewrite(input.as_bytes(), report).unwrap();
+        let written = std::str::from_utf8(&output.bytes).unwrap();
+        for (value, _) in candidates {
+            assert!(!written.contains(value));
+        }
+        assert!(written.contains("800,00 €"));
+        assert_eq!(
+            output.restore(written).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+    }
+
+    // Existing defect, tracked separately from adoption of the default profile
+    // policy. Run explicitly; a clean nominal suite cannot qualify this case.
+    #[test]
+    #[ignore = "Known baseline defect: ambiguous numeric continuation of explicit IBAN"]
+    fn s2_monetary_policy_unseparated_iban_and_amount_must_not_export_clear_iban() {
+        let iban = "FR76 3000 6000 0112 3456 7890 189";
+        let input = "IBAN : FR76 3000 6000 0112 3456 7890 189 100 EUR";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let result = session.detect(
+            input.as_bytes(),
+            &mut Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![],
+            })),
+        );
+        // If safe separation is not proved, a blocked export is acceptable.
+        let Ok(mut report) = result else { return };
+        let known = report.clone();
+        let Ok(plan) = session.prepare_review(input.as_bytes(), &mut report) else {
+            return;
+        };
+        let decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+        if report
+            .resolve_export_review(input.as_bytes(), &plan, &decisions, &known)
+            .is_ok()
+        {
+            if let Ok(output) = session.rewrite(input.as_bytes(), report) {
+                let written = std::str::from_utf8(&output.bytes).unwrap();
+                assert!(!written.contains(iban), "known IBAN exported clear");
+            }
         }
     }
 
