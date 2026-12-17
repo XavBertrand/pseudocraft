@@ -1,6 +1,7 @@
 use super::{
     ByteSpan, Category, Detection, DetectionReport, TxtError, decode,
     identity::{person_name, surname_particle},
+    observations::{Admission, Evidence},
     protected::ProtectedRanges,
     review::{ReviewDecision, ReviewPlan, identity_category},
     rules,
@@ -12,21 +13,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 use unicode_segmentation::UnicodeSegmentation;
 
-fn critical(category: Category) -> bool {
-    matches!(
-        category,
-        Category::Iban
-            | Category::Nir
-            | Category::CreditCard
-            | Category::BankAccount
-            | Category::PhoneNumber
-            | Category::Email
-            | Category::Passport
-            | Category::StudentId
-            | Category::DrivingLicence
-            | Category::EmployeeId
-            | Category::LicensePlate
-    )
+impl Category {
+    /// This category cannot be left in clear text in a guarded desktop export.
+    pub fn requires_masking(self) -> bool {
+        matches!(
+            self,
+            Category::Iban
+                | Category::Nir
+                | Category::CreditCard
+                | Category::BankAccount
+                | Category::PhoneNumber
+                | Category::Email
+                | Category::Passport
+                | Category::StudentId
+                | Category::DrivingLicence
+                | Category::IdentityCard
+                | Category::EmployeeId
+                | Category::LicensePlate
+                | Category::SensitiveData
+        )
+    }
 }
 
 fn folded(part: &str) -> impl Iterator<Item = char> + '_ {
@@ -93,7 +99,7 @@ fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, 
     Ok(keys)
 }
 
-fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
+pub(super) fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
     let keys = name_keys(text, known)?;
     if keys.is_empty() {
         return Ok(Vec::new());
@@ -162,7 +168,10 @@ impl DetectionReport {
             .iter()
             .zip(decisions)
             .map(|(item, choice)| {
-                if matches!(choice, ReviewDecision::Keep) {
+                if matches!(
+                    choice,
+                    ReviewDecision::Keep | ReviewDecision::ExcludeFalsePositive
+                ) {
                     kept.insert(item.span());
                 }
                 if matches!(choice, ReviewDecision::Automatic) {
@@ -181,7 +190,7 @@ impl DetectionReport {
         // An explicitly excluded name is a manual decision about this occurrence
         // only. A critical range cannot be excluded from this export mode.
         for item in &known.entities {
-            if !critical(item.category()) && !overlaps(&staged.entities, item.span()) {
+            if !item.category().requires_masking() && !overlaps(&staged.entities, item.span()) {
                 kept.insert(item.span());
             }
         }
@@ -192,7 +201,7 @@ impl DetectionReport {
             .chain(&suspicious)
             .chain(&known.entities)
             .chain(&known.identifier_reviews)
-            .filter(|item| critical(item.category()) && !protected.overlaps(item.span()))
+            .filter(|item| item.category().requires_masking() && !protected.overlaps(item.span()))
             .map(Detection::span)
             .collect();
         if required.iter().any(|&span| !covers(&staged.entities, span)) {
@@ -204,6 +213,15 @@ impl DetectionReport {
             .chain(&staged.entities)
             .cloned()
             .collect();
+        let contextual_rejections: BTreeSet<_> = known
+            .observations()
+            .iter()
+            .filter(|item| {
+                item.admission == Admission::Rejected(Evidence::ExplicitNonNominativeRole)
+            })
+            .map(|item| item.evaluated.0)
+            .collect();
+        staged.guard_context_conflicts.clear();
         let mut additions = Vec::new();
         let mut added_end = 0;
         for span in name_hits(text, &anchors)? {
@@ -226,6 +244,9 @@ impl DetectionReport {
                 continue;
             }
             added_end = span.end;
+            if contextual_rejections.contains(&span) {
+                staged.guard_context_conflicts.push(span);
+            }
             required.push(span);
             additions.push(Detection::manual(span, Category::Person));
             staged

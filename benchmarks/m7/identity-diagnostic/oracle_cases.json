@@ -1,0 +1,10 @@
+{
+  "01-title-surname": "Mme {1:Édith Lorvane} signe le mémoire. Le greffe indique que Mme {1:Lorvane} a reçu la lettre. La défense répond : {1:Édith Lorvane} confirme.",
+  "02-given-surname": "La demande est déposée par {1:Nora Bellive}. Sa signature confirme la demande : {1:Nora Bellive}. Le courrier de {1:Nora} a été reçu. Réponse au courrier de Mme {1:Bellive}.",
+  "03-multiple-given": "Le requérant {1:Théo Gabriel Norvillon} signe. Le contrat de M. {1:Norvillon} est produit. {1:Théo Gabriel Norvillon} confirme sa signature.",
+  "04-composed-variants": "Mme {1:Élise Verne-Dorval} signe. Mme {1:ÉLISE VERNE-DORVAL} en confirme le contenu. La réponse de {1:Élise Verne‑Dorval} est versée au dossier. Mme {1:Verne-Dorval} répond.",
+  "05-shared-surname": "Mme {1:Agnès Selvonne} représente la demanderesse. M. {2:Yann Selvonne} représente le défendeur. Mme {1:Selvonne} a transmis le contrat. M. {2:Selvonne} a fourni un courrier. {?:Selvonne} n’est pas autrement identifié sur la copie.",
+  "06-shared-given": "Mme {1:Nina Dorvelle} est la requérante. Mme {2:Nina Palvère} intervient en défense. {1:Nina Dorvelle} signe pour la partie requérante ; {2:Nina Palvère} répond pour la défense. Le procès-verbal mentionne seulement {?:Nina}, sans autre indication.",
+  "07-exact-homonyms": "Dans le dossier A, la salariée {1:Camille Varnelle} dépose une demande. Dans le dossier B, une autre personne, l’experte {2:Camille Varnelle}, remet un rapport. La salariée du dossier A, {1:Camille Varnelle}, rectifie sa demande. L’experte du dossier B, {2:Camille Varnelle}, corrige son rapport.",
+  "08-typography": "Me {1:Maëlle D’Orvan} dépose les pièces. Me {1:MAËLLE D'ORVAN} confirme son dépôt. Le courrier adressé à Me {1:D’Orvan} est joint."
+}

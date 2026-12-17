@@ -7,10 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{path::Path, time::Duration};
 use zeroize::Zeroizing;
 
+#[cfg(all(windows, feature = "neural-replay"))]
+pub(crate) mod experimental_capture;
 #[cfg(windows)]
 mod windows;
 
-pub const STORAGE_SCHEMA_VERSION: i64 = 2;
+pub const STORAGE_SCHEMA_VERSION: i64 = 4;
 
 pub(crate) mod exports;
 #[cfg(any(windows, test))]
@@ -135,7 +137,13 @@ impl Store {
         }
         let local = dirs::data_local_dir().ok_or(StoreError::LocalEnvironment)?;
         crate::files::validate_local(&local, false).map_err(|_| StoreError::LocalEnvironment)?;
-        let directory = local.join("PseudoCraft").join("Cases");
+        let directory = local
+            .join("PseudoCraft")
+            .join(if cfg!(feature = "s2-storage") {
+                "Cases-S2-Experimental"
+            } else {
+                "Cases"
+            });
         windows::prepare_directory(&local, &directory)?;
         Self::open_durable(&directory.join("cases.sqlite3"))
     }
@@ -181,7 +189,7 @@ impl Store {
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let application: i64 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
         match (application, version) {
-            (APPLICATION_ID, 1 | STORAGE_SCHEMA_VERSION) => {}
+            (APPLICATION_ID, 1 | 2 | 3 | STORAGE_SCHEMA_VERSION) => {}
             (0, 0) => {
                 let schema_count: i64 =
                     tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
@@ -193,8 +201,14 @@ impl Store {
             }
             _ => return Err(StoreError::UnsupportedSchema),
         }
-        if version < STORAGE_SCHEMA_VERSION {
+        if version < 2 {
             tx.execute_batch(include_str!("storage-v2.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(include_str!("storage-v3.sql"))?;
+        }
+        if version < STORAGE_SCHEMA_VERSION {
+            tx.execute_batch(include_str!("storage-v4.sql"))?;
             tx.pragma_update(None, "user_version", STORAGE_SCHEMA_VERSION)?;
         }
         tx.commit()?;

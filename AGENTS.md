@@ -38,3 +38,40 @@ PseudoCraft is a Windows 11 x64 standalone desktop application for reversible ps
   Never bypass organizational network restrictions. Test normal and failure
   outcomes with synthetic data; distinguish build, runtime, privacy and
   clean Windows acceptance evidence.
+
+## Git integration and stable releases
+
+- Start every functional branch from `develop`; target `develop` in its
+  pull request. Never integrate feature work directly into `master`. Keep
+  stacked PRs attached to their qualification reference until separate
+  measurements are preserved, then retarget the integration PR to `develop`
+  without rewriting qualified commits.
+- `master` is the stable line. Use dedicated promotion PRs from `develop`
+  to `master`, with complete qualification and explicit owner approval for
+  every release. No development-only acceptance carries over. Do not publish
+  a release, installer or portable ZIP during branch integration.
+- For both targets, require Rust tests and strict Clippy, functional and
+  restoration/integrity tests, Windows CI, and execution and archival of
+  the privacy benchmark. For a promotion, run the full qualification,
+  including the relevant independent suites and Windows document-to-export
+  checks. Archive counts and evidence only, not client documents or binaries.
+- Keep `Confidentialité · non-régression` unchanged. The PR workflow compares
+  against its actual target SHA: `develop` for incremental integration,
+  `master` for promotion. Reject any newly introduced critical leak,
+  restoration or integrity regression, or coverage workaround. Keep
+  unresolved historical findings counted. The owner's acceptance of the
+  two M7.1 critical OpenPII exports is recorded in PR #29 and applies only
+  to integration in `develop`, never to promotion, and is not an exception
+  in the policy or its reports.
+- Keep the paired M7.0 reference (`6cbc253dd1a7666a7221cceda1f58b75e4b96624`),
+  frozen M7.1 engine (`bfebc606db912d2a064978c672a84e83367afe7a`), and the
+  exact M7.2 context and formats revisions/reports in [PR #30](https://github.com/XavBertrand/pseudocraft/pull/30).
+  Compare the same documents, annotations, evaluator and pinned model;
+  never score only a hand-selected subset as the complete campaign.
+- GitHub branch rules are owner-managed. Do not loosen a rule or use a
+  bypass. On both branches require pull requests and GitHub Actions checks
+  `windows-experimental`, `compare` (M7 quantitative),
+  `compare-engines (combined)` (full campaign), and
+  `Confidentialité · non-régression`. Keep existing checks on `master`.
+  Run both synthetic LPAC jobs when changing the sandbox or worker, and
+  record their results in full promotion evidence.

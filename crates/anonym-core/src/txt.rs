@@ -1,18 +1,38 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+mod arbitration;
+pub mod augmentation;
+pub mod contextual;
+mod critical_fields;
+mod date;
 mod detection;
+#[cfg(feature = "nemo-live-s2")]
+pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
+#[cfg(feature = "identity-diagnostics")]
+pub mod identity_diagnostics;
 mod name_recovery;
+mod nemo_adapter;
+mod nemo_identity;
+pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
+pub mod observations;
 mod protected;
 mod pseudonyms;
 mod review;
+mod review_snapshot;
+pub use review_snapshot::ReviewBasis;
 mod rules;
 mod surface;
+mod validation;
 
+pub use critical_fields::{ocr_nir_label_prefix, ocr_nir_value_prefix};
 pub use detection::detect;
+#[cfg(feature = "identity-diagnostics")]
+pub use pseudonyms::ExactIdentityMention;
 pub use pseudonyms::{DictionarySnapshot, TxtSession};
 pub use review::{
-    IdentityCandidate, PendingReview, ReviewDecision, ReviewPlan, ReviewProposal, ReviewReason,
+    IdentityCandidate, MappingEdit, MappingTarget, PendingReview, ReviewDecision, ReviewKeys,
+    ReviewPlan, ReviewProposal, ReviewReason,
 };
 
 use crate::inference::{InferenceEngine, InferenceError};
@@ -43,6 +63,8 @@ pub enum Category {
     EmployeeId,
     StudentId,
     DrivingLicence,
+    IdentityCard,
+    SensitiveData,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -52,6 +74,11 @@ pub enum DetectionSource {
     Propagation,
     Rule,
     Manual,
+    Nemo,
+    /// Internal overlap scoring for read-only advice only. A persisted
+    /// detection or a manual review can never claim this provenance.
+    #[serde(skip)]
+    LocalAugmentation,
 }
 
 /// Half-open UTF-8 byte offsets in the decoded TXT body, after any UTF-8 BOM.
@@ -68,6 +95,16 @@ impl ByteSpan {
         }
         text.get(self.start..self.end).ok_or(TxtError::InvalidSpan)
     }
+}
+
+/// Byte-exact OCR evidence from the local importer.
+/// `end_proven` requires a geometrically separable value, not text adjacency.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OcrNirField {
+    pub page: ByteSpan,
+    pub label: Option<ByteSpan>,
+    pub value: ByteSpan,
+    pub end_proven: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
@@ -121,10 +158,32 @@ impl Detection {
     }
 }
 
+/// Aggregate limits from the document-local recovery stage. No text is retained.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct RecoveryBudget {
+    pub model_pool_limited: bool,
+    pub hint_pool_limited: bool,
+    pub reread_limited: bool,
+    pub reread_windows: usize,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
+    #[serde(skip)]
+    observations: std::sync::Arc<[observations::Observation]>,
+    #[serde(skip)]
+    recovery_budget: RecoveryBudget,
+    #[serde(skip)]
+    nemo_profile: Option<crate::inference::NemoProfile>,
+    nemo_llm_enabled: Option<bool>,
+    #[serde(skip)]
+    nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
+    #[serde(skip)]
+    nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
     identifier_reviews: Vec<Detection>,
+    #[serde(skip)]
+    homonym_reviews: std::collections::BTreeSet<ByteSpan>,
     #[serde(skip)]
     reviewed_aliases: Vec<(ByteSpan, Category)>,
     #[serde(skip)]
@@ -136,12 +195,52 @@ pub struct DetectionReport {
     #[serde(skip)]
     export_guard: Vec<ByteSpan>,
     #[serde(skip)]
+    guard_context_conflicts: Vec<ByteSpan>,
+    #[serde(skip)]
     source_digest: [u8; 32],
+    // Restored reviews keep their own occurrence namespace while their
+    // analysis and publication are checked against the current dictionary.
+    #[serde(skip)]
+    historical_occurrence_scope: Option<[u8; 32]>,
     #[serde(skip)]
     dictionary_digest: Option<[u8; 32]>,
 }
 
 impl DetectionReport {
+    pub fn nemo_llm_enabled(&self) -> Option<bool> {
+        self.nemo_llm_enabled
+    }
+
+    pub fn nemo_profile(&self) -> Option<crate::inference::NemoProfile> {
+        self.nemo_profile
+    }
+
+    /// The reconciled NeMo output and each product-level disposition remain
+    /// separately inspectable in memory; neither is written to application logs.
+    pub fn nemo_native_evidence(&self) -> &crate::inference::nemo_evidence::NemoEvidence {
+        &self.nemo_native_evidence
+    }
+
+    pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {
+        &self.nemo_product_observations
+    }
+
+    /// Original analysis evidence stays available for local, in-memory review.
+    /// Historical snapshots created without the register do not recreate it.
+    pub fn observations(&self) -> &[observations::Observation] {
+        &self.observations
+    }
+
+    /// Guard masks also applied over an explicitly rejected contextual role.
+    /// These are diagnostic source spans; they never waive a protection.
+    pub fn guard_context_conflicts(&self) -> &[ByteSpan] {
+        &self.guard_context_conflicts
+    }
+
+    pub fn recovery_budget(&self) -> RecoveryBudget {
+        self.recovery_budget
+    }
+
     pub fn identifier_reviews(&self) -> &[Detection] {
         &self.identifier_reviews
     }
@@ -184,6 +283,13 @@ impl DetectionReport {
     }
 }
 
+/// Canonical new identity alias plus its spelling in this occurrence.
+#[derive(Serialize)]
+pub struct SuggestedReviewAlias {
+    pub alias: String,
+    pub rendered: String,
+}
+
 pub struct PseudonymMapping {
     pub category: Category,
     pub original: String,
@@ -191,7 +297,7 @@ pub struct PseudonymMapping {
 }
 
 /// The exact source and output ranges of one successful substitution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 pub struct ReplacementSpan {
     /// UTF-8 byte range in the original body, excluding any BOM.
     pub source: ByteSpan,
@@ -214,6 +320,7 @@ pub enum TxtError {
     StaleReport,
     Inference(InferenceError),
     RandomnessUnavailable,
+    InvalidPseudonymSurface,
     PseudonymExhausted,
     PseudonymCollision,
     IdentityConflict,
@@ -234,6 +341,9 @@ impl std::fmt::Display for TxtError {
             Self::StaleReport => f.write_str("detection report belongs to different TXT input"),
             Self::Inference(error) => error.fmt(f),
             Self::RandomnessUnavailable => f.write_str("local randomness unavailable"),
+            Self::InvalidPseudonymSurface => {
+                f.write_str("source does not meet the pseudonym generator requirements")
+            }
             Self::PseudonymExhausted => {
                 f.write_str("could not allocate a new reversible pseudonym")
             }
@@ -271,7 +381,7 @@ impl From<InferenceError> for TxtError {
     }
 }
 
-fn decode(bytes: &[u8]) -> Result<(&str, bool), TxtError> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<(&str, bool), TxtError> {
     let (body, bom) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
         Some(body) => (body, true),
         None => (bytes, false),

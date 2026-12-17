@@ -15,6 +15,7 @@
     "allow-copy-text-to-clipboard",
     "allow-get-model-status",
     "allow-download-models",
+    "allow-set-model-preferences",
     "allow-import-model-pack",
     "allow-pick-document",
     "allow-cancel-document-import",
@@ -23,6 +24,11 @@
     "allow-approve-ocr-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",
+    "allow-advise-txt-review",
+    "allow-start-txt-assistance",
+    "allow-poll-txt-assistance",
+    "allow-cancel-txt-assistance",
+    "allow-suggest-mapping-alias",
     "allow-resume-txt-review",
     "allow-cancel-txt-review",
     "allow-export-txt",
@@ -32,6 +38,8 @@
     "allow-rename-case",
     "allow-delete-case",
     "allow-case-history",
-    "allow-verify-case-export"
+    "allow-reopen-case-mappings",
+    "allow-verify-case-export",
+    "allow-set-experimental-export-history-hidden"
   ]
 }

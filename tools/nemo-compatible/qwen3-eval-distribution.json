@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "parts": [
+    {
+      "repository": "XavBertrand/pseudocraft",
+      "tag": "model-nemo-qwen3-4b-instruct-2507-q4-k-m-v1",
+      "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf.part01",
+      "bytes": 1500000000,
+      "sha256": "b399dd71f2da915a7a40f1baabe9f57947f784e5719e6b8ef78a9ae760988cdb"
+    },
+    {
+      "repository": "XavBertrand/pseudocraft",
+      "tag": "model-nemo-qwen3-4b-instruct-2507-q4-k-m-v1",
+      "file": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf.part02",
+      "bytes": 997280736,
+      "sha256": "9f7cfed64029e10f57a6f9f7a37b4698b9a70a7269af3669a1d39645c15d019f"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+GLiNER2-PII multilingual checkpoint and tokenizer: Fastino AI.
+Upstream: fastino/gliner2-privacy-filter-PII-multi, revision
+59894c087cb2923b01f337d4ee72f6ff84d5bdd6. The original model card declares
+Apache License, Version 2.0, and is included without modifications.
+
+Changes by the PseudoCraft project: export of the exact float32 checkpoint
+into separate ONNX opset 17 encoder and legacy span-head graphs. The export
+lowers only the dynamic-width span view to equivalent ONNX operators; no
+fine-tuning, quantization or changes of thresholds were made. The tokenizer
+file is reproduced byte-for-byte from the same upstream revision.
+
+The pinned Fastino configuration names microsoft/mdeberta-v3-base as its
+encoder lineage. Microsoft DeBERTa is Copyright (c) Microsoft Corporation,
+distributed under MIT. This notice preserves upstream attribution; no
+separate Microsoft checkpoint files are added to the archive. Python,
+PyTorch and ONNX Runtime are not part of this model archive. Consult the
+corresponding runtime's licenses when distributing it separately.

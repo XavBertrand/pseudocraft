@@ -36,6 +36,14 @@ class ResidualImpact(unittest.TestCase):
         self.assertNotIn("birth_date", r["cumulative"][-1]["axes"])
         self.assertEqual(r["cumulative"][-1]["no_projected_residual"], 0)
 
+    def test_predicted_only_identity_card_does_not_invent_a_gold_residual(self):
+        rows = [dict(id="new-category", status="exported", by_category={
+            "identity_card": dict(gold=0, exact=0, overlap=0, residual=0, exported_gold=0)
+        })]
+        r = analyze(rows, "openpii-fr")
+        self.assertEqual(r["initial"]["no_projected_residual"], 1)
+        self.assertEqual(r["initial"]["no_observed_critical"], 1)
+
     def test_metadata_must_match_corpus(self):
         with self.assertRaises(ValueError):
             evaluate({"report": dict(version=1, corpus_sha256="one", rows=[])},

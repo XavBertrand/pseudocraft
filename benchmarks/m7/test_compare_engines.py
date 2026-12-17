@@ -33,6 +33,14 @@ class ComparisonTests(unittest.TestCase):
         self.assertFalse(exported)
         self.assertEqual(row["person"]["exported_gold"], 0)
 
+    def test_predicting_identity_card_is_scored_without_changing_the_gold(self):
+        self.pc["rows"][0]["by_category"]["identity_card"] = dict(
+            gold=0, predicted=1, exact=0, overlap=0, residual=0, exported_gold=0)
+        report = compare(self.corpus, self.pc, self.presidio)["corpora"]["synthetic"]
+        category = report["pseudocraft"]["categories"]["identity_card"]
+        self.assertEqual(category["exact"]["fp"], 1)
+        self.assertEqual(report["pseudocraft"]["statuses"]["exports_without_uncovered_mention"], 1)
+
     def test_partial_one_to_one(self):
         self.assertEqual(overlaps([(0, 3), (4, 8)], [(0, 8)]), 1)
         self.assertEqual(overlaps([(2, 6), (0, 2)], [(1, 4), (4, 6)]), 2)

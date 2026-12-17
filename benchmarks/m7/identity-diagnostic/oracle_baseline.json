@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "synthetic_cases": {
+    "01-title-surname": {
+      "reference_mentions": 3,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 3,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 1,
+        "seed_output": 1
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 3
+      },
+      "oracle_status": {
+        "automatic_group": 3
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 3
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 3
+        },
+        "different_owners": {}
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    },
+    "02-given-surname": {
+      "reference_mentions": 4,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 4,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 3,
+        "seed_output": 3
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 3,
+        "missing": 1
+      },
+      "oracle_status": {
+        "automatic_group": 4
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 3,
+        "missing->automatic_group": 1
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 3,
+          "not_comparable->different": 3
+        },
+        "different_owners": {}
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    },
+    "03-multiple-given": {
+      "reference_mentions": 3,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 3,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 3,
+        "seed_output": 3
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 3
+      },
+      "oracle_status": {
+        "automatic_group": 3
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 3
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 3
+        },
+        "different_owners": {}
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    },
+    "04-composed-variants": {
+      "reference_mentions": 4,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 4,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 2,
+        "seed_output": 2
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 4
+      },
+      "oracle_status": {
+        "automatic_group": 4
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 4
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 6
+        },
+        "different_owners": {}
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    },
+    "05-shared-surname": {
+      "reference_mentions": 5,
+      "unknown_reference_owners": 1,
+      "oracle_seed_mentions": 5,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 2,
+        "seed_output": 2
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 2,
+        "identity_conflict": 2,
+        "missing": 1
+      },
+      "oracle_status": {
+        "automatic_group": 2,
+        "identity_conflict": 3
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 2,
+        "identity_conflict->identity_conflict": 2,
+        "missing->identity_conflict": 1
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "not_comparable->not_comparable": 2
+        },
+        "different_owners": {
+          "different->different": 1,
+          "not_comparable->not_comparable": 3
+        }
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 2,
+        "oracle": 3
+      }
+    },
+    "06-shared-given": {
+      "reference_mentions": 5,
+      "unknown_reference_owners": 1,
+      "oracle_seed_mentions": 5,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 4,
+        "seed_output": 4
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 4,
+        "missing": 1
+      },
+      "oracle_status": {
+        "automatic_group": 4,
+        "identity_conflict": 1
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 4,
+        "missing->identity_conflict": 1
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 2
+        },
+        "different_owners": {
+          "different->different": 4
+        }
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 1
+      }
+    },
+    "07-exact-homonyms": {
+      "reference_mentions": 4,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 4,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 4,
+        "seed_output": 4
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 4
+      },
+      "oracle_status": {
+        "automatic_group": 4
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 4
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 2
+        },
+        "different_owners": {
+          "same->same": 4
+        }
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    },
+    "08-typography": {
+      "reference_mentions": 3,
+      "unknown_reference_owners": 0,
+      "oracle_seed_mentions": 3,
+      "reference_exact_automatic_seeds_observed": {
+        "seed_input": 3,
+        "seed_output": 3
+      },
+      "automatic_seed_trace_complete": {
+        "seed_input": true,
+        "seed_output": true
+      },
+      "automatic_status": {
+        "automatic_group": 3
+      },
+      "oracle_status": {
+        "automatic_group": 3
+      },
+      "mention_transitions": {
+        "automatic_group->automatic_group": 3
+      },
+      "pair_transitions": {
+        "same_owner": {
+          "same->same": 1,
+          "different->different": 2
+        },
+        "different_owners": {}
+      },
+      "unknown_owner_automatically_grouped": {
+        "automatic": 0,
+        "oracle": 0
+      },
+      "all_document_mandatory_decisions": {
+        "automatic": 0,
+        "oracle": 0
+      }
+    }
+  },
+  "mention_transitions_total": {
+    "automatic_group->automatic_group": 26,
+    "missing->automatic_group": 1,
+    "identity_conflict->identity_conflict": 2,
+    "missing->identity_conflict": 2
+  },
+  "pair_transitions_total": {
+    "same_owner": {
+      "same->same": 20,
+      "not_comparable->different": 3,
+      "not_comparable->not_comparable": 2,
+      "different->different": 2
+    },
+    "different_owners": {
+      "different->different": 5,
+      "not_comparable->not_comparable": 3,
+      "same->same": 4
+    }
+  }
+}

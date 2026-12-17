@@ -1,0 +1,787 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "m72-blind-v1-001",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Fiche de retraite fictive — Naissance : 04/05/1963. Liquidation : 03/04/2025.\n",
+      "entities": [
+        {
+          "start": 42,
+          "end": 52,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 68,
+          "end": 78
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-002",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "À l’audience, la personne déclare être née le 29 février 1988. Audience fixée au 19 mars 2026.\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 68,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 89,
+          "end": 101
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-003",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Inscription : né(e) le 7 août 2004 ; prise d’effet le 1ᵉʳ septembre 2021.\n",
+      "entities": [
+        {
+          "start": 24,
+          "end": 36,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 58,
+          "end": 79
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-004",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance\n1981-09-17\nDate de dépôt\n2024-06-07\n",
+      "entities": [
+        {
+          "start": 18,
+          "end": 28,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 45,
+          "end": 55
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-005",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Le salarié (né à Ville-Fictive le 31.12.1969) a été embauché le 05.01.1990.\n",
+      "entities": [
+        {
+          "start": 37,
+          "end": 47,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 70,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-006",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "État civil : DOB 1974-01-21 | date du constat 2025-11-02\n",
+      "entities": [
+        {
+          "start": 18,
+          "end": 28,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 47,
+          "end": 57
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-007",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance\t06 / 03 / 1993\tRéférence : REV-1993-03.\n",
+      "entities": [
+        {
+          "start": 18,
+          "end": 40,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 55,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-008",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Naissance déclarée au 15 juillet 1992 ; rectifiée au 16 juillet 1992. Avis daté du 17 juillet 2025.\n",
+      "entities": [
+        {
+          "start": 24,
+          "end": 39,
+          "category": "date"
+        },
+        {
+          "start": 56,
+          "end": 71,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 87,
+          "end": 102
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-009",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Personne A née le 2 mai 1977 ; personne B née le 19 novembre 1976. Signature le 3 mars 2025.\n",
+      "entities": [
+        {
+          "start": 19,
+          "end": 29,
+          "category": "date"
+        },
+        {
+          "start": 51,
+          "end": 67,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 82,
+          "end": 93
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-010",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance selon justificatif : １２/０７/１９８６. Date de réception : 12/07/2026.\n",
+      "entities": [
+        {
+          "start": 39,
+          "end": 65,
+          "category": "date"
+        }
+      ],
+      "protected": [
+        {
+          "start": 88,
+          "end": 98
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-011",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de facturation : 04/05/1963. Pièce comptable : LOT-089.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 22,
+          "end": 32
+        },
+        {
+          "start": 53,
+          "end": 60
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-012",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Le greffe a corrigé la date de naissance dans la fiche le 29 février 2024. Aucune valeur d’état civil jointe.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 59,
+          "end": 75
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-013",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance : non renseignée ; date de contrôle : 7 août 2004.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 58,
+          "end": 70
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-014",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de début du contrat\n1981-09-17\nSignature\n2024-06-07\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 26,
+          "end": 36
+        },
+        {
+          "start": 47,
+          "end": 57
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-015",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "L’entreprise fictive est née le 31.12.1969 d’une fusion ; aucune personne physique n’est citée.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 35,
+          "end": 45
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-016",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "DOB signifie délai opérationnel de bascule dans ce tableau. DOB constat : 1974-01-21.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 76,
+          "end": 86
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-017",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance prévue par le protocole : sans valeur. Échéance de contrôle\t06 / 03 / 1993.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 82,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-018",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Avis rectifié du 15 juillet 1992 au 16 juillet 1992 ; aucune date de naissance consignée.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 18,
+          "end": 33
+        },
+        {
+          "start": 37,
+          "end": 52
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-019",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Naissance du projet interne : 2 mai 1977. Première mise en vente : 19 novembre 1976.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 30,
+          "end": 40
+        },
+        {
+          "start": 68,
+          "end": 84
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-020",
+      "corpus": "m72-blind-birth",
+      "split": "full",
+      "text": "Date de naissance — rubrique à gauche sans donnée ; à droite, réception : １２/０７/１９８６.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 80,
+          "end": 106
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-021",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "En-tête de facture fictive — SIREN : 741805295. Échéance : 30/04/2025.\n",
+      "entities": [
+        {
+          "start": 40,
+          "end": 49,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 64,
+          "end": 74
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-022",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Identifiant SIREN figurant au registre : 327 962 841. Montant dû : 719 300,00 €.\n",
+      "entities": [
+        {
+          "start": 41,
+          "end": 52,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 68,
+          "end": 82
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-023",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "N° d’identification SIREN\n583 240 742\nN° de commande : CMD-312.\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 44,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 63,
+          "end": 70
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-024",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "La société fictive est immatriculée sous le numéro SIREN 834762130. Exercice 2023–2024.\n",
+      "entities": [
+        {
+          "start": 61,
+          "end": 70,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 81,
+          "end": 92
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-025",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Établissement secondaire — SIREN du siège : ６０９ ３１２ ８５５ ; code interne AG-026.\n",
+      "entities": [
+        {
+          "start": 48,
+          "end": 77,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 93,
+          "end": 99
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-026",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "SIREN du mandant\t729453027 | Référence de mandat : CMD-999-239.\n",
+      "entities": [
+        {
+          "start": 17,
+          "end": 26,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 53,
+          "end": 64
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-027",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Le n° unique d’identification (SIREN) est indiqué comme suit : 915302483. Facture FA-304.\n",
+      "entities": [
+        {
+          "start": 67,
+          "end": 76,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 86,
+          "end": 92
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-028",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Numéro SIREN tel qu’il apparaît sur la copie : 426 508 314 ; dossier technique 901-019-004.\n",
+      "entities": [
+        {
+          "start": 51,
+          "end": 64,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 85,
+          "end": 96
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-029",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Extrait fictif du registre : SIREN de l’unité légale 864.285.119 ; date de publication 2023-08-03.\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 68,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 91,
+          "end": 101
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-030",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "SIREN saisi sur le formulaire : 760114596. N° de déclaration interne : FORM-45.\n",
+      "entities": [
+        {
+          "start": 32,
+          "end": 41,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 73,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-031",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "En-tête de facture fictive — numéro de facture : 741805295. Échéance : 30/04/2025.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 53,
+          "end": 62
+        },
+        {
+          "start": 77,
+          "end": 87
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-032",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Référence de bon de commande : 327 962 841. Montant dû : 719 300,00 €.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 33,
+          "end": 44
+        },
+        {
+          "start": 60,
+          "end": 74
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-033",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "SIREN absent du formulaire\nRéférence de commande : 583 240 742.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 53,
+          "end": 68
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-034",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "La facture fictive porte le numéro 834762130. Exercice 2023–2024.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 36,
+          "end": 45
+        },
+        {
+          "start": 56,
+          "end": 67
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-035",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Établissement secondaire — compteur de fréquentation : ６０９ ３１２ ８５５ visites ; aucun identifiant d’entreprise.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 59,
+          "end": 88
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-036",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Rubrique SIREN : non renseignée | Référence de mandat : 729453027.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 59,
+          "end": 68
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-037",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Le n° unique d’identification de la pièce jointe est indiqué comme suit : 915302483. Facture FA-304.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 79,
+          "end": 88
+        },
+        {
+          "start": 98,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-038",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Contrôle du SIREN non réalisé ; repère de stock sur la copie : 426 508 314.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 67,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-039",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "Extrait fictif d’inventaire : cote d’archive 864.285.119 ; date de versement 2023-08-03.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 49,
+          "end": 60
+        },
+        {
+          "start": 81,
+          "end": 91
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-040",
+      "corpus": "m72-blind-siren",
+      "split": "full",
+      "text": "N° de déclaration interne : 760114596. Champ SIREN à demander.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 30,
+          "end": 39
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-041",
+      "corpus": "m72-blind-joint",
+      "split": "full",
+      "text": "Dossier RH fictif — né le 03/01/1980 ; SIREN de l’employeur 654 817 295 ; date de signature 17/05/2021.\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 39,
+          "category": "date"
+        },
+        {
+          "start": 65,
+          "end": 80,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 101,
+          "end": 111
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-042",
+      "corpus": "m72-blind-joint",
+      "split": "full",
+      "text": "État civil\tdate de naissance\t1985-06-12\nEntreprise\tSIREN\t893 750 240\nFacture\tmontant\t123 456,78 €\n",
+      "entities": [
+        {
+          "start": 30,
+          "end": 40,
+          "category": "date"
+        },
+        {
+          "start": 58,
+          "end": 69,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 86,
+          "end": 100
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-043",
+      "corpus": "m72-blind-joint",
+      "split": "full",
+      "text": "Naissance de la personne concernée : 21 septembre 1978. L’entreprise associée déclare le SIREN 548195262. Règlement le 19/02/2026.\n",
+      "entities": [
+        {
+          "start": 38,
+          "end": 55,
+          "category": "date"
+        },
+        {
+          "start": 100,
+          "end": 109,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 125,
+          "end": 135
+        }
+      ]
+    },
+    {
+      "id": "m72-blind-v1-044",
+      "corpus": "m72-blind-joint",
+      "split": "full",
+      "text": "Contrat fictif — Date de naissance du titulaire : 14.11.1991 | n° SIREN de la société : ９６３ ４１２ ０５１ | procès-verbal du 22.07.2024.\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 62,
+          "category": "date"
+        },
+        {
+          "start": 93,
+          "end": 122,
+          "category": "siren"
+        }
+      ],
+      "protected": [
+        {
+          "start": 143,
+          "end": 153
+        }
+      ]
+    }
+  ]
+}

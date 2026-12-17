@@ -100,6 +100,17 @@ impl Counts {
         self.residual_causes.add(rhs.residual_causes);
     }
 }
+/// A gold occurrence identified only by its typed UTF-8 interval. A null
+/// outcome means the document was not exported, not that it was protected.
+#[derive(Serialize, Deserialize)]
+struct GoldOccurrence {
+    category: Category,
+    #[serde(flatten)]
+    span: ByteSpan,
+    residual: Option<bool>,
+    literal_visible: Option<bool>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct ResultRow {
     id: String,
@@ -108,6 +119,8 @@ struct ResultRow {
     expected_review: bool,
     status: String,
     by_category: BTreeMap<Category, Counts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gold_occurrences: Option<Vec<GoldOccurrence>>,
     #[serde(default)]
     nir_profiles: BTreeMap<String, risk::NirCounts>,
     exact_restore: Option<bool>,
@@ -338,6 +351,9 @@ fn run(
         if private {
             row.id = format!("local-{:06}", index + 1);
             row.corpus = "local-private".into();
+            // The public qualification can carry source positions, but the
+            // local-private report retains only its previous aggregate scope.
+            row.gold_occurrences = None;
         }
         rows.push(row);
     }
@@ -603,6 +619,17 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
         expected_review: case.expect_review,
         status: "error".into(),
         by_category: BTreeMap::new(),
+        gold_occurrences: Some(
+            case.entities
+                .iter()
+                .map(|entity| GoldOccurrence {
+                    category: entity.category,
+                    span: entity.span,
+                    residual: None,
+                    literal_visible: None,
+                })
+                .collect(),
+        ),
         nir_profiles: BTreeMap::new(),
         exact_restore: None,
         dictionary_integrity: None,
@@ -616,6 +643,8 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
         detection_ms: 0.0,
         rewrite_ms: 0.0,
     };
+    let occurrences = row.gold_occurrences.as_mut().expect("initialized above");
+    occurrences.sort_unstable_by_key(|e| (e.category, e.span));
     for e in case.entities.iter().filter(|e| e.category == Category::Nir) {
         row.nir_profiles
             .entry(risk::nir_profile(&case.text[e.span.start..e.span.end]))
@@ -701,18 +730,19 @@ fn assess(case: &Case, engine: &mut ProductionModel) -> ResultRow {
     for (category, spans) in gold {
         let counters = row.by_category.entry(category).or_default();
         counters.exported_gold = spans.len();
-        counters.residual = spans
-            .iter()
-            .filter(|&&s| !fully_covered(s, replacements, &case.text, output))
-            .count();
-        counters.literal_visible = spans
-            .iter()
-            .filter(|&&s| literal_visible(s, replacements, &case.text, output))
-            .count();
         for span in spans {
             let detected = predictions.values().flatten().any(|&p| intersects(p, span));
+            let not_covered = !fully_covered(span, replacements, &case.text, output);
+            let visible = literal_visible(span, replacements, &case.text, output);
             let causes = cause(span, detected, replacements, &case.text, output);
+            counters.residual += usize::from(not_covered);
+            counters.literal_visible += usize::from(visible);
             counters.residual_causes.add(causes);
+            let index = occurrences
+                .binary_search_by_key(&(category, span), |e| (e.category, e.span))
+                .expect("gold interval came from the same annotations");
+            occurrences[index].residual = Some(not_covered || visible || causes.count() != 0);
+            occurrences[index].literal_visible = Some(visible);
             if category == Category::Nir {
                 let profile = row
                     .nir_profiles

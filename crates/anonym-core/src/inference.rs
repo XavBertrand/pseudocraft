@@ -2,8 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 pub mod chunks;
+pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
+pub mod nemo_evidence;
+#[cfg(feature = "native")]
+pub mod ort_session;
 
 pub struct InferenceInput<'a> {
     pub text: &'a str,
@@ -29,6 +33,8 @@ pub enum InferenceError {
     InputLimit,
     Execution,
     InvalidOutput,
+    IncompleteAnalysis,
+    Cancelled,
 }
 
 impl std::fmt::Display for InferenceError {
@@ -41,6 +47,8 @@ impl std::fmt::Display for InferenceError {
             Self::InputLimit => "input exceeds the supported inference window",
             Self::Execution => "mandatory inference failed",
             Self::InvalidOutput => "invalid inference output",
+            Self::IncompleteAnalysis => "incomplete alternative analysis",
+            Self::Cancelled => "inference cancelled",
         };
         formatter.write_str(message)
     }
@@ -48,8 +56,81 @@ impl std::fmt::Display for InferenceError {
 
 impl std::error::Error for InferenceError {}
 
+/// Primary detections and optional lower-scoring observations, from the same
+/// inference pass. Recovery observations are not admitted detections.
+#[derive(Default)]
+pub struct DetectionInference {
+    pub spans: Vec<EntitySpan>,
+    pub recovery_observations: Vec<EntitySpan>,
+    pub recovery_observations_limited: bool,
+}
+
+/// A complete alternative detector result, after native reconciliation and
+/// before any PseudoCraft business mapping. Not a GLiNER-v1 prediction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoProfile {
+    #[default]
+    Reference,
+    LegalFr,
+    ExperimentalS2,
+}
+
+#[derive(Clone, Debug)]
+pub struct NemoEntity {
+    pub start: usize,
+    pub end: usize,
+    pub label: String,
+    pub source: String,
+    pub score: Option<f64>,
+}
+
+pub struct NemoOutput {
+    pub profile: NemoProfile,
+    pub llm_enabled: bool,
+    pub evidence: nemo_evidence::NemoEvidence,
+    pub entities: Vec<NemoEntity>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoProductFailure {
+    FinalEntityContract,
+    Utf8Span,
+    IndependentRuleReviewPending,
+    IndependentRuleUnverified,
+    IndependentRuleGuardAnchor,
+    IndependentRulePreservedContent,
+    IndependentRuleUnsafeBoundary,
+}
+
 pub trait InferenceEngine {
+    /// The default path is M8, unchanged. An alternative runtime may only
+    /// return a result after checking full coverage; failure is not M8 fallback.
+    fn final_nemo_entities(&mut self, _text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        Ok(None)
+    }
+
+    /// Optional local diagnosis only; never alters product admission.
+    fn report_nemo_product_failure(
+        &mut self,
+        _reason: NemoProductFailure,
+        _completed: usize,
+        _total: usize,
+    ) {
+    }
+
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError>;
+
+    fn infer_for_detection(
+        &mut self,
+        request: InferenceInput<'_>,
+    ) -> Result<DetectionInference, InferenceError> {
+        Ok(DetectionInference {
+            spans: self.infer(request)?,
+            ..DetectionInference::default()
+        })
+    }
 
     /// Optional, bounded person-only second pass. This does not change the
     /// contract of engines that only support the first document-wide pass.

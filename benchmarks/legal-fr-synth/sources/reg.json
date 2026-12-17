@@ -1,0 +1,30 @@
+[
+  {
+    "id": "REG-01",
+    "family": "reg-usage-intermediaire",
+    "kind": "Formulaire d'emploi de prénom",
+    "tags": ["prenom-intermediaire", "prenom-usage", "minuscule", "témoin-analogue"],
+    "text": "Bordereau fictif d'accès aux pièces\nIdentité déclarée : [[P:stagiaire|Nora Sibille Vandelune]].\n[[B:_|Habilitation limitée à la salle d'archives.]]\nPrénom d'usage : [[P:stagiaire|sibille]].\nRenouvellement sur décision écrite uniquement."
+  },
+  {
+    "id": "REG-02",
+    "family": "reg-usage-ambigu",
+    "kind": "Fiche de remise jointe",
+    "tags": ["prenom-intermediaire", "prenom-usage", "homonyme", "identité-indécidable", "témoin-analogue"],
+    "text": "Le procès-verbal de remise distingue [[P:gardienne|Agathe Octavie Lunerac]] et [[P:mandataire|Jeanne Octavie Fermaud]].\nLe rabat détaché ne donne ni numéro de pièce ni signature :\nPrénom d’usage : [[A:gardienne,mandataire|octavie]]\n[[B:_|La remise n’est pas réputée acquise.]]"
+  },
+  {
+    "id": "REG-03",
+    "family": "reg-transcription-li",
+    "kind": "Extrait de liste transcrite",
+    "tags": ["ocr-texte", "confusion-l-i", "témoin-analogue"],
+    "text": "Dossier fictif, feuillet de rapprochement. L'identité portée sur l'enveloppe intacte est [[P:requerante|Alina Mardel]]. Le registre transcrit du même pli à la fiche C ne conserve que « [[P:requerante|Mardei]] ». Une seule personne figure sur la fiche C. [[B:_|Les pièces 7 et 8 ne sont pas communicables.]]"
+  },
+  {
+    "id": "REG-04",
+    "family": "reg-transcription-tiret",
+    "kind": "Index de pièces transcrit",
+    "tags": ["ocr-texte", "espacement-tiret", "nom-composé", "témoin-analogue"],
+    "text": "Le bordereau fictif est signé [[P:signataire|Gaspard Val-Ronce]]. Le feuillet inférieur reprend sa signature sous la seule graphie « [[P:signataire|VAL ‑ RONCE]] ». [[B:_|La formule « sous réserve de vérification » est maintenue.]]"
+  }
+]

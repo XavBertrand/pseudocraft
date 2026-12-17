@@ -580,6 +580,89 @@ fn admits_passive_catalog_fields_without_copying_metadata_or_accepting_active_ob
 }
 
 #[test]
+fn accepts_bounded_catalogue_version_without_changing_the_verified_projection() {
+    fn save(doc: &mut lopdf::Document) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+    let mut baseline = standard_font_document(b"\n", 722);
+    let expected = extract(save(&mut baseline)).unwrap();
+    let root = baseline
+        .trailer
+        .get(b"Root")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let with_version = |header: &str, version: lopdf::Object| {
+        let mut doc = baseline.clone();
+        doc.version = header.to_string();
+        doc.get_object_mut(root)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Version", version);
+        doc
+    };
+    let v14 = || lopdf::Object::Name(b"1.4".to_vec());
+    let tempfile = tempfile::tempdir().unwrap();
+    let path = tempfile.path().join("catalogue-version.pdf");
+    for header in ["1.3", "1.4"] {
+        let bytes = save(&mut with_version(header, v14()));
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(matches!(
+            anonym_service::document::load(&path),
+            Ok(anonym_service::document::Loaded::Review(_))
+        ));
+        let actual = extract(bytes).unwrap();
+        assert!(actual == expected, "projection changed for header {header}");
+    }
+    for (header, version) in [
+        ("1.5", v14()),
+        ("2.0", v14()),
+        ("1.4", lopdf::Object::Name(b"1.5".to_vec())),
+        ("1.4", lopdf::Object::string_literal("1.4")),
+        ("1.4", lopdf::Object::Null),
+    ] {
+        assert_eq!(
+            extract(save(&mut with_version(header, version))).err(),
+            Some(Refusal::UnsupportedProfile { page: None })
+        );
+    }
+    let mut indirect = with_version("1.4", v14());
+    let version = indirect.add_object(v14());
+    indirect
+        .get_object_mut(root)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Version", lopdf::Object::Reference(version));
+    assert_eq!(
+        extract(save(&mut indirect)).err(),
+        Some(Refusal::UnsupportedProfile { page: None })
+    );
+    assert_eq!(
+        extract(save(&mut with_version("9.0", v14()))).err(),
+        Some(Refusal::InvalidPdf)
+    );
+    let mut bounded = with_version("1.4", v14());
+    bounded
+        .get_object_mut(root)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("PageLayout", "UnknownLayout");
+    assert_eq!(
+        extract(save(&mut bounded)).err(),
+        Some(Refusal::UnsupportedProfile { page: None })
+    );
+
+    let mut large = save(&mut with_version("1.4", v14()));
+    large.resize(MAX_INPUT + 1, b' ');
+    assert_eq!(extract(large).err(), Some(Refusal::InputTooLarge));
+}
+
+#[test]
 fn standard_font_profile_refuses_wrong_widths_and_non_eol_padding() {
     fn save(mut doc: lopdf::Document) -> Vec<u8> {
         let mut data = Vec::new();

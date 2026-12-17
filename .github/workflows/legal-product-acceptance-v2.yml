@@ -1,0 +1,382 @@
+name: Acceptation fonctionnelle · juridique FR v2
+on:
+  pull_request:
+    branches: [test/legal-product-acceptance, develop]
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact 40-character candidate commit; defaults to the selected ref
+        required: false
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Sélection du commit testé
+    runs-on: ubuntu-24.04
+    outputs:
+      suite_sha: ${{ steps.select.outputs.suite_sha }}
+      candidate_sha: ${{ steps.select.outputs.candidate_sha }}
+      infrastructure_only: ${{ steps.select.outputs.infrastructure_only }}
+      core_mode: ${{ steps.core.outputs.mode }}
+    steps:
+      - id: select
+        name: Resolve frozen bootstrap or the actual candidate
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+          REQUESTED_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          candidate="${REQUESTED_SHA:-$HEAD_SHA}"
+          scope=false
+          if [[ "$EVENT" == pull_request && "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" ]] &&
+             [[ "$PR:$HEAD_BRANCH" == "47:test/legal-product-acceptance" ||
+                "$PR:$HEAD_BRANCH" == "49:test/legal-product-acceptance-v2" ]]; then
+            # The only two bootstrap PRs qualify the benchmark against the frozen
+            # engine without declaring it acceptable or changing protection rules.
+            candidate=6f69bcc4d4b572995e11433fd6a0eb474b0d14f8
+            scope=true
+          fi
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$candidate" =~ ^[0-9a-f]{40}$ ]]
+          echo "suite_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "candidate_sha=$candidate" >> "$GITHUB_OUTPUT"
+          echo "infrastructure_only=$scope" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.select.outputs.infrastructure_only == 'true'
+        with:
+          ref: ${{ steps.select.outputs.suite_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Keep the bootstrap exception strictly test-only
+        if: steps.select.outputs.infrastructure_only == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SUITE_SHA: ${{ steps.select.outputs.suite_sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only -z "$BASE_SHA...$SUITE_SHA" | python -c '
+          import re, sys
+          allowed = re.compile(rb"(?:benchmarks/legal-fr-acceptance(?:-v2)?/.*|docs/functional-acceptance\.md|\.github/workflows/legal-product-acceptance(?:-v2)?\.yml|scripts/(?:windows-legal-acceptance|windows-model-cache-e2e)/.*|scripts/windows-webview-e2e/native-dialog\.ps1)")
+          paths = sys.stdin.buffer.read().split(b"\0")
+          if not any(paths) or any(path and not allowed.fullmatch(path) for path in paths):
+              sys.exit("Bootstrap is restricted to tests, fixtures and documentation")'
+
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.select.outputs.infrastructure_only != 'true'
+        with:
+          ref: ${{ steps.select.outputs.suite_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: core
+        name: Determine whether the diff is strictly isolated Core V2
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.select.outputs.infrastructure_only != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SUITE_SHA: ${{ steps.select.outputs.suite_sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$SUITE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          checker="$RUNNER_TEMP/core-v2-scope.py"
+          policy=".github/scripts/core-v2-scope.py"
+          mode=product
+          if git cat-file -e "$BASE_SHA:$policy"; then
+            git show "$BASE_SHA:$policy" > "$checker"
+            mode=$(python -B "$checker" "$BASE_SHA" "$SUITE_SHA")
+          elif [[ "$PR:$BASE_SHA" == 50:02b698c3ee0b527964795bfaa88ba7e6f7cff5a7 ]]; then
+            # One-time policy introduction, limited by exact base and frozen foundation.
+            git show "$SUITE_SHA:$policy" > "$checker"
+            mode=$(python -B "$checker" "$BASE_SHA" "$SUITE_SHA")
+            [[ "$mode" != core_v2 ]]
+          fi
+          case "$mode" in
+            product|core_v2|core_v2_foundation) ;;
+            *) exit 1 ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Qualification mode: $mode" >> "$GITHUB_STEP_SUMMARY"
+
+  corpus:
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.suite_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Materialize the same fictional documents twice
+        run: |
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/accept-a"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/accept-b"
+          diff -rq "$RUNNER_TEMP/accept-a" "$RUNNER_TEMP/accept-b"
+          python -B -m unittest discover -s benchmarks/legal-fr-acceptance-v2 -p 'test_*.py'
+          python -B -m unittest discover -s benchmarks/legal-fr-acceptance -p 'test_*.py'
+          python -B benchmarks/functional-baseline/corpus.py
+
+  native:
+    name: Moteur Rust réel · ${{ matrix.revision }}
+    needs: [plan, corpus]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: develop
+            sha: 1aeb67545bd7e5f0f34f7b537db7d541a3f1343b
+          - revision: candidate
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.suite_sha }}
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision == 'develop' && matrix.sha || needs.plan.outputs.candidate_sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Measure native scenarios and archive their distinct outcomes
+        shell: pwsh
+        env:
+          CANDIDATE_SHA: ${{ matrix.revision == 'candidate' && needs.plan.outputs.candidate_sha || '' }}
+        run: |
+          ./suite/benchmarks/legal-fr-acceptance-v2/run-native-ci.ps1 -Source ./engine -Revision ${{ matrix.revision }} -CandidateSha $env:CANDIDATE_SHA -ReportDirectory ./acceptance-aggregates
+      - name: Archive verdicts, never documents or exports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: legal-v2-native-${{ matrix.revision }}
+          path: acceptance-aggregates/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-product:
+    name: Exécution WebView2 réelle du candidat
+    needs: [plan, corpus]
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      CANDIDATE_SHA: ${{ needs.plan.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.suite_sha }}
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.candidate_sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Build and verify the untouched CPU Windows portable
+        shell: pwsh
+        working-directory: engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -cne $env:CANDIDATE_SHA) { throw 'Unexpected engine revision.' }
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          ./scripts/build-portable-windows.ps1 -Backend cpu -S2 -PythonExe (Get-Command python.exe).Source
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath 'target/PseudoCraft-Windows-x64-Portable-DEV.zip' -PathType Leaf)) {
+            throw 'The verified portable build did not produce the ZIP.'
+          }
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          ./scripts/test-portable-eval-windows.ps1 -Backend cpu
+      - name: Qualify the long scenario through real WebView2 with network blocked
+        shell: pwsh
+        working-directory: engine
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:GITHUB_SHA = $env:CANDIDATE_SHA
+          $app = Join-Path $env:RUNNER_TEMP 'pseudocraft-eval-smoke/_application/PseudoCraft-TXT-EXPERIMENTAL.exe'
+          $corpus = Join-Path $env:RUNNER_TEMP 'acceptance-corpus'
+          python -B ../suite/benchmarks/legal-fr-acceptance-v2/corpus.py build --out $corpus
+          ../suite/benchmarks/legal-fr-acceptance-v2/run-webview-ci.ps1 -Application $app `
+            -CorpusDirectory $corpus -ReportDirectory (Join-Path $PWD 'target')
+      - name: Archive UI verdict only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: legal-v2-ui
+          path: engine/target/legal-acceptance-v2-acc02-webview.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  infrastructure:
+    name: Qualification infrastructure · v2
+    if: always() && !cancelled()
+    needs: [plan, corpus, native, windows-product]
+    outputs:
+      product_verdict: ${{ steps.score.outputs.product_verdict }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.suite_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: legal-v2-native-*
+          path: reports
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: legal-v2-ui
+          path: ui
+      - name: Prove complete execution, not product success
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.candidate_sha }}
+          CORPUS: ${{ needs.corpus.result }}
+          NATIVE: ${{ needs.native.result }}
+          UI: ${{ needs.windows-product.result }}
+        run: |
+          set -euo pipefail
+          test "$CORPUS" = success
+          test "$NATIVE" = success
+          test "$UI" = success
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/acceptance-proof"
+          python -B benchmarks/legal-fr-acceptance/validate_execution.py --reports reports --ui "ui/legal-acceptance-v2-acc02-webview.json"             --corpus "$RUNNER_TEMP/acceptance-proof" --candidate-sha "$CANDIDATE_SHA"             --version 2 --output evidence/execution.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: score
+        name: Validate the comparator and record the product verdict
+        env:
+          CANDIDATE_SHA: ${{ needs.plan.outputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          rc=0
+          python -B benchmarks/legal-fr-acceptance-v2/compare.py --reports reports --corpus "$RUNNER_TEMP/acceptance-proof" --candidate-sha "$CANDIDATE_SHA" --execution-verdict evidence/execution.json --output evidence/comparative.json | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
+          test -s evidence/comparative.json
+          case "$rc" in
+            0) echo "product_verdict=pass" >> "$GITHUB_OUTPUT" ;;
+            42) echo "product_verdict=product_failure" >> "$GITHUB_OUTPUT" ;;
+            *) echo "The comparative evidence could not be evaluated"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: legal-v2-qualification-evidence
+          path: evidence/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  product:
+    name: Acceptation fonctionnelle produit · v2
+    needs: infrastructure
+    outputs:
+      enforced_verdict: ${{ steps.enforce.outputs.enforced_verdict }}
+    runs-on: ubuntu-24.04
+    steps:
+      - id: enforce
+        name: Record the verified product verdict
+        env:
+          VERDICT: ${{ needs.infrastructure.outputs.product_verdict }}
+        run: |
+          set -euo pipefail
+          [[ "$VERDICT" == pass || "$VERDICT" == product_failure ]]
+          echo "enforced_verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+      - name: Keep a failed product red
+        env:
+          VERDICT: ${{ steps.enforce.outputs.enforced_verdict }}
+        run: |
+          if [[ "$VERDICT" != pass ]]; then
+            echo "::error::Le produit ne satisfait pas tous les critères d’acceptation."
+            exit 1
+          fi
+
+  core-v2:
+    name: Core V2 · isolation et rejeu hors ligne
+    needs: plan
+    if: needs.plan.outputs.core_mode == 'core_v2' || needs.plan.outputs.core_mode == 'core_v2_foundation'
+    runs-on: ubuntu-24.04
+    env:
+      CORE_MODE: ${{ needs.plan.outputs.core_mode }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/core-v2-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.suite_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned Rust toolchain and prime only locked Rust dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+          cargo fetch --locked --manifest-path crates/pseudocraft-engine/Cargo.toml
+          cargo fetch --locked --manifest-path tools/engine-v2-bench/Cargo.toml
+      - name: Test scope and reproduce Core V2 with networking disabled
+        run: |
+          set -euo pipefail
+          script_dir="$RUNNER_TEMP/core-v2-policy"
+          mkdir -p "$script_dir"
+          for file in core-v2-scope.py test-core-v2-scope.py core-v2-qualification.py; do
+            if [[ "$CORE_MODE" == core_v2_foundation ]]; then
+              cp ".github/scripts/$file" "$script_dir/$file"
+            else
+              git show "$BASE_SHA:.github/scripts/$file" > "$script_dir/$file"
+            fi
+          done
+          python -B "$script_dir/test-core-v2-scope.py"
+          python -B "$script_dir/core-v2-qualification.py" "$CORE_MODE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core-v2-offline-qualification
+          path: target/core-v2/qualification.json
+          if-no-files-found: error
+          retention-days: 30
+
+  integration:
+    name: Contrôle d’intégration · acceptation v2
+    if: always() && !cancelled()
+    needs: [plan, infrastructure, product, core-v2]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require infrastructure and enforce the applicable acceptance mode
+        env:
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+          PRODUCT: ${{ needs.product.result }}
+          BOOTSTRAP: ${{ needs.plan.outputs.infrastructure_only }}
+          CORE_MODE: ${{ needs.plan.outputs.core_mode }}
+          CORE_CHECK: ${{ needs.core-v2.result }}
+          VERDICT: ${{ needs.infrastructure.outputs.product_verdict }}
+          ENFORCED: ${{ needs.product.outputs.enforced_verdict }}
+        run: |
+          set -euo pipefail
+          test "$INFRASTRUCTURE" = success
+          test "$VERDICT" = "$ENFORCED"
+          if [[ "$CORE_MODE" == core_v2 || "$CORE_MODE" == core_v2_foundation ]]; then
+            test "$CORE_CHECK" = success
+          fi
+          case "$VERDICT:$PRODUCT" in
+            pass:success) ;;
+            product_failure:failure)
+              [[ "$BOOTSTRAP" == true || "$CORE_MODE" == core_v2 || "$CORE_MODE" == core_v2_foundation ]]
+              ;;
+            *) echo "Product gate did not execute as expected"; exit 1 ;;
+          esac

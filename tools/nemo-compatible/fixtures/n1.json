@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "synthetic": true,
+  "documents": [
+    {
+      "id": "synth-admin",
+      "text": "FORMULAIRE FICTIF • Demande de communication. La signataire, Mme Aïcha Lemarrec, demande à Maître Émile de Vauclaire une copie du registre de la société Vigie d’Orbe. Une copie est adressée à aicha.lemarrec@example.test. Le délai de recours est de deux mois à compter de la réception. Le prix de la copie est fixé à 6,40 €."
+    },
+    {
+      "id": "synth-homographes",
+      "text": "CONCLUSIONS FICTIVES. M. Rémi Petit soutient qu'un petit écart de paie suffit à justifier sa demande. Maître Noor Petit, conseil de la société Ateliers du Sablier, conteste l’existence d’un rappel. Rémi Petit et Noor Petit ne sont pas apparentés. Le juge aux affaires familiales n’est pas saisi. Le mois de mai, le montant de 1 045,20 € et la date d’audience du 17 juin doivent rester lisibles."
+    },
+    {
+      "id": "synth-ocr",
+      "text": "COPIE OCR FICTIVE\r\nReferent : M. Jean-Noël de l’Aubépine\r\nLe 3 août, le même référent est écrit jean-noël de l'auhépine. Le courrier précise qu'il ne s'agit pas de Noël Aubépine, qui représente un autre service.\r\nContact fictif : accueil@example.test\r\nNe pas confondre l’heure 08:15 et la référence interne A-015."
+    },
+    {
+      "id": "synth-overlap",
+      "text": "NOTE INTERNE FICTIVE. Mme Salomé Ardent signe pour le Centre Salomé Ardent de La Roche-des-Sables. L’adresse de correspondance est contact@example.test. Le rapport cite ensuite Ardent comme nom de famille et la note suivante emploie « ardent » au sens de vif. En annexe, le signataire est indiqué par S. Ardent."
+    }
+  ]
+}

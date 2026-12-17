@@ -1,18 +1,18 @@
-use super::{EntitySpan, InferenceEngine, InferenceError, InferenceInput};
-use ort::{
-    session::{Session, builder::GraphOptimizationLevel},
-    value::Tensor,
-};
+use super::ort_session::ModelSession;
+use super::{DetectionInference, EntitySpan, InferenceEngine, InferenceError, InferenceInput};
+#[cfg(feature = "identity-diagnostics")]
+use crate::txt::identity_diagnostics::{Reason, Stage, raw as diagnostics};
+use ort::value::Tensor;
 use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::{ops::Range, path::Path, sync::LazyLock};
+use std::{collections::BTreeMap, ops::Range, path::Path, sync::LazyLock};
 use tokenizers::Tokenizer;
 
 static WORDS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+(?:[-_][\p{L}\p{N}_]+)*|[^\s\x1c-\x1f]").unwrap());
 
 pub struct Direct {
-    session: Session,
+    session: ModelSession,
     tokenizer: Tokenizer,
     max_words: usize,
     width: usize,
@@ -26,11 +26,17 @@ impl Direct {
         max_words: usize,
         width: usize,
     ) -> Result<Self, InferenceError> {
-        let session = Session::builder()
-            .and_then(|builder| builder.with_intra_threads(threads))
-            .and_then(|builder| builder.with_inter_threads(1))
-            .and_then(|builder| builder.with_optimization_level(GraphOptimizationLevel::Level3))
-            .and_then(|builder| builder.commit_from_file(root.join("model.onnx")))
+        Self::load_model(root, threads, max_words, width, None)
+    }
+
+    fn load_model(
+        root: &Path,
+        threads: usize,
+        max_words: usize,
+        width: usize,
+        sha256: Option<&'static str>,
+    ) -> Result<Self, InferenceError> {
+        let session = ModelSession::gliner(root.join("model.onnx"), sha256, threads)
             .map_err(|_| InferenceError::Initialization)?;
         let tokenizer = Tokenizer::from_file(root.join("tokenizer.json"))
             .map_err(|_| InferenceError::InvalidAsset)?;
@@ -49,9 +55,18 @@ impl Direct {
     }
 }
 
+const RECOVERY_SCORE_FLOOR: f32 = 0.45;
+const RECOVERY_PER_WINDOW: usize = 12;
+const RECOVERY_REGIONS: usize = 8;
+const RECOVERY_PER_REGION: usize = 128;
+
+type ScoredSpan = (usize, usize, usize, f32);
+
 pub struct Scan {
     words: Vec<Range<usize>>,
-    candidates: Vec<(usize, usize, usize, f32)>,
+    candidates: Vec<ScoredSpan>,
+    weaker_people: Vec<ScoredSpan>,
+    recovery_limited: bool,
     pub subtokens: usize,
     pub input_sha256: Option<[String; 6]>,
 }
@@ -80,6 +95,22 @@ impl Direct {
         request: InferenceInput<'_>,
         fingerprint_inputs: bool,
     ) -> Result<Scan, InferenceError> {
+        self.scan_window_input(
+            request,
+            fingerprint_inputs,
+            false,
+            #[cfg(feature = "identity-diagnostics")]
+            0,
+        )
+    }
+
+    fn scan_window_input(
+        &mut self,
+        request: InferenceInput<'_>,
+        fingerprint_inputs: bool,
+        collect_recovery: bool,
+        #[cfg(feature = "identity-diagnostics")] window_start: usize,
+    ) -> Result<Scan, InferenceError> {
         if request.labels.is_empty() || !(0.0..=1.0).contains(&request.threshold) {
             return Err(InferenceError::InvalidInput);
         }
@@ -88,6 +119,8 @@ impl Direct {
             return Ok(Scan {
                 words: Vec::new(),
                 candidates: Vec::new(),
+                weaker_people: Vec::new(),
+                recovery_limited: false,
                 subtokens: 0,
                 input_sha256: None,
             });
@@ -169,19 +202,30 @@ impl Direct {
             "span_mask" => Tensor::from_array(([1, count * self.width], span_mask))?,
         }
         .map_err(|_| InferenceError::InvalidInput)?;
-        let outputs = self
-            .session
-            .run(input)
-            .map_err(|_| InferenceError::Execution)?;
-        let logits = outputs
-            .get("logits")
-            .ok_or(InferenceError::InvalidOutput)?
+        let logits = self.session.execute(InferenceError::Execution, |session| {
+            let inputs = input
+                .iter()
+                .map(|(name, value)| (name.clone(), value.view()))
+                .collect::<Vec<_>>();
+            session
+                .run(inputs)
+                .map_err(|_| InferenceError::Execution)?
+                .remove("logits")
+                .ok_or(InferenceError::InvalidOutput)
+        })?;
+        let logits = logits
             .try_extract_tensor::<f32>()
             .map_err(|_| InferenceError::InvalidOutput)?;
         if logits.shape() != [1, count, self.width, request.labels.len()] {
             return Err(InferenceError::InvalidOutput);
         }
         let mut candidates = Vec::new();
+        let mut weaker_people = Vec::new();
+        let person = collect_recovery
+            .then(|| request.labels.iter().position(|label| label == "person"))
+            .flatten();
+        #[cfg(feature = "identity-diagnostics")]
+        let trace_context = diagnostics::context();
         for start in 0..count {
             for width in 0..self.width.min(count - start) {
                 for label in 0..request.labels.len() {
@@ -190,16 +234,38 @@ impl Direct {
                         return Err(InferenceError::InvalidOutput);
                     }
                     let score = 1.0 / (1.0 + (-value).exp());
+                    #[cfg(feature = "identity-diagnostics")]
+                    if let Some(context) = trace_context {
+                        diagnostics::score(
+                            context,
+                            window_start..window_start + request.text.len(),
+                            (window_start + words[start].start())
+                                ..(window_start + words[start + width].end()),
+                            &request.labels[label],
+                            score,
+                            request.threshold,
+                        );
+                    }
                     if score > request.threshold {
                         candidates.push((start, start + width, label, score));
+                    } else if person == Some(label) && score >= RECOVERY_SCORE_FLOOR {
+                        weaker_people.push((start, start + width, label, score));
                     }
                 }
             }
         }
         candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+        let recovery_limited = weaker_people.len() > RECOVERY_PER_WINDOW;
+        weaker_people.sort_unstable_by(|a, b| {
+            b.3.total_cmp(&a.3)
+                .then_with(|| (a.0, a.1).cmp(&(b.0, b.1)))
+        });
+        weaker_people.truncate(RECOVERY_PER_WINDOW);
         Ok(Scan {
             words: words.into_iter().map(|word| word.range()).collect(),
             candidates,
+            weaker_people,
+            recovery_limited,
             subtokens: ids_len,
             input_sha256,
         })
@@ -270,7 +336,8 @@ pub fn initialize_pinned_runtime(runtime: &Path) -> Result<(), InferenceError> {
     static RUNTIME: OnceLock<Result<PathBuf, InferenceError>> = OnceLock::new();
     let loaded = RUNTIME.get_or_init(|| {
         std::panic::catch_unwind(|| {
-            ort::init_from(runtime.to_str().ok_or(InferenceError::InvalidAsset)?)
+            let selected = super::ort_session::select_runtime(&runtime);
+            ort::init_from(selected.to_str().ok_or(InferenceError::InvalidAsset)?)
                 .with_telemetry(false)
                 .commit()
                 .map_err(|_| InferenceError::Initialization)?;
@@ -284,6 +351,47 @@ pub fn initialize_pinned_runtime(runtime: &Path) -> Result<(), InferenceError> {
     Ok(())
 }
 
+// Independent region quotas avoid using the entire discovery budget on an
+// early portion of a long document. Never compare scores across sources.
+struct RecoveryPool {
+    width: usize,
+    regions: [BTreeMap<(usize, usize), EntitySpan>; RECOVERY_REGIONS],
+    limited: bool,
+}
+
+impl RecoveryPool {
+    fn new(len: usize) -> Self {
+        Self {
+            width: len.div_ceil(RECOVERY_REGIONS).max(1),
+            regions: Default::default(),
+            limited: false,
+        }
+    }
+
+    fn add(&mut self, span: EntitySpan) {
+        let region = &mut self.regions[(span.start / self.width).min(RECOVERY_REGIONS - 1)];
+        let key = (span.start, span.end);
+        if let Some(previous) = region.get_mut(&key) {
+            if span.score > previous.score {
+                *previous = span;
+            }
+            return;
+        }
+        if region.len() == RECOVERY_PER_REGION {
+            self.limited = true;
+            let (&lowest_key, lowest) = region
+                .iter()
+                .min_by(|(a, x), (b, y)| x.score.total_cmp(&y.score).then_with(|| b.cmp(a)))
+                .expect("a full region is not empty");
+            if span.score < lowest.score || (span.score == lowest.score && key >= lowest_key) {
+                return;
+            }
+            region.remove(&lowest_key);
+        }
+        region.insert(key, span);
+    }
+}
+
 /// Pinned, offline CPU detector with document-wide byte offsets.
 pub struct ProductionModel(Direct);
 
@@ -295,7 +403,8 @@ impl ProductionModel {
             pinned_model_hash("tokenizer.json"),
         )?;
         initialize_pinned_runtime(runtime)?;
-        let mut direct = Direct::load(root, 4, 384, 12)?;
+        let mut direct =
+            Direct::load_model(root, 4, 384, 12, Some(pinned_model_hash("model.onnx")))?;
         direct.max_subtokens = Some(512);
         Ok(Self(direct))
     }
@@ -305,36 +414,102 @@ impl ProductionModel {
         request: &InferenceInput<'_>,
         window: Range<usize>,
         output: &mut Vec<EntitySpan>,
+        mut recovery: Option<&mut RecoveryPool>,
     ) -> Result<(), InferenceError> {
         let text = &request.text[window.clone()];
-        let scanned = self.0.scan(
+        #[cfg(feature = "identity-diagnostics")]
+        diagnostics::window(
+            Stage::ModelWindow,
+            Reason::WindowOpened,
+            window.clone(),
+            None,
+            request.threshold,
+            None,
+        );
+        let scanned = self.0.scan_window_input(
             InferenceInput {
                 text,
                 labels: request.labels,
                 threshold: request.threshold,
             },
             false,
+            recovery.is_some(),
+            #[cfg(feature = "identity-diagnostics")]
+            window.start,
         );
         match scanned {
-            Ok(scan) => output.extend(scan.candidates(request.labels).map(|mut span| {
-                span.start += window.start;
-                span.end += window.start;
-                span
-            })),
+            Ok(scan) => {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::window(
+                    Stage::ModelWindow,
+                    Reason::WindowScored,
+                    window.clone(),
+                    None,
+                    request.threshold,
+                    Some((scan.word_count(), scan.subtokens, scan.candidates.len())),
+                );
+                output.extend(scan.candidates(request.labels).map(|mut span| {
+                    span.start += window.start;
+                    span.end += window.start;
+                    span
+                }));
+                if let Some(pool) = recovery {
+                    pool.limited |= scan.recovery_limited;
+                    for (a, b, label, score) in scan.weaker_people {
+                        pool.add(EntitySpan {
+                            start: window.start + scan.words[a].start,
+                            end: window.start + scan.words[b].end,
+                            label: request.labels[label].clone(),
+                            score,
+                        });
+                    }
+                }
+            }
             Err(InferenceError::InputLimit) => {
                 let words: Vec<_> = WORDS.find_iter(text).collect();
                 // A single oversized token cannot be interpreted with the pinned tokenizer.
                 if words.len() < 2 {
+                    #[cfg(feature = "identity-diagnostics")]
+                    diagnostics::window(
+                        Stage::ModelWindow,
+                        Reason::WindowFailed,
+                        window,
+                        None,
+                        request.threshold,
+                        None,
+                    );
                     return Err(InferenceError::InputLimit);
                 }
                 let mid = words.len() / 2;
                 let overlap = 11.min((words.len() - 2) / 4);
                 let left = window.start + words[mid + overlap - 1].end();
                 let right = window.start + words[mid - overlap].start();
-                self.scan_window(request, window.start..left, output)?;
-                self.scan_window(request, right..window.end, output)?;
+                #[cfg(feature = "identity-diagnostics")]
+                for child in [window.start..left, right..window.end] {
+                    diagnostics::window(
+                        Stage::ModelWindow,
+                        Reason::WindowSplitForTokenBudget,
+                        window.clone(),
+                        Some(child),
+                        request.threshold,
+                        None,
+                    );
+                }
+                self.scan_window(request, window.start..left, output, recovery.as_deref_mut())?;
+                self.scan_window(request, right..window.end, output, recovery)?;
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                #[cfg(feature = "identity-diagnostics")]
+                diagnostics::window(
+                    Stage::ModelWindow,
+                    Reason::WindowFailed,
+                    window,
+                    None,
+                    request.threshold,
+                    None,
+                );
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -355,6 +530,33 @@ impl InferenceEngine for ProductionModel {
     }
 
     fn infer(&mut self, request: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        self.infer_document(request, None)
+    }
+
+    fn infer_for_detection(
+        &mut self,
+        request: InferenceInput<'_>,
+    ) -> Result<DetectionInference, InferenceError> {
+        let mut pool = RecoveryPool::new(request.text.len());
+        let spans = self.infer_document(request, Some(&mut pool))?;
+        Ok(DetectionInference {
+            spans,
+            recovery_observations: pool
+                .regions
+                .into_iter()
+                .flat_map(BTreeMap::into_values)
+                .collect(),
+            recovery_observations_limited: pool.limited,
+        })
+    }
+}
+
+impl ProductionModel {
+    fn infer_document(
+        &mut self,
+        request: InferenceInput<'_>,
+        mut recovery: Option<&mut RecoveryPool>,
+    ) -> Result<Vec<EntitySpan>, InferenceError> {
         let mut output = Vec::new();
         let chunks = super::chunks::chunks(request.text, 800);
         let words: Vec<_> = WORDS.find_iter(request.text).collect();
@@ -372,8 +574,21 @@ impl InferenceEngine for ProductionModel {
                 .and_then(|i| words.get(i))
                 .or(words.last())
                 .map_or(chunk.end, |word| chunk.end.max(word.end()));
+            #[cfg(feature = "identity-diagnostics")]
+            diagnostics::window(
+                Stage::Chunk,
+                if previous.as_ref() != Some(&(start..end)) {
+                    Reason::WindowOpened
+                } else {
+                    Reason::DuplicateWindow
+                },
+                chunk.clone(),
+                Some(start..end),
+                request.threshold,
+                None,
+            );
             if previous.as_ref() != Some(&(start..end)) {
-                self.scan_window(&request, start..end, &mut output)?;
+                self.scan_window(&request, start..end, &mut output, recovery.as_deref_mut())?;
                 previous = Some(start..end);
             }
         }
@@ -397,7 +612,7 @@ fn asset_error(error: std::io::Error) -> InferenceError {
     }
 }
 
-fn verify(path: &Path, expected: &str) -> Result<(), InferenceError> {
+pub(super) fn verify(path: &Path, expected: &str) -> Result<(), InferenceError> {
     let mut file = std::fs::File::open(path).map_err(asset_error)?;
     let mut digest = Sha256::new();
     std::io::copy(&mut file, &mut digest).map_err(asset_error)?;

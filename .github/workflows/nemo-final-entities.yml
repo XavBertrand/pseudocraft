@@ -1,0 +1,113 @@
+name: NeMo N4–N6 · final_entities
+
+on:
+  push:
+    branches: [feat/nemo-compatible-engine]
+    paths: ['.github/workflows/nemo-final-entities.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/feat/nemo-compatible-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PINNED_NEMO: 9fbf71351c4a5b9c94334eb655e6c8f6f7579bc9
+      PINNED_CHECKPOINT: 59894c087cb2923b01f337d4ee72f6ff84d5bdd6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - name: Validate the isolated native Rust crate
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+          manifest=tools/nemo-compatible/rust/Cargo.toml
+          cargo +1.95.0 fmt --manifest-path "$manifest" -- --check
+          cargo +1.95.0 test --locked --manifest-path "$manifest"
+          cargo +1.95.0 clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+          cargo +1.95.0 build --locked --manifest-path "$manifest"
+      - name: Provision the pinned official Python oracle
+        run: |
+          set -euo pipefail
+          python -m pip install uv==0.13.13
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          git init "$upstream"
+          git -C "$upstream" fetch --depth=1 https://github.com/NVIDIA-NeMo/Anonymizer.git "$PINNED_NEMO"
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          (cd "$upstream" && uv sync --locked --no-dev --python 3.12.16)
+      - name: Replay N1 and independently generate then replay the controlled Python witnesses
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          evidence="$RUNNER_TEMP/n46-evidence"
+          mkdir "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/pseudocraft-sha.txt"
+          rust="$GITHUB_WORKSPACE/tools/nemo-compatible/rust/target/debug/nemo-gliner2-qualification"
+          python -B tools/nemo-compatible/n46_fixture.py --out "$RUNNER_TEMP/n1-replay.json"
+          sudo unshare --net -- runuser -u "$(id -un)" -- "$upstream/.venv/bin/python" -B tools/nemo-compatible/n46_controlled.py \
+            --nemo "$upstream" --out "$RUNNER_TEMP/controlled-replay.json"
+          sudo unshare --net -- runuser -u "$(id -un)" -- "$rust" nemo-replay "$RUNNER_TEMP/n1-replay.json" "$evidence/n1-replay-rust.json"
+          sudo unshare --net -- runuser -u "$(id -un)" -- "$rust" nemo-replay "$RUNNER_TEMP/controlled-replay.json" "$evidence/controlled-replay-rust.json"
+          cp "$RUNNER_TEMP/controlled-replay.json" "$evidence/controlled-reference.json"
+      - name: Provision GLiNER2 graphs inputs and Qwen before disabling network
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          uv pip install --python "$upstream/.venv/bin/python" --extra-index-url https://download.pytorch.org/whl/cpu \
+            'torch==2.14.1+cpu' 'gliner2==2.1.0' 'transformers==5.8.0' 'tokenizers==0.22.2' \
+            'fastapi==0.141.1' 'uvicorn==0.40.0' 'safetensors==0.8.0' \
+            'sympy==1.14.0' 'mpmath==1.3.0' 'huggingface-hub==1.33.0' \
+            'onnx==1.20.1' 'onnxruntime==1.24.3' 'protobuf==6.33.5' 'ml_dtypes==0.5.4' 'flatbuffers==25.12.19'
+          uv pip check --python "$upstream/.venv/bin/python"
+          python -B tools/nemo-compatible/provision_assets.py "$RUNNER_TEMP/nemo-assets" --fetch
+          curl -fL --retry 2 https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-ubuntu-x64.tar.gz -o "$RUNNER_TEMP/llama.tar.gz"
+          printf '%s  %s\n' 804a500dba2cd0096970128fa826a8ba9b60c614ec190407d6ca520183aa9dda "$RUNNER_TEMP/llama.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/llama"
+          tar -xzf "$RUNNER_TEMP/llama.tar.gz" -C "$RUNNER_TEMP/llama"
+      - name: Run real native GLiNER2 and Qwen with the N1 template and network blocked
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/nemo-upstream"
+          assets="$RUNNER_TEMP/nemo-assets"
+          hf="$assets/hf"
+          snapshot="$hf/models--fastino--gliner2-privacy-filter-PII-multi/snapshots/$PINNED_CHECKPOINT"
+          graphs="$RUNNER_TEMP/nemo-graphs"
+          evidence="$RUNNER_TEMP/n46-evidence"
+          rust="$GITHUB_WORKSPACE/tools/nemo-compatible/rust/target/debug/nemo-gliner2-qualification"
+          sudo unshare --net -- runuser -u "$(id -un)" -- env PATH="$PATH" HF_HUB_CACHE="$hf" \
+            "$upstream/.venv/bin/python" -B tools/nemo-compatible/gliner2_ab.py \
+            --nemo-src "$upstream" --snapshot "$snapshot" --output "$graphs" --rust-executable "$rust" \
+            2>&1 | tee "$evidence/native-graph-parity.log"
+          cp "$graphs/ab-report.json" "$evidence/ab-report.json"
+          sudo unshare --net -- env PATH="$PATH" HF_HUB_CACHE="$hf" "$upstream/.venv/bin/python" -B tools/nemo-compatible/n46_live.py \
+            --graphs "$graphs" --tokenizer "$snapshot/tokenizer.json" --rust "$rust" \
+            --tape "$RUNNER_TEMP/n1-replay.json" --llama "$RUNNER_TEMP/llama/llama-b13146/llama-server" \
+            --gguf "$assets/qwen2.5-1.5b-instruct-q4_k_m.gguf" --out "$RUNNER_TEMP/n46-live" \
+            2>&1 | tee "$evidence/live.log"
+      - name: Retain only synthetic stage traces and fingerprints
+        if: always()
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/n46-evidence"
+          mkdir -p "$evidence"
+          for name in live-manifest.json live-result.json live-summary.json; do
+            f="$RUNNER_TEMP/n46-live/$name"
+            if sudo test -f "$f"; then sudo cat "$f" > "$evidence/$name"; fi
+          done
+          f="$RUNNER_TEMP/nemo-graphs/ab-report.json"
+          if [[ -f "$f" ]]; then cp "$f" "$evidence/ab-report.json"; fi
+          (cd "$evidence" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0r sha256sum > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: nemo-n46-synthetic-proof
+          retention-days: 30
+          path: ${{ runner.temp }}/n46-evidence
+          if-no-files-found: error

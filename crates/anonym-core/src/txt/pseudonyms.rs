@@ -1,9 +1,11 @@
 use super::{
-    ByteSpan, Category, Detection, DetectionReport, ProcessingResult, PseudonymMapping,
-    ReplacementSpan, TxtError, decode,
+    ByteSpan, Category, Detection, DetectionReport, OcrNirField, ProcessingResult,
+    PseudonymMapping, ReplacementSpan, TxtError,
+    date::ParsedDate,
+    decode,
     detection::{Form, Identity, detect_with_history},
     identity::organization_name,
-    review::{masked_owner_id, separate_owner},
+    review::{IdentityChoice, masked_owner_id, separate_owner},
     rules::{MONTHS, iso_date_fields, luhn, parse_date},
     surface::{canonical, restoration_boundary},
 };
@@ -18,8 +20,13 @@ use std::{
 use time::Duration;
 use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
 
+#[cfg(feature = "identity-diagnostics")]
+mod identity_oracle;
+mod review_alias;
 mod review_assignments;
 mod snapshot;
+#[cfg(feature = "identity-diagnostics")]
+pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
 pub use snapshot::DictionarySnapshot;
 
@@ -47,6 +54,14 @@ pub(super) struct Revision {
 }
 
 impl Dictionary {
+    fn organization_roots_in_use(&self) -> BTreeSet<String> {
+        self.names
+            .iter()
+            .filter(|((category, _), _)| *category == Category::Organization)
+            .filter_map(|(_, base)| base.split_whitespace().next().map(canonical))
+            .collect()
+    }
+
     pub(super) fn identity_surfaces(
         &self,
     ) -> impl Iterator<Item = (Category, &str, &str, Option<Form>)> {
@@ -234,7 +249,19 @@ impl TxtSession {
         input: &[u8],
         model: &mut dyn super::InferenceEngine,
     ) -> Result<DetectionReport, TxtError> {
-        let mut report = detect_with_history(input, model, Some(&self.revision.dictionary))?;
+        self.detect_ocr_nir(input, model, &[])
+    }
+
+    /// Run inspection with optional exact, page-bound OCR field evidence.
+    /// No source bytes or offsets are rewritten.
+    pub fn detect_ocr_nir(
+        &self,
+        input: &[u8],
+        model: &mut dyn super::InferenceEngine,
+        fields: &[OcrNirField],
+    ) -> Result<DetectionReport, TxtError> {
+        let mut report =
+            detect_with_history(input, model, Some(&self.revision.dictionary), fields)?;
         report.dictionary_digest = Some(self.dictionary_digest()?);
         Ok(report)
     }
@@ -542,19 +569,59 @@ fn assign_report(
         .keys()
         .map(|key| canonical(key))
         .collect();
+    // A previous occurrence moved onto an explicitly named identity must
+    // not consume its destination's already prepared reversible spelling.
+    // Allocate that anchor just before its first member, and only if the
+    // anchor is later in the source. Keep all other assignment order and
+    // the exact reverse-key collision checks.
+    let anchors: BTreeMap<_, _> = report
+        .entities
+        .iter()
+        .filter_map(|item| match report.review_choices.get(&item.span) {
+            Some(choice @ IdentityChoice::Custom { anchor: true, .. }) => {
+                Some((choice.owner_and_form().0, (item, choice)))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut assign_choice = |item: &Detection, choice: &IdentityChoice| {
+        assign_reviewed(
+            seed,
+            dictionary,
+            text,
+            original,
+            item,
+            choice,
+            &mut reserved,
+        )
+        .inspect_err(|error| {
+            if matches!(
+                error,
+                TxtError::PseudonymExhausted | TxtError::PseudonymCollision
+            ) {
+                conflicts.spans.push(item.span);
+            }
+        })
+    };
+    let mut prepared_anchors = BTreeMap::new();
     report
         .entities
         .iter()
         .map(|item| match report.review_choices.get(&item.span) {
-            Some(choice) => assign_reviewed(
-                seed,
-                dictionary,
-                text,
-                original,
-                item,
-                choice,
-                &mut reserved,
-            ),
+            Some(choice) => {
+                if let Some(emitted) = prepared_anchors.remove(&item.span) {
+                    return Ok(emitted);
+                }
+                if let IdentityChoice::Custom { anchor: false, .. } = choice
+                    && let Some(&(anchor, anchor_choice)) = anchors.get(choice.owner_and_form().0)
+                    && anchor.span > item.span
+                    && let std::collections::btree_map::Entry::Vacant(slot) =
+                        prepared_anchors.entry(anchor.span)
+                {
+                    slot.insert(assign_choice(anchor, anchor_choice)?);
+                }
+                assign_choice(item, choice)
+            }
             None => Ok(automatic.next().expect("assigned automatic occurrence")),
         })
         .collect()
@@ -658,6 +725,10 @@ fn assign(
             replacements.push(existing.clone());
             continue;
         }
+        if !generator_accepts(detection.category, surface) {
+            conflicts.spans.push(detection.span);
+            return Err(TxtError::InvalidPseudonymSurface);
+        }
         let owner = if let Some(identity) = identity {
             match existing_owners.get(&(detection.category, identity.canonical.as_str())) {
                 Some(owners) if owners.len() > 1 => {
@@ -716,6 +787,12 @@ fn assign(
             .then(|| french_phone_key(surface))
             .flatten();
         let assignment_key = phone.as_deref().unwrap_or(&identity_key.1);
+        let organization_roots = (detection.category == Category::Organization
+            && !dictionary.names.contains_key(&identity_key))
+        .then(|| dictionary.organization_roots_in_use());
+        let root_start = organization_roots
+            .as_ref()
+            .map(|_| random(seed, detection.category, assignment_key, 0));
         let mut accepted = None;
         for attempt in 0..512 {
             let number = random(seed, detection.category, assignment_key, attempt);
@@ -723,9 +800,18 @@ fn assign(
             let candidate = match detection.category {
                 Category::Person | Category::Organization | Category::Location => {
                     let existing = dictionary.names.get(&identity_key);
-                    let base = existing
-                        .cloned()
-                        .unwrap_or_else(|| name(detection.category, number, gender));
+                    let base = match (existing, &organization_roots, root_start) {
+                        (Some(base), _, _) => base.clone(),
+                        (None, Some(roots), Some(start)) => {
+                            let Some(base) =
+                                organization_name_candidate(number, start, attempt, roots)
+                            else {
+                                continue;
+                            };
+                            base
+                        }
+                        (None, _, _) => name(detection.category, number, gender),
+                    };
                     if existing.is_none() {
                         let folded = canonical(&base);
                         if original.contains(&folded) || dictionary.reserved_names.contains(&folded)
@@ -749,15 +835,11 @@ fn assign(
                     render_name(detection.category, &base, form, surface, attempt, allocated)
                 }
                 Category::Date => {
-                    let shifted = parse_date(surface)
-                        .and_then(|date| {
-                            date.checked_add(Duration::days(
-                                dictionary.date_shift.expect("date shift"),
-                            ))
-                        })
-                        .filter(|date| (1..=9999).contains(&date.year()))
-                        .ok_or(TxtError::PseudonymExhausted)?;
-                    date_surface(surface, shifted)
+                    shifted_date_surface(surface, dictionary.date_shift.expect("date shift"))
+                        .ok_or_else(|| {
+                            conflicts.spans.push(detection.span);
+                            TxtError::PseudonymExhausted
+                        })?
                 }
                 Category::Address => address(surface, number),
                 _ => preserve_whitespace(surface, generate(detection.category, surface, number)),
@@ -777,7 +859,10 @@ fn assign(
                 break;
             }
         }
-        let (candidate, folded, new_base) = accepted.ok_or(TxtError::PseudonymExhausted)?;
+        let (candidate, folded, new_base) = accepted.ok_or_else(|| {
+            conflicts.spans.push(detection.span);
+            TxtError::PseudonymExhausted
+        })?;
         if let Some(base) = new_base {
             dictionary.reserved_names.insert(canonical(&base));
             if detection.category == Category::Person {
@@ -1003,38 +1088,6 @@ fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> Str
         "Moreau", "Morin", "Perrin", "Petit", "Renard", "Roux", "Simon", "Vasseur", "Mercier",
         "Rivière", "Lacroix", "Bérard", "Vallin", "Delmas", "Caron", "Leroux",
     ];
-    const ROOT: &[&str] = &[
-        "Aurore",
-        "Brunelle",
-        "Cime",
-        "Équinoxe",
-        "Galène",
-        "Iris",
-        "Montfleury",
-        "Nacrelle",
-        "Odyssée",
-        "Orion",
-        "Prisme",
-        "Rive",
-        "Soline",
-        "Valrose",
-        "Véga",
-        "Violette",
-    ];
-    const ORG: &[&str] = &[
-        "Conseil",
-        "Services",
-        "Industries",
-        "Groupe",
-        "Solutions",
-        "Collectif",
-        "Studio",
-        "Expertise",
-        "Partenaires",
-        "Ateliers",
-        "Distribution",
-        "Ingénierie",
-    ];
     const PLACE: &[&str] = &[
         "Aubeterre",
         "Bellecombe",
@@ -1083,15 +1136,92 @@ fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> Str
             format!("{first} {last}-{second}")
         };
     }
-    let (left, right, separator) = match category {
-        Category::Organization => (ROOT, ORG, " "),
-        _ => (PLACE, QUALIFIER, "-"),
-    };
-    format!(
-        "{}{separator}{}",
-        pick(left, number),
-        pick(right, number >> 24)
-    )
+    format!("{}-{}", pick(PLACE, number), pick(QUALIFIER, number >> 24))
+}
+
+// Only unsaved organizations draw from these lists. Loaded bases and their
+// reverse keys are used verbatim, including older vocabularies.
+const ORGANIZATION_ROOTS: &[&str] = &[
+    "Aurore",
+    "Brunelle",
+    "Cime",
+    "Équinoxe",
+    "Galène",
+    "Iris",
+    "Montfleury",
+    "Nacrelle",
+    "Odyssée",
+    "Orion",
+    "Prisme",
+    "Rive",
+    "Soline",
+    "Valrose",
+    "Véga",
+    "Violette",
+    "Alizé",
+    "Alvéole",
+    "Arpège",
+    "Aubier",
+    "Azuline",
+    "Bellune",
+    "Briseline",
+    "Carmin",
+    "Clairière",
+    "Cléonie",
+    "Cobalt",
+    "Coraline",
+    "Delphea",
+    "Écume",
+    "Églantine",
+    "Estuaire",
+    "Fougère",
+    "Granite",
+    "Hélianthe",
+    "Laurine",
+    "Limonelle",
+    "Lumine",
+    "Méridienne",
+    "Myrtale",
+    "Nériade",
+    "Ollivine",
+    "Ondeline",
+    "Opaline",
+    "Pétrel",
+    "Santal",
+    "Silvane",
+    "Vermeil",
+];
+const ORGANIZATION_QUALIFIERS: &[&str] = &[
+    "Conseil",
+    "Services",
+    "Industries",
+    "Groupe",
+    "Solutions",
+    "Collectif",
+    "Studio",
+    "Expertise",
+    "Partenaires",
+    "Ateliers",
+    "Distribution",
+    "Ingénierie",
+];
+
+fn organization_name_candidate(
+    number: u64,
+    root_start: u64,
+    attempt: u32,
+    roots_in_use: &BTreeSet<String>,
+) -> Option<String> {
+    let count = ORGANIZATION_ROOTS.len() as u64;
+    let root = ORGANIZATION_ROOTS[((root_start % count + u64::from(attempt)) % count) as usize];
+    // Walk every root deterministically, trying different qualifiers on each pass.
+    // Once half the usual attempt budget is spent, prefer a repeat over rejecting.
+    if attempt < 256 && roots_in_use.contains(&canonical(root)) {
+        return None;
+    }
+    let qualifier =
+        ORGANIZATION_QUALIFIERS[((number >> 24) % ORGANIZATION_QUALIFIERS.len() as u64) as usize];
+    Some(format!("{root} {qualifier}"))
 }
 
 fn surname(full_name: &str) -> &str {
@@ -1270,6 +1400,20 @@ fn preserve_whitespace(original: &str, value: String) -> String {
     }
 }
 
+// Preserve the exact output of previous dictionary versions for old surfaces.
+// The validator in snapshot.rs uses this same deterministic derivation.
+fn shifted_date_surface(surface: &str, days: i64) -> Option<String> {
+    let shift = |date: time::Date| {
+        date.checked_add(Duration::days(days))
+            .filter(|date| (1..=9999).contains(&date.year()))
+    };
+    if let Some(legacy) = parse_date(surface) {
+        return Some(date_surface(surface, shift(legacy)?));
+    }
+    let parsed = ParsedDate::parse(surface)?;
+    Some(parsed.render(shift(parsed.date)?, style))
+}
+
 fn date_surface(surface: &str, date: time::Date) -> String {
     if iso_date_fields(surface).is_some() {
         return format!(
@@ -1320,6 +1464,45 @@ fn french_phone_key(text: &str) -> Option<String> {
     (payload.len() == 9 && !payload.starts_with('0')).then(|| payload.to_owned())
 }
 
+/// Check the input requirements of renderers that depend on source shape.
+/// This is a technical check, independent of confidence and sensitivity.
+pub(super) fn generator_accepts(category: Category, surface: &str) -> bool {
+    use Category::*;
+    let digit = || surface.bytes().any(|byte| byte.is_ascii_digit());
+    let digit_only_payload = || {
+        surface
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || !ch.is_alphanumeric())
+    };
+    match category {
+        PhoneNumber => {
+            let digits: String = surface.chars().filter(char::is_ascii_digit).collect();
+            digits.len() > phone_prefix(surface, &digits).len() && digit_only_payload()
+        }
+        Siren | Siret | CreditCard => digit() && digit_only_payload(),
+        Iban => surface.chars().any(char::is_alphanumeric),
+        Username | CaseId | LicensePlate | Passport | Address => {
+            digit() || surface.chars().any(char::is_alphabetic)
+        }
+        Date => parse_date(surface).is_some() || ParsedDate::parse(surface).is_some(),
+        _ => true,
+    }
+}
+
+fn phone_prefix(surface: &str, digits: &str) -> &'static str {
+    match (
+        surface.starts_with('+') && digits.starts_with("33"),
+        digits.starts_with("0033") && digits.len() >= 13,
+        surface.contains("(0)"),
+    ) {
+        (true, _, true) => "3300",
+        (true, _, false) => "330",
+        (_, true, true) => "003300",
+        (_, true, false) => "00330",
+        _ => "00",
+    }
+}
+
 fn generate(category: Category, original: &str, number: u64) -> String {
     use Category::*;
     match category {
@@ -1337,22 +1520,7 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 .map(char::from)
                 .collect();
             let mut digits = format!("{number:020}")[12..].to_owned();
-            let prefix = if original.starts_with('+') && compact.starts_with("33") {
-                if original.contains("(0)") {
-                    "3300"
-                } else {
-                    "330"
-                }
-            } else if compact.starts_with("0033") && compact.len() >= 13 {
-                if original.contains("(0)") {
-                    "003300"
-                } else {
-                    "00330"
-                }
-            } else {
-                "00"
-            };
-            digits.insert_str(0, prefix);
+            digits.insert_str(0, phone_prefix(original, &compact));
             digits_surface(original, &digits)
         }
         Iban => {
@@ -1374,10 +1542,12 @@ fn generate(category: Category, original: &str, number: u64) -> String {
                 std::str::from_utf8(&digits).expect("ASCII digits"),
             )
         }
+        SensitiveData => format!("DONNEE-PROTEGEE-{:016X}", number),
         Nir => format!("NIR FICTIF-{:016X}", number),
         EmployeeId => format!("RH-FICTIF-{:016X}", number),
         StudentId => format!("ID-ELEVE-FICTIF-{:016X}", number),
         DrivingLicence => format!("PERMIS-FICTIF-{:016X}", number),
+        IdentityCard => format!("CNI-FICTIVE-{:016X}", number),
         BankAccount => format!("RIB-FICTIF-{:010}", number % 10_000_000_000),
         Passport | LicensePlate => {
             let mut value = shape(original, number);

@@ -44,6 +44,20 @@ pub struct OcrReviewSource {
     pub(crate) page_count: usize,
 }
 
+#[cfg(all(feature = "native-test-support", feature = "ocr-preview"))]
+impl OcrReviewSource {
+    /// Bind synthetic fixture bytes without running OCR. Desktop's native
+    /// workspace regression uses this test-only adapter, not its import path.
+    pub fn from_test_fixture(path: &Path) -> Result<Self, files::Error> {
+        let (source, bytes) = files::read_ocr_pdf_source(path)?;
+        Ok(Self {
+            source,
+            digest: Sha256::digest(&bytes).into(),
+            page_count: 1,
+        })
+    }
+}
+
 #[cfg(feature = "ocr-preview")]
 impl OcrInput {
     pub fn open(

@@ -1,0 +1,65 @@
+name: M7.2.1 banc commun (Windows, sans corpus privé)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/m721-common-audit.yml'
+      - 'crates/anonym-service/examples/m7_pdf_end_to_end.rs'
+      - 'benchmarks/m7/compare_pdf_local.py'
+      - 'benchmarks/m7/test_compare_pdf_local.py'
+      - 'scripts/build-geometry-diagnostic-windows-from-wsl.sh'
+      - 'scripts/run-m7-pdf-local-from-wsl.sh'
+  push:
+    branches: [test/m7-2-1-common-audit]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  common-harness:
+    name: Banc commun · ${{ matrix.label }}
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: M7.2
+            revision: 28e0d09f5611104b5783a67bf12701eefac2dcb9
+            tree: 20c118d82437e6dc94d560d91396b5f1fc74c12c
+          - label: M7.2.1
+            revision: 0cab16cfbcd3b96280a62de74658efaf439ac521
+            tree: 13d94f0aa43df4106bdf959cd71c21662c8540da
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          path: frozen
+          persist-credentials: false
+      - name: Vérifier l’instantané et copier uniquement l’exemple du banc
+        shell: pwsh
+        env:
+          AUDIT_COMMIT: ${{ matrix.revision }}
+          AUDIT_TREE: ${{ matrix.tree }}
+        run: |
+          $example = 'crates/anonym-service/examples/m7_pdf_end_to_end.rs'
+          if ((git -C frozen rev-parse HEAD) -ne $env:AUDIT_COMMIT -or
+              (git -C frozen rev-parse 'HEAD^{tree}') -ne $env:AUDIT_TREE) {
+            throw 'Unexpected production snapshot'
+          }
+          Copy-Item -LiteralPath ("tooling/" + $example) -Destination ("frozen/" + $example)
+          $paths = @(git -C frozen status --porcelain --untracked-files=all | ForEach-Object { $_.Substring(3) })
+          if ($paths.Count -ne 1 -or $paths[0] -ne $example) { throw 'Unexpected qualification overlay' }
+          Get-FileHash -LiteralPath ("frozen/" + $example) -Algorithm SHA256
+      - name: Compiler et tester le banc sur Windows MSVC (sans PDF ni modèles)
+        shell: pwsh
+        working-directory: frozen
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.95.0-x86_64-pc-windows-msvc test --locked -p anonym-service --features ocr-preview,native-test-support --target x86_64-pc-windows-msvc --example m7_pdf_end_to_end
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -67,3 +67,26 @@ deux fichiers JSON PseudoCraft. Pour reproduire les 96 textes CI, adopter
 Le banc PDF suit [la procédure native Windows LPAC](pdf-e2e.md). La voie WSL
 ne se substitue jamais à ce worker ; ses résultats TXT ne qualifient ni
 LPAC ni l’OCR. Les deux rapports d’environnement doivent rester distincts.
+
+## Reprendre la campagne externe par corpus dans GitHub Actions
+
+Ouvrir **M7 · Campagne externe et Presidio** et lancer le workflow sur la
+branche à mesurer. Garder `profile=baseline` pour retrouver les mêmes
+échantillons de 443, 300 et 2 400 textes :
+
+- `dataset=separate` crée trois jobs indépendants. Un échec ne stoppe pas
+  les deux autres jobs. Chaque job archive ses rapports agrégés déjà
+  écrits, y compris si une étape suivante échoue.
+- Pour ne reprendre qu’un corpus, utiliser **Re-run failed jobs** ou
+  sélectionner explicitement le corpus et conserver la même révision et
+  le même profil. Vérifier les empreintes des modèles et les identifiants
+  de corpus avant de confronter les résultats.
+- `dataset=combined` conserve le comportement de la campagne automatique.
+  Les corpus seuls suivent la même sélection déterministe, mais ont une
+  empreinte globale et des coûts de chargement différents. N’additionner
+  ni les pics mémoire ni les quantiles de temps.
+
+Seuls les rapports agrégés sont archivés. Un runner interrompu avant
+l’écriture d’un rapport ne peut pas produire ce rapport ; les rapports des
+autres jobs restent disponibles. La relance ne contourne ni une erreur
+d’intégrité ni la validation des empreintes.

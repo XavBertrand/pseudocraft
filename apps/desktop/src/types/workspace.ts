@@ -46,9 +46,10 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired"
+  | "nemo_analysis_incomplete" | "nemo_model_missing"
+  | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
-  | "pseudonym_collision"
+  | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
   | "file_too_large" | "text_too_large" | "local_path_required" | "stale_selection"
   | "case_not_found" | "revision_not_found" | "storage_unavailable" | "storage_schema"
   | "protection_unavailable" | "protected_data_unreadable" | "invalid_name" | "stale_revision"
@@ -64,15 +65,39 @@ type ModelState =
   | { state: "downloading"; received: number; total: number }
   | { state: "failed"; error: ServiceError };
 
-export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet";
-export type ModelStatus = ModelState & { ocr: ModelState; orientation?: ModelState; slanet?: ModelState };
+export type ModelKind = "gliner" | "ocr" | "orientation" | "slanet" | "contextual" | "gliner2" | "qwen3";
+export type DetectionEngine = "m8" | "nemo";
+export type NemoProfile = "reference" | "legal_fr" | "experimental_s2";
+export type NemoLlm = "qwen_2_5_1_5b" | "qwen_3_4b_instruct_2507";
+export type NemoPromptProfile = "reference" | "qwen_compact";
+export interface ModelPreferences {
+  contextual_enabled: boolean;
+  augmentation_enabled?: boolean;
+  automatic_downloads: boolean;
+  provision_orientation?: boolean;
+  provision_tables?: boolean;
+  inference_device?: "auto" | "cpu" | "cuda";
+  detection_engine?: DetectionEngine;
+  nemo_profile?: NemoProfile;
+  nemo_llm?: NemoLlm;
+  nemo_llm_enabled?: boolean;
+  nemo_prompt_profile?: NemoPromptProfile;
+}
+type AcceleratorProbe = { state: "checking" | "forced_cpu" | "available" | "unavailable" };
+export type InferenceDeviceStatus = {
+  requested: "auto" | "cpu" | "cuda";
+  used: "cpu" | "cuda" | "metal" | "core_ml" | null;
+  fallback: string | null;
+};
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean } };
 
 export const categories = {
+  sensitive_data: "Donnée sensible",
   person: "Personne", organization: "Organisation", location: "Lieu", address: "Adresse postale",
   email: "Courriel", phone_number: "Téléphone", date: "Date", iban: "IBAN", nir: "Numéro de sécurité sociale",
   siren: "SIREN", siret: "SIRET", username: "Identifiant de connexion", case_id: "Référence de dossier",
   credit_card: "Carte bancaire", bank_account: "Compte bancaire", license_plate: "Immatriculation",
-  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", student_id: "Identifiant élève", driving_licence: "Permis de conduire",
+  passport: "Passeport", url: "Lien Internet", employee_id: "Identifiant RH", student_id: "Identifiant élève", driving_licence: "Permis de conduire", identity_card: "Carte d’identité",
 } as const;
 
 export interface ManualSpan {
@@ -92,13 +117,65 @@ export interface IdentityCandidate {
 export interface PendingOccurrence extends ManualSpan {
   reason: "identifier" | "ambiguous_identity" | "identity_conflict";
   candidates: IdentityCandidate[];
+  canMaskAmbiguousPerson?: boolean;
+  canExcludeAsFalsePositive?: boolean;
+  canReclassifyIdentity?: boolean;
 }
 
 export type ReviewDecision =
-  | { action: "substitute" | "keep" | "separate" }
-  | { action: "link"; candidate: number };
+  | { action: "substitute" | "keep" | "separate" | "mask_ambiguous_person" | "exclude_false_positive" }
+  | { action: "link"; candidate: number }
+  | { action: "reclassify_identity"; category: "person" | "organization" | "location" };
 
+export interface AugmentationAdvice {
+  suggestions: { span: { start: number; end: number }; category: "person" | "organization" | "location" }[];
+  windowLimitReached: boolean;
+  unavailable: boolean;
+  withheldConflicts: number;
+}
+
+export type AssistanceKind = "augmentation" | "validator";
+export interface AugmentationProgress {
+  totalWindows: number;
+  examinedWindows: number;
+  failedWindows: number;
+  unexaminedWindows: number;
+  coveredBytes: number;
+  sourceBytes: number;
+  cancelled: boolean;
+}
+export interface ContextualProgress {
+  eligible: number;
+  examined: number;
+  abstentions: number;
+  invalid: number;
+  unexamined: number;
+  cancelled: boolean;
+}
+export interface AssistanceUpdate {
+  status: "running" | "complete" | "cancelled" | "failed";
+  waitingForModel?: boolean;
+  progress?: AugmentationProgress | ContextualProgress;
+  augmentation?: AugmentationAdvice;
+  suggestions?: ReviewAdvisory[];
+}
+export interface ReviewAssistance {
+  start(selection: CaseSelection, token: string, kind: AssistanceKind, budget?: number): Promise<number>;
+  poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
+  cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
+}
 export interface ReviewDraft {
+  detectionEngine?: DetectionEngine;
+  nemoProfile?: NemoProfile;
+  nemoLlmEnabled?: boolean;
+  nemoMapping?: {
+    nativeEntities: number;
+    preservedByProfile: number;
+    coveredByIndependentRule: number;
+    partialIndependentConflicts?: number;
+    neutralFragmentsToReview?: number;
+  };
+  augmentation?: AugmentationAdvice;
   token: string;
   filename: string;
   format?: "txt" | "pdf";
@@ -106,14 +183,50 @@ export interface ReviewDraft {
   pageStarts?: number[];
   wrappedTablePages?: number[];
   text: string;
-  entities: (ManualSpan & { index: number; source: "model" | "rule" | "propagation" | "manual"; group?: number; pseudonym?: string | null })[];
+  entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual" | "nemo"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
+  historicalEdits?: {
+    excluded: number[];
+    added: ReviewEdits["added"];
+    separated: number[];
+    decisions: (ReviewDecision | null)[];
+    mapping: MappingEdit[];
+    reclassified?: ManualSpan[];
+    merged?: MergedReviewMention[];
+    canonical_labels?: CanonicalLabel[];
+  };
+}
+
+export type MappingTarget =
+  | { kind: "existing"; group: number }
+  | { kind: "new"; anchor: Pick<ManualSpan, "start" | "end"> }
+  | { kind: "replacement"; anchor: Pick<ManualSpan, "start" | "end">; generation: number; alias?: string };
+
+export interface SuggestedReviewAlias { alias: string; rendered: string }
+
+export interface MappingEdit {
+  span: Pick<ManualSpan, "start" | "end">;
+  target: MappingTarget;
+}
+
+export interface CanonicalLabel {
+  target: MappingTarget;
+  label: string;
+}
+
+export interface MergedReviewMention extends ManualSpan {
+  fragments: Pick<ManualSpan, "start" | "end">[];
 }
 
 export interface ReviewEdits {
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
+  mapping?: MappingEdit[];
+  reclassified?: ManualSpan[];
+  merged?: MergedReviewMention[];
+  canonical_labels?: CanonicalLabel[];
+  unassigned?: Pick<ManualSpan, "start" | "end">[];
   decisions?: (ReviewDecision | { action: "automatic" })[];
 }
 
@@ -128,6 +241,13 @@ export interface WorkspaceBackend {
   reveal(sessionId: string): Promise<void>;
   copyFile(sessionId: string): Promise<void>;
   copyText(sessionId: string, input: string): Promise<void>;
+}
+
+export interface ReviewAdvisory {
+  span: { start: number; end: number };
+  sensitivity: "sensitive" | "not_sensitive" | "uncertain";
+  category: "person" | "organization" | "location" | null;
+  suggestion: "protect" | "keep" | "review" | "abstain";
 }
 
 export interface CaseSelection {
@@ -155,6 +275,9 @@ export type DocumentRecord =
     format: string;
     outputFormat?: string;
     substitutions: number | null;
+    canEditMappings?: boolean;
+    historyHidden?: boolean;
+    reviewSnapshotTooLarge?: boolean;
   };
 
 export interface CaseView {
@@ -184,10 +307,16 @@ export interface ApprovedReview {
 
 export interface ReviewConflict {
   conflict: Pick<ManualSpan, "start" | "end">;
-  issue: "identity" | "reversal";
+  issue: "identity" | "reversal" | "replacement";
 }
 
-export type ReviewApproval = ApprovedReview | ReviewConflict;
+export interface PreparedReview {
+  stamp: string;
+  replacements: (ManualSpan & { replacement: string })[];
+}
+
+export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
+export type ReviewApproval = ApprovedReview | ReviewPreparation;
 
 export type ImportedDocument =
   | { kind: "review"; review: CaseReview }
@@ -196,12 +325,19 @@ export type ImportedDocument =
 export type ImportProgress = {
   selection: CaseSelection;
   importId: number;
-  stage: "identify" | "review" | "ocr";
+  stage: "identify" | "review" | "ocr" | "nemo" | "nemo_detect" | "nemo_validate" | "nemo_augment";
+  completed?: number;
+  total?: number;
+  backend?: "cpu" | "cuda";
+  retries?: number;
+  retryReason?: "cuda_memory" | "cuda_fallback" | "invalid_validation_response"
+    | "duplicate_validation_aliases" | "augmentation_grounding";
+  elapsedMs?: number;
 };
 
 export type CaseDropEvent =
   | { status: "started"; selection: CaseSelection }
-  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError } };
+  | { status: "finished"; selection: CaseSelection; result: { Ok: ImportedDocument } | { Err: ServiceError | { nemo_failure: unknown } } };
 
 export interface RestoreTarget {
   revisionId: string;
@@ -275,7 +411,9 @@ export interface CaseBackend {
   rename(selection: CaseSelection, name: string): Promise<CaseSummary>;
   delete(caseId: string): Promise<void>;
   history(selection: CaseSelection): Promise<CaseView>;
+  reopenMappings?(selection: CaseSelection, operationId: string): Promise<CaseReview>;
   modelStatus(): Promise<ModelStatus>;
+  setModelPreferences?(preferences: ModelPreferences): Promise<void>;
   downloadModels(kind: ModelKind): Promise<void>;
   importModelPack(kind: ModelKind): Promise<boolean>;
   ocrPreviewPage?(selection: CaseSelection, page: number, rotation: OcrRotation | undefined, sessionId: number, resetRotation?: boolean): Promise<OcrPreviewPage>;
@@ -285,13 +423,18 @@ export interface CaseBackend {
   cancelImport(selection: CaseSelection, importId: number): Promise<boolean>;
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
-  approve(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewApproval>;
+  assistance?: ReviewAssistance;
+  suggestMappingAlias?(selection: CaseSelection, token: string,
+    span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
+  prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;
+  approve(selection: CaseSelection, token: string, edits: ReviewEdits, expectedStamp?: string): Promise<ReviewApproval>;
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
+  setExportHistoryHidden?(selection: CaseSelection, operationId: string, hidden: boolean): Promise<CaseView>;
   copyFile(selection: CaseSelection, operationId: string): Promise<void>;
   restore(selection: CaseSelection, target: RestoreTarget, text: string): Promise<DeanonymizeResult>;
   copyText(selection: CaseSelection, target: RestoreTarget, text: string): Promise<void>;

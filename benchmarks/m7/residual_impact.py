@@ -9,7 +9,7 @@ import re
 import sys
 
 AXES = ("nir", "birth_date", "siren", "address", "person")
-LABELS = set("person organization location address email phone_number date iban nir siren siret username case_id credit_card bank_account license_plate passport url employee_id student_id driving_licence".split())
+LABELS = set("person organization location address email phone_number date iban nir siren siret username case_id credit_card bank_account license_plate passport url employee_id student_id driving_licence identity_card".split())
 CRITICAL = {"nir", "iban", "bank_account", "credit_card", "passport", "driving_licence", "employee_id", "student_id"}
 CONTACT = {"address", "email", "phone_number", "license_plate"}
 DOB_CORPORA = {"fr-pii-bench"}

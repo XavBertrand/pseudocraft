@@ -1,6 +1,6 @@
 use anonym_core::{
     inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput},
-    txt::{Category, ReviewDecision, TxtSession},
+    txt::{Category, ReviewDecision, TxtError, TxtSession},
 };
 
 struct Model<'a> {
@@ -132,6 +132,36 @@ fn a_reread_can_confirm_an_isolated_name_but_not_ordinary_prose() {
 }
 
 #[test]
+fn bulk_attribution_mask_does_not_decide_whether_an_isolated_word_is_sensitive() {
+    let input = "Rose Rochedor témoigne. Puis rose confirme. Une rose décore le bureau.";
+    let mut model = Model {
+        first: &["Rose Rochedor"],
+        second: &[("rose", 0.89)],
+        calls: 0,
+    };
+    let session = TxtSession::with_seed([60; 32]);
+    let mut report = session.detect(input.as_bytes(), &mut model).unwrap();
+    let plan = session
+        .prepare_review(input.as_bytes(), &mut report)
+        .unwrap();
+    assert_eq!(plan.pending.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&plan.pending[0]).unwrap()["canMaskAmbiguousPerson"],
+        false
+    );
+    let known = report.clone();
+    assert_eq!(
+        report.resolve_export_review(
+            input.as_bytes(),
+            &plan,
+            &[ReviewDecision::MaskAmbiguousPerson],
+            &known,
+        ),
+        Err(TxtError::InvalidSpan)
+    );
+}
+
+#[test]
 fn refuses_a_cross_cell_name_and_preserves_a_known_identifier() {
     let input =
         "Alba Rochedor témoigne.\nALBA\tROCHEDOR\nCourriel : alba.rochedor@example.invalid.";
@@ -180,4 +210,134 @@ fn a_clear_signature_field_can_trigger_a_reread_without_an_anchor() {
     let (_, pending, n) = approved(input, &mut model);
     assert_eq!(pending, ["Alba Rochedor"]);
     assert_eq!(n, 1);
+}
+
+use anonym_core::inference::DetectionInference;
+
+struct WeakPrimary {
+    observed: &'static [&'static str],
+    reread: &'static [&'static str],
+    calls: usize,
+}
+
+impl InferenceEngine for WeakPrimary {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        Ok(Vec::new())
+    }
+
+    fn infer_for_detection(
+        &mut self,
+        input: InferenceInput<'_>,
+    ) -> Result<DetectionInference, InferenceError> {
+        assert_eq!(input.threshold, 0.55);
+        Ok(DetectionInference {
+            recovery_observations: self
+                .observed
+                .iter()
+                .map(|value| span(input.text.find(value).unwrap(), value, 0.51))
+                .collect(),
+            ..DetectionInference::default()
+        })
+    }
+
+    fn reread_people(
+        &mut self,
+        excerpt: &str,
+        _: f32,
+    ) -> Result<Option<Vec<EntitySpan>>, InferenceError> {
+        self.calls += 1;
+        Ok(Some(
+            self.reread
+                .iter()
+                .filter_map(|value| excerpt.find(value).map(|start| span(start, value, 0.83)))
+                .collect(),
+        ))
+    }
+}
+
+#[test]
+fn weak_same_pass_observation_needs_its_own_context_and_reread() {
+    let source = "Mme Alice Bredon.\nLe montant augmente. Bredon.";
+    let mut model = WeakPrimary {
+        observed: &["Alice Bredon", "montant"],
+        reread: &["Alice Bredon", "montant"],
+        calls: 0,
+    };
+    let report = TxtSession::with_seed([7; 32])
+        .detect(source.as_bytes(), &mut model)
+        .unwrap();
+    let [pending] = report.identifier_reviews() else {
+        panic!("expected exactly one recovery");
+    };
+    let range = pending.span();
+    assert_eq!(&source[range.start..range.end], "Alice Bredon");
+    assert!(report.entities.is_empty());
+    assert_eq!(model.calls, 1);
+    assert!(report.observations().iter().any(|observation| {
+        use anonym_core::txt::observations::{Admission, Evidence, ObservationOrigin};
+        observation.origin == ObservationOrigin::RecoveryHint
+            && observation.admission == Admission::ReviewRequired
+            && observation
+                .favorable
+                .contains(&Evidence::ModelBelowThreshold)
+            && observation.favorable.contains(&Evidence::NominativeContext)
+    }));
+}
+
+#[test]
+fn explicit_field_recovers_a_compound_name_without_primary_detections() {
+    let source = "Dossier fictif.\nNom et prénoms : Anne-Lise Bredon";
+    let mut model = WeakPrimary {
+        observed: &[],
+        reread: &["Anne-Lise Bredon"],
+        calls: 0,
+    };
+    let report = TxtSession::with_seed([7; 32])
+        .detect(source.as_bytes(), &mut model)
+        .unwrap();
+    let [pending] = report.identifier_reviews() else {
+        panic!("expected field recovery");
+    };
+    let range = pending.span();
+    assert_eq!(&source[range.start..range.end], "Anne-Lise Bredon");
+    assert!(report.entities.is_empty());
+}
+
+#[test]
+fn bounded_rereads_reach_a_late_region_and_report_budget_exhaustion() {
+    let names = [
+        "Alba Bredon",
+        "Iris Bredon",
+        "Tania Bredon",
+        "Alice Bredon",
+        "Anna Bredon",
+        "Mélanie Bredon",
+        "Nicole Bredon",
+        "Anaïs Bredon",
+        "Diane Bredon",
+        "Maëlle Bredon",
+        "Élodie Bredon",
+        "Amélie Bredon",
+    ];
+    let mut source = String::new();
+    let padding = "Document de démonstration. ".repeat(16);
+    for name in names {
+        source.push_str(&format!("Nom et prénom : {name}\n{padding}\n"));
+    }
+    source.push_str("Nom et prénom : Valérie Gréval");
+    let mut model = WeakPrimary {
+        observed: &[],
+        reread: &["Valérie Gréval"],
+        calls: 0,
+    };
+    let report = TxtSession::with_seed([7; 32])
+        .detect(source.as_bytes(), &mut model)
+        .unwrap();
+    let [pending] = report.identifier_reviews() else {
+        panic!("expected one late recovery");
+    };
+    let range = pending.span();
+    assert_eq!(&source[range.start..range.end], "Valérie Gréval");
+    assert_eq!(report.recovery_budget().reread_windows, 8);
+    assert!(report.recovery_budget().reread_limited);
 }

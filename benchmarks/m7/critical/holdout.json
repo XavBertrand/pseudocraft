@@ -1,0 +1,914 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "m71-001",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "Droits à l’assurance maladie — n° de sécurité sociale : 2 83 09 69 412 000 87\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 64,
+          "end": 85,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 108,
+          "end": 118
+        }
+      ]
+    },
+    {
+      "id": "m71-002",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "Sur le formulaire, le numéro d’inscription au répertoire indiqué était 192082A02700067.\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 77,
+          "end": 92,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 116,
+          "end": 126
+        }
+      ]
+    },
+    {
+      "id": "m71-003",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "Identifiant national d’immatriculation (assurance maladie) : 2 78 02 2B 046 000 64\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 63,
+          "end": 96,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 119,
+          "end": 129
+        }
+      ]
+    },
+    {
+      "id": "m71-004",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "Champs repris sur l’attestation\nN° assuré social\n1-76-11-56-082-000-93\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 53,
+          "end": 74,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 97,
+          "end": 107
+        }
+      ]
+    },
+    {
+      "id": "m71-005",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "NIR de la personne affiliée : 2 74 10 77 081 000 74\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 31,
+          "end": 52,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 75,
+          "end": 85
+        }
+      ]
+    },
+    {
+      "id": "m71-006",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "NIR communiqué (les deux derniers caractères manquent) : 1 93 06 28 143 000\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 59,
+          "end": 77,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 100,
+          "end": 110
+        }
+      ]
+    },
+    {
+      "id": "m71-007",
+      "corpus": "m71-nir",
+      "split": "full",
+      "text": "Ancien N° de Sécu. : 2 84 01 86 219 000 03\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 23,
+          "end": 50,
+          "category": "nir"
+        }
+      ],
+      "protected": [
+        {
+          "start": 73,
+          "end": 83
+        }
+      ]
+    },
+    {
+      "id": "m71-008",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Référence du titre de conduite : 000000000841\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 35,
+          "end": 47,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 70,
+          "end": 80
+        }
+      ]
+    },
+    {
+      "id": "m71-009",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Le numéro du permis de conduire indiqué au constat est 000 000 000 763.\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 57,
+          "end": 72,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 96,
+          "end": 106
+        }
+      ]
+    },
+    {
+      "id": "m71-010",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Assurance automobile — N° du permis : TEST-482791\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 41,
+          "end": 52,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 75,
+          "end": 85
+        }
+      ]
+    },
+    {
+      "id": "m71-011",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Permis conduire Nº\n000000000506\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 20,
+          "end": 32,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 55,
+          "end": 65
+        }
+      ]
+    },
+    {
+      "id": "m71-012",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Feuillet conducteur\nPermis de conduire\t000000000295\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 39,
+          "end": 51,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 74,
+          "end": 84
+        }
+      ]
+    },
+    {
+      "id": "m71-013",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Titre français, rubrique 5 — numéro du permis de conduire : 000000000327\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 64,
+          "end": 76,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 99,
+          "end": 109
+        }
+      ]
+    },
+    {
+      "id": "m71-014",
+      "corpus": "m71-driving",
+      "split": "full",
+      "text": "Copie du driving licence number: TEST89231\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 33,
+          "end": 42,
+          "category": "driving_licence"
+        }
+      ],
+      "protected": [
+        {
+          "start": 65,
+          "end": 75
+        }
+      ]
+    },
+    {
+      "id": "m71-015",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "N° de la carte nationale d’identité : 0TEST8K92\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 42,
+          "end": 51,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 74,
+          "end": 84
+        }
+      ]
+    },
+    {
+      "id": "m71-016",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "Identité (carte)\nCarte d'identité no 000000000731\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 39,
+          "end": 51,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 74,
+          "end": 84
+        }
+      ]
+    },
+    {
+      "id": "m71-017",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "CNI – numéro du titre : 0ZZZZZ997\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 27,
+          "end": 36,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 59,
+          "end": 69
+        }
+      ]
+    },
+    {
+      "id": "m71-018",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "Pièce justificative : carte nationale d'identité\nNuméro : 0FFFFF207\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 61,
+          "end": 70,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 93,
+          "end": 103
+        }
+      ]
+    },
+    {
+      "id": "m71-019",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "Nº de CNI\n000 000 000 886\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 11,
+          "end": 26,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 49,
+          "end": 59
+        }
+      ]
+    },
+    {
+      "id": "m71-020",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "Le formulaire indique comme numéro de carte d’identité 0QQQQQ348.\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 59,
+          "end": 68,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 92,
+          "end": 102
+        }
+      ]
+    },
+    {
+      "id": "m71-021",
+      "corpus": "m71-identity-card",
+      "split": "full",
+      "text": "Référence carte d’identité : 0TTTTT451\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 34,
+          "end": 43,
+          "category": "case_id"
+        }
+      ],
+      "protected": [
+        {
+          "start": 66,
+          "end": 76
+        }
+      ]
+    },
+    {
+      "id": "m71-022",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Pièce contrôlée — numéro du passeport : 00ZZ00076\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 46,
+          "end": 55,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 78,
+          "end": 88
+        }
+      ]
+    },
+    {
+      "id": "m71-023",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Copie du passport number: TESTQ72403\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 26,
+          "end": 36,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 59,
+          "end": 69
+        }
+      ]
+    },
+    {
+      "id": "m71-024",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "N° passeport\n00ZZ00057\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 14,
+          "end": 23,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 46,
+          "end": 56
+        }
+      ]
+    },
+    {
+      "id": "m71-025",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Le numéro de son passeport est 00ZZ00092.\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 32,
+          "end": 41,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 65,
+          "end": 75
+        }
+      ]
+    },
+    {
+      "id": "m71-026",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Nom du justificatif : passeport\nN° du document : 00ZZ00025\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 50,
+          "end": 59,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 82,
+          "end": 92
+        }
+      ]
+    },
+    {
+      "id": "m71-027",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Nº de passeport\t00ZZ00031\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 17,
+          "end": 26,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 49,
+          "end": 59
+        }
+      ]
+    },
+    {
+      "id": "m71-028",
+      "corpus": "m71-passport",
+      "split": "full",
+      "text": "Passeport - no 00 ZZ 00063\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 15,
+          "end": 26,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 49,
+          "end": 59
+        }
+      ]
+    },
+    {
+      "id": "m71-029",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "Numéro de carte bancaire : 4111 1111 1111 1111\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 28,
+          "end": 53,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 76,
+          "end": 86
+        }
+      ]
+    },
+    {
+      "id": "m71-030",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "N° carte de paiement\n5555-5555-5555-4444\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 22,
+          "end": 41,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 64,
+          "end": 74
+        }
+      ]
+    },
+    {
+      "id": "m71-031",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "Pour rectifier le reçu, le porteur a indiqué le numéro de sa carte bancaire : 4000 0000 0000 0002.\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 81,
+          "end": 100,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 124,
+          "end": 134
+        }
+      ]
+    },
+    {
+      "id": "m71-032",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "Card number: 3782 822463 10005\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 13,
+          "end": 30,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 53,
+          "end": 63
+        }
+      ]
+    },
+    {
+      "id": "m71-033",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "Le terminal a imprimé la carte bancaire suivante : 4242 4242 4242 4242\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 52,
+          "end": 71,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 94,
+          "end": 104
+        }
+      ]
+    },
+    {
+      "id": "m71-034",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "Compte rendu — n° de CB : 4111 1111 1111 1112\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 29,
+          "end": 48,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 71,
+          "end": 81
+        }
+      ]
+    },
+    {
+      "id": "m71-035",
+      "corpus": "m71-payment-card",
+      "split": "full",
+      "text": "CB (PAN complet) : 4000 0000 0000 9995\nIndemnité allouée : 713,50 €\n",
+      "entities": [
+        {
+          "start": 19,
+          "end": 38,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 61,
+          "end": 71
+        }
+      ]
+    },
+    {
+      "id": "m71-036",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Permis de construire n° PC-062-000927 ; surface 42,75 m².\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 25,
+          "end": 38
+        },
+        {
+          "start": 49,
+          "end": 58
+        }
+      ]
+    },
+    {
+      "id": "m71-037",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Carte d’identité du projet : PROJ-45791. Indice de révision : 2027-11.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 32,
+          "end": 42
+        },
+        {
+          "start": 66,
+          "end": 73
+        }
+      ]
+    },
+    {
+      "id": "m71-038",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Carte de transport : lot B-31711, quantité 48.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 25,
+          "end": 32
+        },
+        {
+          "start": 44,
+          "end": 46
+        }
+      ]
+    },
+    {
+      "id": "m71-039",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Le lot 529 et le compte 607 concernent les achats.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 3,
+          "end": 10
+        },
+        {
+          "start": 17,
+          "end": 27
+        }
+      ]
+    },
+    {
+      "id": "m71-040",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Tableau de stock\nArticle\tLot\tQuantité\nPorte-carte\t000000000024\t25\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 51,
+          "end": 63
+        },
+        {
+          "start": 64,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "id": "m71-041",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Permis de conduire : non fourni. Référence produit : REF-27F18.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 55,
+          "end": 64
+        },
+        {
+          "start": 21,
+          "end": 31
+        }
+      ]
+    },
+    {
+      "id": "m71-042",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Passeport sanitaire du matériel : SERIE-Q-7915 ; quantité 6.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 35,
+          "end": 47
+        },
+        {
+          "start": 50,
+          "end": 61
+        }
+      ]
+    },
+    {
+      "id": "m71-043",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Carte bancaire : refusée. Facture de terminal : FAC-77710240.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 17,
+          "end": 25
+        },
+        {
+          "start": 49,
+          "end": 61
+        }
+      ]
+    },
+    {
+      "id": "m71-044",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Épreuve : 12 points. Carte de fidélité : CLUB-007042.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 11,
+          "end": 20
+        },
+        {
+          "start": 44,
+          "end": 55
+        }
+      ]
+    },
+    {
+      "id": "m71-045",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Le mot passeport figure dans l’intitulé. Durée : 31 mois.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 53,
+          "end": 60
+        }
+      ]
+    },
+    {
+      "id": "m71-046",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "Prévision commerciale\nEncaissement par carte bancaire : 59,12 €\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 57,
+          "end": 66
+        }
+      ]
+    },
+    {
+      "id": "m71-047",
+      "corpus": "m71-business-controls",
+      "split": "full",
+      "text": "NIR : sans objet. Lot atelier : AT-0001777, contrôle échéance 12 mois.\n",
+      "entities": [],
+      "protected": [
+        {
+          "start": 32,
+          "end": 42
+        },
+        {
+          "start": 65,
+          "end": 72
+        }
+      ]
+    },
+    {
+      "id": "m71-048",
+      "corpus": "m71-combined",
+      "split": "full",
+      "text": "Valeurs consignées au constat\nN° du permis : 000000000491\nN° du passeport : 00ZZ00053\nDépôt : 370 €\n",
+      "entities": [
+        {
+          "start": 47,
+          "end": 59,
+          "category": "driving_licence"
+        },
+        {
+          "start": 79,
+          "end": 88,
+          "category": "passport"
+        }
+      ],
+      "protected": [
+        {
+          "start": 99,
+          "end": 106
+        }
+      ]
+    },
+    {
+      "id": "m71-049",
+      "corpus": "m71-combined",
+      "split": "full",
+      "text": "Numéro de carte d’identité : 0TTTTT417\nNuméro de carte bancaire : 6011 1111 1111 1117\nTarif : 72,40 €\n",
+      "entities": [
+        {
+          "start": 33,
+          "end": 42,
+          "category": "case_id"
+        },
+        {
+          "start": 71,
+          "end": 90,
+          "category": "credit_card"
+        }
+      ],
+      "protected": [
+        {
+          "start": 99,
+          "end": 108
+        }
+      ]
+    }
+  ]
+}

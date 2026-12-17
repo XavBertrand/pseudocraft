@@ -1,0 +1,44 @@
+name: M7.3 · Diagnostic synthétique des identités
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/m73-identity-diagnostic.yml"
+      - "benchmarks/m7/identity-diagnostic/**"
+      - "crates/anonym-core/**"
+      - "crates/gliner-bench/**"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  identity-diagnostic:
+    name: Diagnostic local · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test recognition diagnostics and oracle
+        run: cargo test --locked -p anonym-core --features native,identity-diagnostics
+      - name: Test aggregate measurements
+        run: cargo test --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic
+      - name: Test offline report analysis and sharing boundary
+        run: python benchmarks/m7/identity-diagnostic/test_analyze.py
+      - name: Test matched oracle comparison
+        run: python benchmarks/m7/identity-diagnostic/test_compare_oracle.py
+      - name: Test holdout integrity and qualification counts
+        run: python benchmarks/m7/identity-diagnostic/test_qualify_holdout.py
+      - name: Build the diagnostic executable
+        run: cargo build --locked -p gliner-bench --features identity-diagnostics --bin m73-identity-diagnostic
+      - name: Verify the local synthetic execution
+        run: python benchmarks/m7/identity-diagnostic/smoke.py target/debug/m73-identity-diagnostic${{ runner.os == 'Windows' && '.exe' || '' }}

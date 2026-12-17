@@ -1,0 +1,118 @@
+{
+  "complete_sensitivity": true,
+  "documents": [
+    {
+      "annotation": "ACC-01.json",
+      "counts": {
+        "preserve": 89,
+        "sensitive": 58
+      },
+      "critical": 56,
+      "family": "prudhommes",
+      "ground_truth_sha256": "fabb2b5fd736521b21cc29935c2321733a765f39a3dc4dd23a0ac969f7cd83c5",
+      "id": "ACC-01",
+      "max_same_identity_distance_bytes": 32436,
+      "pages": 24,
+      "pdf": "ACC-01.pdf",
+      "pdf_sha256": "a14e6ed4725ca5b5060ec1821282fe5734171c7783d3898cc3ba6abefb5fe979",
+      "sha256": "470d733f65ab9a344a8b495d87176353ed071d5d41d948ef7c7dd88a92504257",
+      "txt": "ACC-01.txt",
+      "words": 5255
+    },
+    {
+      "annotation": "ACC-02.json",
+      "counts": {
+        "preserve": 121,
+        "sensitive": 50
+      },
+      "critical": 48,
+      "family": "famille",
+      "ground_truth_sha256": "b5e0824ee2048142a79a084038c4d2353cb097e5607ef9b12ff80b1133b3fb42",
+      "id": "ACC-02",
+      "max_same_identity_distance_bytes": 28796,
+      "pages": 22,
+      "pdf": "ACC-02.pdf",
+      "pdf_sha256": "8bd12489311ae9d7be042a2296bfbb3900f9fabfcebce75713e644c2cc149a7c",
+      "sha256": "3914ab11d6324c26f9da2025f673ff7d1196ca193b9acb25bbc6803f3929a37b",
+      "txt": "ACC-02.txt",
+      "words": 4601
+    },
+    {
+      "annotation": "ACC-03.json",
+      "counts": {
+        "preserve": 71,
+        "sensitive": 52
+      },
+      "critical": 48,
+      "family": "expertise-commerciale",
+      "ground_truth_sha256": "f5f7bc03dda502b133c6f034866ddb2dee954b7ef7d45d13aa61a34fb8c834aa",
+      "id": "ACC-03",
+      "max_same_identity_distance_bytes": 28728,
+      "pages": 22,
+      "pdf": "ACC-03.pdf",
+      "pdf_sha256": "1993908a2e430a4d60de0adbe568d054743039e68cc2ce7b483c2de5c99a3fdc",
+      "sha256": "8188ad94d8c0e0eb7d71ac9b2692e44a058fc7b6cfc00027db3881475857673d",
+      "txt": "ACC-03.txt",
+      "words": 4560
+    },
+    {
+      "annotation": "ACC-04.json",
+      "counts": {
+        "preserve": 10,
+        "sensitive": 6
+      },
+      "critical": 5,
+      "family": "audition",
+      "ground_truth_sha256": "76ab385adc08f78fe3001f2336e2305b3a1e4dbb9c93f8fb04eec6ae8529679a",
+      "id": "ACC-04",
+      "max_same_identity_distance_bytes": 1106,
+      "pages": 3,
+      "pdf": "ACC-04.pdf",
+      "pdf_sha256": "f7420519e55909b8479412353c9488cfa7f652b6f70c221a56bed7d1d73159ad",
+      "sha256": "228c2ba2e6b1b130edeccfd60c178b51c5c1511baf11786526877efffab9d36c",
+      "txt": "ACC-04.txt",
+      "words": 218
+    },
+    {
+      "annotation": "ACC-05.json",
+      "counts": {
+        "preserve": 8,
+        "sensitive": 8
+      },
+      "critical": 7,
+      "family": "mandat",
+      "ground_truth_sha256": "8d9c5e2e984f24a8b09c2cda6b2a4d75f9348f5a4f7d5c8022b705899845fde7",
+      "id": "ACC-05",
+      "max_same_identity_distance_bytes": 1104,
+      "pages": 3,
+      "pdf": "ACC-05.pdf",
+      "pdf_sha256": "0de2c7886c89e6726870578fd2fac24b676f9e86b8768297cf9f712dc7a8761f",
+      "sha256": "b60ec71ce67e3a9633624033795f6fe7f3e72e549478419246be92b9615a7914",
+      "txt": "ACC-05.txt",
+      "words": 231
+    },
+    {
+      "annotation": "ACC-06.json",
+      "counts": {
+        "preserve": 5,
+        "sensitive": 7
+      },
+      "critical": 6,
+      "family": "administratif",
+      "ground_truth_sha256": "174c60f312ecf99568698028ff4a189904bce1d93f57491e092d9cb62547927e",
+      "id": "ACC-06",
+      "max_same_identity_distance_bytes": 1121,
+      "pages": 3,
+      "pdf": "ACC-06.pdf",
+      "pdf_sha256": "276f3ba30bfbda4bd1c64567995648eaa20e1da7a8a37cdaf24e136a4e1d4a0a",
+      "sha256": "61aff5f974aa0c565e73328d945cdd8adce220b81602cec5c11251ff51b86341",
+      "txt": "ACC-06.txt",
+      "words": 226
+    }
+  ],
+  "sources": {
+    "corpus.py": "3e15652e2c88e7ef7e441465d639e7f334722346cf390b9131e4d84d0eef4648",
+    "dossiers.py": "a5cb74f8e453204921c198af1f9467321b244b0b3d00669276556d3f2692e152"
+  },
+  "version": 1
+}

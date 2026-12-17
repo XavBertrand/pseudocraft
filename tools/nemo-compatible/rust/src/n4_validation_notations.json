@@ -1,0 +1,20 @@
+[
+  {
+    "xml": "\"internal_<unique_id>procID</unique_id>_id\" → drop, because \"procID\" is inside \"internal_procID_id\"",
+    "bracket": "\"internal_[[procID|unique_id]]_id\" → drop, because \"procID\" is inside \"internal_procID_id\"",
+    "paren": "\"internal_((SENSITIVE:unique_id|procID))_id\" → drop, because \"procID\" is inside \"internal_procID_id\"",
+    "sentinel": "\"internal_<<SENSITIVE:unique_id>>procID<</SENSITIVE:unique_id>>_id\" → drop, because \"procID\" is inside \"internal_procID_id\""
+  },
+  {
+    "xml": "\"<political_view>dem</political_view>eanor\" → drop, because \"dem\" is inside \"demeanor\"",
+    "bracket": "\"[[dem|political_view]]eanor\" → drop, because \"dem\" is inside \"demeanor\"",
+    "paren": "\"((SENSITIVE:political_view|dem))eanor\" → drop, because \"dem\" is inside \"demeanor\"",
+    "sentinel": "\"<<SENSITIVE:political_view>>dem<</SENSITIVE:political_view>>eanor\" → drop, because \"dem\" is inside \"demeanor\""
+  },
+  {
+    "xml": "Input text: My <first_name>name</first_name> is <first_name>Amy</first_name>, <age>35</age> in <NAGROUP_g1>San Diego</NAGROUP_g1>, <state>California</state>.",
+    "bracket": "Input text: My [[name|first_name]] is [[Amy|first_name]], [[35|age]] in [[San Diego|NAGROUP_g1]], [[California|state]].",
+    "paren": "Input text: My ((SENSITIVE:first_name|name)) is ((SENSITIVE:first_name|Amy)), ((SENSITIVE:age|35)) in ((SENSITIVE:NAGROUP_g1|San Diego)), ((SENSITIVE:state|California)).",
+    "sentinel": "Input text: My <<SENSITIVE:first_name>>name<</SENSITIVE:first_name>> is <<SENSITIVE:first_name>>Amy<</SENSITIVE:first_name>>, <<SENSITIVE:age>>35<</SENSITIVE:age>> in <<SENSITIVE:NAGROUP_g1>>San Diego<</SENSITIVE:NAGROUP_g1>>, <<SENSITIVE:state>>California<</SENSITIVE:state>>."
+  }
+]

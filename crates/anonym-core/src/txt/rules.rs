@@ -1,12 +1,55 @@
 use super::{
     ByteSpan, Category, Confidence, Detection, DetectionSource,
+    date::{ParsedDate, date_value_pattern},
     identity::person_name,
+    observations::{Admission, Evidence, ObservationRegistry},
     protected::tabular_header_labels,
     surface::{boundary, canonical},
 };
 use regex::Regex;
 use std::sync::LazyLock;
 use time::{Date, Month};
+
+// Exact role phrases only. A title followed by a proper name, an expanded
+// organization name or location, or part of such a span must not qualify.
+pub(super) fn generic_professional_role(surface: &str, before: &str) -> bool {
+    let folded = canonical(surface);
+    let normalized = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (title, qualifier) = normalized.split_once(' ').unwrap_or((&normalized, ""));
+    match (title, qualifier) {
+        ("juge", jurisdiction) if !jurisdiction.is_empty() => matches!(
+            jurisdiction,
+            "aux affaires familiales"
+                | "des enfants"
+                | "de l'application des peines"
+                | "des libertés et de la détention"
+        ),
+        ("conseiller" | "conseillère", specialty) => {
+            specialty == "prud'homal" || specialty == "prud'homale"
+        }
+        (
+            "maire" | "préfet" | "préfète" | "greffier" | "greffière" | "salarié" | "salariée"
+            | "gérant" | "gérante" | "juge",
+            "",
+        ) => professional_role_field(before),
+        _ => false,
+    }
+}
+
+/// A complete labelled role is not a nominative field.
+pub(super) fn professional_role_field(before: &str) -> bool {
+    let line = before
+        .rsplit(['\n', '\r', '\t'])
+        .next()
+        .unwrap_or("")
+        .trim_end();
+    line.strip_suffix(':').is_some_and(|label| {
+        matches!(
+            canonical(label.trim()).as_str(),
+            "fonction" | "rôle" | "profession" | "poste"
+        )
+    })
+}
 
 pub(super) const MONTHS: [&str; 12] = [
     "janvier",
@@ -24,14 +67,37 @@ pub(super) const MONTHS: [&str; 12] = [
 ];
 
 pub(super) fn detections(text: &str) -> Vec<Detection> {
+    detections_observed(text, None)
+}
+
+pub(super) fn detections_observed(
+    text: &str,
+    mut observations: Option<&mut ObservationRegistry>,
+) -> Vec<Detection> {
     static RULES: LazyLock<Vec<(Category, Regex)>> = LazyLock::new(|| {
         use Category::*;
         [
             (Email, r"(?i)(?<v>[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,63})"),
             (PhoneNumber, r"(?i)(?<v>(?:0[1-9]|(?:\+33|0033)[ .\-\x{a0}\x{202f}]?(?:\(0\)[ .\-\x{a0}\x{202f}]?)?[1-9])(?:[ .\-\x{a0}\x{202f}]?[0-9]{2}){4})"),
             (Siret, r"(?i)\bSIRET[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2}[ \x{a0}\x{202f}]?[0-9]{5})"),
-            (Siren, r"(?i)\bSIREN[ :\t]+(?<v>[0-9]{3}(?:[ \x{a0}\x{202f}]?[0-9]{3}){2})"),
-            (Date, r"(?i)\b(?:date[\p{Zs}]+de[\p{Zs}]+naissance[\p{Zs}]*:?|né(?:e)?[\p{Zs}]+le)[\p{Zs}\t]+(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}(?:[/-][0-9]{1,2}[/-]|[\p{Zs}]+(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)[\p{Zs}]+)[0-9]{4})"),
+            (Siren, concat!(
+                r"(?ix)\b(?:",
+                r"SIREN(?:[\p{Zs}\t]+n[°º])?(?:[\p{Zs}\t]{0,16}[:=][\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r"|RCS(?:[\p{Zs}]+(?:de[\p{Zs}]+|d['’])(?:[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}]+){0,3}[\p{L}][\p{L}\p{M}'’\-]{0,23}[\p{Zs}\t]{1,16}sous[\p{Zs}]+le|(?:[\p{Zs}\t]{1,16}sous[\p{Zs}]+le)?)",
+                r"[\p{Zs}\t]{1,16}(?:numéro|n[°º])[\p{Zs}\t]{0,16}:?[\p{Zs}\t]{0,16}",
+                r")(?<v>[0-9]{3}(?:[\x20\x{a0}\x{202f}]?[0-9]{3}){2})",
+            )),
+            (Date, concat!(
+                r"(?imx)(?:",
+                r"\bdate[\p{Zs}\t]+de[\p{Zs}\t]+naissance(?:[\p{Zs}]+(?:du[\p{Zs}]+titulaire|de[\p{Zs}]+la[\p{Zs}]+personne))?",
+                r"(?:[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}(?:\r?\n[\p{Zs}\t]{0,16})?|[\p{Zs}\t]{0,16}\r?\n[\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r"|(?:^|[|\t])[\p{Zs}\t]{0,16}naissance[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}",
+                r"|\bn(?:é|e\p{M}?)(?:e|\(e\)|[·.]e)?[\p{Zs}]{1,8}le(?:[\p{Zs}\t]{0,16}:[\p{Zs}\t]{0,16}|[\p{Zs}\t]{1,16})",
+                r")",
+                "(?<v>",
+                date_value_pattern!(),
+                ")",
+            )),
             (CaseId, r"(?i)\b(?:dossier(?:[ \t]+n[°º])?|(?:n[°º][ \t]+)?RG)[ :\t]+(?<v>[A-Z]-[0-9]{4}-[A-Z]{2}|[0-9]{2}/[0-9]{5})"),
             (Username, r"(?i)\b(?:identifiant[ \t]+(?:applicatif|de[ \t]+connexion)|nom[ \t]+d['’]utilisateur|login|(?:ouvrez|ouvrir)[ \t]+(?:votre|mon|son)[ \t]+(?:espace|compte)[ \t]+(?:avec|utilisez))[ :\t=]+[«\x22]?[ \t]*(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])"),
             (Username, r"(?i)[—–][\p{Zs}]*Compte[\p{Zs}]+(?<v>[a-z0-9][a-z0-9_.-]{1,62}[a-z0-9])[\p{Zs}]+[—–][\p{Zs}]*Dernière[\p{Zs}]+connexion\b"),
@@ -39,6 +105,10 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
             (DrivingLicence, r"(?i)\b(?:numéro[\p{Zs}]+de[\p{Zs}]+)?permis[\p{Zs}]+de[\p{Zs}]+conduire(?:[\p{Zs}]+n[°º])?(?:[\p{Zs}]*[:=])?[\p{Zs}]*(?:\r?\n[\p{Zs}]{0,20})?(?<v>[0-9]{2}[A-Z]{2}[0-9]{5,8}|[0-9]{12})"),
             (Passport, r"(?i)\bpasseport(?:[ \t]+n[°º])?[ :\t]+(?<v>[0-9]{2}[A-Z]{2}[0-9]{5})"),
             (LicensePlate, r"(?i)(?<v>[A-Z]{2}-[0-9]{3}-[A-Z]{2})"),
+            (Address, r"(?ix)\b(?:domicili[ée](?:e|s|es)?|r[ée]sidant(?:e|s|es)?)[\p{Zs}]+(?:au|à[\p{Zs}]+la|à|en)[\p{Zs}]+
+                (?<v>(?:(?:rue|avenue|boulevard|impasse|allée|chemin|route|place|passage|cours)[\p{Zs}]+
+                [\p{L}\p{M}'’-]+(?:[\p{Zs}]+[\p{L}\p{M}'’-]+){0,7}|(?-i:\p{Lu}[\p{L}\p{M}'’-]{2,36}))
+                [\p{Zs}]+[0-9]{1,5})(?:,[\p{Zs}]+(?:[\x22«“‘(\[][\p{Zs}]{0,4})?\p{L}|[;.]|$)"),
             (Address, r"(?ix)
                 (?<v>(?:(?:bâtiment|immeuble|résidence)[\x20\t]+[\p{L}\p{M}0-9'-]+[\x20\t]*\r?\n)?
                 [0-9]{1,5}(?:[\x20\t]*(?:bis|ter|quater))?[\x20\t]+
@@ -56,23 +126,27 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
                 start: value.start(),
                 end: value.end(),
             };
-            if !boundary(text, span.start, span.end, false)
-                || !valid(
-                    *category,
-                    value.as_str(),
-                    &text[..span.start],
-                    &text[span.end..],
-                )
-            {
-                continue;
-            }
-            result.push(Detection {
+            let item = Detection {
                 span,
                 category: *category,
                 confidence: Confidence(1.0),
                 source: DetectionSource::Rule,
                 identity: None,
-            });
+            };
+            let accepted = boundary(text, span.start, span.end, false)
+                && valid(
+                    *category,
+                    value.as_str(),
+                    &text[..span.start],
+                    &text[span.end..],
+                );
+            if !accepted {
+                if let Some(registry) = observations.as_deref_mut() {
+                    registry.rule(&item).reject(Evidence::RuleValidation);
+                }
+                continue;
+            }
+            result.push(item);
         }
     }
     let mut fields = school_fields(text);
@@ -84,17 +158,28 @@ pub(super) fn detections(text: &str) -> Vec<Detection> {
         .map(|field| field.span)
         .collect();
     result.retain(|candidate| {
-        candidate.category != Category::Address
+        let keep = candidate.category != Category::Address
             || address_fields
                 .get(address_fields.partition_point(|field| field.end <= candidate.span.start))
                 .is_none_or(|field| {
                     field.start > candidate.span.start || field.end < candidate.span.end
-                })
+                });
+        if !keep && let Some(registry) = observations.as_deref_mut() {
+            registry
+                .rule(candidate)
+                .reject(Evidence::ReconciledRuleField);
+        }
+        keep
     });
     result.extend(fields);
     result.extend(wrapped_phone_values(text));
     result.extend(dash_wrapped_phone_values(text));
     result.extend(typed_table_values(text));
+    if let Some(registry) = observations {
+        for item in &result {
+            registry.rule(item).admission = Admission::Accepted;
+        }
+    }
     result
 }
 
@@ -592,6 +677,33 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
             });
         }
     }
+    let direct = super::critical_fields::detect(text);
+    // When the new typed rule can prove a larger complete span, do not
+    // reserve a shorter legacy span (or unnecessary review) inside it.
+    let mut coverage = std::collections::BTreeMap::<Category, Vec<(usize, usize)>>::new();
+    for new in &direct {
+        coverage
+            .entry(new.category)
+            .or_default()
+            .push((new.span.start, new.span.end));
+    }
+    for spans in coverage.values_mut() {
+        spans.sort_unstable();
+        let mut furthest = 0;
+        for (_, end) in spans.iter_mut() {
+            furthest = furthest.max(*end);
+            *end = furthest;
+        }
+    }
+    let covers = |item: &Detection| {
+        coverage.get(&item.category).is_some_and(|spans| {
+            let i = spans.partition_point(|(start, _)| *start <= item.span.start);
+            i > 0 && spans[i - 1].1 >= item.span.end
+        })
+    };
+    automatic.retain(|item| !covers(item));
+    pending.retain(|item| !covers(item));
+    automatic.extend(direct);
     for items in [&mut automatic, &mut pending] {
         items.sort_by_key(|item| (item.span, item.category));
         items.dedup_by_key(|item| (item.span, item.category));
@@ -599,7 +711,7 @@ pub(super) fn account_identifiers(text: &str) -> (Vec<Detection>, Vec<Detection>
     (automatic, pending)
 }
 
-fn valid_nir(compact: &str) -> bool {
+pub(super) fn valid_nir(compact: &str) -> bool {
     let Some((number, key)) = compact.split_at_checked(13) else {
         return false;
     };
@@ -609,7 +721,7 @@ fn valid_nir(compact: &str) -> bool {
         .is_ok_and(|n| key.parse::<u64>() == Ok(97 - n % 97))
 }
 
-fn usual_nir_shape(value: &str) -> bool {
+pub(super) fn usual_nir_shape(value: &str) -> bool {
     matches!(value.as_bytes().first(), Some(b'1' | b'2'))
         && value
             .get(3..5)
@@ -693,8 +805,13 @@ fn french_iban_shape(value: &str) -> bool {
 
 fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
     match category {
-        Category::Siren | Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
-        Category::Date => parse_date(value).is_some(),
+        Category::Siren => siren_value_end(after) && luhn(value.bytes().filter(u8::is_ascii_digit)),
+        Category::Siret => luhn(value.bytes().filter(u8::is_ascii_digit)),
+        Category::Date => {
+            birth_context_is_personal(before)
+                && date_value_end(after)
+                && ParsedDate::parse(value).is_some()
+        }
         Category::PhoneNumber => {
             // Avoid compact stock references. Explicit international prefixes and grouped numbers
             // carry evidence independently of field labels.
@@ -741,6 +858,79 @@ fn valid(category: Category, value: &str, before: &str, after: &str) -> bool {
         }
         _ => true,
     }
+}
+
+// A period ending a sentence is allowed, but not another numeric component.
+fn date_value_end(after: &str) -> bool {
+    after
+        .strip_prefix(['/', '-', '.'])
+        .is_none_or(|tail| !tail.starts_with(char::is_numeric))
+}
+
+// No prefix of a longer grouped ID may seed or receive a SIREN replacement.
+fn siren_value_end(after: &str) -> bool {
+    const SPACES: [char; 3] = [' ', '\u{a0}', '\u{202f}'];
+    let tail = after.trim_start_matches(SPACES);
+    !tail.starts_with(char::is_numeric)
+        && !tail.strip_prefix(['-', '.', '/']).is_some_and(|next| {
+            next.trim_start_matches(SPACES)
+                .starts_with(char::is_numeric)
+        })
+        && !tail
+            .strip_prefix(',')
+            .is_some_and(|next| next.starts_with(char::is_numeric))
+}
+
+// An exact repeat can be useful but cannot override a nearby business label.
+// Deterministically bound field values are still detected independently.
+pub(super) fn contextual_repeat_allowed(category: Category, before: &str, after: &str) -> bool {
+    static BUSINESS_DATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)\b(?:embauche|embauché[e]?|licenciement|licencié[e]?|ancienneté|",
+            r"échéance|audience|jugement|ordonnance|arrêt|décision|signature|signé[e]?|",
+            r"contrat|facture|facturation|prise[\p{Zs}]+d['’]effet|réception|dépôt|réunion)",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-]{1,24}){0,5}[\p{Zs}\t:=-]*$",
+        ))
+        .unwrap()
+    });
+    static BUSINESS_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)\b(?:facture|commande|dossier|montant|référence|cote|inventaire|stock)",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-º°]{1,24}){0,6}[\p{Zs}\t:=-]*$",
+        ))
+        .unwrap()
+    });
+    let field = before
+        .rsplit(['\r', '\n', ';', '|', '\t'])
+        .next()
+        .unwrap_or(before);
+    match category {
+        Category::Date => {
+            date_value_end(after)
+                && birth_context_is_personal(field)
+                && !BUSINESS_DATE.is_match(field)
+        }
+        Category::Siren => siren_value_end(after) && !BUSINESS_NUMBER.is_match(field),
+        _ => true,
+    }
+}
+
+// Birth verbs also describe an organization's founding. Exclude an explicit
+// organizational or project subject without weakening the exact field labels.
+fn birth_context_is_personal(before: &str) -> bool {
+    static ORGANIZATION_BIRTH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)(?:^|[.;:|])[\p{Zs}\t]*",
+            r"(?:l['’](?:entreprise|association|organisation|institution)|",
+            r"(?:la|une)[\p{Zs}]+(?:société|structure|compagnie)|",
+            r"(?:le|un)[\p{Zs}]+(?:groupe|projet|service|dispositif))",
+            r"(?:[\p{Zs}]+[\p{L}\p{M}'’\-]{1,30}){0,5}[\p{Zs}]+(?:est|était|fut)[\p{Zs}]+",
+            r"n(?:é|e\p{M}?)(?:e|\(e\)|[·.]e)?[\p{Zs}]+le[\p{Zs}\t:]*$",
+        ))
+        .unwrap()
+    });
+    let line = before.rsplit(['\n', '\r']).next().unwrap_or(before);
+    !ORGANIZATION_BIRTH.is_match(line)
 }
 
 pub(super) fn luhn(digits: impl DoubleEndedIterator<Item = u8>) -> bool {

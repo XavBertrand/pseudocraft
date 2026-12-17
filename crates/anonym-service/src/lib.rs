@@ -18,3 +18,8 @@ pub use storage::exports::{MAX_OCR_REVIEW_TEXT, OcrReviewedPage};
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,
 };
+
+#[cfg(all(windows, feature = "neural-replay"))]
+pub use storage::experimental_capture::{
+    ProtectedCapture, read_experimental_capture, write_experimental_capture,
+};

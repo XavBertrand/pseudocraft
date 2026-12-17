@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { nemoFailureMessage } from "./nemoDiagnostic";
 import type { BackendConnection, BackendInfo, CaseDropEvent, ImportProgress, NativeDropEvent, ServiceError } from "../types/workspace";
 
 const messages: Record<ServiceError, string> = {
@@ -24,6 +25,8 @@ const messages: Record<ServiceError, string> = {
   clipboard_failed: "Impossible de copier dans le presse-papiers. Réessayez.",
   folder_unavailable: "Impossible d’ouvrir le dossier de démonstration.",
   operation_unavailable: "Cette opération est indisponible dans ce mode.",
+  nemo_analysis_incomplete: "L’analyse NeMo n’a pas pu être terminée. Aucun export n’est possible pour cette analyse. Réessayez ou choisissez explicitement le moteur M8 dans Options.",
+  nemo_model_missing: "NeMo n’est pas prêt : GLiNER2 et le modèle de langue sélectionné doivent être installés et vérifiés. Consultez Options → Modèles locaux.",
   model_loading: "Le moteur local est en cours de chargement.",
   model_missing: "Modèle GLiNER ou moteur local manquant. Ouvrez Options → Modèles locaux pour installer GLiNER ou réextrayez le paquet complet.",
   model_invalid: "Ressources du moteur non conformes. Réessayez le téléchargement ou réextrayez le paquet Windows.",
@@ -34,15 +37,19 @@ const messages: Record<ServiceError, string> = {
   input_limit: "Un fragment du texte dépasse la capacité du moteur. Essayez avec un extrait plus court.",
   busy: "Une opération est déjà en cours. Attendez qu’elle se termine.",
   review_pending: "Terminez ou annulez la revue du fichier en cours.",
+  historical_review_unavailable: "Cet export ne contient pas de revue enregistrée. Il reste restaurable s’il est disponible ; réimportez l’original pour modifier les correspondances.",
+  historical_review_conflict: "Les associations historiques ne concordent plus avec le dossier actuel. Réimportez le document pour créer une nouvelle analyse ; l’ancien export est intact.",
   review_expired: "Cette revue n’est plus disponible. Ouvrez de nouveau le fichier.",
   identity_conflict: "Une substitution contredit une identité du dossier. Annulez puis rouvrez le fichier pour reprendre la revue.",
   unmasked_critical: "Un identifiant sensible resterait en clair. Vérifiez sa sélection avant d’exporter.",
   unmasked_sensitive: "Un passage sensible resterait en clair. Vérifiez la sélection avant d’exporter.",
   identifier_review_required: "Choisissez une action pour chaque passage signalé.",
   invalid_review: "Sélectionnez des passages complets, sans espace aux extrémités ni chevauchement.",
+  review_values_changed: "Des remplacements ont changé. La carte a été actualisée ; vérifiez-la avant de relancer l’export.",
   no_substitutions: "Ajoutez ou conservez au moins une substitution pour exporter un fichier.",
   invalid_encoding: "Le fichier doit être un texte UTF-8 valide, avec ou sans BOM.",
   integrity: "La vérification du résultat a échoué. Aucun nouveau fichier n’a été validé.",
+  replacement_unavailable: "Le moteur local ne peut pas produire un remplacement réversible pour une mention.",
   pseudonym_collision: "Le texte contient déjà un pseudonyme de ce dossier. Annulez la revue et vérifiez le texte source avant de le rouvrir.",
   read_failed: "Impossible de lire le fichier ou son dossier. Vérifiez son emplacement et vos droits d’accès.",
   file_too_large: "Le fichier dépasse la limite expérimentale de 1 Mio.",
@@ -74,6 +81,9 @@ const messages: Record<ServiceError, string> = {
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
+  nemo_analysis_incomplete: "The NeMo analysis could not be completed. This analysis cannot be exported. Retry or explicitly select M8 in Options.",
+  nemo_model_missing: "NeMo is not ready: GLiNER2 and the selected language model must be installed and verified. See Options → Local models.",
+  ocr_model_missing: "This PDF needs OCR. Install or import the OCR models in Options → Local models, then reopen the document.",
   ocr_model_download: "The OCR model download failed. Check your connection and try again.",
   ocr_model_invalid: "An OCR model could not be verified. Retry loading the models.",
   ocr_model_cache: "The OCR cache in your home directory could not be accessed. Check permissions and disk space.",
@@ -89,6 +99,8 @@ const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
 
 export function messageFor(error: unknown, fallback: string, experimental = false, language: "fr" | "en" = "fr"): string {
   if (experimental) {
+    const diagnostic = nemoFailureMessage(error, language);
+    if (diagnostic) return diagnostic;
     if (language === "en" && typeof error === "string" && Object.hasOwn(pdfErrorsEn, error)) {
       return pdfErrorsEn[error as ServiceError]!;
     }
@@ -117,7 +129,11 @@ export async function connectBackend(): Promise<BackendConnection> {
           rename: (selection, name) => invoke("rename_case", { selection, name }),
           delete: (caseId) => invoke("delete_case", { caseId }),
           history: (selection) => invoke("case_history", { selection }),
+          setExportHistoryHidden: (selection, operationId, hidden) =>
+            invoke("set_experimental_export_history_hidden", { selection, operationId, hidden }),
+          reopenMappings: (selection, operationId) => invoke("reopen_case_mappings", { selection, operationId }),
           modelStatus: () => invoke("get_model_status"),
+          setModelPreferences: (preferences) => invoke("set_model_preferences", { preferences }),
           downloadModels: (kind) => invoke("download_models", { kind }),
           importModelPack: (kind) => invoke("import_model_pack", { kind }),
           ocrPreviewPage: (selection, page, rotation, sessionId, resetRotation) => invoke("get_ocr_preview_page",
@@ -128,7 +144,16 @@ export async function connectBackend(): Promise<BackendConnection> {
           cancelImport: (selection, importId) => invoke("cancel_document_import", { selection, importId }),
           onImportProgress: (handler) => listen<ImportProgress>("document-import-progress", ({ payload }) => handler(payload)),
           review: (selection, token) => invoke("get_txt_review", { selection, token }),
-          approve: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits }),
+          assistance: {
+            start: (selection, token, kind, budget) => invoke("start_txt_assistance", { selection, token, kind, budget }),
+            poll: (selection, token, kind, jobId) => invoke("poll_txt_assistance", { selection, token, kind, jobId }),
+            cancel: (selection, token, kind, jobId) => invoke("cancel_txt_assistance", { selection, token, kind, jobId }),
+          },
+          suggestMappingAlias: (selection, token, span, category, currentAliases) =>
+            invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
+          prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),
+          approve: (selection, token, edits, expectedStamp) =>
+            invoke("approve_txt_review", { selection, token, edits, expectedStamp }),
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),
           cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
           onDrop: (handler) => listen<CaseDropEvent>("document-file-dropped", ({ payload }) => handler(payload)),

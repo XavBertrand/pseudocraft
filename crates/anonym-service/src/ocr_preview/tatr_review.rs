@@ -726,7 +726,7 @@ pub(super) fn read_table_cell(
     }
     let cropped = frame.crop(region)?;
     let [w, h] = cropped.dimensions();
-    let lines = engine.read(cropped.pixels(), w, h).ok()?;
+    let lines = engine.read_review_crop(cropped.pixels(), w, h).ok()?;
     if lines.is_empty() || lines.iter().any(|line| line.text.trim().is_empty()) {
         return None;
     }

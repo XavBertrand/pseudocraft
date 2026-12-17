@@ -1,8 +1,14 @@
+mod accelerators;
+mod cuda_driver;
 mod files;
 mod import_document;
+mod llm_assistance;
 use import_document::file_drop;
 mod model_cache;
 mod model_commands;
+mod model_preferences;
+mod model_registry;
+mod nemo_engine;
 mod ocr_review;
 use ocr_review::OcrSession;
 mod workspace;
@@ -72,16 +78,22 @@ enum Error {
     ModelDownload,
     ModelCache,
     InferenceFailed,
+    NemoAnalysisIncomplete,
+    NemoFailure(nemo_engine::Diagnostic),
+    NemoModelMissing,
     InputLimit,
     Busy,
     ReviewPending,
     ReviewExpired,
+    HistoricalReviewConflict,
+    HistoricalReviewUnavailable,
     InvalidReview,
     IdentifierReviewRequired,
     UnmaskedSensitive,
     UnmaskedCritical,
     IdentityConflict,
     PseudonymCollision,
+    ReplacementUnavailable,
     NoSubstitutions,
     InvalidEncoding,
     Integrity,
@@ -109,8 +121,13 @@ impl From<TxtError> for Error {
             TxtError::ReviewRequired => Self::IdentifierReviewRequired,
             TxtError::IdentityConflict => Self::IdentityConflict,
             TxtError::PseudonymCollision => Self::PseudonymCollision,
+            TxtError::InvalidPseudonymSurface | TxtError::PseudonymExhausted => {
+                Self::ReplacementUnavailable
+            }
             TxtError::StaleReport | TxtError::Integrity => Self::Integrity,
             TxtError::Inference(InferenceError::InputLimit) => Self::InputLimit,
+            TxtError::Inference(InferenceError::IncompleteAnalysis) => Self::NemoAnalysisIncomplete,
+            TxtError::Inference(InferenceError::Cancelled) => Self::ImportCancelled,
             TxtError::Inference(_) => Self::InferenceFailed,
             _ => Self::ProcessingFailed,
         }
@@ -140,6 +157,12 @@ struct ModelsStatus {
     ocr: ModelStatus,
     orientation: ModelStatus,
     slanet: ModelStatus,
+    contextual: model_commands::ContextualStatus,
+    cuda_compiled: bool,
+    accelerator_probe: cuda_driver::ProbeStatus,
+    inference_devices: [anonym_core::inference::device::DeviceStatus; 5],
+    nemo_inference_device: anonym_core::inference::device::DeviceStatus,
+    nemo: ModelStatus,
 }
 
 #[derive(Default)]
@@ -155,6 +178,14 @@ struct State {
     ocr_status: Mutex<ModelStatus>,
     orientation_status: Mutex<ModelStatus>,
     slanet_status: Mutex<ModelStatus>,
+    contextual_model: Mutex<model_commands::ContextualModel>,
+    accelerator_probe: OnceLock<cuda_driver::ProbeStatus>,
+    accelerators: OnceLock<accelerators::Runtime>,
+    nemo_qwen_device: Mutex<Option<anonym_core::inference::device::DeviceStatus>>,
+    #[cfg(feature = "local-llm")]
+    assistance: llm_assistance::Assistance,
+    #[cfg(feature = "local-llm")]
+    contextual_validator: Mutex<Option<anonym_core::txt::contextual::LocalContextualValidator>>,
 }
 
 impl From<ocr_preview::Error> for Error {
@@ -338,6 +369,12 @@ fn get_model_status(state: tauri::State<'_, State>) -> ModelsStatus {
         ocr: state.ocr_status(),
         orientation: state.orientation_status(),
         slanet: state.slanet_status(),
+        contextual: state.contextual_status(),
+        cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
+        accelerator_probe: state.accelerator_probe.get().copied().unwrap_or_default(),
+        inference_devices: state.device_reports(),
+        nemo_inference_device: anonym_core::inference::ort_session::nemo_device_status(),
+        nemo: state.nemo_status(),
     }
 }
 
@@ -435,6 +472,49 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
 }
 
 #[tauri::command]
+async fn suggest_mapping_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    span: anonym_core::txt::ByteSpan,
+    category: anonym_core::txt::Category,
+    current_aliases: Vec<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_mapping_alias(
+            &selection,
+            &token,
+            span,
+            category,
+            &current_aliases,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reopen_case_mappings(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+) -> Result<workspace::Review, Error> {
+    exclusive(app, move |state| {
+        if state
+            .ocr
+            .lock()
+            .map_err(|_| Error::ProcessingFailed)?
+            .is_some()
+        {
+            return Err(Error::ReviewPending);
+        }
+        state
+            .workspace()?
+            .reopen_mappings(&selection, &operation_id)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn case_history(app: AppHandle, selection: Selection) -> Result<CaseView, Error> {
     worker(app, move |state| state.workspace()?.snapshot(&selection)).await
 }
@@ -495,14 +575,84 @@ async fn get_txt_review(
 }
 
 #[tauri::command]
+async fn advise_txt_review(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+) -> Result<Vec<anonym_core::txt::contextual::ReviewAdvisory>, Error> {
+    #[cfg(feature = "local-llm")]
+    {
+        worker(app, move |state| {
+            use anonym_core::txt::contextual::advise_review;
+
+            let (generation, path) = state
+                .assistance_model(false)
+                .ok_or(Error::OperationUnavailable)?;
+            let request = state.workspace()?.assistance_request(&selection, &token)?;
+            // Keep inference outside the Workspace lock. Review/edit/export
+            // remain available while this optional advisory is computed.
+            let mut slot = state
+                .contextual_validator
+                .try_lock()
+                .map_err(|_| Error::Busy)?;
+            if slot.is_none() {
+                *slot = Some(
+                    state
+                        .load_contextual_model(&path)
+                        .map_err(|_| Error::OperationUnavailable)?,
+                );
+            }
+            let hints = advise_review(
+                slot.as_ref().expect("local model loaded"),
+                &request.source,
+                &request.plan,
+            );
+            // Do not return old suggestions to a closed or approved review.
+            if state.workspace()?.assistance_stamp(&selection, &token)? != request.stamp {
+                return Err(Error::ReviewExpired);
+            }
+            if state
+                .assistance_model(false)
+                .is_none_or(|(current, _)| current != generation)
+            {
+                return Err(Error::OperationUnavailable);
+            }
+            Ok(hints)
+        })
+        .await
+    }
+    #[cfg(not(feature = "local-llm"))]
+    {
+        let _ = (app, selection, token);
+        Err(Error::OperationUnavailable)
+    }
+}
+
+#[tauri::command]
 async fn approve_txt_review(
     app: AppHandle,
     selection: Selection,
     token: String,
     edits: ReviewEdits,
+    prepare_only: Option<bool>,
+    expected_stamp: Option<String>,
 ) -> Result<Approval, Error> {
+    let prepare_only = prepare_only.unwrap_or(false);
+    if !prepare_only
+        && expected_stamp
+            .as_ref()
+            .is_none_or(|stamp| stamp.len() != 64)
+    {
+        return Err(Error::InvalidReview);
+    }
     exclusive(app, move |state| {
-        state.workspace()?.approve_review(&selection, &token, edits)
+        state.workspace()?.approve_review(
+            &selection,
+            &token,
+            edits,
+            prepare_only,
+            expected_stamp.as_deref(),
+        )
     })
     .await
 }
@@ -590,6 +740,21 @@ async fn export_txt(
             .workspace()?
             .export(&selection, &token, directory, filename)
             .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_experimental_export_history_hidden(
+    app: AppHandle,
+    selection: Selection,
+    operation_id: String,
+    hidden: bool,
+) -> Result<CaseView, Error> {
+    exclusive(app, move |state| {
+        state
+            .workspace()?
+            .set_export_history_hidden(&selection, &operation_id, hidden)
     })
     .await
 }
@@ -761,7 +926,7 @@ pub fn run() {
             state.set_slanet_status(ModelStatus::Loading);
             let handle = app.handle().clone();
             let _models = async_runtime::spawn_blocking(move || {
-                model_commands::initialize_offline(&handle.state::<State>());
+                model_commands::initialize_models(handle);
             });
             Ok(())
         })
@@ -769,6 +934,7 @@ pub fn run() {
             get_backend_info,
             get_model_status,
             model_commands::download_models,
+            model_commands::set_model_preferences,
             model_commands::import_model_pack,
             initialize_cases,
             create_case,
@@ -776,6 +942,8 @@ pub fn run() {
             rename_case,
             delete_case,
             case_history,
+            reopen_case_mappings,
+            suggest_mapping_alias,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,
@@ -783,10 +951,15 @@ pub fn run() {
             ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
+            advise_txt_review,
+            llm_assistance::start_txt_assistance,
+            llm_assistance::poll_txt_assistance,
+            llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
             export_txt,
             verify_case_export,
+            set_experimental_export_history_hidden,
             deanonymize_text,
             reveal_in_folder,
             copy_file_to_clipboard,
@@ -829,6 +1002,14 @@ mod tests {
             slanet: ModelStatus::Failed {
                 error: Error::ModelMissing,
             },
+            contextual: State::default().contextual_status(),
+            cuda_compiled: cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
+            accelerator_probe: cuda_driver::ProbeStatus::Checking,
+            inference_devices: State::default().device_reports(),
+            nemo_inference_device: anonym_core::inference::device::DeviceStatus::waiting(
+                anonym_core::inference::device::DevicePreference::Cpu,
+            ),
+            nemo: ModelStatus::Idle,
         };
         assert_eq!(
             serde_json::to_value(status).unwrap(),
@@ -838,7 +1019,38 @@ mod tests {
                 "total": 40,
                 "ocr": { "state": "failed", "error": "ocr_model_download" },
                 "orientation": { "state": "idle" },
-                "slanet": { "state": "failed", "error": "model_missing" }
+                "slanet": { "state": "failed", "error": "model_missing" },
+                "cuda_compiled": cfg!(all(feature = "cuda", windows, target_arch = "x86_64")),
+                "accelerator_probe": { "state": "checking" },
+                "inference_devices": [
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":"cpu", "used":null, "fallback":null},
+                    {"requested":if cfg!(feature = "cuda") { "auto" } else { "cpu" }, "used":null, "fallback":null}
+                ],
+                "nemo": { "state": "idle" },
+                "nemo_inference_device": {"requested":"cpu", "used":null, "fallback":null},
+                "contextual": if cfg!(feature = "s2-portable") {
+                    serde_json::json!({
+                        "contextual_enabled": false,
+                        "augmentation_enabled": false,
+                        "automatic_downloads": false,
+                        "provision_orientation": false,
+                        "provision_tables": false,
+                        "inference_device": "cpu",
+                        "detection_engine": "nemo",
+                        "nemo_profile": "experimental_s2",
+                        "nemo_llm": "qwen_2_5_1_5b",
+                        "nemo_llm_enabled": false,
+                        "qwen3_cache": {"state":"idle"},
+                        "runtime_available": false,
+                        "s2_portable": true,
+                        "cache": {"state":"loading"}
+                    })
+                } else {
+                    serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
+                }
             })
         );
     }

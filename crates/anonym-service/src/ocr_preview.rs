@@ -49,7 +49,20 @@ pub enum Error {
     Runtime,
     Engine,
     Limit,
+    DetectionLimit,
+    RecognitionLimit,
     Render,
+}
+
+impl Error {
+    fn reading_notice(self) -> &'static str {
+        match self {
+            Self::DetectionLimit => "ocr_detection_budget",
+            Self::RecognitionLimit => "ocr_recognition_budget",
+            Self::MissingAssets | Self::BadAssets => "ocr_model_unavailable",
+            _ => "ocr_execution_failed",
+        }
+    }
 }
 
 pub struct Document(PreviewSource);
@@ -98,6 +111,47 @@ pub struct Page {
     /// Internal evidence, deliberately absent from the desktop preview wire format.
     #[serde(skip)]
     pub evidence: PageEvidence,
+}
+
+impl Page {
+    /// An incomplete automatic projection may be displayed as evidence, but it
+    /// must never become the generated transcription without an explicit edit
+    /// or omission. Shared by the desktop and the Windows qualification tool.
+    pub fn requires_transcription_override(&self) -> bool {
+        self.image.is_empty()
+            || matches!(self.coverage, Coverage::NotProcessed)
+            || self.notices.iter().any(|notice| {
+                matches!(
+                    *notice,
+                    "recognition_unavailable"
+                        | "ocr_detection_budget"
+                        | "ocr_recognition_budget"
+                        | "ocr_model_unavailable"
+                        | "ocr_execution_failed"
+                        | "ocr_partial_result"
+                        | "empty_raster_transcript"
+                        | "raster_budget"
+                        | "page_not_admitted"
+                        | "render_unavailable"
+                        | "empty_transcript"
+                )
+            })
+            || self.structure.notices.iter().any(|notice| {
+                matches!(
+                    notice,
+                    structure::Notice::InvalidGeometry
+                        | structure::Notice::AnalysisLimit
+                        | structure::Notice::UncoveredRegion
+                )
+            })
+    }
+
+    fn record_ocr_failure(&mut self, error: Error, available_text: bool) {
+        self.notices.push(error.reading_notice());
+        if available_text {
+            self.notices.push("ocr_partial_result");
+        }
+    }
 }
 
 /// Observed page geometry. Missing observations are never replaced with
@@ -676,24 +730,30 @@ impl PdfCraftPreview {
             let scanned = decision
                 .applied
                 .rotate_gray(gray, w_scan, h_scan)
-                .ok()
+                .map_err(|_| Error::Render)
                 .and_then(|(g, rw, rh)| {
                     result.evidence.ocr = Some(OcrTransform::new([w, h], region, decision.applied));
-                    engine.read(&g, rw, rh).ok()
+                    engine.read(&g, rw, rh)
                 });
-            if let Some(lines) = scanned {
-                if lines.is_empty() {
-                    result.notices.push("empty_raster_transcript");
+            match scanned {
+                Ok(lines) => {
+                    if lines.is_empty() {
+                        result.notices.push("empty_raster_transcript");
+                        if !source_lines.is_empty() {
+                            result.notices.push("ocr_partial_result");
+                        }
+                    }
+                    source_lines.extend(map_ocr_lines(
+                        lines,
+                        decision.applied,
+                        region.map(|r| r.normalized(w, h)),
+                    ));
                 }
-                source_lines.extend(map_ocr_lines(
-                    lines,
-                    decision.applied,
-                    region.map(|r| r.normalized(w, h)),
-                ));
-            } else {
-                result.notices.push("recognition_unavailable");
-                if source_lines.is_empty() {
-                    return Ok(result);
+                Err(error) => {
+                    result.record_ocr_failure(error, !source_lines.is_empty());
+                    if source_lines.is_empty() {
+                        return Ok(result);
+                    }
                 }
             }
             source_lines
@@ -1034,6 +1094,23 @@ mod document_tests {
             RasterRegion::disjoint(page(), &[native([0.1, 0.24, 0.8, 0.3])], 200, 400).is_none()
         );
     }
+    #[test]
+    fn diagnostics_distinguish_budget_failures_and_ocr_unavailability() {
+        assert_eq!(
+            Error::DetectionLimit.reading_notice(),
+            "ocr_detection_budget"
+        );
+        assert_eq!(
+            Error::RecognitionLimit.reading_notice(),
+            "ocr_recognition_budget"
+        );
+        assert_eq!(
+            Error::MissingAssets.reading_notice(),
+            "ocr_model_unavailable"
+        );
+        assert_eq!(Error::Engine.reading_notice(), "ocr_execution_failed");
+    }
+
     #[test]
     fn cropped_and_rotated_ocr_evidence_describes_the_recognizer_input() {
         let region = RasterRegion {

@@ -93,6 +93,8 @@ jobs:
             ${{ runner.temp }}/m7-reports/candidate-resources.json
             ${{ runner.temp }}/m7-reports/comparison.json
             ${{ runner.temp }}/m7-reports/comparison.md
+            ${{ runner.temp }}/m7-reports/holdout-*.json
+            ${{ runner.temp }}/m7-reports/holdout-*.md
             ${{ runner.temp }}/m7-reports/external-corpus-stats.json
             ${{ runner.temp }}/m7-reports/external-baseline.json
             ${{ runner.temp }}/m7-reports/external-baseline.md

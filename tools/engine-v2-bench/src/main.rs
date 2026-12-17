@@ -1,0 +1,544 @@
+#![forbid(unsafe_code)]
+
+mod evaluate;
+use evaluate::{Gold, Quality, Row, category};
+use pseudocraft_engine::{Document, Kind, Source, analyze};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const FROZEN: &str = "02b698c3ee0b527964795bfaa88ba7e6f7cff5a7";
+const DOC_IDS: [&str; 6] = ["ACC-01", "ACC-02", "ACC-03", "ACC-04", "ACC-05", "ACC-06"];
+const MANIFEST: &str = include_str!("../../../benchmarks/legal-fr-acceptance-v2/manifest.json");
+const DEFAULT_CAPTURE: &str = "benchmarks/core-v2/captures/s2-acceptance-v2.json";
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Deserialize)]
+struct Manifest {
+    documents: Vec<ManifestDocument>,
+}
+
+#[derive(Deserialize)]
+struct ManifestDocument {
+    id: String,
+    sha256: String,
+    ground_truth_sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Entity {
+    start: usize,
+    end: usize,
+    label: String,
+    source: String,
+    score: Option<f64>,
+}
+
+impl Entity {
+    fn row(&self) -> Row<'_> {
+        Row {
+            start: self.start,
+            end: self.end,
+            category: category(&self.label),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Capture {
+    version: u32,
+    revision: String,
+    profile: String,
+    scope: String,
+    coordinates: String,
+    corpus_manifest_sha256: String,
+    model_provenance: Value,
+    documents: Vec<CapturedDocument>,
+}
+
+#[derive(Deserialize)]
+struct CapturedDocument {
+    id: String,
+    source_sha256: String,
+    source_bytes: usize,
+    entities: Vec<Entity>,
+    projected_neural: Vec<Entity>,
+    neural: Vec<Entity>,
+    windows_examined: usize,
+    neural_passes: usize,
+    historical_replay: Historic,
+    parity: Parity,
+    timings_us: Value,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct Historic {
+    status: String,
+    #[serde(default)]
+    automatic: Vec<HistoricRow>,
+    #[serde(default)]
+    pending: Vec<HistoricRow>,
+    review_count: Option<usize>,
+    prepared_automatic_count: Option<usize>,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct HistoricRow {
+    start: usize,
+    end: usize,
+    category: String,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct Parity {
+    native_final_entities: bool,
+    native_evidence: bool,
+    typed_observations: bool,
+    historical_rows: bool,
+    historical_full_report_and_plan: bool,
+}
+
+impl Parity {
+    fn complete(&self) -> bool {
+        self.native_final_entities
+            && self.native_evidence
+            && self.typed_observations
+            && self.historical_rows
+            && self.historical_full_report_and_plan
+    }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn check_document(fixture: &CapturedDocument, doc: &Document) -> Result<()> {
+    if fixture.source_bytes != doc.text().len()
+        || sha(doc.text().as_bytes()) != fixture.source_sha256
+    {
+        return Err(format!("{}: capture and TXT do not match", fixture.id).into());
+    }
+    for row in fixture
+        .entities
+        .iter()
+        .chain(&fixture.projected_neural)
+        .chain(&fixture.neural)
+    {
+        doc.span(row.start, row.end)?;
+        if row.label.is_empty()
+            || row.source.is_empty()
+            || row
+                .score
+                .is_some_and(|s| !s.is_finite() || !(0.0..=1.0).contains(&s))
+        {
+            return Err(format!("{}: invalid captured observation", fixture.id).into());
+        }
+    }
+    if fixture.windows_examined == 0 || fixture.neural_passes != 1 || !fixture.parity.complete() {
+        return Err(format!(
+            "{}: missing one-time live and replay parity evidence",
+            fixture.id
+        )
+        .into());
+    }
+    let h = &fixture.historical_replay;
+    if h.status == "ready" {
+        if h.review_count != Some(h.pending.len())
+            || h.prepared_automatic_count
+                .is_none_or(|n| n > h.automatic.len())
+        {
+            return Err(format!("{}: inconsistent historical plan", fixture.id).into());
+        }
+        for r in h.automatic.iter().chain(&h.pending) {
+            doc.span(r.start, r.end)?;
+            if r.category.is_empty() {
+                return Err("invalid historic category".into());
+            }
+        }
+    } else if !matches!(h.status.as_str(), "mapping_blocked" | "review_blocked")
+        || h.review_count.is_some()
+        || !h.automatic.is_empty()
+        || !h.pending.is_empty()
+    {
+        return Err(format!("{}: unrecognized historical stage", fixture.id).into());
+    }
+    Ok(())
+}
+
+fn read_gold(
+    path: &Path,
+    doc: &Document,
+    fixture: &CapturedDocument,
+    expected_gold_sha256: &str,
+) -> Result<Gold> {
+    let bytes = fs::read(path)?;
+    if sha(&bytes) != expected_gold_sha256 {
+        return Err(format!(
+            "{}: ground truth differs from the frozen manifest",
+            fixture.id
+        )
+        .into());
+    }
+    let gold: Gold = serde_json::from_slice(&bytes)?;
+    if gold.id != fixture.id
+        || gold.text_sha256 != fixture.source_sha256
+        || !gold.complete_sensitivity
+    {
+        return Err(format!("{}: invalid identity or scope of ground truth", fixture.id).into());
+    }
+    let mut keys = BTreeSet::new();
+    for row in &gold.spans {
+        if doc.slice(doc.span(row.start, row.end)?)? != row.surface
+            || !matches!(row.status.as_str(), "sensitive" | "preserve")
+            || (row.status == "preserve" && row.critical)
+            || !keys.insert((row.start, row.end, &row.category, &row.status))
+        {
+            return Err(format!("{}: invalid gold row", fixture.id).into());
+        }
+    }
+    Ok(gold)
+}
+
+fn source(name: &str) -> Source {
+    if name.to_ascii_lowercase().contains("regex") || name.to_ascii_lowercase().contains("rule") {
+        Source::Rule
+    } else {
+        Source::Neural
+    }
+}
+
+fn kind(name: &str) -> Kind {
+    match category(name) {
+        "person" => Kind::Person,
+        "organization" => Kind::Organization,
+        "email" | "credit_card" | "iban" | "phone" => Kind::Identifier,
+        _ => Kind::Other,
+    }
+}
+
+fn pct(numerator: usize, denominator: usize) -> Option<f64> {
+    evaluate::ratio(numerator, denominator).map(|p| p * 100.0)
+}
+
+fn sum<'a>(quality: impl Iterator<Item = &'a Quality>) -> Value {
+    let (
+        mut n,
+        mut gold,
+        mut exact,
+        mut geometry,
+        mut full,
+        mut partial,
+        mut missing,
+        mut critical,
+        mut protected,
+        mut invariant,
+    ) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let mut fp = BTreeMap::<&str, usize>::new();
+    let mut fn_ = BTreeMap::<&str, usize>::new();
+    for q in quality {
+        n += q.predictions;
+        gold += q.reference;
+        exact += q.exact_matches;
+        geometry += q.exact_geometry_matches;
+        full += q.fully_covered;
+        partial += q.partially_covered;
+        missing += q.not_covered;
+        critical += q.critical_reference;
+        protected += q.critical_fully_covered;
+        invariant += q.explicit_invariants_touched;
+        for (c, qty) in &q.false_positive_by_category {
+            *fp.entry(c).or_default() += qty;
+        }
+        for (c, qty) in &q.false_negative_by_category {
+            *fn_.entry(c).or_default() += qty;
+        }
+    }
+    json!({
+        "predictions": n, "reference": gold, "exact_matches": exact, "exact_geometry_matches":geometry,
+        "precision_pct": pct(exact,n), "recall_pct":pct(exact,gold), "f1_pct":pct(exact*2,n+gold),
+        "fully_covered_by_spans": full, "partially_covered_by_spans": partial, "not_covered_by_spans":missing,
+        "critical_reference":critical, "critical_fully_covered_by_spans":protected,
+        "explicit_invariants_intersected":invariant, "exact_false_positive_by_category":fp, "exact_false_negative_by_category":fn_
+    })
+}
+
+fn micros(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+fn run(corpus: &Path, capture_path: &Path, comparison: bool) -> Result<Value> {
+    let total = Instant::now();
+    if fs::metadata(capture_path)?.len() > 32 * 1024 * 1024 {
+        return Err("capture exceeds the benchmark reader's 32 MiB limit".into());
+    }
+    let capture_bytes = fs::read(capture_path)?;
+    let capture: Capture = serde_json::from_slice(&capture_bytes)?;
+    if capture.version != 1
+        || capture.revision != FROZEN
+        || capture.profile != "s2_n2_cpu"
+        || capture.scope != "public_synthetic_only"
+        || capture.coordinates != "utf8_bytes_zero_based_half_open"
+        || capture.corpus_manifest_sha256 != sha(MANIFEST.as_bytes())
+        || capture.model_provenance["qwen"] != false
+        || capture.model_provenance["device"] != "cpu"
+        || !capture.model_provenance.is_object()
+        || capture.documents.len() != DOC_IDS.len()
+        || !capture.documents.iter().map(|d| d.id.as_str()).eq(DOC_IDS)
+    {
+        return Err("unrecognized S2 capture or incomplete public corpus".into());
+    }
+    let pin: Value = serde_json::from_str(include_str!(
+        "../../nemo-compatible/gliner2-native-pack.json"
+    ))?;
+    let label_pin = include_bytes!("../../../crates/anonym-core/src/nemo_s2_labels.json");
+    if capture.model_provenance["source_revision"] != pin["source_revision"]
+        || capture.model_provenance["release"] != pin["release"]
+        || capture.model_provenance["files"] != pin["files"]
+        || capture.model_provenance["s2_labels_sha256"] != sha(label_pin)
+        || capture.model_provenance["ort_version"] != "1.24.3"
+        || capture.model_provenance["ort_sha256"]
+            != "12e097b0705253189cd2cde73a091febefb7348edcfe606cd54aec010a4bab2b"
+    {
+        return Err("unrecognized S2 pack, label schema or Linux CPU runtime".into());
+    }
+    let manifest: Manifest = serde_json::from_str(MANIFEST)?;
+    if !manifest.documents.iter().map(|d| d.id.as_str()).eq(DOC_IDS) {
+        return Err("unrecognized frozen corpus manifest".into());
+    }
+    let mut candidates = Vec::new();
+    let mut neural = Vec::new();
+    let mut reports = Vec::new();
+    let mut historical_candidates = Vec::new();
+    let mut historical_reviews = 0;
+    let mut proposed_delta = 0isize;
+    let mut review_count = 0;
+    for (fixture, expected) in capture.documents.iter().zip(&manifest.documents) {
+        if fixture.source_sha256 != expected.sha256 {
+            return Err(format!(
+                "{}: capture is not on the frozen public fixture",
+                fixture.id
+            )
+            .into());
+        }
+        let doc = Document::new(fs::read_to_string(
+            corpus.join(format!("{}.txt", fixture.id)),
+        )?);
+        check_document(fixture, &doc)?;
+        let start = Instant::now();
+        let observations = fixture
+            .entities
+            .iter()
+            .map(|e| {
+                let mut item = doc.observe(
+                    doc.span(e.start, e.end)?,
+                    kind(&e.label),
+                    source(&e.source),
+                    e.score,
+                )?;
+                item.label = Some(e.label.clone());
+                item.provenance = Some(e.source.clone());
+                Ok(item)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let analysis = analyze(&doc, &observations)?;
+        let core_us = micros(start);
+        // Gold is read only after Core V2 completes. The engine cannot access the path or oracle.
+        let gold = read_gold(
+            &corpus.join(format!("{}.json", fixture.id)),
+            &doc,
+            fixture,
+            &expected.ground_truth_sha256,
+        )?;
+        let metrics_started = Instant::now();
+        let neuronal = evaluate::evaluate(&gold, fixture.projected_neural.iter().map(Entity::row));
+        let potential = evaluate::evaluate(
+            &gold,
+            analysis.mentions().iter().flat_map(|m| {
+                m.evidence.iter().map(|&i| Row {
+                    start: m.span.start(),
+                    end: m.span.end(),
+                    category: category(&fixture.entities[i].label),
+                })
+            }),
+        );
+        let stats = analysis.stats();
+        review_count += stats.unresolved_reviews;
+        let historic = &fixture.historical_replay;
+        let historic_quality = (historic.status == "ready").then(|| {
+            evaluate::evaluate(
+                &gold,
+                historic
+                    .automatic
+                    .iter()
+                    .chain(&historic.pending)
+                    .map(|r| Row {
+                        start: r.start,
+                        end: r.end,
+                        category: &r.category,
+                    }),
+            )
+        });
+        if let Some(review_count) = historic.review_count {
+            historical_reviews += review_count;
+            proposed_delta +=
+                isize::try_from(stats.unresolved_reviews)? - isize::try_from(review_count)?;
+        }
+        let doc_delta = historic_quality.as_ref().map(|h| {
+            json!({
+                "exact_matches":potential.exact_matches as i64 - h.exact_matches as i64,
+                "fully_covered_by_spans":potential.fully_covered as i64 - h.fully_covered as i64,
+                "review_rows":stats.unresolved_reviews as i64 - historic.pending.len() as i64
+            })
+        });
+        reports.push(json!({
+            "id": fixture.id,
+            "projected_neural_candidates": neuronal,
+            "core_v2_unresolved_mentions": potential,
+            "reference_sensitive_mentions": potential.reference,
+            "native_evidence_rows_before_s2_projection": fixture.neural.len(),
+            "gliner2_windows":fixture.windows_examined,
+            "historic_replay_pre_review": {
+                "status": historic.status,
+                "reason":historic.reason,
+                "candidate_metrics": historic_quality,
+                "review_items":historic.review_count,
+                "prepared_automatic_count": historic.prepared_automatic_count,
+                "parity": fixture.parity,
+                "historical_replay_us":fixture.timings_us["historical_replay"],
+            },
+            "paired_delta_pre_review_geometry_only":doc_delta,
+            "core_v2": {
+                "observations":stats.observations, "mentions":stats.mentions,
+                "review_items":stats.unresolved_reviews, "competing_mentions":stats.competing_mentions,
+                "identities_assigned":stats.identities_assigned, "replacements_prepared":stats.replacements_prepared,
+                "business_admission":null, "identity_coherence":null, "review_gestures":null,
+                "sensitive_protected":null, "critical_residual":null,
+                "preservation_after_rewrite":null, "restored_exact":null,
+                "after_synthetic_review":null, "runtime_us":core_us
+            },
+            "metrics_us": micros(metrics_started)
+        }));
+        if let Some(q) = historic_quality {
+            historical_candidates.push(q);
+        }
+        candidates.push(potential);
+        neural.push(neuronal);
+    }
+    let historical = if comparison {
+        let archived: Value =
+            serde_json::from_str(include_str!("../reference/v2-comparative.json"))?;
+        if archived["functional_candidate_pass"] != false
+            || archived["comparative_reports_complete"] != true
+        {
+            return Err("historical comparison archive is not a complete negative verdict".into());
+        }
+        let arm = &archived["arms"]["s2-develop"];
+        json!({
+            "qualification_run": 49118686173u64, "historic_engine": "1aeb675",
+            "scope": "archived native Windows historical S2 on the same fixtures, not a paired Core V2 export",
+            "s2_develop_windows":arm,
+            "deltas":null
+        })
+    } else {
+        Value::Null
+    };
+    Ok(json!({
+        "report_version":1,
+        "scope":"synthetic TXT / deterministic shadow, not qualification or export",
+        "capture_sha256":sha(&capture_bytes),
+        "corpus_manifest_sha256":sha(MANIFEST.as_bytes()),
+        "detector_revision":capture.revision,
+        "detector_profile":capture.profile,
+        "model_provenance":capture.model_provenance,
+        "projected_neural_candidates":sum(neural.iter()),
+        "core_v2_unresolved_mentions":sum(candidates.iter()),
+        "core_v2_unresolved_review_items":review_count,
+        "historic_replay_pre_review": {
+            "measured_documents":historical_candidates.len(),
+            "expected_documents":DOC_IDS.len(),
+            "candidates_on_measured_documents":sum(historical_candidates.iter()),
+            "review_rows_on_measured_documents":historical_reviews,
+            "paired_review_row_delta_on_measured_documents":proposed_delta,
+            "exported_or_restored":null
+        },
+        "documents":reports,
+        "historical_windows_comparison":historical,
+        "wall_us":micros(total)
+    }))
+}
+
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let mode = args.next().ok_or("expected replay or compare")?;
+    let comparison = match mode.to_str() {
+        Some("replay") => false,
+        Some("compare") => true,
+        _ => return Err("expected replay or compare".into()),
+    };
+    let corpus = args.next().map_or_else(
+        || PathBuf::from("target/legal-fr-acceptance-v2"),
+        PathBuf::from,
+    );
+    let capture = args
+        .next()
+        .map_or_else(|| PathBuf::from(DEFAULT_CAPTURE), PathBuf::from);
+    if args.next().is_some() {
+        return Err("usage: pseudocraft-bench replay|compare [corpus-dir] [capture.json]".into());
+    }
+    let report = run(&corpus, &capture, comparison)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_wrong_bytes_and_offsets_inside_a_utf8_scalar() {
+        let doc = Document::new("été".into());
+        let mut fixture = CapturedDocument {
+            id: "unit".into(),
+            source_sha256: sha(doc.text().as_bytes()),
+            source_bytes: doc.text().len(),
+            entities: vec![Entity {
+                start: 1,
+                end: 3,
+                label: "person".into(),
+                source: "gliner2".into(),
+                score: Some(0.5),
+            }],
+            projected_neural: vec![],
+            neural: vec![],
+            windows_examined: 1,
+            neural_passes: 1,
+            historical_replay: Historic {
+                status: "ready".into(),
+                automatic: vec![],
+                pending: vec![],
+                review_count: Some(0),
+                prepared_automatic_count: Some(0),
+                reason: None,
+            },
+            parity: Parity {
+                native_final_entities: true,
+                native_evidence: true,
+                typed_observations: true,
+                historical_rows: true,
+                historical_full_report_and_plan: true,
+            },
+            timings_us: Value::Null,
+        };
+        assert!(check_document(&fixture, &doc).is_err());
+        fixture.entities[0].start = 0;
+        assert!(check_document(&fixture, &doc).is_ok());
+        fixture.source_sha256 = sha("été ".as_bytes());
+        assert!(check_document(&fixture, &doc).is_err());
+    }
+}

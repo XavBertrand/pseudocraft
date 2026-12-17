@@ -1,0 +1,402 @@
+//! Runtime selection at the existing, revision-bound import boundary.
+use super::{
+    Error, ModelStatus, State, binary_assets, import_document::Job, model_preferences, runtime_path,
+};
+use anonym_core::inference::{
+    EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+    NemoProductFailure, NemoProfile,
+};
+use anonym_core::nemo_runtime::{
+    self, NemoFailureContext, NemoLlmProfile, NemoModelPaths, NemoProgress, NemoRuntimeError,
+    NemoStage,
+};
+use anonym_service::{ExportError, TxtDraft};
+use serde::Serialize;
+use std::{cell::Cell, sync::atomic::AtomicBool};
+
+pub(super) fn inspect(
+    state: &State,
+    window: &tauri::Window,
+    job: Option<&Job<'_>>,
+    revision: &str,
+    inspect: impl FnOnce(&mut dyn InferenceEngine) -> Result<TxtDraft, ExportError>,
+) -> Result<TxtDraft, Error> {
+    let selected_generation = state.model_generation();
+    let preferences = state.model_preferences();
+    if preferences.detection_engine == model_preferences::DetectionEngine::Nemo {
+        let job = job.ok_or(Error::NemoAnalysisIncomplete)?;
+        job.check()?;
+        let (generation, graph_dir, qwen) = state.nemo_models().map_err(|error| {
+            if matches!(error, Error::ModelMissing) {
+                Error::NemoModelMissing
+            } else {
+                error
+            }
+        })?;
+        if generation != selected_generation {
+            return Err(Error::NemoAnalysisIncomplete);
+        }
+        let profile = match preferences.nemo_profile {
+            model_preferences::NemoProfile::Reference => NemoProfile::Reference,
+            model_preferences::NemoProfile::LegalFr => NemoProfile::LegalFr,
+            #[cfg(feature = "s2-portable")]
+            model_preferences::NemoProfile::ExperimentalS2 => NemoProfile::ExperimentalS2,
+        };
+        let llm = preferences
+            .nemo_llm_enabled
+            .then(|| match preferences.nemo_llm {
+                model_preferences::NemoLlm::Qwen2515b => NemoLlmProfile {
+                    prompt_profile: preferences.nemo_prompt_profile,
+                    ..NemoLlmProfile::default()
+                },
+                model_preferences::NemoLlm::Qwen34bInstruct2507 => NemoLlmProfile::qwen3_compact(),
+            });
+        let models = NemoModelPaths {
+            tokenizer: graph_dir.join("tokenizer.json"),
+            graph_dir,
+            ort_library: runtime_path(&binary_assets()?),
+            qwen,
+        };
+        let last_progress = Cell::new(None);
+        let diagnostic = Cell::new(None);
+        let draft = inspect(&mut Engine {
+            #[cfg(not(test))]
+            state,
+            models,
+            profile,
+            llm,
+            detection_device: state.nemo_detection_device(),
+            cancel: job.cancellation(),
+            progress: |p| {
+                last_progress.set(Some(p));
+                job.nemo_progress(window, p);
+            },
+            last_progress: &last_progress,
+            diagnostic: &diagnostic,
+        })
+        .map_err(|error| {
+            if matches!(
+                error,
+                ExportError::Txt(anonym_core::txt::TxtError::Inference(
+                    InferenceError::MissingAsset
+                ))
+            ) {
+                Error::NemoModelMissing
+            } else if matches!(
+                error,
+                ExportError::Txt(anonym_core::txt::TxtError::Inference(
+                    InferenceError::IncompleteAnalysis
+                ))
+            ) && state.model_generation() == generation
+                && job.permits_diagnostic(revision)
+                && let Some(details) = diagnostic.get()
+            {
+                Error::NemoFailure(details)
+            } else {
+                error.into()
+            }
+        })?;
+        job.check()?;
+        if state.model_generation() != generation {
+            return Err(Error::NemoAnalysisIncomplete);
+        }
+        Ok(draft)
+    } else {
+        match state.status() {
+            ModelStatus::Idle => state.prepare_model()?,
+            ModelStatus::Failed { error } => return Err(error),
+            ModelStatus::Loading | ModelStatus::Downloading { .. } => {
+                return Err(Error::ModelLoading);
+            }
+            ModelStatus::Ready => {}
+        }
+        if let Some(job) = job {
+            job.check()?;
+        }
+        let model = state.model.get().ok_or(Error::ModelLoading)?;
+        let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
+        let draft = inspect(&mut *model)?;
+        if state.model_preferences().detection_engine != model_preferences::DetectionEngine::M8 {
+            return Err(Error::NemoAnalysisIncomplete);
+        }
+        Ok(draft)
+    }
+}
+
+struct Engine<'a, F> {
+    #[cfg(not(test))]
+    state: &'a State,
+    models: NemoModelPaths,
+    profile: NemoProfile,
+    llm: Option<NemoLlmProfile>,
+    detection_device: anonym_core::inference::device::DevicePreference,
+    cancel: &'a AtomicBool,
+    progress: F,
+    last_progress: &'a Cell<Option<NemoProgress>>,
+    diagnostic: &'a Cell<Option<Diagnostic>>,
+}
+
+impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        // The native NeMo output cannot become a GLiNER-v1 prediction or use
+        // M8 thresholds, recovery, or name-learning.
+        Err(InferenceError::InvalidInput)
+    }
+
+    fn final_nemo_entities(&mut self, source: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        let last_progress = self.last_progress;
+        let diagnostic = self.diagnostic;
+        let failure = |reason| {
+            diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
+        };
+        #[cfg(feature = "s2-portable")]
+        if self.profile == NemoProfile::ExperimentalS2 {
+            return finish_native_analysis(
+                self.profile,
+                nemo_runtime::analyze_s2_cpu(
+                    source,
+                    &self.models,
+                    self.cancel,
+                    &mut self.progress,
+                    failure,
+                ),
+            );
+        }
+        let result = if let Some(llm) = &self.llm {
+            #[cfg(not(test))]
+            let configured = nemo_runtime::analyze_on_device(
+                source,
+                &self.models,
+                llm,
+                self.cancel,
+                &mut self.progress,
+                self.state.nemo_qwen_backend(),
+                failure,
+                |status| self.state.note_nemo_qwen_backend(status),
+            );
+            #[cfg(test)]
+            let configured = nemo_runtime::analyze_with_failure_report(
+                source,
+                &self.models,
+                llm,
+                self.cancel,
+                &mut self.progress,
+                failure,
+            );
+            configured
+        } else {
+            nemo_runtime::analyze_without_llm_with_failure_report(
+                source,
+                &self.models,
+                self.cancel,
+                &mut self.progress,
+                self.detection_device,
+                failure,
+            )
+        };
+        finish_native_analysis(self.profile, result)
+    }
+
+    fn report_nemo_product_failure(
+        &mut self,
+        reason: NemoProductFailure,
+        completed: usize,
+        total: usize,
+    ) {
+        self.diagnostic.set(Some(Diagnostic {
+            phase: Phase::Mapping,
+            reason: Reason::Product(reason),
+            progress: Some(Progress {
+                phase: Phase::Mapping,
+                completed,
+                total: Some(total),
+                retries: 0,
+            }),
+        }));
+    }
+}
+
+fn finish_native_analysis(
+    profile: NemoProfile,
+    result: Result<nemo_runtime::NemoAnalysis, NemoRuntimeError>,
+) -> Result<Option<NemoOutput>, InferenceError> {
+    let analysis = result.map_err(|error| {
+        #[cfg(test)]
+        eprintln!("Windows NeMo synthetic qualification: runtime_error={error:?}");
+        match error {
+            NemoRuntimeError::Cancelled => InferenceError::Cancelled,
+            NemoRuntimeError::ModelUnavailable => InferenceError::MissingAsset,
+            _ => InferenceError::IncompleteAnalysis,
+        }
+    })?;
+    Ok(Some(NemoOutput {
+        profile,
+        llm_enabled: analysis.llm_enabled,
+        evidence: analysis.native_evidence,
+        entities: analysis
+            .entities
+            .into_iter()
+            .map(|entity| NemoEntity {
+                start: entity.start,
+                end: entity.end,
+                label: entity.label,
+                source: entity.source,
+                score: entity.score,
+            })
+            .collect(),
+    }))
+}
+
+// IPC error payload only: no arbitrary strings, instances, selection IDs,
+// document identifiers, hashes, offsets, category labels or model text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(super) struct Diagnostic {
+    phase: Phase,
+    reason: Reason,
+    progress: Option<Progress>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Preparing,
+    Detection,
+    PostDetection,
+    Validation,
+    Augmentation,
+    Reconciliation,
+    Mapping,
+    Review,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+enum Reason {
+    Runtime(NemoFailureContext),
+    Product(NemoProductFailure),
+    Review(ReviewFailure),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReviewFailure {
+    ReviewPreparation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct Progress {
+    phase: Phase,
+    completed: usize,
+    total: Option<usize>,
+    retries: usize,
+}
+
+impl Diagnostic {
+    fn runtime(reason: NemoFailureContext, last: Option<NemoProgress>) -> Self {
+        use NemoFailureContext::*;
+        let progress = last.map(|event| Progress {
+            phase: match event.stage {
+                NemoStage::Preparing => Phase::Preparing,
+                NemoStage::Detection => Phase::Detection,
+                NemoStage::Validation => Phase::Validation,
+                NemoStage::Augmentation => Phase::Augmentation,
+                NemoStage::Complete => Phase::PostDetection,
+            },
+            completed: event.completed,
+            total: event.total,
+            retries: event.retries,
+        });
+        let phase = match reason {
+            AugmentationJson
+            | AugmentationObject
+            | AugmentationSchema
+            | AugmentationEmptyField
+            | AugmentationTruncated => Phase::Augmentation,
+            ValidationResponse | ValidationTruncated => Phase::Validation,
+            CandidateContract => Phase::Reconciliation,
+            FinalEntityContract => Phase::Mapping,
+            OrtInitialization => Phase::Preparing,
+            OrtExecution | DetectorContract => Phase::Detection,
+            RegexMatchLimit | RegexTimedOut => Phase::PostDetection,
+            _ => match progress {
+                Some(Progress {
+                    phase: Phase::Detection,
+                    completed,
+                    total: Some(total),
+                    ..
+                }) if completed == total => Phase::PostDetection,
+                Some(event) => event.phase,
+                None => Phase::Preparing,
+            },
+        };
+        Self {
+            phase,
+            reason: Reason::Runtime(reason),
+            progress,
+        }
+    }
+}
+
+pub(super) fn review_error(is_nemo: bool, error: Error) -> Error {
+    if is_nemo && matches!(error, Error::ProcessingFailed | Error::Integrity) {
+        Error::NemoFailure(Diagnostic {
+            phase: Phase::Review,
+            reason: Reason::Review(ReviewFailure::ReviewPreparation),
+            progress: None,
+        })
+    } else {
+        error
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    #[test]
+    fn completed_detector_does_not_make_post_detection_failure_a_detector_failure() {
+        let last = Some(NemoProgress {
+            stage: NemoStage::Detection,
+            completed: 12,
+            total: Some(12),
+            backend: None,
+            retries: 0,
+            retry_reason: None,
+        });
+        let result = Diagnostic::runtime(NemoFailureContext::RegexTimedOut, last);
+        assert_eq!(result.phase, Phase::PostDetection);
+        assert_eq!(
+            serde_json::to_value(Error::NemoFailure(result)).unwrap(),
+            serde_json::json!({"nemo_failure":{
+                "phase":"post_detection","reason":"regex_timed_out",
+                "progress":{"phase":"detection","completed":12,"total":12,"retries":0}
+            }})
+        );
+        assert_eq!(
+            Diagnostic::runtime(NemoFailureContext::CandidateContract, last).phase,
+            Phase::Reconciliation
+        );
+        assert_eq!(
+            review_error(true, Error::StaleRevision),
+            Error::StaleRevision
+        );
+        assert_eq!(review_error(false, Error::Integrity), Error::Integrity);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use anonym_core::txt::{Category, ReviewDecision};
+    use anonym_service::Store;
+    use std::{fs, path::PathBuf};
+
+    #[cfg(feature = "nemo-qualification")]
+    include!("nemo_negative_test.rs");
+
+    #[cfg(feature = "nemo-qualification")]
+    include!("nemo_compact_test.rs");
+
+    include!("nemo_positive_test.rs");
+    #[cfg(feature = "s2-portable")]
+    include!("nemo_s2_test.rs");
+}
