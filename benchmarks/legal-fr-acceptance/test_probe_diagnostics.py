@@ -23,7 +23,7 @@ class ProbeDiagnosticsTests(unittest.TestCase):
             def script(self, value):
                 raise probe.Failure("secret document and C:/private/path")
 
-            type = locate = dialog = start = stop = button
+            type = locate = click = dialog = start = stop = button
 
         fake = Fake()
         output = io.StringIO()

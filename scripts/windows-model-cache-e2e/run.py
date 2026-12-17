@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def diagnostic_event(operation, outcome, error=None, caller=None):
     """Fixed vocabulary only: never emit arguments, exception text or paths."""
-    operations = {"button", "type", "locate", "dialog", "script", "start", "stop",
+    operations = {"button", "type", "locate", "click", "dialog", "script", "start", "stop",
                   "legal_exercise", "probe"}
     if operation not in operations or outcome not in {"begin", "ok", "error"}:
         return
@@ -62,7 +62,7 @@ def diagnostic_event(operation, outcome, error=None, caller=None):
 
 def instrument_driver(driver):
     """Observe method boundaries without changing arguments, return values or failures."""
-    for name in ("button", "type", "locate", "dialog", "script", "start", "stop"):
+    for name in ("button", "type", "locate", "click", "dialog", "script", "start", "stop"):
         original = getattr(driver, name)
 
         def observed(*args, _name=name, _original=original, **kwargs):
