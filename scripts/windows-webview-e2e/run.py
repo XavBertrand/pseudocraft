@@ -380,6 +380,27 @@ def run(args, driver):
     field = driver.text(email_group + "[@data-export-state='active']//strong[starts-with(@id,'identity-replacement-')]")
     check("automatic email is missing a verified replacement", field and field != email_mention)
     driver.locate(email_group + "[@data-export-state='active']//*[contains(@class,'identity-map-connector')]/*[local-name()='svg']")
+    # Measure only geometry of the synthetic row, without emitting its text.
+    # CSS zoom exercises layout at the requested content scales; it does not
+    # change the host's Windows display scaling or WebView2 zoom setting.
+    try:
+        for scale in (1, 1.5):
+            geometry = driver.script("""
+                document.body.style.zoom = String(arguments[1]);
+                const group = document.evaluate(arguments[0], document, null,
+                    XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+                const row = group?.querySelector('.identity-map-row');
+                const path = group?.querySelector('.identity-map-connector svg path:not(.identity-arrowhead)');
+                if (!row || !path || !path.getScreenCTM()) return null;
+                const start = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+                const bounds = row.getBoundingClientRect();
+                return { error: Math.abs(start.y - (bounds.top + bounds.height / 2)) };
+            """, email_group, scale)
+            check("synthetic map connector is not aligned with its row",
+                  geometry is not None and geometry["error"] <= 2)
+            print(f"PASS: synthetic map connector aligned at CSS scale {scale}", flush=True)
+    finally:
+        driver.script("document.body.style.zoom = '';")
 
     print("WebView2: opening manual review and selecting end-of-document occurrences", flush=True)
     total = "return document.querySelector('.identity-map-totals')?.textContent"
