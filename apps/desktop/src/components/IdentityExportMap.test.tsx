@@ -59,6 +59,14 @@ it("connects each exact replacement and differentiates pending, excluded and una
   expect(within(group(/^Typologie/)).getByText("Le moteur ne renvoie pas cette valeur")).toBeTruthy();
   expect(map.queryByText("Chemin interdit")).toBeNull();
   expect(map.getAllByText("Alias canonique")).toHaveLength(1);
+  fireEvent.click(map.getByRole("button", { name: "À décider (1)" }));
+  expect(map.getByRole("button", { name: /^0000/ })).toBeTruthy();
+  expect(map.queryByRole("button", { name: /^Jean\s*Auto/ })).toBeNull();
+  fireEvent.click(map.getByRole("button", { name: "Toutes les mentions" }));
+  fireEvent.change(map.getByLabelText("Rechercher une mention"), { target: { value: "Alias canonique" } });
+  expect(map.getAllByRole("button", { name: /^Jean\s*Auto/ })).toHaveLength(2);
+  expect(map.queryByRole("button", { name: /^0000/ })).toBeNull();
+  fireEvent.change(map.getByLabelText("Rechercher une mention"), { target: { value: "" } });
   fireEvent.change(map.getByLabelText("Filtrer"), { target: { value: "excluded" } });
   expect(group(/^Abstrait/).dataset.exportState).toBe("excluded");
   expect(group(/^Abstrait/).querySelector(".identity-map-connector path")).toBeNull();

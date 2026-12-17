@@ -133,6 +133,8 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     const key = targetKey(row.target);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  const labels = new Map(aliases.map(alias => [targetKey(alias.target), alias]));
+  const searchTerm = search.trim().toLowerCase();
   const visible = rows.filter(row =>
     row.key === decisionKey || (row.key === reveal?.key && row.status !== "excluded") || (
       (filter === "excluded" ? row.status === "excluded" : row.status !== "excluded")
@@ -140,8 +142,9 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
         || (filter === "manual" && row.manual) || (filter === "unassigned" && row.unassigned)
         || (filter === "decisions" && row.decision && row.status === "pending")
         || (filter === "other" && !isIdentity(row)))
-      && row.value.toLowerCase().includes(search.trim().toLowerCase())));
-  const labels = new Map(aliases.map(alias => [targetKey(alias.target), alias]));
+      && [row.value, row.replacement, row.target && labels.get(targetKey(row.target))?.label,
+        row.page === undefined ? undefined : String(row.page)]
+        .some(value => value?.toLowerCase().includes(searchTerm))));
   function replacementFor(row: MapRow) {
     // When the caller supplies the export state, only its exact per-span
     // value is authoritative. Never fall back to a grouped alias spelling.
@@ -416,6 +419,14 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
 
   return <section className="identity-map review-card" aria-label={tr("Carte des identités", "Identity map")}>
     <header className="identity-map-tools">
+      <div className="review-controls" role="group" aria-label={tr("Accès aux décisions", "Decision navigation")}>
+        <button type="button" className="button" aria-pressed={filter === "decisions"} onClick={() => {
+          setFilter("decisions"); setSearch(""); setLimit(60); onDecisions?.();
+        }}>{tr("À décider", "To decide")} ({rows.filter(row => row.decision && row.status === "pending").length})</button>
+        <button type="button" className="button" aria-pressed={filter === "all"} onClick={() => {
+          setFilter("all"); setSearch(""); setLimit(60);
+        }}>{tr("Toutes les mentions", "All mentions")}</button>
+      </div>
       <label>{tr("Rechercher une mention", "Find a mention")}<input type="search" value={search}
         onChange={event => { setSearch(event.target.value); setLimit(60); }} /></label>
       <label>{tr("Filtrer", "Filter")}<select value={filter} onChange={event => {
