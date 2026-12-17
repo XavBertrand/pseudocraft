@@ -963,6 +963,53 @@ describe("persistent TXT desktop workspace", () => {
     await waitFor(() => expect(button("Aperçu avant export").disabled).toBe(false));
   });
 
+  it("post-54: groups prepared automatic names and keeps the homonym decision separate", async () => {
+    const service = backend();
+    const text = "Alix Derval; Mme Alix Derval; Mikael Derval; Derval";
+    const person = (value: string, last = false) => {
+      const start = last ? text.lastIndexOf(value) : text.indexOf(value);
+      return { start, end: start + value.length, category: "person" as const };
+    };
+    const a = person("Alix Derval");
+    const b = person("Mme Alix Derval");
+    const c = person("Mikael Derval");
+    const pending = person("Derval", true);
+    const prepared = [
+      { ...a, replacement: "Elise Marin" },
+      { ...b, replacement: "Mme Elise Marin" },
+      { ...c, replacement: "Julien Rivet" },
+    ];
+    service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "post54", replacements: prepared } }));
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text, detectionEngine: "nemo",
+      entities: [
+        { index: 0, ...a, source: "model", group: 0, pseudonym: "Elise Marin" },
+        { index: 1, ...b, source: "model", group: 0, pseudonym: "Mme Elise Marin", canonicalPseudonym: "Elise Marin" },
+        { index: 2, ...c, source: "model", group: 1, pseudonym: "Julien Rivet" },
+      ],
+      identifierReviews: [{ ...pending, reason: "identity_conflict", candidates: [
+        { id: 0, original: "Alix Derval", pseudonym: "Elise Marin", saved: false, compatible: true },
+        { id: 1, original: "Mikael Derval", pseudonym: "Julien Rivet", saved: false, compatible: true },
+      ] }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+    const first = await map.findByRole("button", { name: /^Alix Derval\s*Auto/ });
+    await waitFor(() => expect(first.closest(".identity-map-group")?.getAttribute("data-export-state")).toBe("active"));
+    const group = first.closest(".identity-map-group");
+    const variant = map.getByRole("button", { name: /^Mme Alix Derval\s*Auto/ });
+    expect(variant.closest(".identity-map-group")).toBe(group);
+    expect(variant.title).toBe("Mme Alix Derval → Mme Elise Marin");
+    expect(group?.querySelectorAll(".identity-map-connector path")).toHaveLength(3);
+    const other = map.getByRole("button", { name: /^Mikael Derval\s*Auto/ }).closest(".identity-map-group");
+    expect(other).not.toBe(group);
+    expect(other?.querySelectorAll(".identity-map-connector path")).toHaveLength(2);
+    expect(map.getByRole("button", { name: /^Derval\s*En attente$/ }).closest(".identity-map-group")?.getAttribute("data-export-state")).toBe("pending");
+    expect(button("Exporter le TXT").disabled).toBe(true);
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
   it("does not export an updated plan until the refreshed map is shown", async () => {
     const service = backend();
     const text = "Personne Exemple; rue du Test; 44556677";
