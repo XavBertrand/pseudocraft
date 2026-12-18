@@ -279,15 +279,24 @@ fn titled_fallback_name(
     .then_some(candidate)
 }
 
+pub(super) struct IndependentReviews<'a> {
+    pub(super) pending: Vec<Detection>,
+    pub(super) malformed_ibans: &'a [ByteSpan],
+}
+
 pub(super) fn integrate(
     input: &[u8],
     text: &str,
     output: NemoOutput,
     rules: Vec<Detection>,
-    mut pending: Vec<Detection>,
+    reviews: IndependentReviews<'_>,
     observations: ObservationRegistry,
     mut failure: impl FnMut(NemoProductFailure, usize, usize),
 ) -> Result<DetectionReport, TxtError> {
+    let IndependentReviews {
+        mut pending,
+        malformed_ibans,
+    } = reviews;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
@@ -330,6 +339,25 @@ pub(super) fn integrate(
         .cloned()
         .collect();
     let mut grouped = vec![None; total];
+    for (index, raw) in output.entities.iter().enumerate() {
+        let span = interval(raw);
+        if malformed_ibans
+            .iter()
+            .any(|field| intersects(*field, span) && !contains(*field, span))
+        {
+            failure(
+                NemoProductFailure::IndependentRuleReviewPending,
+                index,
+                total,
+            );
+            return Err(bad());
+        }
+        // A whole-field mandatory neutral review already covers any native
+        // subspan; do not promote the malformed number to a validated IBAN.
+        if malformed_ibans.iter().any(|field| contains(*field, span)) {
+            grouped[index] = Some(NemoDisposition::ReviewRequired);
+        }
+    }
     let mut absorbed_people = Vec::new();
     let mut first_absorbed_person = None;
     for component in optional_components(
@@ -1508,7 +1536,9 @@ mod tests {
         // actual IBAN tail. Only the checksum-proven split releases that prefix
         // from the monetary preservation range, not from other safety rules.
         assert!(ProtectedRanges::find(&input).overlaps(span));
-        let splits = super::super::rules::iban_amount_boundaries(&input).unwrap();
+        let splits = super::super::rules::iban_amount_boundaries(&input)
+            .unwrap()
+            .splits;
         assert_eq!(splits, vec![span]);
         assert!(!ProtectedRanges::find_with_iban_splits(&input, &splits).overlaps(span));
         let mut session = TxtSession::with_seed([42; 32]);
@@ -1559,6 +1589,38 @@ mod tests {
                     entities: vec![]
                 }))
             ),
+            Err(TxtError::UnmaskedCritical)
+        ));
+    }
+
+    #[test]
+    fn malformed_iban_cannot_disappear_from_an_old_plan() {
+        let input = "IBAN : FR76 8419 2978 9175 8031 3145 8120";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![],
+                })),
+            )
+            .unwrap();
+        report.identifier_reviews.clear();
+        report.entities.clear();
+        report.export_guard.clear();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(
+            report.resolve_export_review(input.as_bytes(), &plan, &[], &known),
+            Err(TxtError::UnmaskedCritical)
+        );
+        assert!(matches!(
+            session.rewrite(input.as_bytes(), report),
             Err(TxtError::UnmaskedCritical)
         ));
     }
@@ -1818,7 +1880,10 @@ mod tests {
                 entities: raws,
             },
             rules,
-            vec![],
+            IndependentReviews {
+                pending: vec![],
+                malformed_ibans: &[],
+            },
             observations,
             |reason, _, _| panic!("unexpected failure: {reason:?}"),
         )
@@ -2034,7 +2099,10 @@ mod tests {
                     entities: vec![entity(&text, "Bravo Charlie", "organization_name")],
                 },
                 vec![seeded_rule(&text, "Alice Bravo", Category::Person)],
-                vec![],
+                IndependentReviews {
+                    pending: vec![],
+                    malformed_ibans: &[],
+                },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),
             );
@@ -2144,7 +2212,10 @@ mod tests {
                 ],
             },
             vec![seeded_rule(text, "Bravo 20 janvier", Category::Location)],
-            vec![],
+            IndependentReviews {
+                pending: vec![],
+                malformed_ibans: &[],
+            },
             ObservationRegistry::default(),
             |reason, index, total| observed = Some((reason, index, total)),
         );
@@ -2187,7 +2258,10 @@ mod tests {
                     entities: vec![entity(text, value, "person_name")],
                 },
                 accepted,
-                pending,
+                IndependentReviews {
+                    pending,
+                    malformed_ibans: &[],
+                },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),
             );

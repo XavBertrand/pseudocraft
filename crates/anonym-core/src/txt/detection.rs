@@ -114,12 +114,38 @@ pub(super) fn detect_with_history(
 ) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
-    let iban_splits = rules::iban_amount_boundaries(text)?;
-    let protected = ProtectedRanges::find_with_iban_splits(text, &iban_splits);
+    let iban = rules::iban_amount_boundaries(text)?;
+    let protected = ProtectedRanges::find_with_iban_splits(text, &iban.splits);
+    if iban.malformed.iter().any(|&span| protected.overlaps(span)) {
+        return Err(TxtError::UnmaskedCritical);
+    }
     let mut observations = ObservationRegistry::default();
     let mut candidates = rules::detections_observed(text, Some(&mut observations));
     let (mut verified_identifiers, mut identifier_reviews) =
-        rules::account_identifiers(text, &iban_splits);
+        rules::account_identifiers(text, &iban);
+    if iban.malformed.iter().any(|span| {
+        verified_identifiers
+            .iter()
+            .chain(&identifier_reviews)
+            .any(|d| {
+                d.span.start < span.end
+                    && span.start < d.span.end
+                    && !(d.span == *span && d.category == Category::SensitiveData)
+            })
+    }) {
+        return Err(TxtError::UnmaskedCritical);
+    }
+    // A deterministic candidate crossing a newly reserved malformed field
+    // must not be discarded by ordinary overlap reconciliation.
+    if iban.malformed.iter().any(|field| {
+        candidates.iter().any(|d| {
+            field.start < d.span.end
+                && d.span.start < field.end
+                && !(field.start <= d.span.start && d.span.end <= field.end)
+        })
+    }) {
+        return Err(TxtError::UnmaskedCritical);
+    }
     for (items, admission) in [
         (&verified_identifiers, Admission::Accepted),
         (&identifier_reviews, Admission::ReviewRequired),
@@ -248,7 +274,10 @@ pub(super) fn detect_with_history(
             text,
             output,
             candidates,
-            identifier_reviews,
+            super::nemo_adapter::IndependentReviews {
+                pending: identifier_reviews,
+                malformed_ibans: &iban.malformed,
+            },
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
@@ -412,6 +441,15 @@ pub(super) fn detect_with_history(
             trace_detection!(&detection, ModelAdmission, InvalidByteSpan);
             continue;
         };
+        // A malformed-field review covers its own bytes, never a competing
+        // admitted model observation extending outside its proved boundary.
+        if iban.malformed.iter().any(|field| {
+            field.start < detection.span.end
+                && detection.span.start < field.end
+                && !(field.start <= detection.span.start && detection.span.end <= field.end)
+        }) {
+            return Err(TxtError::UnmaskedCritical);
+        }
         if protected.overlaps(detection.span) {
             observation.reject(ObservationEvidence::ProtectedRange);
             trace_detection!(&detection, ModelAdmission, ProtectedRange);

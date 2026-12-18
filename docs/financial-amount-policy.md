@@ -57,3 +57,27 @@ espaces Unicode, devises, absence de séparateur, prolongements numériques,
 checksum erroné, faux libellé monétaire, retrait d'une protection et montants
 ordinaires. Toutes les fixtures sont fictives ; pas de nouvelle inférence.
 Le traitement ne s'étend ni aux SIREN, ni aux NIR, ni à d'autres identifiants.
+
+## Champ IBAN malformé entièrement délimité (régression M7)
+
+Les quatre cas publics Gretel M7 sur #57 comportaient un champ IBAN isolé
+de 28 ou 30 caractères compacts (France : 27), sans montant adjacent, dont
+le préfixe de longueur nationale avait un checksum invalide. L'ancien garde
+du correctif IBAN/montant bloquait avant même la revue. L'évaluateur M7
+classifie ce type d'erreur de détection comme technique.
+
+Une valeur surlongue dans un champ explicitement étiqueté, entièrement
+délimité, à suffixe numérique sans devise et à préfixe national non validé
+est désormais proposée **tout entière** en revue obligatoire neutre.
+Cette exception ne modifie aucune validation nationale et ne transforme
+jamais un préfixe tronqué en IBAN valide. Si une continuation, un champ
+adjacent, une plage monétaire ou une observation concurrente rend les
+bornes incertaines, le blocage dur demeure. Le contrôle final reconstruit
+l'obligation même sur un ancien plan. Les montants réellement distincts
+restent littéraux et les règles des autres catégories sont inchangées.
+
+Les quatre lignes fictives d'origine et les contrastes sont dans
+`tests/iban_malformed_field.rs`. Le moteur de test est injecté, sans nouvelle
+inférence. La décision préalable, l'impossibilité de garder le champ en
+clair, son remplacement intégral et la restauration exacte sont vérifiés.
+Les conditions de la comparaison M7 ne sont pas modifiées.

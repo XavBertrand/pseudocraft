@@ -316,11 +316,16 @@ impl TxtSession {
         report.verify_export_coverage()?;
         // Direct rewrite (including an old report) must not bypass the new
         // ambiguity guard or omit a checksum-proven independent IBAN.
-        for span in super::rules::iban_amount_boundaries(text)? {
+        let iban = super::rules::iban_amount_boundaries(text)?;
+        for (span, category) in iban.splits.into_iter().map(|s| (s, Category::Iban)).chain(
+            iban.malformed
+                .into_iter()
+                .map(|s| (s, Category::SensitiveData)),
+        ) {
             if !report
                 .entities
                 .iter()
-                .any(|d| d.category() == Category::Iban && d.span() == span)
+                .any(|d| d.category() == category && d.span() == span)
             {
                 return Err(TxtError::UnmaskedCritical);
             }

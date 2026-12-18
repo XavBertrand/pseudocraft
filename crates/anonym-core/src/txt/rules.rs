@@ -552,11 +552,64 @@ static IBAN_WRAPPED: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+#[derive(Default)]
+pub(super) struct IbanBoundaries {
+    pub(super) splits: Vec<ByteSpan>,
+    pub(super) malformed: Vec<ByteSpan>,
+}
+
+/// An explicitly labelled, whole overlength field with an invalid
+/// national-length prefix. The added characters must be digits and horizontal
+/// spaces only, bounded by the end of the field, never an amount or other
+/// token. This is a mandatory neutral review, not IBAN validation.
+fn bounded_malformed_iban(text: &str, field_start: usize, prefix: ByteSpan) -> Option<ByteSpan> {
+    let line_prefix = text[..field_start].rsplit(['\r', '\n']).next()?;
+    if !line_prefix.trim().is_empty() || text[field_start..prefix.end].contains(['\r', '\n', '\t'])
+    {
+        return None;
+    }
+    static DIGITS_AND_SPACES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[0-9]*(?:[\p{Zs}]{1,8}[0-9]+)*$").unwrap());
+    static HORIZONTAL_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Zs}]+$").unwrap());
+    let rest = &text[prefix.end..];
+    let tail = rest.split(['\r', '\n', ';', '\t']).next()?;
+    let after_field = &rest[tail.len()..];
+    // A neighbouring numeric line can be a wrapped continuation, not a
+    // separate field. Never truncate that uncertain geometry.
+    if let Some(next_line) = after_field
+        .strip_prefix("\r\n")
+        .or_else(|| after_field.strip_prefix(['\r', '\n']))
+        && next_line
+            .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n' | '\t'))
+            .starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let tail = &tail[..HORIZONTAL_END.find(tail).map_or(tail.len(), |m| m.start())];
+    if !DIGITS_AND_SPACES.is_match(tail) || !tail.bytes().any(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let whole = ByteSpan {
+        start: prefix.start,
+        end: prefix.end + tail.len(),
+    };
+    let value = compact(whole.slice(text).ok()?);
+    // Keep the existing model-identifier review length contract, and
+    // require a genuine national-length overflow rather than a short token.
+    if value.len() > 40
+        || value.len() <= compact(prefix.slice(text).ok()?).len()
+        || !super::surface::restoration_boundary(text, whole.start, whole.end)
+    {
+        return None;
+    }
+    Some(whole)
+}
+
 /// A complete national IBAN followed by an independently delimited monetary
 /// value. This exception is deliberately narrower than ordinary IBAN
 /// recognition: it requires the checksum, a horizontal separator, and an
 /// entire, conventional number followed by an explicit currency.
-pub(super) fn iban_amount_boundaries(text: &str) -> Result<Vec<ByteSpan>, TxtError> {
+pub(super) fn iban_amount_boundaries(text: &str) -> Result<IbanBoundaries, TxtError> {
     static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
         let n = r"[+-]?(?:[0-9]{1,3}(?:[\p{Zs}][0-9]{3})+|[0-9]+)(?:[,.][0-9]{1,2})?";
         let c = r"(?:€|euros?|EUR|CHF|USD|GBP|\$|£)";
@@ -585,7 +638,7 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<Vec<ByteSpan>, TxtErr
                 .strip_prefix(['.', ','])
                 .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
     };
-    let mut splits = Vec::new();
+    let mut result = IbanBoundaries::default();
     let lexical_amounts = std::cell::OnceCell::<Vec<ByteSpan>>::new();
     for (pattern, explicit) in [(&*IBAN_WRAPPED, true), (&*IBAN_INLINE, false)] {
         for captures in pattern.captures_iter(text) {
@@ -636,7 +689,21 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<Vec<ByteSpan>, TxtErr
                     <= 1
                 && monetary;
             if certain {
-                splits.push(span);
+                result.splits.push(span);
+            } else if explicit
+                && !checksum
+                && continues_digits
+                && !monetary
+                && !glued
+                && !lexical_conflict
+                && let Some(whole) =
+                    bounded_malformed_iban(text, captures.get(0).unwrap().start(), span)
+                && !lexical_amounts
+                    .get_or_init(|| super::protected::monetary_spans(text).collect())
+                    .iter()
+                    .any(|m| m.start < whole.end && whole.start < m.end)
+            {
+                result.malformed.push(whole);
             } else if lexical_conflict
                 || glued
                 || continues_digits
@@ -648,9 +715,11 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<Vec<ByteSpan>, TxtErr
             }
         }
     }
-    splits.sort_unstable();
-    splits.dedup();
-    Ok(splits)
+    result.splits.sort_unstable();
+    result.splits.dedup();
+    result.malformed.sort_unstable();
+    result.malformed.dedup();
+    Ok(result)
 }
 
 /// Deterministic account and personal identifier candidates. A checksum can
@@ -658,7 +727,7 @@ pub(super) fn iban_amount_boundaries(text: &str) -> Result<Vec<ByteSpan>, TxtErr
 /// identifier public. Only high-specificity shapes bypass the manual queue.
 pub(super) fn account_identifiers(
     text: &str,
-    iban_splits: &[ByteSpan],
+    iban: &IbanBoundaries,
 ) -> (Vec<Detection>, Vec<Detection>) {
     // Tabs separate projected PDF cells. Never consume a tab, blank line or
     // unbounded indentation as part of a candidate.
@@ -727,7 +796,8 @@ pub(super) fn account_identifiers(
                     })
                     .starts_with(|c: char| c.is_ascii_digit());
             let proven_split = category == Category::Iban
-                && iban_splits
+                && iban
+                    .splits
                     .binary_search(&ByteSpan {
                         start: item.start(),
                         end: item.end(),
@@ -818,6 +888,13 @@ pub(super) fn account_identifiers(
     automatic.retain(|item| !covers(item));
     pending.retain(|item| !covers(item));
     automatic.extend(direct);
+    pending.extend(iban.malformed.iter().map(|&span| Detection {
+        span,
+        category: Category::SensitiveData,
+        confidence: Confidence(0.0),
+        source: DetectionSource::Rule,
+        identity: None,
+    }));
     for items in [&mut automatic, &mut pending] {
         items.sort_by_key(|item| (item.span, item.category));
         items.dedup_by_key(|item| (item.span, item.category));
