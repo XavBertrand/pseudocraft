@@ -1,0 +1,24 @@
+name: PR57 frozen projection metamorphic tests
+on:
+  push:
+    branches: [research/pr57-identity-stage-contract]
+    paths: ['.github/workflows/pr57-identity-projection-metamorphic.yml','benchmarks/pr57-identity-contract/metamorphic.rs']
+permissions:
+  contents: read
+jobs:
+  projected-synthetic-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          test -z "$(git diff 0ffd0511464133e0e5d624ef0c43ecaac0d62c23 HEAD -- crates/anonym-core/src crates/anonym-core/Cargo.toml Cargo.lock)"
+          # Add only cfg(test) to the ephemeral checkout: call the actual private projector.
+          cat benchmarks/pr57-identity-contract/metamorphic.rs >> crates/anonym-core/src/txt/experimental_s2.rs
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --features nemo-live-s2 --lib frozen_metamorphic --no-run
+          cargo +1.95.0 test --offline --locked -p anonym-core --features nemo-live-s2 --lib frozen_metamorphic
