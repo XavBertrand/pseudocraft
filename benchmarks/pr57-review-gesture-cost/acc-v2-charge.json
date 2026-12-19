@@ -1,0 +1,84 @@
+{
+  "documents": {
+    "ACC-01": {
+      "baseline_individual_decisions": 208,
+      "contexts_requiring_review": 70,
+      "decisions_after_dismissing_uncertain_groups": 165,
+      "group_open_events_assumed": 13,
+      "if_one_open_per_group": 178,
+      "if_one_open_per_group_plus_one_click_per_context": 248,
+      "oracle_without_inspection": 164,
+      "safe_confirmations_after_hypothetical_human_verification": 12,
+      "uncertain_group_dismissals_assumed": 1
+    },
+    "ACC-02": {
+      "baseline_individual_decisions": 360,
+      "contexts_requiring_review": 199,
+      "decisions_after_dismissing_uncertain_groups": 194,
+      "group_open_events_assumed": 16,
+      "if_one_open_per_group": 210,
+      "if_one_open_per_group_plus_one_click_per_context": 409,
+      "oracle_without_inspection": 193,
+      "safe_confirmations_after_hypothetical_human_verification": 15,
+      "uncertain_group_dismissals_assumed": 1
+    },
+    "ACC-03": {
+      "baseline_individual_decisions": 147,
+      "contexts_requiring_review": 58,
+      "decisions_after_dismissing_uncertain_groups": 114,
+      "group_open_events_assumed": 11,
+      "if_one_open_per_group": 125,
+      "if_one_open_per_group_plus_one_click_per_context": 183,
+      "oracle_without_inspection": 111,
+      "safe_confirmations_after_hypothetical_human_verification": 8,
+      "uncertain_group_dismissals_assumed": 3
+    },
+    "ACC-04": {
+      "baseline_individual_decisions": 5,
+      "contexts_requiring_review": 0,
+      "decisions_after_dismissing_uncertain_groups": 5,
+      "group_open_events_assumed": 0,
+      "if_one_open_per_group": 5,
+      "if_one_open_per_group_plus_one_click_per_context": 5,
+      "oracle_without_inspection": 5,
+      "safe_confirmations_after_hypothetical_human_verification": 0,
+      "uncertain_group_dismissals_assumed": 0
+    },
+    "ACC-05": {
+      "baseline_individual_decisions": 7,
+      "contexts_requiring_review": 2,
+      "decisions_after_dismissing_uncertain_groups": 6,
+      "group_open_events_assumed": 1,
+      "if_one_open_per_group": 7,
+      "if_one_open_per_group_plus_one_click_per_context": 9,
+      "oracle_without_inspection": 6,
+      "safe_confirmations_after_hypothetical_human_verification": 1,
+      "uncertain_group_dismissals_assumed": 0
+    },
+    "ACC-06": {
+      "baseline_individual_decisions": 6,
+      "contexts_requiring_review": 2,
+      "decisions_after_dismissing_uncertain_groups": 5,
+      "group_open_events_assumed": 1,
+      "if_one_open_per_group": 6,
+      "if_one_open_per_group_plus_one_click_per_context": 8,
+      "oracle_without_inspection": 5,
+      "safe_confirmations_after_hypothetical_human_verification": 1,
+      "uncertain_group_dismissals_assumed": 0
+    }
+  },
+  "ideal_review_accuracy_assumed_after_inspection": true,
+  "schema": 1,
+  "scope": "counterfactual_gestures_not_UI",
+  "totals": {
+    "baseline_individual_decisions": 733,
+    "contexts_requiring_review": 331,
+    "decisions_after_dismissing_uncertain_groups": 489,
+    "group_open_events_assumed": 42,
+    "if_one_open_per_group": 531,
+    "if_one_open_per_group_plus_one_click_per_context": 862,
+    "oracle_without_inspection": 484,
+    "safe_confirmations_after_hypothetical_human_verification": 37,
+    "uncertain_group_dismissals_assumed": 5
+  }
+}
