@@ -247,7 +247,7 @@ fn neutral_review(span: ByteSpan) -> Detection {
     }
 }
 
-fn titled_fallback_name(
+pub(super) fn titled_fallback_name(
     text: &str,
     span: ByteSpan,
     protected: &ProtectedRanges,
@@ -749,6 +749,29 @@ mod tests {
         assert_eq!(*count, 1);
         assert!(key.split('+').any(|gate| gate == "no_exact_native_person_range"));
         assert!(key.split('+').any(|gate| gate == "group_has_ineligible_member"));
+    }
+
+    #[test]
+    fn s2_b1_trial_r2_promotes_only_a_safe_refined_title_and_round_trips() {
+        let text = "Mme Élodie Terval a signé.";
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session.detect(bytes, &mut s2_fallback(text, &["Mme Élodie Terval"])).unwrap();
+        assert_eq!(report.identifier_reviews().len(), 1);
+        crate::txt::nemo_identity::trial_title_refinement(text, &ProtectedRanges::find(text), None, &mut report);
+        assert!(report.identifier_reviews().is_empty());
+        assert_eq!(report.nemo_product_observations()[0].disposition, NemoDisposition::CivilTitleReview);
+        let rewritten = session.rewrite(bytes, report).unwrap();
+        let output = std::str::from_utf8(&rewritten.bytes).unwrap();
+        assert!(output.starts_with("Mme ") && !output.contains("Élodie Terval"));
+        assert_eq!(rewritten.restore(output).plain_text, text);
+
+        let text = "Mme Camille Terval, puis M. Camille Terval, signent.";
+        let mut report = TxtSession::with_seed([42; 32]).detect(
+            text.as_bytes(), &mut s2_fallback(text, &["Mme Camille Terval", "M. Camille Terval"]),
+        ).unwrap();
+        crate::txt::nemo_identity::trial_title_refinement(text, &ProtectedRanges::find(text), None, &mut report);
+        assert_eq!(report.identifier_reviews().len(), 2);
     }
 
     #[test]

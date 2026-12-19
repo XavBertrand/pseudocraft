@@ -91,6 +91,27 @@ pub(super) fn assign_established_people(
     history: Option<&Dictionary>,
     report: &mut DetectionReport,
 ) {
+    assign_people(text, protected, history, report, false);
+}
+
+/// R2 research witness only; the product entry point never enables it.
+#[cfg(test)]
+pub(super) fn trial_title_refinement(
+    text: &str,
+    protected: &ProtectedRanges,
+    history: Option<&Dictionary>,
+    report: &mut DetectionReport,
+) {
+    assign_people(text, protected, history, report, true);
+}
+
+fn assign_people(
+    text: &str,
+    protected: &ProtectedRanges,
+    history: Option<&Dictionary>,
+    report: &mut DetectionReport,
+    trial_title_refinement: bool,
+) {
     let rows: BTreeSet<_> = report
         .nemo_product_observations
         .iter()
@@ -104,6 +125,20 @@ pub(super) fn assign_established_people(
             end: row.raw.end,
         })
         .collect();
+    let mut refinements = BTreeMap::<ByteSpan, usize>::new();
+    if trial_title_refinement {
+        for row in report.nemo_product_observations.iter().filter(|row| {
+            row.disposition == NemoDisposition::CivilTitleReview
+                && row.raw.source == "fallback"
+                && row.raw.label == "person_name"
+                && row.mapped_category == Some(Category::Person)
+        }) {
+            let raw = ByteSpan { start: row.raw.start, end: row.raw.end };
+            if let Some(span) = super::nemo_adapter::titled_fallback_name(text, raw, protected) {
+                *refinements.entry(span).or_default() += 1;
+            }
+        }
+    }
     #[cfg(feature = "identity-diagnostics")]
     let any_raw_person: BTreeSet<_> = report.nemo_product_observations.iter()
         .filter(|row| row.raw.label == "person_name" && row.mapped_category == Some(Category::Person))
@@ -144,7 +179,8 @@ pub(super) fn assign_established_people(
             if protected.overlaps(item.span) { name.failures.push("protected_overlap"); }
         }
         name.eligible &= item.source == DetectionSource::Nemo
-            && rows.contains(&item.span)
+            && (rows.contains(&item.span)
+                || (name.title.is_some() && refinements.get(&item.span) == Some(&1)))
             && isolated.contains(&item.span)
             && !protected.overlaps(item.span);
         let surface = &text[name.detection.span.start..name.detection.span.end];
