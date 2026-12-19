@@ -1029,6 +1029,77 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    fn bare_group_fixture(text: &str, surface: &str) -> Replay {
+        Replay(Some(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            evidence: Default::default(),
+            entities: text.match_indices(surface).map(|(start, _)| NemoEntity {
+                start, end: start + surface.len(), label: "person_name".into(),
+                source: "fallback".into(), score: Some(0.0),
+            }).collect(),
+        }))
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_exact_graphy_group_requires_confirmation_and_preserves_excluded_rows() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, confirm_exact_person_group};
+        let text = concat!("Camille Vesperin signe la première note. Camille Vesperin signe la seconde. ",
+                          "Camille Vesperin est mentionnée dans un autre dossier.");
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session.detect(bytes, &mut bare_group_fixture(text, "Camille Vesperin")).unwrap();
+        let groups = inspect_exact_person_groups(&session, bytes, &report).unwrap();
+        let [group] = groups.as_slice() else { panic!("expected one tentative exact-spelling group") };
+        assert_eq!(group.members.len(), 3);
+        assert!(group.vetoes.is_empty());
+        assert_eq!(report.identifier_reviews().len(), 3);
+        let selected = [group.members[0].span, group.members[1].span];
+        let before = serde_json::to_value(session.snapshot()).unwrap();
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, bytes, &report, group, &selected, &[None, None, None],
+        ), Err(TxtError::ReviewRequired)));
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, bytes, &report, group, &[selected[0], selected[0]], &[None, None, Some(ReviewDecision::Separate)],
+        ), Err(TxtError::InvalidSpan)));
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, bytes, &report, group, &selected,
+            &[None, None, Some(ReviewDecision::Link { candidate: 999 })],
+        ), Err(_)));
+        assert_eq!(serde_json::to_value(session.snapshot()).unwrap(), before);
+        let rendered = confirm_exact_person_group(
+            &mut session, bytes, &report, group, &selected, &[None, None, Some(ReviewDecision::Separate)],
+        ).unwrap();
+        let output = std::str::from_utf8(&rendered.bytes).unwrap();
+        let aliases: Vec<_> = rendered.replacement_spans().iter().map(|p| p.output.slice(output).unwrap()).collect();
+        assert_eq!(aliases.len(), 3);
+        assert_eq!(aliases[0], aliases[1]);
+        assert_ne!(aliases[0], aliases[2]);
+        assert_eq!(rendered.restore(output).plain_text, text);
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, bytes, &report, group, &selected, &[None, None, Some(ReviewDecision::Separate)],
+        ), Err(TxtError::StaleReport)));
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_exact_graphy_group_surfaces_hard_veto_for_coordination_and_conflicting_titles() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupVeto::*};
+        for (text, reason) in [
+            ("Camille Vesperin et Camille Vesperin signent.", ExplicitCoordination),
+            ("Mme Camille Vesperin signe. M. Camille Vesperin relit.", ConflictingCivilTitles),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session.detect(text.as_bytes(), &mut bare_group_fixture(text, "Camille Vesperin")).unwrap();
+            let groups = inspect_exact_person_groups(&session, text.as_bytes(), &report).unwrap();
+            let [group] = groups.as_slice() else { panic!("blocked group must remain auditable") };
+            assert!(group.vetoes.contains(&reason));
+            assert_eq!(report.identifier_reviews().len(), 2);
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

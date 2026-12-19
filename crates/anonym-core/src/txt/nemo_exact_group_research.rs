@@ -1,0 +1,180 @@
+//! Explicit-review-only experimental groups for exact full person spellings.
+//! The evidence is a UI hypothesis, not a proof of identity.
+use super::{
+    ByteSpan, Category, DetectionReport, DetectionSource, MappingEdit, MappingTarget,
+    NemoDisposition, ProcessingResult, ReviewDecision, ReviewPlan, ReviewReason,
+    TxtError, TxtSession, decode,
+    identity::{incompatible_full_names, person_name, surname_particle},
+    protected::ProtectedRanges,
+    surface::{canonical, restoration_boundary},
+};
+use crate::inference::NemoProfile;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ExactPersonGroupVeto {
+    NonExactNativeRange,
+    BoundaryOrProtection,
+    OverlappingReview,
+    CompetingDecision,
+    ConflictingCivilTitles,
+    ExplicitCoordination,
+    ActivePeerSameGraphy,
+    TooFewEligible,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExactPersonGroupMember {
+    pub span: ByteSpan,
+    pub vetoes: Vec<ExactPersonGroupVeto>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExactPersonGroup {
+    pub members: Vec<ExactPersonGroupMember>,
+    pub vetoes: Vec<ExactPersonGroupVeto>,
+    // Prevent reusing a displayed proposal under a changed source/dictionary.
+    scope: ([u8; 32], Option<[u8; 32]>),
+}
+
+fn bounded_full_name(surface: &str) -> bool {
+    person_name(surface).is_some_and(|parts| {
+        parts.middle.is_empty()
+            && surface.split(' ').all(|word| {
+                surname_particle(word) || (word.starts_with(char::is_uppercase)
+                    && word.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+            })
+    })
+}
+
+fn propose(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+) -> Vec<ExactPersonGroup> {
+    use ExactPersonGroupVeto::*;
+    if report.nemo_profile != Some(NemoProfile::ExperimentalS2)
+        || report.nemo_llm_enabled != Some(false)
+    {
+        return Vec::new();
+    }
+    let protected = ProtectedRanges::find(text);
+    let native: BTreeSet<_> = report.nemo_product_observations.iter().filter(|row| {
+        row.raw.label == "person_name" && row.mapped_category == Some(Category::Person)
+            && row.disposition == NemoDisposition::ReviewRequired
+    }).map(|row| ByteSpan { start: row.raw.start, end: row.raw.end }).collect();
+    let pending = &report.identifier_reviews;
+    let contradictions = incompatible_full_names(text, pending);
+    let active_names: BTreeSet<_> = report.entities.iter().filter(|item| item.category == Category::Person)
+        .filter_map(|item| item.span.slice(text).ok()).collect();
+    let mut groups = BTreeMap::<&str, Vec<ExactPersonGroupMember>>::new();
+    let mut furthest = 0;
+    for (index, item) in pending.iter().enumerate() {
+        let span = item.span;
+        let next = pending.get(index + 1);
+        let conflict = span.start < furthest || next.is_some_and(|n| n.span.start < span.end);
+        furthest = furthest.max(span.end);
+        if item.category != Category::Person { continue; }
+        let Ok(spelling) = span.slice(text) else { continue };
+        if !bounded_full_name(spelling) { continue; }
+        let reason = &plan.pending[index];
+        let mut vetoes = Vec::new();
+        if item.source != DetectionSource::Nemo || !native.contains(&span) {
+            vetoes.push(NonExactNativeRange);
+        }
+        if !restoration_boundary(text, span.start, span.end)
+            || protected.overlaps(span)
+            || report.guard_context_conflicts.iter().any(|guard| {
+                guard.start < span.end && span.start < guard.end
+            })
+        {
+            vetoes.push(BoundaryOrProtection);
+        }
+        if conflict { vetoes.push(OverlappingReview); }
+        if !reason.candidates.is_empty() || report.homonym_reviews.contains(&span)
+            || !matches!(reason.reason, ReviewReason::AmbiguousIdentity)
+        {
+            vetoes.push(CompetingDecision);
+        }
+        if contradictions.contains(&span) { vetoes.push(ConflictingCivilTitles); }
+        groups.entry(spelling).or_default().push(ExactPersonGroupMember { span, vetoes });
+    }
+    groups.into_iter().filter(|(_, members)| members.len() >= 2).map(|(spelling, members)| {
+        let mut vetoes = Vec::new();
+        if members.iter().any(|member| member.vetoes.contains(&ConflictingCivilTitles)) {
+            vetoes.push(ConflictingCivilTitles);
+        }
+        if members.iter().any(|member| member.vetoes.contains(&CompetingDecision)) {
+            vetoes.push(CompetingDecision);
+        }
+        if members.windows(2).any(|p| text.get(p[0].span.end..p[1].span.start).is_some_and(|gap| {
+            matches!(canonical(gap.trim()).as_str(), "et" | "ou" | "&" | "," | ";")
+        })) { vetoes.push(ExplicitCoordination); }
+        if active_names.contains(spelling) { vetoes.push(ActivePeerSameGraphy); }
+        if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
+            vetoes.push(TooFewEligible);
+        }
+        ExactPersonGroup { members, vetoes, scope: (plan.source_digest, plan.dictionary_digest) }
+    }).collect()
+}
+
+/// Return hypotheses including hard-blocked buckets, not authorization to
+/// combine their members. The original report and dictionary are untouched.
+pub fn inspect_exact_person_groups(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+) -> Result<Vec<ExactPersonGroup>, TxtError> {
+    let (text, _) = decode(input)?;
+    let mut staged = report.clone();
+    let plan = session.prepare_review(input, &mut staged)?;
+    Ok(propose(text, &staged, &plan))
+}
+
+/// A single explicit human confirmation of the precisely selected subset.
+/// Every unselected pending row still needs its own explicit decision in
+/// prepare-review order. Selected rows must be `None` in that vector.
+pub fn confirm_exact_person_group(
+    session: &mut TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    proposal: &ExactPersonGroup,
+    selected: &[ByteSpan],
+    other_decisions: &[Option<ReviewDecision>],
+) -> Result<ProcessingResult, TxtError> {
+    use TxtError::*;
+    let (text, _) = decode(input)?;
+    let mut staged = report.clone();
+    let plan = session.prepare_review(input, &mut staged)?;
+    if !propose(text, &staged, &plan).contains(proposal) {
+        return Err(StaleReport);
+    }
+    if !proposal.vetoes.is_empty() || selected.len() < 2 {
+        return Err(InvalidSpan);
+    }
+    let selection: BTreeSet<_> = selected.iter().copied().collect();
+    if selection.len() != selected.len() || selection.iter().any(|span| !proposal.members.iter()
+        .any(|member| member.span == *span && member.vetoes.is_empty()))
+    {
+        return Err(InvalidSpan);
+    }
+    if other_decisions.len() != plan.pending.len() {
+        return Err(ReviewRequired);
+    }
+    let mut decisions = Vec::with_capacity(plan.pending.len());
+    for (row, choice) in plan.pending.iter().zip(other_decisions) {
+        decisions.push(match (selection.contains(&row.span), choice) {
+            (true, None) => ReviewDecision::Separate,
+            (false, Some(choice)) => *choice,
+            _ => return Err(ReviewRequired),
+        });
+    }
+    let known = staged.clone();
+    staged.resolve_export_review(input, &plan, &decisions, &known)?;
+    let anchor = *selection.first().ok_or(InvalidSpan)?;
+    let edits: Vec<_> = selection.iter().copied().map(|span| MappingEdit {
+        span, target: MappingTarget::New { anchor },
+    }).collect();
+    staged.apply_mapping(&plan, &edits)?;
+    session.rewrite(input, staged)
+}
