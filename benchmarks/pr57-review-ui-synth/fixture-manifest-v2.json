@@ -1,0 +1,26 @@
+{
+  "documents": {
+    "UI-1": {
+      "annotations": 28,
+      "bytes": 1921,
+      "dominant_mentions": 4,
+      "holders": 9,
+      "injected_observations": 27,
+      "nominal_anchored": 21,
+      "source_sha256": "b60315ffe2d2e74d8f649f4dd62b81c2d75fa8ff7ff5faf3de5b893777ae8d2a",
+      "words_whitespace": 296
+    },
+    "UI-2": {
+      "annotations": 359,
+      "bytes": 43918,
+      "dominant_mentions": 90,
+      "holders": 24,
+      "injected_observations": 307,
+      "nominal_anchored": 301,
+      "source_sha256": "d67b29b27aeac7995d38757b6cf198918a8a19e9156b0ade447c689570556346",
+      "words_whitespace": 6659
+    }
+  },
+  "runtime_sha256": "b8e4672d3e22eb3a78e7119e6cae9535619528e780e89aa506bb5db091b3855a",
+  "scorer_sha256": "4334877198df93eda41d9783be0da5ffde1a909fa329101734efb902af631bac"
+}
