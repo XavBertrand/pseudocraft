@@ -1,0 +1,76 @@
+name: V2 observer compile only
+on:
+  push:
+    branches: [research/pr57-v2-observer-overlay]
+    paths: [.github/workflows/research-v2-observer-compile.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: [ff0e9c078e79e58de6bb948bbc65be653e265c32, 39bdf03d1e745a90f789107938557c97590457b4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: observer
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+          shared-key: observer-compile-only
+      - name: Verify identical frozen blobs; qualify generator success and refusal synthetically
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $f = 'engine/benchmarks/legal-fr-acceptance-v2/native_acceptance.rs'
+          if ((git hash-object -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator blob mismatch' }
+          $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+          python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import pathlib; p=pathlib.Path('$f'); b=p.read_bytes(); import hashlib; h=hashlib.sha256(b).hexdigest(); assert b != m['generate'](b,h); assert p.read_bytes()==b"
+          python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import hashlib; b=b'genuinely different synthetic input'; h=hashlib.sha256(b).hexdigest(); exec('for data, digest in [(b, chr(48)*64), (b,h)]:\n try: m['generate'](data,digest)\n except ValueError: continue\n raise AssertionError(chr(33))')"
+          $stage = Join-Path $env:RUNNER_TEMP 'native_acceptance_observed.rs'
+          python -B observer/benchmarks/legal-observational/stage_v2_observer.py --frozen-source $f --frozen-sha256 $hash --out $stage
+          $dest = 'engine/apps/desktop/src-tauri/src/experimental/native_acceptance_observed.rs'
+          Copy-Item -LiteralPath $stage -Destination $dest
+          $entry = 'engine/apps/desktop/src-tauri/src/experimental/nemo_engine.rs'
+          Add-Content -LiteralPath $entry -Encoding utf8 -Value @'
+
+          #[cfg(all(test, windows, feature = "s2-portable"))]
+          mod product_acceptance_observed {
+              use super::*;
+              include!("native_acceptance_observed.rs");
+          }
+          '@
+          if ((git hash-object -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator modified' }
+      - name: Type-check generated test target without model or native acceptance
+        working-directory: engine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          $vc = & ./scripts/select-windows-build-tools.ps1
+          $env:CMAKE_GENERATOR = 'Ninja'
+          $env:CMAKE_C_COMPILER = $vc.Compiler.Replace('\', '/')
+          $env:CMAKE_CXX_COMPILER = $env:CMAKE_C_COMPILER
+          $env:CMAKE_LINKER = $vc.Linker.Replace('\', '/')
+          $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $vc.Linker
+          npm --prefix apps/desktop ci
+          npm --prefix apps/desktop run build
+          cargo +1.95.0 check --locked --release -p anonymapp --tests --features s2-portable --target x86_64-pc-windows-msvc
