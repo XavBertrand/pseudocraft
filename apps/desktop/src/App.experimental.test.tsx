@@ -1010,6 +1010,54 @@ describe("persistent TXT desktop workspace", () => {
     expect(service.approve).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("keeps Pauline and Anne separate with shared-surname consensus=%s", async (consensus) => {
+    const service = backend();
+    const text = "Pauline Ducobu signe. Mme Pauline Ducobu revient. Anne Ducobu répond. Ducobu confirme.";
+    const values = ["Pauline Ducobu", "Mme Pauline Ducobu", "Anne Ducobu", "Ducobu"];
+    const spans = values.map((value, i) => {
+      const start = i === 3 ? text.lastIndexOf(value) : text.indexOf(value);
+      return { start, end: start + value.length, category: "person" as const };
+    });
+    const aliases = ["Micheline Durand", "Mme Micheline Durand", consensus ? "Françoise Durand" : "Françoise Rivet", "Durand"];
+    const owners = [0, 0, 1, undefined];
+    const automatic = spans.slice(0, consensus ? 4 : 3);
+    const prepared = automatic.map((span, i) => ({ ...span, replacement: aliases[i] }));
+    service.prepareReview = vi.fn(async () => ({ prepared: { stamp: "surname", replacements: prepared } }));
+    vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+      ...draft, text, detectionEngine: "nemo",
+      entities: automatic.map((span, i) => ({
+        ...span, index: i, source: "model" as const, group: owners[i], pseudonym: aliases[i],
+        ...(i === 1 ? { canonicalPseudonym: aliases[0] } : {}),
+      })),
+      identifierReviews: consensus ? [] : [{
+        ...spans[3], reason: "identity_conflict", candidates: [0, 2].map((i, id) => ({
+          id, original: values[i], pseudonym: aliases[i], saved: false, compatible: true,
+        })),
+      }],
+    }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
+    const first = await map.findByRole("button", { name: /^Pauline Ducobu\s*Auto/ });
+    await waitFor(() => expect(first.title).toBe("Pauline Ducobu → Micheline Durand"));
+    const pauline = first.closest(".identity-map-group");
+    expect(map.getByRole("button", { name: /^Mme Pauline Ducobu\s*Auto/ }).closest(".identity-map-group")).toBe(pauline);
+    const anne = map.getByRole("button", { name: /^Anne Ducobu\s*Auto/ });
+    expect(anne.title).toBe("Anne Ducobu → " + aliases[2]);
+    expect(anne.closest(".identity-map-group")).not.toBe(pauline);
+    const bare = map.getByRole("button", { name: /^Ducobu\s*(Auto|En attente)$/ });
+    const bareGroup = bare.closest(".identity-map-group");
+    expect(bareGroup).not.toBe(pauline);
+    expect(bareGroup).not.toBe(anne.closest(".identity-map-group"));
+    expect(bareGroup?.getAttribute("data-export-state")).toBe(consensus ? "active" : "pending");
+    if (consensus) {
+      expect(bare.title).toBe("Ducobu → Durand");
+      expect(screen.getByText("Aucune décision à prendre.")).toBeTruthy();
+    }
+    expect(button("Exporter le TXT").disabled).toBe(!consensus);
+    expect(service.approve).not.toHaveBeenCalled();
+  });
+
   it("does not export an updated plan until the refreshed map is shown", async () => {
     const service = backend();
     const text = "Personne Exemple; rue du Test; 44556677";
