@@ -23,6 +23,8 @@ struct Name {
     title_start: usize,
     title: Option<GivenNameGender>,
     eligible: bool,
+    #[cfg(feature = "identity-diagnostics")]
+    failures: Vec<&'static str>,
 }
 
 fn name(text: &str, item: &Detection) -> Option<Name> {
@@ -68,6 +70,8 @@ fn name(text: &str, item: &Detection) -> Option<Name> {
         title_start,
         title,
         eligible,
+        #[cfg(feature = "identity-diagnostics")]
+        failures: if eligible { Vec::new() } else { vec!["invalid_full_name_spelling_or_bounds"] },
     })
 }
 
@@ -100,6 +104,11 @@ pub(super) fn assign_established_people(
             end: row.raw.end,
         })
         .collect();
+    #[cfg(feature = "identity-diagnostics")]
+    let any_raw_person: BTreeSet<_> = report.nemo_product_observations.iter()
+        .filter(|row| row.raw.label == "person_name" && row.mapped_category == Some(Category::Person))
+        .map(|row| ByteSpan { start: row.raw.start, end: row.raw.end })
+        .collect();
     let mut upper_end = 0;
     let mut isolated = BTreeSet::new();
     // The adapter leaves these sorted. A span involved in another pending
@@ -120,8 +129,20 @@ pub(super) fn assign_established_people(
         .filter(|item| item.category == Category::Person)
     {
         let Some(mut name) = name(text, item) else {
+            #[cfg(feature = "identity-diagnostics")]
+            super::identity_diagnostics::observe_s2_identity_gates(&["not_parsed_as_full_name"]);
             continue;
         };
+        #[cfg(feature = "identity-diagnostics")]
+        {
+            if item.source != DetectionSource::Nemo { name.failures.push("not_nemo_source"); }
+            if !any_raw_person.contains(&item.span) { name.failures.push("no_exact_native_person_range"); }
+            if any_raw_person.contains(&item.span) && !rows.contains(&item.span) {
+                name.failures.push("exact_range_not_review_required");
+            }
+            if !isolated.contains(&item.span) { name.failures.push("not_isolated_pending_range"); }
+            if protected.overlaps(item.span) { name.failures.push("protected_overlap"); }
+        }
         name.eligible &= item.source == DetectionSource::Nemo
             && rows.contains(&item.span)
             && isolated.contains(&item.span)
@@ -149,6 +170,19 @@ pub(super) fn assign_established_people(
     for (spelling, mut group) in groups {
         group.sort_by_key(|name| name.original);
         let titles: BTreeSet<_> = group.iter().filter_map(|name| name.title).collect();
+        #[cfg(feature = "identity-diagnostics")]
+        {
+            let ineligible = group.iter().any(|name| !name.eligible);
+            let adjacent = group.windows(2).any(|pair| adjacent_distinct(text, &pair[0], &pair[1]));
+            for member in &group {
+                let mut failures = member.failures.clone();
+                if titles.is_empty() { failures.push("group_no_civil_title"); }
+                if titles.len() > 1 { failures.push("group_conflicting_civil_titles"); }
+                if ineligible { failures.push("group_has_ineligible_member"); }
+                if adjacent { failures.push("group_explicit_distinct_coordination"); }
+                super::identity_diagnostics::observe_s2_identity_gates(&failures);
+            }
+        }
         if titles.len() != 1
             || group.iter().any(|name| !name.eligible)
             || group

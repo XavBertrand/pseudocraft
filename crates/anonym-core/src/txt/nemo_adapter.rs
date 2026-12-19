@@ -735,6 +735,22 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_identity_gate_histogram_reports_joint_causes() {
+        let text = "Mme Élodie Terval a signé.";
+        let mut session = TxtSession::with_seed([42; 32]);
+        let (report, trace) = crate::txt::identity_diagnostics::capture(|| {
+            session.detect(text.as_bytes(), &mut s2_fallback(text, &["Mme Élodie Terval"]))
+        });
+        assert_eq!(report.unwrap().identifier_reviews().len(), 1);
+        assert_eq!(trace.s2_identity_primary_gates.len(), 1);
+        let (key, count) = trace.s2_identity_primary_gates.iter().next().unwrap();
+        assert_eq!(*count, 1);
+        assert!(key.split('+').any(|gate| gate == "no_exact_native_person_range"));
+        assert!(key.split('+').any(|gate| gate == "group_has_ineligible_member"));
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

@@ -306,6 +306,17 @@ pub struct Trace {
     pub events: Vec<Event>,
     pub counts: BTreeMap<Stage, StageCounts>,
     pub identity_evidence: EvidenceTrace,
+    /// Exact joint B1 automatic-person gate failures by mention; no offsets or identities.
+    pub s2_identity_primary_gates: BTreeMap<String, usize>,
+}
+
+pub(super) fn observe_s2_identity_gates(failures: &[&str]) {
+    ACTIVE.with_borrow_mut(|current| {
+        if let Some(current) = current {
+            let key = if failures.is_empty() { "none".into() } else { failures.join("+") };
+            *current.trace.s2_identity_primary_gates.entry(key).or_default() += 1;
+        }
+    });
 }
 
 const MAX_EVENTS_PER_STAGE: usize = 6_000;

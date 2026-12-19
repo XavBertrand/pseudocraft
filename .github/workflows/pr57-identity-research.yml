@@ -1,0 +1,19 @@
+name: PR57 · Rust identity research
+on:
+  push:
+    branches: [research/pr57-identity-resolver]
+permissions:
+  contents: read
+jobs:
+  injected:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Test injected witnesses and IBAN regression, no model downloads
+        run: |
+          cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics --lib s2_b1_
+          cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics --test iban_malformed_field
