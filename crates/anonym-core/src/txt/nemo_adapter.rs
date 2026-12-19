@@ -1197,6 +1197,62 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a4_exact_legal_denomination_requires_explicit_confirmation_and_restores() {
+        use crate::txt::nemo_organization_group_research::{inspect_exact_organization_groups, confirm_exact_organization_group};
+        let text = "La SAS Atelier Boréal signe. La SAS Atelier Boréal confirme.";
+        let name = "SAS Atelier Boréal";
+        let input = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session.detect(input, &mut declared_organization_fixture(text, &[name, name])).unwrap();
+        let groups = inspect_exact_organization_groups(&session, input, &report).unwrap();
+        let [group] = groups.as_slice() else { panic!("expected one plausible denomination") };
+        assert_eq!(group.members.len(), 2);
+        assert!(group.vetoes.is_empty());
+        assert_eq!(report.identifier_reviews().len(), 2);
+        assert!(matches!(session.rewrite(input, report.clone()), Err(TxtError::ReviewRequired)));
+        let written = confirm_exact_organization_group(
+            &mut session, input, &report, group, &group.members, &[None, None],
+        ).unwrap();
+        let output = std::str::from_utf8(&written.bytes).unwrap();
+        let aliases: Vec<_> = written.replacement_spans().iter().map(|p| p.output.slice(output).unwrap()).collect();
+        assert_eq!(aliases.len(), 2);
+        assert_eq!(aliases[0], aliases[1]);
+        assert!(!output.contains("Atelier Boréal"));
+        assert_eq!(written.restore(output).plain_text, text);
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a4_exact_organization_abstains_for_roots_forms_and_bound_identifiers() {
+        use crate::txt::nemo_organization_group_research::{inspect_exact_organization_groups, OrganizationGroupVeto::*};
+        for (text, names) in [
+            ("Atelier Boréal signe. Atelier Boréal confirme.", vec!["Atelier Boréal", "Atelier Boréal"]),
+            ("La SAS ABC XYZ signe. SAS ABC XYZ confirme.", vec!["SAS ABC XYZ", "SAS ABC XYZ"]),
+            ("La SAS Atelier Boréal signe ; sa filiale SAS Atelier Boréal Conseil confirme.",
+                vec!["SAS Atelier Boréal", "SAS Atelier Boréal Conseil"]),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut declared_organization_fixture(text, &names)).unwrap();
+            assert!(inspect_exact_organization_groups(&session, input, &report).unwrap().is_empty());
+        }
+        for (text, names, expected) in [
+            ("La SAS Atelier Boréal signe. SAS Atelier Boréal confirme. La SARL Atelier Boréal répond.",
+                vec!["SAS Atelier Boréal", "SAS Atelier Boréal", "SARL Atelier Boréal"], ConflictingLegalForms),
+            ("La SAS Atelier Boréal (SIREN 552100554) signe. La SAS Atelier Boréal (SIREN 732829320) répond.",
+                vec!["SAS Atelier Boréal", "SAS Atelier Boréal"], DistinctDirectlyBoundVerifiedSiren),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut declared_organization_fixture(text, &names)).unwrap();
+            let groups = inspect_exact_organization_groups(&session, input, &report).unwrap();
+            let [group] = groups.as_slice() else { panic!("expected one auditable vetoed group") };
+            assert!(group.vetoes.contains(&expected), "{:?}", group.vetoes);
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

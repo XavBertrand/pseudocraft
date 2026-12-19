@@ -95,7 +95,7 @@ fn directly_attributed_birth(text: &str, span: ByteSpan) -> Option<time::Date> {
 
 // A closed nominal contrast. Do not treat 'other', different jobs, or
 // distant occurrences as distinctness, and never partition on this signal.
-fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
+pub(super) fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
     matches!(
         text.get(left.end..right.start),
         Some(", distinct de " | ", distincte de " | " n'est pas la même personne que "
@@ -268,6 +268,19 @@ pub fn confirm_exact_person_group(
     {
         return Err(InvalidSpan);
     }
+    confirm_selected(session, input, staged, plan, &selection, other_decisions)
+}
+
+/// Shared guarded transaction; callers must have rederived and verified the proposal.
+pub(super) fn confirm_selected(
+    session: &mut TxtSession,
+    input: &[u8],
+    mut staged: DetectionReport,
+    plan: ReviewPlan,
+    selection: &BTreeSet<ByteSpan>,
+    other_decisions: &[Option<ReviewDecision>],
+) -> Result<ProcessingResult, TxtError> {
+    use TxtError::*;
     if other_decisions.len() != plan.pending.len() {
         return Err(ReviewRequired);
     }
