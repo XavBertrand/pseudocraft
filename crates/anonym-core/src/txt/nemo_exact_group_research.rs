@@ -20,6 +20,7 @@ pub enum ExactPersonGroupVeto {
     CompetingDecision,
     ConflictingCivilTitles,
     ExplicitCoordination,
+    DocumentaryDistinctness,
     ActivePeerSameGraphy,
     TooFewEligible,
 }
@@ -126,6 +127,9 @@ pub fn exact_person_groups_in_prepared_review(
         if members.windows(2).any(|p| text.get(p[0].span.end..p[1].span.start).is_some_and(|gap| {
             matches!(canonical(gap.trim()).as_str(), "et" | "ou" | "&" | "," | ";")
         })) { vetoes.push(ExplicitCoordination); }
+        if members.windows(2).any(|p| directly_asserts_distinctness(text,p[0].span,p[1].span)) {
+            vetoes.push(DocumentaryDistinctness);
+        }
         if active_names.contains(spelling) { vetoes.push(ActivePeerSameGraphy); }
         if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
             vetoes.push(TooFewEligible);

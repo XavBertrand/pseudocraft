@@ -49,3 +49,23 @@ test("contradictions cannot be confirmed and stale proposals never look confirme
   expect(focus).toHaveBeenCalledWith(spans[1]);
   expect(prepare).toHaveBeenCalledOnce();
 });
+
+test("short names start unchecked and only an explicit chosen subset can be confirmed", async () => {
+  const prepare = vi.fn(async () => ({ alias: "Alias", rendered: "Alias proposé" }));
+  render(<GroupedIdentityReview groups={[{...group, explicitSelection:true}]} disabled={false}
+    canUse={() => true} context={context} focus={() => {}} prepare={prepare} english={false} />);
+  fireEvent.click(screen.getByRole("button", { name: /Jeanne Test/ }));
+  const items = screen.getAllByRole("checkbox") as HTMLInputElement[];
+  expect(items.map(x => x.checked)).toEqual([false,false,false]);
+  expect(prepare).not.toHaveBeenCalled();
+  fireEvent.click(items[1]);
+  expect(screen.queryByRole("button",{name:"Voir le pseudonyme proposé"})).toBeNull();
+  fireEvent.click(items[2]);
+  expect(prepare).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Voir le pseudonyme proposé"}));
+  await screen.findByText("Alias proposé");
+  fireEvent.click(screen.getByRole("button",{name:"Confirmer les occurrences sélectionnées"}));
+  await screen.findByText(/Aucun export effectué/);
+  expect(prepare).toHaveBeenLastCalledWith(2,spans.slice(1),false,"Alias");
+  expect(items[0].checked).toBe(false);
+});
