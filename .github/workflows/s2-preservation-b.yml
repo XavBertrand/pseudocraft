@@ -1,0 +1,64 @@
+name: S2 · public preservation B research
+on:
+  push:
+    branches: [research/s2-preservation-b]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-b1-replay-and-score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ffd0511464133e0e5d624ef0c43ecaac0d62c23
+          path: engine
+          persist-credentials: false
+      - name: Stage read-only public inputs for blind replay
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/acc-identity-blind"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
+          for id in 01 02 03 04 05 06; do
+            cp "$RUNNER_TEMP/acc-identity-oracle-corpus/ACC-$id.txt" "$RUNNER_TEMP/acc-identity-blind/"
+          done
+          rm -r "$RUNNER_TEMP/acc-identity-oracle-corpus"
+          gzip -dc benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$RUNNER_TEMP/acc-identity-blind/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$RUNNER_TEMP/acc-identity-blind/s2-acceptance-v2.json" | sha256sum -c
+          cp crates/anonym-core/tests/identity_preservation_b.rs ../engine/crates/anonym-core/tests/
+          mkdir -p ../engine/crates/anonym-core/tests/support
+          cp crates/anonym-core/tests/support/preservation_b.rs ../engine/crates/anonym-core/tests/support/
+      - name: Run B1 exactly once, without annotations or model
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '0ffd0511464133e0e5d624ef0c43ecaac0d62c23'
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preservation_b --no-run
+          export PSEUDOCRAFT_ORACLE_BLIND_INPUT="$RUNNER_TEMP/acc-identity-blind"
+          export PSEUDOCRAFT_ORACLE_BLIND_OUTPUT="$RUNNER_TEMP/acc-identity-private-sidecar.json"
+          umask 077
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preservation_b
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preservation_b frozen_b1_preservation_b_blinded_sidecar -- --ignored --exact
+      - name: Join reference only in scorer and remove temporary sidecar
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          trap 'rm -rf "$RUNNER_TEMP/acc-identity-oracle-corpus" "$RUNNER_TEMP/acc-identity-blind" "$RUNNER_TEMP/acc-identity-private-sidecar.json"' EXIT
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
+          python -B benchmarks/identity-oracle/score_preservation_b.py --capture "$RUNNER_TEMP/acc-identity-blind/s2-acceptance-v2.json" \
+            --corpus "$RUNNER_TEMP/acc-identity-oracle-corpus" --blind-sidecar "$RUNNER_TEMP/acc-identity-private-sidecar.json" > "$RUNNER_TEMP/acc-v2-preservation-b-aggregate.json"
+          python -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps({k:v for k,v in p.items() if k != "documents"},indent=2))' "$RUNNER_TEMP/acc-v2-preservation-b-aggregate.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: acc-v2-preservation-b-aggregate
+          path: ${{ runner.temp }}/acc-v2-preservation-b-aggregate.json
+          if-no-files-found: error
