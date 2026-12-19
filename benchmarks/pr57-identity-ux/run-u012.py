@@ -95,10 +95,11 @@ def main():
                     if a.initial_decision:
                         from native_partial_review import lucie_first_decision
                         start=len(trace.events)
-                        smoke[mode]['first_decision']=lucie_first_decision(browser,w,fixture,trace)
+                        smoke[mode]['first_decision']=lucie_first_decision(browser,w,fixture,trace,a.evidence)
                         smoke[mode]['first_decision']['recorded_physical_stimuli']=sum(
                             e['kind']=='physical' and e.get('target_kind')!='verification_only_fold'
                             for e in trace.events[start:])
+                        (a.evidence/(mode + '-first-decision.json')).write_text(json.dumps(smoke[mode]['first_decision'])+'\n',encoding='utf-8')
                         browser.screenshot(a.evidence/(mode + '-first-decision-UI1.png'))
                 else:
                     manifest=hooks.drive(browser,w,a.application.resolve(),work,fixture,trace)

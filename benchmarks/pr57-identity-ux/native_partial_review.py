@@ -16,7 +16,7 @@ def inspect_scope(browser, keys):
       });
     """, keys)
 
-def lucie_first_decision(browser,native,fixture,trace):
+def lucie_first_decision(browser,native,fixture,trace,evidence):
     # Fixed positive setup in public witness UI-1 v2. Use exact bytes, not the
     # evaluator holder table. None of the adversarial same-name rows is touched.
     source=(fixture/'texts'/'UI-1.txt').read_bytes()
@@ -60,14 +60,41 @@ def lucie_first_decision(browser,native,fixture,trace):
           return c.querySelector('[data-group-toggle]').getAttribute('aria-expanded')==='true';
         """,gid)
         if not opened: group_click(browser,trace,gid,'data-group-toggle','open_group')
-        actual=browser.wait_for("""
-          const item=[...document.querySelectorAll('[data-identity-group]')].find(x=>x.dataset.identityGroup===arguments[0]);
-          const checked=[...item.querySelectorAll('[data-group-member]:checked')].map(e=>e.getAttribute('data-group-member'));
-          return item.querySelector('[data-group-confirm]:not(:disabled)') ? checked : null;
-        """,'group alias preview and exact selected membership',gid)
+        browser.step("waiting for exact review-card alias, " + trace.mode)
+        def group_state():
+            return browser.script("""
+              const item=[...document.querySelectorAll('[data-identity-group]')]
+                .find(x=>x.dataset.identityGroup===arguments[0]);
+              if(!item) return {present:false};
+              const toggle=item.querySelector('[data-group-toggle]');
+              const checked=[...item.querySelectorAll('[data-group-member]:checked')]
+                .map(e=>e.getAttribute('data-group-member'));
+              const confirm=item.querySelector('[data-group-confirm]');
+              const retry=item.querySelector('[data-group-preview]');
+              return {present:true, expanded:toggle?.getAttribute('aria-expanded')==='true',
+                checked, context_count:item.querySelectorAll('[data-group-context]').length,
+                alert:!!item.querySelector('[role=alert]'),
+                alias_present:!!item.querySelector('[data-group-alias]'),
+                confirm_present:!!confirm, confirm_enabled:!!confirm && !confirm.disabled,
+                preview_present:!!retry, preview_enabled:!!retry && !retry.disabled};
+            """,gid)
+        try:
+            actual=browser.wait_for("""
+              const item=[...document.querySelectorAll('[data-identity-group]')]
+                .find(x=>x.dataset.identityGroup===arguments[0]);
+              const checked=[...item.querySelectorAll('[data-group-member]:checked')].map(e=>e.getAttribute('data-group-member'));
+              return item.querySelector('[data-group-confirm]:not(:disabled)') ? checked : null;
+            """,'group alias preview and exact selected membership',gid)
+        except Exception:
+            state=group_state()
+            (evidence/(trace.mode+'-card-state.json')).write_text(
+                __import__('json').dumps(state)+'\\n',encoding='utf-8')
+            browser.screenshot(evidence/(trace.mode+'-card-before-confirm-UI1.png'))
+            raise
         if set(actual)!=set(keys) or len(actual)!=len(keys):
             raise RuntimeError('U1/U2 would select a different cohort; refuse cross-arm comparison')
         trace.sample(browser)
+        browser.screenshot(evidence/(trace.mode+'-card-before-confirm-UI1.png'))
         click(prefix+"//*[@data-group-confirm]",'confirm','group_create')
     # The successful same-owner map folds exact duplicates again. Expand
     # once for verifier-only readout; this is not an approval gesture.
