@@ -182,7 +182,7 @@ fn frozen_acc_contract_counts() {
             add(&mut counts, format!("accepted:{:?}:{:?}:critical={}:prepared={}", r.category(),r.source(),r.category().requires_masking(),prepared.pseudonym.is_some()));
         }
         for (r,prepared) in report.identifier_reviews().iter().zip(&plan.pending) {
-            add(&mut counts, format!("pending:{:?}:{:?}:critical={}:reason={:?}:candidates={}", r.category(),r.source(),r.category().requires_masking(),prepared.reason,prepared.candidates.len()));
+            add(&mut counts, format!("pending:{:?}:{:?}:critical={}:reason={}:candidates={}", r.category(),r.source(),r.category().requires_masking(),json!(prepared.reason),prepared.candidates.len()));
         }
         for (k,v) in &counts { *overall.entry(k.clone()).or_default() += v; }
         out.insert(id,counts);
