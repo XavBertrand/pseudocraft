@@ -20,7 +20,7 @@ def label(value):
 def digest(value):
     require(type(value) is str and SHA.fullmatch(value))
     return value
-def arm(role,v1,v2,reg04):
+def arm(role,v1,v2,reg04,native):
     pin={"base":BASE,"head":HEAD}[role]
     result={"role":role,"engine_sha":pin,"v1":None,"v2":None,"reg04":None}
     path=v1/"v1-observation.json"
@@ -61,6 +61,29 @@ def arm(role,v1,v2,reg04):
                  "assertions":dict(sorted(zip(keys,[r["state"] for r in rows]))),"counts":dict(counts),
                  "geometry_keys":sorted(r["key"] for r in d["assertions"]),
             }
+    report=native/"s2-candidate.json"
+    provenance=native/"s2-candidate.provenance.json"
+    if result["v2"] is not None and report.is_file() and provenance.is_file():
+        n,p=load(report),load(provenance)
+        require(n.get("git_sha")==pin and n.get("profile")=="s2" and n.get("version")==2)
+        require(p.get("engine_sha")==pin and p.get("profile")=="s2" and p.get("corpus_version")==2
+                and p.get("cpu_only") is True and p.get("qwen") is False
+                and p.get("name")=="s2-candidate")
+        corpus=digest(p.get("corpus_manifest_sha256"))
+        require(len(n["documents"])==6 and {x["id"] for x in n["documents"]}==SCENARIOS)
+        result["v2_provenance"]={"corpus_sha256":corpus,
+            "report_sha256":hashlib.sha256(report.read_bytes()).hexdigest(),
+            "receipt_sha256":hashlib.sha256(provenance.read_bytes()).hexdigest()}
+        for raw in n["documents"]:
+            observed=result["v2"][raw["id"]]
+            require(all(raw.get(k)==observed[k] for k in ("execution_status","exported","restored_exact")))
+            d=raw.get("detection",{})
+            values={k:d.get(source) for k,source in (
+                ("precision_tp","predictions_exact_correct"),("precision_denominator","reported"),
+                ("recall_tp","gold_exact_correct"),("recall_denominator","gold_sensitive"))}
+            values["review"]=raw.get("mandatory_decisions")
+            require(all(v is None or type(v) is int and v>=0 for v in values.values()))
+            observed["review_metrics"]=values
     if reg04.is_file():
         r=load(reg04)
         require(r.get("git_sha")==pin and type(r.get("passed")) is bool and
@@ -95,12 +118,12 @@ def pair(left,right):
 def main():
     p=argparse.ArgumentParser(description=__doc__); sub=p.add_subparsers(dest="mode",required=True)
     s=sub.add_parser("arm"); s.add_argument("--role",choices=("base","head"),required=True)
-    for k in ("v1","v2","reg04","out"): s.add_argument("--"+k,type=Path,required=True)
+    for k in ("v1","v2","reg04","native","out"): s.add_argument("--"+k,type=Path,required=True)
     s=sub.add_parser("pair")
     for k in ("base","head","out"): s.add_argument("--"+k,type=Path,required=True)
     a=p.parse_args()
     try:
-        result=arm(a.role,a.v1,a.v2,a.reg04) if a.mode=="arm" else pair(load(a.base),load(a.head))
+        result=arm(a.role,a.v1,a.v2,a.reg04,a.native) if a.mode=="arm" else pair(load(a.base),load(a.head))
     except (OSError,ValueError,TypeError,KeyError):
         print("Legal pair diagnostic evidence invalid or incomplete.")
         return 5
