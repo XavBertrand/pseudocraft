@@ -1968,3 +1968,73 @@ fn advisory_snapshot_does_not_add_a_span_then_explicit_manual_add_restores() {
         .unwrap();
     assert_eq!(restored.plain_text, original);
 }
+
+/// Seed the real DPAPI store on a disposable Windows runner. The desktop
+/// subsequently reads it via production IPC; there is no fixture IPC command.
+#[cfg(windows)]
+#[test]
+#[ignore = "only the hosted WebView2 regression runner may seed its temporary profile"]
+fn seed_native_historical_restore_probe() {
+    use anonym_service::{OcrReviewedPage, document::OcrReviewSource};
+    let hosted = |key| std::env::var(key).unwrap_or_default();
+    assert_eq!(hosted("GITHUB_ACTIONS"), "true");
+    assert_eq!(hosted("RUNNER_ENVIRONMENT"), "github-hosted");
+    let temp = PathBuf::from(hosted("RUNNER_TEMP")).canonicalize().unwrap();
+    let root = temp.join("pc57-restore-witness").canonicalize().unwrap();
+    assert_eq!(root.parent(), Some(temp.as_path()));
+    let db_root = dirs::data_local_dir().unwrap().join("PseudoCraft");
+    assert!(!db_root.exists(), "the hosted profile must be fresh");
+    let source = root.join("source.pdf");
+    fs::write(&source, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf")).unwrap();
+    let original = "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
+    let spans: Vec<_> = original.match_indices("gabarit").map(|(start, word)| ByteSpan { start, end: start + word.len() }).collect();
+    let edits = |alias: &str, generation| ReviewEdits {
+        added: spans.iter().map(|span| ManualSpan {
+            start: span.start, end: span.end, category: Category::Person, separate: false,
+        }).collect(),
+        mapping: spans.iter().map(|&span| MappingEdit {
+            span, target: MappingTarget::Replacement {
+                anchor: spans[0], generation, alias: Some(alias.into()),
+            },
+        }).collect(),
+        ..ReviewEdits::default()
+    };
+    let mut workspace = Workspace::default();
+    workspace.initialize(false).unwrap();
+    let case = workspace.create("PC57 témoin restauration").unwrap();
+    let inspection = workspace.import_revision(&case.selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection.inspect_ocr(
+        OcrReviewSource::from_test_fixture(&source).unwrap(),
+        vec![OcrReviewedPage::Transcribed(original.into())],
+        &mut Fixture,
+    ).unwrap();
+    let mut review = workspace.begin(&case.selection, revision, draft).unwrap();
+    let mut selection = case.selection.clone();
+    let mut exports = Vec::new();
+    for (index, base) in ["Luc Valdepin", "Emma Brumeflor"].into_iter().enumerate() {
+        let approved = workspace.approve(&selection, &review.token, edits(base, index as u32 + 1)).unwrap();
+        let emitted = approved.text.strip_prefix("Le ").unwrap().split_once(" reste").unwrap().0;
+        assert_ne!(emitted, "gabarit");
+        assert_eq!(approved.text.matches(emitted).count(), 2);
+        let name = format!("probe-{}.md", index + 1);
+        let record = workspace.export(&selection, &review.token, &root, &name).unwrap();
+        let target = RestoreTarget { revision_id: record.details.unwrap().revision_id, operation_id: Some(record.id.clone()) };
+        let artifact = fs::read_to_string(root.join(&name)).unwrap();
+        assert_eq!(artifact.matches(emitted).count(), 2);
+        let alias_matches = workspace.restore(&selection, &target, emitted).unwrap().plain_text == "gabarit";
+        let bytes_match = workspace.restore(&selection, &target, &artifact).unwrap().plain_text == original;
+        exports.push(serde_json::json!({"name": name, "id": record.id, "alias": emitted, "projection": approved.text,
+            "backend_alias_exact": alias_matches, "backend_file_exact": bytes_match}));
+        if index == 0 {
+            drop(workspace);
+            workspace = Workspace::default();
+            workspace.initialize(false).unwrap();
+            selection = workspace.open(Some(case.case.id.clone())).unwrap().unwrap().selection;
+            review = workspace.reopen_mappings(&selection, target.operation_id.as_deref().unwrap()).unwrap();
+        }
+    }
+    fs::write(root.join("witness.json"), serde_json::to_vec(&serde_json::json!({
+        "source": original, "exports": exports
+    })).unwrap()).unwrap();
+}
