@@ -1,4 +1,4 @@
-name: Targeted WebView2 startup smoke (synthetic only)
+name: Targeted WebView2 first identity decision (synthetic UI-1 only)
 on:
   push:
     branches: [research/pr57-grouped-review-windows]
@@ -63,16 +63,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run tauri -- build --debug --target x86_64-pc-windows-msvc --features s2-portable,research-grouped-review,research-grouped-fixture --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Run native startup smoke (not paired product qualification)
+      - name: Run paired first decision only (not full product qualification)
         timeout-minutes: 5
         shell: pwsh
         run: |
-          ./benchmarks/pr57-identity-ux/run-native.ps1 -Application target/x86_64-pc-windows-msvc/debug/pseudocraft.exe -Evidence (Join-Path $env:GITHUB_WORKSPACE 'target/identity-ux-evidence') -Smoke
+          ./benchmarks/pr57-identity-ux/run-native.ps1 -Application target/x86_64-pc-windows-msvc/debug/pseudocraft.exe -Evidence (Join-Path $env:GITHUB_WORKSPACE 'target/identity-ux-evidence') -InitialDecision
       - name: Upload startup receipt and synthetic screenshots
         if: ${{ always() && hashFiles('target/identity-ux-evidence/**') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: native-startup-smoke-ui1
+          name: native-initial-decision-ui1
           path: target/identity-ux-evidence/
           retention-days: 7
           if-no-files-found: error

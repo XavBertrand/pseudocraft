@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from native_review_actions import goto_review, group_click
 
-def check_startup(browser, native, exe, fixture, trace, work, evidence):
+def check_startup(browser, native, exe, fixture, trace, work, evidence, *, open_group=True):
     goto_review(browser,native,exe,fixture,trace,'UI-1')
     state = browser.wait_for("""
       const btn=[...document.querySelectorAll('button')]
@@ -24,7 +24,7 @@ def check_startup(browser, native, exe, fixture, trace, work, evidence):
     else:
         if not state['experimental'] or state['group_id'] is None:
             raise RuntimeError('Expected opt-in grouped view or group card missing')
-        if state['group_id'] is not None:
+        if state['group_id'] is not None and open_group:
             group_click(browser,trace,state['group_id'],'data-group-toggle','open_group')
     expected=((fixture/'texts'/'UI-1.txt').read_bytes())
     # This proves the created UI checkpoint and the unresolved-UI gate only.

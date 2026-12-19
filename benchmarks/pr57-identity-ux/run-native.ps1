@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Application,
     [Parameter(Mandatory)][string]$Evidence,
-    [switch]$Smoke
+    [switch]$Smoke,
+    [switch]$InitialDecision
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -59,9 +60,25 @@ try {
     [ordered]@{contextual_enabled=$false; augmentation_enabled=$false; automatic_downloads=$false} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $settings 'models.json') -Encoding utf8NoBOM
     $flags = @()
+    if ($Smoke -and $InitialDecision) { throw 'Choose one native trial scope' }
     if ($Smoke) { $flags += '--smoke' }
+    if ($InitialDecision) { $flags += '--initial-decision' }
     py -3 -B (Join-Path $PSScriptRoot 'run-u012.py') --application $app --driver $driver --work $work --evidence $reportedPath --root $root @flags
     if ($LASTEXITCODE -ne 0) { throw 'Dedicated native U0/U1/U2 qualification failed' }
+    if ($InitialDecision) {
+        $decision = Get-Content -LiteralPath (Join-Path $reportedPath 'first-decision.json') -Raw | ConvertFrom-Json
+        if ($decision.status -ne 'first_native_decision_only' -or
+            $decision.native_runtime -ne 'webview2' -or !$decision.model_preferences_disabled) {
+            throw 'Invalid first-decision envelope'
+        }
+        foreach ($mode in @('U0','U1','U2')) {
+            $r = $decision.modes.$mode.first_decision
+            if ($r.selected_protected -ne 4 -or !$r.same_owner -or !$r.remaining_review_blocks_preview -or $r.exported) {
+                throw 'No exact scope-safe first-decision evidence'
+            }
+        }
+        return
+    }
     if ($Smoke) {
         $startup = Get-Content -LiteralPath (Join-Path $reportedPath 'startup-smoke.json') -Raw | ConvertFrom-Json
         if ($startup.status -ne 'native_startup_only' -or

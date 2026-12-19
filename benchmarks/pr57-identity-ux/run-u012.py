@@ -24,7 +24,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('application','driver','work','evidence','root'):
         p.add_argument('--'+name, type=Path, required=True)
-    p.add_argument('--smoke', action='store_true')
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument('--smoke', action='store_true')
+    modes.add_argument('--initial-decision', action='store_true')
     a = p.parse_args()
     if os.name != 'nt' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         p.error('requires ephemeral interactive Windows')
@@ -34,7 +36,7 @@ def main():
     script_root = a.root/'scripts/windows-webview-e2e'
     sys.path.insert(0, str(script_root.resolve()))
     w = load_module('run', script_root/'run.py')
-    if a.smoke:
+    if a.smoke or a.initial_decision:
         from native_startup_smoke import check_startup
         smoke = {}
     else:
@@ -86,9 +88,18 @@ def main():
                         && !!document.querySelector('main');
                 """, "real Tauri page and native bridge")
                 browser.step("native app and bridge ready, " + mode)
-                if a.smoke:
-                    smoke[mode]=check_startup(browser,w,a.application.resolve(),fixture,trace,work,a.evidence)
+                if a.smoke or a.initial_decision:
+                    smoke[mode]=check_startup(browser,w,a.application.resolve(),fixture,trace,work,a.evidence,
+                                               open_group=not a.initial_decision)
                     browser.screenshot(a.evidence/(mode + '-startup-UI1.png'))
+                    if a.initial_decision:
+                        from native_partial_review import lucie_first_decision
+                        start=len(trace.events)
+                        smoke[mode]['first_decision']=lucie_first_decision(browser,w,fixture,trace)
+                        smoke[mode]['first_decision']['recorded_physical_stimuli']=sum(
+                            e['kind']=='physical' and e.get('target_kind')!='verification_only_fold'
+                            for e in trace.events[start:])
+                        browser.screenshot(a.evidence/(mode + '-first-decision-UI1.png'))
                 else:
                     manifest=hooks.drive(browser,w,a.application.resolve(),work,fixture,trace)
                     trace.write(a.evidence/mode, **manifest)
@@ -99,9 +110,10 @@ def main():
                 finally:
                     if gateway.poll() is None:
                         gateway.terminate()
-    if a.smoke:
-        (a.evidence/'startup-smoke.json').write_text(json.dumps({
-            'status':'native_startup_only','native_runtime':'webview2',
+    if a.smoke or a.initial_decision:
+        (a.evidence/('first-decision.json' if a.initial_decision else 'startup-smoke.json')).write_text(json.dumps({
+            'status':('first_native_decision_only' if a.initial_decision else 'native_startup_only'),
+            'native_runtime':'webview2',
             'model_preferences_disabled':True,'modes':smoke})+'\n',encoding='utf-8')
         return
     reports=score.compare([score.load(a.evidence/mode) for mode in ('U0','U1','U2')])
