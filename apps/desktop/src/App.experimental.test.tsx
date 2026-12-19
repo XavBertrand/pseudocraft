@@ -1779,6 +1779,70 @@ it("resolves several ambiguities from the map without requiring a recommended id
   expect(service.approve).not.toHaveBeenCalled();
 });
 
+it("creates an identity for just one selected short name and can re-attach it immediately after undo", async () => {
+  const service = backend();
+  const text = "Pauline Ducobu signe. Ducobu précise. Anne Ducobu écrit. Ducobu reçoit.";
+  const span = (value: string, last = false) => {
+    const index = last ? text.lastIndexOf(value) : text.indexOf(value);
+    const start = new TextEncoder().encode(text.slice(0, index)).length;
+    return { start, end: start + new TextEncoder().encode(value).length, category: "person" as const };
+  };
+  const full = [span("Pauline Ducobu"), span("Anne Ducobu")];
+  const short = [
+    { ...span("Ducobu précise"), end: span("Ducobu précise").start + "Ducobu".length },
+    span("Ducobu", true),
+  ];
+  const aliases = ["Micheline Durand", "Françoise Rivet"];
+  vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
+    ...draft, text, detectionEngine: "nemo",
+    entities: full.map((value, i) => ({ ...value, index: i, group: i, source: "model", pseudonym: aliases[i] })),
+    identifierReviews: short.map(value => ({ ...value, reason: "ambiguous_identity", candidates: [] })),
+  }));
+  service.prepareReview = vi.fn(async (_scope: CaseReview["selection"], _token: string, edits: ReviewEdits) => ({
+    prepared: { stamp: "undo-scope", replacements: [
+      ...full.map((value, i) => ({ ...value, replacement: aliases[i] })),
+      ...(edits.mapping ?? []).map(edit => ({
+        ...edit.span, category: "person" as const,
+        replacement: edit.target.kind === "existing" ? aliases[edit.target.group] : "Agnès Ardent",
+      })),
+    ] },
+  }));
+  await openFirst(service);
+  fireEvent.click(button(/Glisser un fichier TXT/));
+  const graph = await screen.findByRole("region", { name: "Carte des identités" });
+  const map = within(graph);
+  await map.findByText(aliases[0]);
+  const mention = (i: number) => graph.querySelector<HTMLButtonElement>(
+    '[data-mention-key="' + short[i].start + ':' + short[i].end + '"]')!;
+  const edits = () => vi.mocked(service.prepareReview!).mock.lastCall?.[2];
+  fireEvent.click(mention(0));
+  fireEvent.click(map.getByRole("button", { name: "Nouvelle identité" }));
+  await waitFor(() => expect(edits()?.mapping).toEqual([
+    { span: { start: short[0].start, end: short[0].end }, target: { kind: "new", anchor: { start: short[0].start, end: short[0].end } } },
+  ]));
+  expect(mention(1).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+
+  // A transient selection and a picker opened after the edit must not survive undo.
+  fireEvent.click(mention(1));
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
+  fireEvent.change(map.getByLabelText("Rechercher une identité"), { target: { value: "non affiché" } });
+  fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+  expect(map.queryByLabelText("Rechercher une identité")).toBeNull();
+  expect(mention(1).getAttribute("aria-pressed")).toBe("false");
+  await waitFor(() => expect(edits()?.mapping ?? []).toHaveLength(0));
+  expect(mention(0).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+
+  fireEvent.click(mention(0));
+  expect(mention(0).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(map.getByRole("button", { name: "Associer à une autre identité" }));
+  fireEvent.click(map.getByRole("button", { name: /Pauline Ducobu.*Micheline Durand/ }));
+  await waitFor(() => expect(edits()?.mapping).toEqual([
+    { span: { start: short[0].start, end: short[0].end }, target: { kind: "existing", group: 0 } },
+  ]));
+  expect(mention(1).closest("[data-export-state]")?.getAttribute("data-export-state")).toBe("pending");
+  expect(button("Exporter le TXT").disabled).toBe(true);
+});
+
 it("shares selection across text and a filtered map, and blocks export after alias removal until undo", async () => {
   const service = backend();
   const text = "MARTEL valide. MARTEL signe. MARTEL attend.";

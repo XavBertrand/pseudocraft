@@ -167,6 +167,7 @@ export interface ReviewAssistance {
 export interface GroupedReview {
   id: number;
   kind: "person" | "organization";
+  explicitSelection?: boolean;
   vetoes: string[];
   members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[] }[];
 }

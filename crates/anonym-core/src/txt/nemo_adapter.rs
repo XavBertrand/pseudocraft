@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 pub enum NemoDisposition {
     /// Deliberately preserved as business content, not a model rejection.
     PreservedByProfile,
+    /// A bounded nominal fallback is a generic role or an external civil title.
+    PreservedGenericNominalRole,
     CoveredByIndependentRule,
     ReviewRequired,
     /// The civil title stays in the source; the name still requires review.
@@ -279,6 +281,155 @@ fn titled_fallback_name(
     .then_some(candidate)
 }
 
+// Positive, exact evidence that a *nominal fallback* captured a French role
+// description instead of a name. Unqualified terms, names inside the span,
+// and all non-nominal labels still follow the existing review path.
+fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool {
+    if !matches!(category, Category::Person | Category::Organization) {
+        return false;
+    }
+    let Ok(surface) = span.slice(text) else {
+        return false;
+    };
+    if !restoration_boundary(text, span.start, span.end)
+        || surface
+            .chars()
+            .any(|c| !c.is_lowercase() && !matches!(c, ' ' | '\u{00a0}' | '\u{202f}') && c != '-')
+    {
+        return false;
+    }
+    let is_determiner = |word: &str| {
+        matches!(
+            word,
+            "le" | "la"
+                | "les"
+                | "un"
+                | "une"
+                | "des"
+                | "du"
+                | "au"
+                | "aux"
+                | "ce"
+                | "cet"
+                | "cette"
+                | "ces"
+                | "mon"
+                | "ma"
+                | "mes"
+                | "ton"
+                | "ta"
+                | "tes"
+                | "son"
+                | "sa"
+                | "ses"
+                | "leurs"
+                | "leur"
+        )
+    };
+    if surface.trim() != surface {
+        return false;
+    }
+    let mut words = surface.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let role = if is_determiner(first) {
+        words.collect::<Vec<_>>().join(" ")
+    } else {
+        // Require an immediately adjacent determiner; never bridge a
+        // paragraph or consume punctuation from the source.
+        let prefix = &text[..span.start];
+        let before = prefix.trim_end_matches([' ', '\u{00a0}', '\u{202f}']);
+        let determiner = before
+            .rsplit(|c: char| !c.is_alphabetic())
+            .next()
+            .unwrap_or_default();
+        if prefix == before || !is_determiner(&determiner.to_lowercase()) {
+            return false;
+        }
+        surface.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    if category == Category::Organization {
+        return matches!(
+            role.as_str(),
+            "service de gendarmerie"
+                | "service de police"
+                | "services de police"
+                | "centre de médiation"
+                | "équipe pédagogique"
+        );
+    }
+    category == Category::Person
+        && matches!(
+            role.as_str(),
+            "juge"
+                | "juge des enfants"
+                | "juge aux affaires familiales"
+                | "parent"
+                | "parents"
+                | "enfant"
+                | "enfants"
+                | "fils"
+                | "fille"
+                | "filles"
+                | "mère"
+                | "père"
+                | "sœur"
+                | "soeur"
+                | "frère"
+                | "grands parents"
+                | "grands parents paternels"
+                | "grands parents maternels"
+                | "grands-parents"
+                | "grands-parents paternels"
+                | "grands-parents maternels"
+                | "travailleur social"
+                | "travailleurs sociaux"
+                | "assistante sociale"
+                | "assistantes sociales"
+                | "enseignant"
+                | "enseignants"
+                | "équipe pédagogique"
+                | "psychologue"
+                | "psychologues"
+                | "médecin"
+                | "médecins"
+                | "médecin traitant"
+                | "pédopsychiatre"
+                | "praticien"
+                | "infirmière"
+                | "médiatrice"
+                | "médiatrices"
+        )
+}
+
+fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    if !matches!(
+        next.label.as_str(),
+        "person_name" | "first_name" | "last_name"
+    ) || next.start <= span.end
+    {
+        return false;
+    }
+    let (Ok(title), Ok(name)) = (span.slice(text), interval(next).slice(text)) else {
+        return false;
+    };
+    let gap = &text[span.end..next.start];
+    matches!(
+        title,
+        "M." | "Mme" | "Mlle" | "Monsieur" | "Madame" | "Mademoiselle"
+    ) && restoration_boundary(text, span.start, span.end)
+        && gap
+            .chars()
+            .all(|c| matches!(c, ' ' | '\u{00a0}' | '\u{202f}'))
+        && name.starts_with(char::is_uppercase)
+        && (name_component(name) || person_name(name).is_some())
+        && restoration_boundary(text, next.start, next.end)
+}
+
 pub(super) struct IndependentReviews<'a> {
     pub(super) pending: Vec<Detection>,
     pub(super) malformed_ibans: &'a [ByteSpan],
@@ -422,7 +573,13 @@ pub(super) fn integrate(
             }
         }
     }
-    for (index, (raw, mapped_category)) in output.entities.into_iter().zip(categories).enumerate() {
+    let mut final_rows = output
+        .entities
+        .into_iter()
+        .zip(categories)
+        .enumerate()
+        .peekable();
+    while let Some((index, (raw, mapped_category))) = final_rows.next() {
         let span = interval(&raw);
         let disposition = if let Some(disposition) = grouped[index] {
             disposition
@@ -470,6 +627,20 @@ pub(super) fn integrate(
                     pending.extend(gaps.into_iter().map(neutral_review));
                     NemoDisposition::PartialIndependentCoverage { neutral_fragments }
                 }
+            } else if output.profile == NemoProfile::ExperimentalS2
+                && !output.llm_enabled
+                && raw.source == "fallback"
+                && (generic_role_surface(text, span, category)
+                    || (category == Category::Person
+                        && standalone_civil_title(
+                            text,
+                            span,
+                            final_rows.peek().map(|(_, (next, _))| next),
+                        )))
+            {
+                // Keep the raw observation for audit. This does not discharge
+                // any independent mask or pending review.
+                NemoDisposition::PreservedGenericNominalRole
             } else if !generator_accepts(category, span.slice(text)?) {
                 // Treat the label as unverified, but keep the exact range under
                 // the critical export guard. Use the same boundaries as other
@@ -661,6 +832,115 @@ mod tests {
                 })
                 .collect(),
         }))
+    }
+
+    #[test]
+    fn s2_preserves_bounded_generic_roles_but_not_names_or_mixed_references() {
+        let text = concat!(
+            "Le juge des enfants transmet la note à sa mère. Le médecin traitant répond. ",
+            "Anne Parent est entendue. La mère Élodie Terval répond. ",
+            "La référence ZZ-987 demeure à vérifier. Monsieur\u{a0}Émile Valmont signe. Le service de police répond."
+        );
+        let mut engine = s2_fallback(
+            text,
+            &[
+                "juge des enfants",
+                "mère",
+                "médecin traitant",
+                "Anne Parent",
+                "mère Élodie Terval",
+                "Monsieur",
+                "Émile Valmont",
+            ],
+        );
+        let output = engine.0.as_mut().unwrap();
+        output.entities.push(NemoEntity {
+            source: "fallback".to_owned(),
+            ..entity(text, "ZZ-987", "sensitive_account_id")
+        });
+        output.entities.push(NemoEntity {
+            source: "fallback".to_owned(),
+            ..entity(text, "service de police", "organization_name")
+        });
+        output.entities.sort_by_key(|row| row.start);
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session.detect(text.as_bytes(), &mut engine).unwrap();
+        for row in report.nemo_product_observations.iter() {
+            let surface = &text[row.raw.start..row.raw.end];
+            assert_eq!(
+                row.disposition == NemoDisposition::PreservedGenericNominalRole,
+                matches!(
+                    surface,
+                    "juge des enfants"
+                        | "mère"
+                        | "médecin traitant"
+                        | "Monsieur"
+                        | "service de police"
+                ),
+                "{surface}"
+            );
+        }
+        let pending: Vec<_> = report
+            .identifier_reviews()
+            .iter()
+            .map(|row| row.span().slice(text).unwrap())
+            .collect();
+        assert_eq!(pending, ["Anne Parent", "mère Élodie Terval", "ZZ-987"]);
+        assert!(matches!(
+            session.rewrite(text.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+    }
+
+    #[test]
+    fn s2_role_and_title_preservation_keeps_protection_and_exact_restore() {
+        let text = "Le juge des enfants écrit. Monsieur\u{202f}Éloi Terval répond. Contact : eloi@example.org.\r\n";
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session
+            .detect(
+                bytes,
+                &mut s2_fallback(text, &["juge des enfants", "Monsieur", "Éloi Terval"]),
+            )
+            .unwrap();
+        assert!(report.identifier_reviews().is_empty());
+        let result = session.rewrite(bytes, report).unwrap();
+        let written = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(written.starts_with("Le juge des enfants écrit. Monsieur\u{202f}"));
+        assert!(!written.contains("Éloi Terval"));
+        assert!(!written.contains("eloi@example.org"));
+        assert_eq!(result.restore(written).plain_text.as_bytes(), bytes);
+    }
+
+    #[test]
+    fn s2_generic_role_proof_does_not_apply_to_other_labels_or_incomplete_context() {
+        for (text, value, label) in [
+            ("Subitement, médecin arrive.", "médecin", "person_name"),
+            ("La mère Élodie est présente.", "mère Élodie", "person_name"),
+            ("Le juge est présent.", "juge", "sensitive_account_id"),
+            ("Monsieur a signé.", "Monsieur", "person_name"),
+            ("Le\nmédecin est présent.", "médecin", "person_name"),
+            ("La Mère a signé.", "Mère", "last_name"),
+        ] {
+            let mut row = entity(text, value, label);
+            row.source = "fallback".to_owned();
+            let report = TxtSession::with_seed([42; 32])
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![row],
+                    })),
+                )
+                .unwrap();
+            assert_ne!(
+                report.nemo_product_observations[0].disposition,
+                NemoDisposition::PreservedGenericNominalRole,
+                "{text}"
+            );
+        }
     }
 
     #[test]

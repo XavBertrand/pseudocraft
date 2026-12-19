@@ -1327,7 +1327,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           </section>
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
             {!approved && onSuggestGroupAlias && !!draft.groupedReview?.length &&
-              <GroupedIdentityReview groups={draft.groupedReview} english={language === "en"} disabled={busy}
+              <GroupedIdentityReview key={draft.token} groups={draft.groupedReview} english={language === "en"} disabled={busy}
                 canUse={span => groupedRows.has(spanKey(span))}
                 context={span => {
                   const left = offsets.units[span.start];
