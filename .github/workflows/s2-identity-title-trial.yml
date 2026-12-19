@@ -11,8 +11,6 @@ jobs:
     timeout-minutes: 15
     env:
       PIN: dc798c8121f67b3af7b3b3fcc23d455d9165f61e
-      PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/identity-title-trial
-      PSEUDOCRAFT_IDENTITY_AUDIT_OUTPUT: ${{ runner.temp }}/identity-title-result.json
       PSEUDOCRAFT_IDENTITY_AUDIT_REVISION: dc798c8121f67b3af7b3b3fcc23d455d9165f61e
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +23,8 @@ jobs:
           path: engine
           persist-credentials: false
       - name: Materialize only the pinned public ACC V2 captures
+        env:
+          PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/identity-title-trial
         working-directory: suite
         run: |
           set -euo pipefail
@@ -42,6 +42,9 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal
           cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test identity_title_trial --no-run
       - name: Replay B1 gate trace and title-only counterfactual, independently per dossier
+        env:
+          PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/identity-title-trial
+          PSEUDOCRAFT_IDENTITY_AUDIT_OUTPUT: ${{ runner.temp }}/identity-title-result.json
         working-directory: engine
         run: |
           set -euo pipefail
@@ -50,5 +53,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: s2-identity-title-trial-public
-          path: ${{ env.PSEUDOCRAFT_IDENTITY_AUDIT_OUTPUT }}
+          path: ${{ runner.temp }}/identity-title-result.json
           if-no-files-found: error
