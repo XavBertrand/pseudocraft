@@ -53,7 +53,8 @@ fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan, include_unqu
     }
     let protected = ProtectedRanges::find(text);
     let native: BTreeSet<_> = report.nemo_product_observations.iter().filter(|row| {
-        row.raw.label == "organization_name" && row.mapped_category == Some(Category::Organization)
+        matches!(row.raw.label.as_str(), "organization_name" | "company_name")
+            && row.mapped_category == Some(Category::Organization)
             && row.disposition == NemoDisposition::ReviewRequired
     }).map(|row| ByteSpan { start: row.raw.start, end: row.raw.end }).collect();
     let check_siren: BTreeSet<_> = report.entities.iter().filter(|item| {
