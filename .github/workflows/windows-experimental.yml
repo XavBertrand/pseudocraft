@@ -226,6 +226,8 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Check the restoration driver's regression contract
+        run: py -3 -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py' -v
       - name: Qualify the actual Windows Tauri UI and native WebView2 (synthetic only)
         id: webview-qualification
         if: ${{ github.event.repository.private == false }}
