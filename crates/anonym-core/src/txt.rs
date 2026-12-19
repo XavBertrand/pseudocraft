@@ -11,6 +11,8 @@ mod export_guard;
 mod identity;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_alias_research;
 mod name_recovery;
 mod nemo_adapter;
 mod nemo_identity;

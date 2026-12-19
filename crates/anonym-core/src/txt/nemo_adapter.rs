@@ -852,6 +852,73 @@ mod tests {
         assert_eq!(report.unwrap().identifier_reviews().len(), 2);
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    fn declared_organization_fixture(text: &str, surfaces: &[&str]) -> Replay {
+        let mut next = 0;
+        Replay(Some(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            evidence: Default::default(),
+            entities: surfaces.iter().map(|value| {
+                let start = next + text[next..].find(value).unwrap();
+                next = start + value.len();
+                NemoEntity {
+                    start,
+                    end: next,
+                    label: "organization_name".into(),
+                    source: "detector".into(),
+                    score: Some(0.82),
+                }
+            }).collect(),
+        }))
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_r5_explicit_documentary_alias_is_a_proposal_not_an_export() {
+        use crate::txt::nemo_alias_research::documentary_organization_aliases;
+        let text = "La SAS Atelier Boréal (ci-après « Phare ») dépose.";
+        let bytes = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session.detect(bytes, &mut declared_organization_fixture(text, &["SAS Atelier Boréal", "Phare"])).unwrap();
+        let pairs = documentary_organization_aliases(bytes, &report).unwrap();
+        let [pair] = pairs.as_slice() else { panic!("expected one local documentary declaration") };
+        assert_eq!(pair.legal_name.slice(text).unwrap(), "SAS Atelier Boréal");
+        assert_eq!(pair.declared_alias.slice(text).unwrap(), "Phare");
+        assert_eq!(documentary_organization_aliases(b"other document", &report), Err(TxtError::StaleReport));
+        let plan = session.prepare_review(bytes, &mut report).unwrap();
+        assert_eq!(plan.pending.len(), 2);
+        // No decision or binding was applied by reading the proposal.
+        let known = report.clone();
+        assert!(report.resolve_export_review(bytes, &plan, &[], &known).is_err());
+        let mut report = known.clone();
+        report.resolve_export_review(bytes, &plan, &[ReviewDecision::Automatic; 2], &known).unwrap();
+        let written = session.rewrite(bytes, report).unwrap();
+        let output = std::str::from_utf8(&written.bytes).unwrap();
+        assert!(!output.contains("Atelier Boréal") && !output.contains("Phare"));
+        assert_eq!(written.restore(output).plain_text, text);
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_r5_never_proposes_lexical_roots_incompatible_forms_or_transitive_chain() {
+        use crate::txt::nemo_alias_research::documentary_organization_aliases;
+        for (text, surfaces) in [
+            ("La SAS Atelier Boréal et Atelier Boréal Conseil déposent.",
+                vec!["SAS Atelier Boréal", "Atelier Boréal Conseil"]),
+            ("La SAS Atelier Boréal (ci-après « SARL Phare ») dépose.",
+                vec!["SAS Atelier Boréal", "SARL Phare"]),
+            ("La SAS Atelier Boréal (ci-après « SAS Phare »). La SAS Phare (ci-après « Vigie »).",
+                vec!["SAS Atelier Boréal", "SAS Phare", "SAS Phare", "Vigie"]),
+            ("La SAS Atelier Boréal (ci-après « Phare ») dépose.",
+                vec!["SAS Atelier Boréal"]),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session.detect(text.as_bytes(), &mut declared_organization_fixture(text, &surfaces)).unwrap();
+            assert!(documentary_organization_aliases(text.as_bytes(), &report).unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
