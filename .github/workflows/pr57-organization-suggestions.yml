@@ -15,6 +15,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: witnesses
+          ref: 22b914e
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           path: harness
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -53,6 +58,22 @@ jobs:
           (cd engine && cargo +1.95.0 test --locked --release -p anonym-core \
             --features identity-diagnostics,serde_json/float_roundtrip --test pr57_org_blind \
             blind_organization_suggestions_acc_v2 -- --ignored --exact)
+      - name: Prepare and run blind synthetic UI witnesses
+        run: |
+          set -euo pipefail
+          test "$(git -C witnesses rev-parse --short=7 HEAD)" = 22b914e
+          cp harness/benchmarks/pr57-organization-suggestions/ui_v2.rs engine/crates/anonym-core/tests/pr57_ui_v2_blind.rs
+          python -B witnesses/benchmarks/pr57-review-ui-synth/generate_v2.py --runtime-out "$RUNNER_TEMP/ui-runtime" --scorer-out "$RUNNER_TEMP/ui-score"
+          export PC57_UI_INPUT="$RUNNER_TEMP/ui-runtime" PC57_UI_OUTPUT="$RUNNER_TEMP/ui-plan.json"
+          # The blind analysis receives only TXT and native observations; regenerate the scoring file after it exits.
+          rm -rf -- "$RUNNER_TEMP/ui-score"
+          (cd engine && cargo +1.95.0 test --locked --release -p anonym-core \
+            --features identity-diagnostics,serde_json/float_roundtrip --test pr57_ui_v2_blind \
+            ui_v2_rust_plan -- --ignored --exact)
+          python -B witnesses/benchmarks/pr57-review-ui-synth/generate_v2.py --runtime-out "$RUNNER_TEMP/ui-runtime-again" --scorer-out "$RUNNER_TEMP/ui-score"
+          cmp "$RUNNER_TEMP/ui-runtime/capture.json" "$RUNNER_TEMP/ui-runtime-again/capture.json"
+          python -B harness/benchmarks/pr57-organization-suggestions/ui_v2_score.py "$RUNNER_TEMP/ui-plan.json" "$RUNNER_TEMP/ui-score/truth.json" "$RUNNER_TEMP/ui-aggregate.json"
+          cat "$RUNNER_TEMP/ui-aggregate.json"
       - name: Open scoring references only after both arms finish
         run: |
           set -euo pipefail
@@ -66,5 +87,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: pr57-organization-aggregate
-          path: ${{ runner.temp }}/organization-aggregate.json
+          path: |
+            ${{ runner.temp }}/organization-aggregate.json
+            ${{ runner.temp }}/ui-aggregate.json
           if-no-files-found: error
