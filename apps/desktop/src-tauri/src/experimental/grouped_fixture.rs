@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const CAPTURE_SHA256: &str = "539c55eb4ba35e6e6fc51c48e3b8fd14a7c0d86caf7d751224cdf24ad9444264";
-const UI1_SHA256: &str = "dd56ad1ec93d99bfae6c5aea862aab7b41eb7c6e9046fe87c7f2080559f00f4c";
+const CAPTURE_SHA256: &str = "b8e4672d3e22eb3a78e7119e6cae9535619528e780e89aa506bb5db091b3855a";
+const UI1_SHA256: &str = "b60315ffe2d2e74d8f649f4dd62b81c2d75fa8ff7ff5faf3de5b893777ae8d2a";
 const UI2_SHA256: &str = "d67b29b27aeac7995d38757b6cf198918a8a19e9156b0ade447c689570556346";
 
 #[derive(Deserialize)]
@@ -71,7 +71,7 @@ fn read_pinned(path: &Path, digest: &str, max_bytes: u64) -> Result<Vec<u8>, Err
     Ok(bytes)
 }
 
-pub(super) fn for_path(path: &Path) -> Result<Option<Replay>, Error> {
+fn hosted_root() -> Result<Option<PathBuf>, Error> {
     let Some(mode) = env::var_os("PC57_GROUPED_FIXTURE") else {
         return Ok(None);
     };
@@ -88,11 +88,35 @@ pub(super) fn for_path(path: &Path) -> Result<Option<Replay>, Error> {
         .join("pc57-grouped-fixture")
         .canonicalize()
         .map_err(|_| Error::InvalidSelection)?;
+    if root.parent() != Some(temp.as_path()) {
+        return Err(Error::InvalidSelection);
+    }
+    Ok(Some(root))
+}
+
+pub(in super::super) fn open_store() -> Result<Option<anonym_service::Store>, Error> {
+    let Some(root) = hosted_root()? else { return Ok(None); };
+    let mode = env::var("PC57_GROUPED_STORE").map_err(|_| Error::InvalidSelection)?;
+    let segment = match mode.as_str() {
+        "U0" => "store-U0",
+        "U1" => "store-U1",
+        "U2" => "store-U2",
+        _ => return Err(Error::InvalidSelection),
+    };
+    let store = root.join(segment).canonicalize().map_err(|_| Error::InvalidSelection)?;
+    if store.parent() != Some(root.as_path()) || store.file_name().and_then(|n| n.to_str()) != Some(segment) {
+        return Err(Error::InvalidSelection);
+    }
+    Ok(Some(anonym_service::Store::open_test_native(&store.join("cases.sqlite3"))?))
+}
+
+pub(super) fn for_path(path: &Path) -> Result<Option<Replay>, Error> {
+    let Some(root) = hosted_root()? else { return Ok(None); };
     let text_dir = root
         .join("texts")
         .canonicalize()
         .map_err(|_| Error::InvalidSelection)?;
-    if root.parent() != Some(temp.as_path()) || text_dir.parent() != Some(root.as_path()) {
+    if text_dir.parent() != Some(root.as_path()) {
         return Err(Error::InvalidSelection);
     }
     let picked = path.canonicalize().map_err(|_| Error::InvalidSelection)?;

@@ -19,7 +19,7 @@ use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, fil
 
 #[cfg(all(windows, feature = "research-grouped-fixture"))]
 #[path = "grouped_fixture.rs"]
-mod grouped_fixture;
+pub(super) mod grouped_fixture;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

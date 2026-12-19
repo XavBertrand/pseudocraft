@@ -404,7 +404,14 @@ pub struct Workspace {
 impl Workspace {
     pub fn initialize(&mut self, recover: bool) -> Result<Startup, Error> {
         if self.store.is_none() {
-            self.store = Some(Store::open_local()?);
+            #[cfg(all(windows, feature = "research-grouped-fixture"))]
+            let store = match super::import_document::grouped_fixture::open_store()? {
+                Some(store) => store,
+                None => Store::open_local()?,
+            };
+            #[cfg(not(all(windows, feature = "research-grouped-fixture")))]
+            let store = Store::open_local()?;
+            self.store = Some(store);
         }
         let should_recover = recover || !self.recovered;
         self.recovered = false;
