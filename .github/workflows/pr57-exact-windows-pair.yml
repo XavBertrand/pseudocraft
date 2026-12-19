@@ -48,6 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: coordinator
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: ${{ matrix.sha }}
           path: engine
           persist-credentials: false
@@ -119,10 +123,34 @@ jobs:
             v1_observed=$v1Available; v2_tap_observed=$tapAvailable
             paired_verdict='not_evaluated'
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $safe 'arm-summary.json') -Encoding utf8NoBOM
-          if (-not ($tapAvailable -and $v1Available)) { throw 'paired evidence missing or incomplete' }
+          $reg04 = Join-Path $env:RUNNER_TEMP 'v2-native/reg04.json'
+          python -B coordinator/benchmarks/legal-pair-diagnostic/summarize.py arm --role $env:ROLE --v1 $v1 --v2 (Join-Path $env:RUNNER_TEMP 'v2-tap.json') --reg04 $reg04 --out (Join-Path $safe 'verified-diagnostic.json')
+          if ($LASTEXITCODE -ne 0 -or -not ($tapAvailable -and $v1Available)) { throw 'paired evidence missing or incomplete' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pr57-legal-pair-${{ matrix.role }}-status
-          path: ${{ runner.temp }}/legal-pair-aggregate/arm-summary.json
+          path: ${{ runner.temp }}/legal-pair-aggregate/*.json
           if-no-files-found: warn
+  summarize:
+    if: always() && needs.preflight.result == 'success'
+    needs: [preflight, windows-arm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pr57-legal-pair-*-status
+          path: arm-results
+      - name: Summarize evidence only (never strict acceptance)
+        run: |
+          set -euo pipefail
+          python -B benchmarks/legal-pair-diagnostic/summarize.py pair --base arm-results/pr57-legal-pair-base-status/verified-diagnostic.json --head arm-results/pr57-legal-pair-head-status/verified-diagnostic.json --out "$RUNNER_TEMP/paired-report.json"
+          python -B -c "import json,sys; print(json.dumps(json.load(open(sys.argv[1])),indent=2))" "$RUNNER_TEMP/paired-report.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr57-legal-pair-summary-uncertified
+          path: ${{ runner.temp }}/paired-report.json
