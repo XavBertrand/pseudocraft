@@ -7,9 +7,14 @@
       "group_open_events_assumed": 13,
       "if_one_open_per_group": 178,
       "if_one_open_per_group_plus_one_click_per_context": 248,
+      "no_proofs_or_suggestions_skipped": 208,
+      "open_and_reject_every_proposal_when_not_verifiable": 234,
       "oracle_without_inspection": 164,
       "safe_confirmations_after_hypothetical_human_verification": 12,
-      "uncertain_group_dismissals_assumed": 1
+      "uncertain_group_dismissals_assumed": 1,
+      "unchecked_all_groups_actions_UNSAFE": 151,
+      "unchecked_known_contaminated_groups": 1,
+      "unchecked_known_incorrect_pairs": 49
     },
     "ACC-02": {
       "baseline_individual_decisions": 360,
@@ -18,9 +23,14 @@
       "group_open_events_assumed": 16,
       "if_one_open_per_group": 210,
       "if_one_open_per_group_plus_one_click_per_context": 409,
+      "no_proofs_or_suggestions_skipped": 360,
+      "open_and_reject_every_proposal_when_not_verifiable": 392,
       "oracle_without_inspection": 193,
       "safe_confirmations_after_hypothetical_human_verification": 15,
-      "uncertain_group_dismissals_assumed": 1
+      "uncertain_group_dismissals_assumed": 1,
+      "unchecked_all_groups_actions_UNSAFE": 177,
+      "unchecked_known_contaminated_groups": 1,
+      "unchecked_known_incorrect_pairs": 72
     },
     "ACC-03": {
       "baseline_individual_decisions": 147,
@@ -29,9 +39,14 @@
       "group_open_events_assumed": 11,
       "if_one_open_per_group": 125,
       "if_one_open_per_group_plus_one_click_per_context": 183,
+      "no_proofs_or_suggestions_skipped": 147,
+      "open_and_reject_every_proposal_when_not_verifiable": 169,
       "oracle_without_inspection": 111,
       "safe_confirmations_after_hypothetical_human_verification": 8,
-      "uncertain_group_dismissals_assumed": 3
+      "uncertain_group_dismissals_assumed": 3,
+      "unchecked_all_groups_actions_UNSAFE": 100,
+      "unchecked_known_contaminated_groups": 1,
+      "unchecked_known_incorrect_pairs": 24
     },
     "ACC-04": {
       "baseline_individual_decisions": 5,
@@ -40,9 +55,14 @@
       "group_open_events_assumed": 0,
       "if_one_open_per_group": 5,
       "if_one_open_per_group_plus_one_click_per_context": 5,
+      "no_proofs_or_suggestions_skipped": 5,
+      "open_and_reject_every_proposal_when_not_verifiable": 5,
       "oracle_without_inspection": 5,
       "safe_confirmations_after_hypothetical_human_verification": 0,
-      "uncertain_group_dismissals_assumed": 0
+      "uncertain_group_dismissals_assumed": 0,
+      "unchecked_all_groups_actions_UNSAFE": 5,
+      "unchecked_known_contaminated_groups": 0,
+      "unchecked_known_incorrect_pairs": 0
     },
     "ACC-05": {
       "baseline_individual_decisions": 7,
@@ -51,9 +71,14 @@
       "group_open_events_assumed": 1,
       "if_one_open_per_group": 7,
       "if_one_open_per_group_plus_one_click_per_context": 9,
+      "no_proofs_or_suggestions_skipped": 7,
+      "open_and_reject_every_proposal_when_not_verifiable": 9,
       "oracle_without_inspection": 6,
       "safe_confirmations_after_hypothetical_human_verification": 1,
-      "uncertain_group_dismissals_assumed": 0
+      "uncertain_group_dismissals_assumed": 0,
+      "unchecked_all_groups_actions_UNSAFE": 6,
+      "unchecked_known_contaminated_groups": 0,
+      "unchecked_known_incorrect_pairs": 0
     },
     "ACC-06": {
       "baseline_individual_decisions": 6,
@@ -62,9 +87,14 @@
       "group_open_events_assumed": 1,
       "if_one_open_per_group": 6,
       "if_one_open_per_group_plus_one_click_per_context": 8,
+      "no_proofs_or_suggestions_skipped": 6,
+      "open_and_reject_every_proposal_when_not_verifiable": 8,
       "oracle_without_inspection": 5,
       "safe_confirmations_after_hypothetical_human_verification": 1,
-      "uncertain_group_dismissals_assumed": 0
+      "uncertain_group_dismissals_assumed": 0,
+      "unchecked_all_groups_actions_UNSAFE": 5,
+      "unchecked_known_contaminated_groups": 0,
+      "unchecked_known_incorrect_pairs": 0
     }
   },
   "ideal_review_accuracy_assumed_after_inspection": true,
@@ -77,8 +107,13 @@
     "group_open_events_assumed": 42,
     "if_one_open_per_group": 531,
     "if_one_open_per_group_plus_one_click_per_context": 862,
+    "no_proofs_or_suggestions_skipped": 733,
+    "open_and_reject_every_proposal_when_not_verifiable": 817,
     "oracle_without_inspection": 484,
     "safe_confirmations_after_hypothetical_human_verification": 37,
-    "uncertain_group_dismissals_assumed": 5
+    "uncertain_group_dismissals_assumed": 5,
+    "unchecked_all_groups_actions_UNSAFE": 444,
+    "unchecked_known_contaminated_groups": 3,
+    "unchecked_known_incorrect_pairs": 145
   }
 }

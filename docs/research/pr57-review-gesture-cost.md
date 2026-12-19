@@ -60,3 +60,20 @@ python3 -B charge.py /chemin/pr57-factorial-public-aggregate.json
 
 Entrée officielle : run 50472464241, artifact 17303482940, SHA-256 JSON
 3411bdd8e9f32a13286563924cb8411967fe0f4e868eca3942ddd5ecaee52ae6.
+
+## Politique sans oracle de vérification
+
+Si aucune proposition ne peut être vérifiée et que l'utilisateur peut les
+ignorer, la référence reste 733 décisions. Ouvrir puis rejeter les 42 groupes
+sans en confirmer aucun porterait le budget de scénario à 817 événements.
+À l'inverse, approuver tout sans lire donnerait artificiellement 444 actes
+mais introduirait **3 groupes dont on sait qu'ils sont contaminés** et 145
+paires incorrectes ; 2 groupes supplémentaires restent non scorés. Cette
+stratégie est exclue, même si sa charge paraît basse.
+
+Le scénario UI doit consigner les décisions **avant** d'ouvrir l'oracle, et
+appliquer le même contrôle postérieur aux actes individuels et groupés.
+Une personne qui ne sait pas doit pouvoir laisser la décision ouverte ou
+revenir à la voie individuelle. Les éventuels gestes de correction après
+une mauvaise confirmation sont enregistrés séparément ; aucune valeur n'en
+est déduite des agrégats actuels.

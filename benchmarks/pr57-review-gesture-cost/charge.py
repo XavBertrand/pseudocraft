@@ -28,6 +28,11 @@ def measure(row):
         "group_open_events_assumed": proposals,
         "uncertain_group_dismissals_assumed": cancelled,
         "safe_confirmations_after_hypothetical_human_verification": confirmation,
+        "no_proofs_or_suggestions_skipped": rows,
+        "open_and_reject_every_proposal_when_not_verifiable": rows + 2 * proposals,
+        "unchecked_all_groups_actions_UNSAFE": rows - contexts + proposals,
+        "unchecked_known_contaminated_groups": group.get("contaminated", 0),
+        "unchecked_known_incorrect_pairs": row["candidate_pair_quality"].get("incorrect", 0),
     }
 
 
