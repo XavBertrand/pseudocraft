@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      PIN: dc798c8121f67b3af7b3b3fcc23d455d9165f61e
-      PSEUDOCRAFT_IDENTITY_AUDIT_REVISION: dc798c8121f67b3af7b3b3fcc23d455d9165f61e
+      PIN: 15da360a21d51d04746f11f7f7432c6a3c5c38eb
+      PSEUDOCRAFT_IDENTITY_AUDIT_REVISION: 15da360a21d51d04746f11f7f7432c6a3c5c38eb
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,6 +52,6 @@ jobs:
           cargo +1.95.0 test --offline --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test identity_title_trial pinned_public_identity_title_trial -- --ignored --exact
       - uses: actions/upload-artifact@v7
         with:
-          name: s2-identity-title-trial-public
+          name: s2-identity-title-singleton-public
           path: ${{ runner.temp }}/identity-title-result.json
           if-no-files-found: error
