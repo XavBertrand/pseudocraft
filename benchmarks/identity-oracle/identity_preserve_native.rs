@@ -619,6 +619,37 @@ fn surface_shape(s: &str) -> &'static str {
     }
 }
 
+// Descriptive strata of the published synthetic generator only. These
+// strings never authorize exclusion of an occurrence in the product.
+fn fixture_business_nature(text: &str, row: &Gold) -> &'static str {
+    let v = row.surface.trim();
+    if surface_shape(v) == "currency_shape_only" { return "explicit_financial_amount"; }
+    if v.starts_with("Folio ") { return "document_folio"; }
+    if v.split_once('-').is_some_and(|(p,n)| matches!(p,"T"|"F"|"C")
+        && n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit())) {
+        return "procedural_piece_or_reference";
+    }
+    let particles: Vec<_> = v.split_whitespace().collect();
+    if let [j,month,year] = particles.as_slice()
+        && !j.is_empty() && j.bytes().all(|b| b.is_ascii_digit())
+        && matches!(*month, "février" | "mars" | "avril") && *year == "2025"
+    {
+        return "procedural_textual_date";
+    }
+    if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) {
+        let before=text.get(..row.start).unwrap_or_default();
+        let after=text.get(row.end..).unwrap_or_default();
+        if before.ends_with("le département ")
+            || (before.ends_with("Le numéro ") && after.starts_with(" est imprimé dans la colonne du département"))
+        {
+            return "printed_department_code";
+        }
+        if before.ends_with("la rubrique ") { return "section_reference"; }
+        if before.ends_with("le lot ") { return "lot_reference"; }
+    }
+    "other_business_reference_not_classified"
+}
+
 fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionReport, plan: &ReviewPlan) -> Value {
     use anonym_core::inference::nemo_evidence::{NemoArbitration, NemoObservationSource};
     let native = report.nemo_native_evidence().observations();
@@ -626,6 +657,7 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     let mut native_overlap = BTreeMap::<(String, String, &'static str), usize>::new();
     let mut final_overlap = BTreeMap::<(String, String, &'static str), usize>::new();
     let mut identifier_rows = BTreeMap::<(Category, DetectionSource, String, bool, bool), usize>::new();
+    let mut nature_count = BTreeMap::new();
     let mut matched_final_rows = 0;
     let mut matched_native_rows = 0;
     let mut exclusive_rows = 0;
@@ -665,10 +697,10 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     for (d, p) in report.identifier_reviews().iter().zip(&plan.pending) {
         let span=d.span();
         let sensitive = gold.iter().any(|g| g.status == "sensitive" && overlaps(g.span(),span));
-        let preserve = gold.iter().any(|g| g.status == "preserve" && contains(g.span(),span));
+        let explicit_preservation = gold.iter().any(|g| g.status == "preserve" && contains(g.span(),span));
         if matches!(p.reason, anonym_core::txt::ReviewReason::Identifier) {
             let category_match_exact = gold.iter().any(|g| g.status == "sensitive" && g.exact(d));
-            let scope = match (sensitive,preserve,category_match_exact) {
+            let scope = match (sensitive,explicit_preservation,category_match_exact) {
                 (true,true,_) => "mixed_with_contained_preservation",
                 (true,false,true) => "exact_sensitive_category",
                 (true,false,false) => "overlapping_sensitive_nonexact_or_type",
@@ -692,6 +724,14 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
         nature.dedup();
         if nature.is_empty() { continue }
         exclusive_rows += 1;
+        let contextual_natures: BTreeSet<_> = gold.iter()
+            .filter(|g| g.status == "preserve" && g.category == "business" && contains(g.span(),span))
+            .map(|g| fixture_business_nature(text,g)).collect();
+        count_key(&mut nature_count,match contextual_natures.len() {
+            0 => "non_business_reference",
+            1 => contextual_natures.first().copied().unwrap(),
+            _ => "conflicting_business_strata",
+        });
         let flags = serde_json::to_value(p).expect("known review contract");
         // Scoring-only read of typed product signals; never remove a row.
         let exclusion_proof = flags["canExcludeAsFalsePositive"] == true;
@@ -725,6 +765,7 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     }
     json!({
         "preserve_only_rows":exclusive_rows,
+        "synthetic_template_nature":nature_count,
         "identifier_pending_breakdown":identifier_rows.iter().map(|((category,source,scope,exclude,independent),n)|
             json!({"rust_category":category,"rust_source":source,"reference_relation":scope,
                    "rust_exclusion_offer":exclude,"independent_coverage_signal":independent,"rows":n}))
