@@ -68,12 +68,15 @@ def build():
 
 def stage(destination, history=False):
     data = build()
-    dialog = frozen_bytes(HERE / "native-dialog.ps1")
-    probe = frozen_bytes(HERE / "historical-restore.py") if history else None
+    # Resolve the full sibling closure before creating the destination.
+    # run.py loads identity_study lazily in both identity modes; that
+    # module in turn reads identity-study.json next to itself.
+    files = {"run.py": data}
+    siblings = ["native-dialog.ps1", "identity_study.py", "identity-study.json"]
+    if history:
+        siblings.append("historical-restore.py")
+    files.update({name: frozen_bytes(HERE / name) for name in siblings})
     destination.mkdir(exist_ok=False)
-    files = {"run.py": data, "native-dialog.ps1": dialog}
-    if probe is not None:
-        files["historical-restore.py"] = probe
     for name, value in files.items():
         (destination / name).write_bytes(value)
     return destination / "run.py"

@@ -1,6 +1,8 @@
 """Contract tests for the Windows driver's React-controlled restoration input."""
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -100,6 +102,40 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual(general_driver.sha(before.replace(b"\r\n", b"\n")),
                          general_driver.FROZEN_RESTORE_PROBE)
         self.assertGreater(general_driver.verify_acceptance_sources(), 0)
+
+    def test_staged_runtime_sibling_closure_is_importable_in_isolation(self):
+        isolated = """
+import importlib.util
+import pathlib
+import sys
+stage = pathlib.Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(stage))
+import run
+import identity_study
+assert pathlib.Path(run.__file__).parent == stage
+assert pathlib.Path(identity_study.__file__).parent == stage
+fixture = identity_study.study_fixture()
+assert identity_study.anchored_spans(fixture)
+assert identity_study.totals(fixture, {"marks": []})
+if sys.argv[2] == "history":
+    spec = importlib.util.spec_from_file_location("historical_restore", stage / "historical-restore.py")
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    assert probe.Driver is run.Driver
+"""
+        required = {"run.py", "native-dialog.ps1", "identity_study.py", "identity-study.json"}
+        for history in (False, True):
+            with self.subTest(history=history), TemporaryDirectory() as work:
+                stage = Path(work) / "stage"
+                general_driver.stage(stage, history)
+                self.assertEqual({p.name for p in stage.iterdir()},
+                                 required | ({"historical-restore.py"} if history else set()))
+                for name in required - {"run.py"}:
+                    self.assertEqual((stage / name).read_bytes(),
+                                     general_driver.frozen_bytes(general_driver.HERE / name))
+                subprocess.run([sys.executable, "-I", "-B", "-c", isolated,
+                                str(stage), "history" if history else "general"],
+                               cwd=work, check=True)
 
     def test_tampering_with_input_or_patch_fails_closed(self):
         source = general_driver.frozen_bytes(general_driver.HERE / "run.py")
