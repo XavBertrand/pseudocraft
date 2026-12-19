@@ -1,0 +1,64 @@
+name: S2 · research identity audit
+on:
+  push:
+    branches: [research/s2-identity-instrumentation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-replay:
+    name: Research replay ${{ matrix.arm }}
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: B0
+            ref: ff0e9c078e79e58de6bb948bbc65be653e265c32
+          - arm: B1
+            ref: 0ffd0511464133e0e5d624ef0c43ecaac0d62c23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          path: engine
+          persist-credentials: false
+      - name: Prepare and verify only public frozen fixtures
+        working-directory: suite
+        env:
+          FIXTURE_DIR: ${{ runner.temp }}/s2-identity
+        run: |
+          set -euo pipefail
+          mkdir -p "$FIXTURE_DIR"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$FIXTURE_DIR/corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$FIXTURE_DIR/corpus"
+          gzip -dc benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$FIXTURE_DIR/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$FIXTURE_DIR/s2-acceptance-v2.json" | sha256sum -c
+          cp crates/anonym-core/tests/identity_review_audit.rs ../engine/crates/anonym-core/tests/
+      - name: Compile small Rust harness without model assets
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --features serde_json/float_roundtrip --test identity_review_audit --no-run
+      - name: Compare typed plans and review evidence offline
+        working-directory: engine
+        env:
+          PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/s2-identity
+          PSEUDOCRAFT_IDENTITY_AUDIT_OUTPUT: ${{ runner.temp }}/s2-identity-audit.json
+          PSEUDOCRAFT_IDENTITY_AUDIT_REVISION: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PSEUDOCRAFT_IDENTITY_AUDIT_REVISION"
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_review_audit
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_review_audit pinned_public_identity_audit -- --ignored --exact
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s2-identity-audit-${{ matrix.arm }}
+          path: ${{ runner.temp }}/s2-identity-audit.json
+          if-no-files-found: error

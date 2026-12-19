@@ -801,6 +801,17 @@ fn evaluate(
             .filter(|p| p.pseudonym.is_some())
             .count()
     );
+    // Research inventory only. The historic fields below remain untouched.
+    if std::env::var_os("PSEUDOCRAFT_LEGAL_IDENTITY_SIDECAR").is_some() {
+        row["_identity_audit"] = json!({
+            "source": "typed_review_plan_pending_candidates",
+            "mandatory_rows": plan.pending.len(),
+            "with_candidates": plan.pending.iter().filter(|p| !p.candidates.is_empty()).count(),
+            "with_compatible_candidate": plan.pending.iter().filter(|p| p.candidates.iter().any(|c| c.compatible)).count(),
+            "candidate_options": plan.pending.iter().map(|p| p.candidates.len()).sum::<usize>(),
+            "ui_actions_measured": null,
+        });
+    }
     let wire = serde_json::to_value(&plan.pending)
         .map_err(|_| mark(row, "review", "invalid_plan_serialization"))?;
     let mut decisions = Vec::new();
@@ -1038,6 +1049,12 @@ fn legal_product_acceptance() {
     let mut store = Store::open_test_native(&root.path().join("product-acceptance.db"))
         .expect("native Windows store");
     let mut docs = Vec::new();
+    let mut identity_docs = Vec::new();
+    let sidecar = std::env::var_os("PSEUDOCRAFT_LEGAL_IDENTITY_SIDECAR").map(PathBuf::from);
+    if let Some(path) = &sidecar {
+        assert_ne!(*path, output);
+        assert!(!path.exists(), "refusing to overwrite an existing research report");
+    }
     for n in 1..=6 {
         let id = format!("ACC-{n:02}");
         let mut row = json!({"id":id,"exported":false,"restored_exact":false});
@@ -1045,6 +1062,11 @@ fn legal_product_acceptance() {
         row["completed"] = json!(completed);
         if completed {
             row["execution_status"] = json!("completed");
+        }
+        if sidecar.is_some() {
+            let audit = row.as_object_mut().expect("document report map").remove("_identity_audit");
+            identity_docs.push(json!({"document":id,
+                "execution_status":row["execution_status"], "identity":audit}));
         }
         docs.push(row);
     }
@@ -1065,6 +1087,15 @@ fn legal_product_acceptance() {
         serde_json::to_vec_pretty(&report).expect("aggregate serialization"),
     )
     .expect("write aggregate report");
+    if let Some(path) = sidecar {
+        use std::{fs::OpenOptions, io::Write};
+        let result = json!({"schema":1,"git_sha":candidate,"profile":profile,
+                           "documents":identity_docs});
+        OpenOptions::new().write(true).create_new(true).open(path)
+            .expect("new research sidecar")
+            .write_all(&serde_json::to_vec_pretty(&result).expect("aggregate serialization"))
+            .expect("write aggregate sidecar");
+    }
     assert!(
         execution_complete,
         "native acceptance infrastructure incomplete: read the aggregate report"
