@@ -80,7 +80,7 @@ jobs:
         with:
           workspaces: engine
           key: pr57-windows-pair
-      - name: Run exact V1 WebView/DPAPI diagnostic and V2 native observer
+      - name: Run genuine V1 WebView diagnostic
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -92,10 +92,26 @@ jobs:
           $v1 = Join-Path $env:RUNNER_TEMP 'v1-observation'
           $v1Result = 'not_observed'
           try {
-            & ./v1-observer/benchmarks/legal-observational/v1/run-v1-arm.ps1 -Source ./engine -Suite ./suite -Role $env:ROLE -Output $v1 -WithDpapi
+            & ./v1-observer/benchmarks/legal-observational/v1/run-v1-arm.ps1 -Source ./engine -Suite ./suite -Role $env:ROLE -Output $v1
             $v1Result = 'wrapper_returned'
           } catch { $v1Result = 'wrapper_failed' }
 
+          python -B coordinator/benchmarks/legal-pair-diagnostic/summarize.py arm --role $env:ROLE --v1 $v1 --v2 (Join-Path $env:RUNNER_TEMP 'unstaged-v2.json') --reg04 (Join-Path $env:RUNNER_TEMP 'unstaged-reg04.json') --native (Join-Path $env:RUNNER_TEMP 'unstaged-native') --out (Join-Path $safe 'verified-v1-only.json')
+          if ($LASTEXITCODE -ne 0) { throw 'V1 artifact verification failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr57-v1-early-${{ matrix.role }}
+          path: ${{ runner.temp }}/legal-pair-aggregate/verified-v1-only.json
+          if-no-files-found: warn
+      - name: Run exact V2 native and REG-04 observations
+        if: always() && !cancelled()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $safe = Join-Path $env:RUNNER_TEMP 'legal-pair-aggregate'
+          $v1 = Join-Path $env:RUNNER_TEMP 'v1-observation'
+          $v1Result = 'see_v1_receipt'
           $v2Result = 'not_observed'
           try {
             $overlayOid = '8266927f5df10570f5b4ce0aca3acc46f129718d'
@@ -124,13 +140,15 @@ jobs:
             paired_verdict='not_evaluated'
           } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $safe 'arm-summary.json') -Encoding utf8NoBOM
           $reg04 = Join-Path $env:RUNNER_TEMP 'v2-native/reg04.json'
-          python -B coordinator/benchmarks/legal-pair-diagnostic/summarize.py arm --role $env:ROLE --v1 $v1 --v2 (Join-Path $env:RUNNER_TEMP 'v2-tap.json') --reg04 $reg04 --out (Join-Path $safe 'verified-diagnostic.json')
+          python -B coordinator/benchmarks/legal-pair-diagnostic/summarize.py arm --role $env:ROLE --v1 $v1 --v2 (Join-Path $env:RUNNER_TEMP 'v2-tap.json') --reg04 $reg04 --native (Join-Path $env:RUNNER_TEMP 'v2-native') --out (Join-Path $safe 'verified-diagnostic.json')
           if ($LASTEXITCODE -ne 0 -or -not ($tapAvailable -and $v1Available)) { throw 'paired evidence missing or incomplete' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pr57-legal-pair-${{ matrix.role }}-status
-          path: ${{ runner.temp }}/legal-pair-aggregate/*.json
+          path: |
+            ${{ runner.temp }}/legal-pair-aggregate/arm-summary.json
+            ${{ runner.temp }}/legal-pair-aggregate/verified-diagnostic.json
           if-no-files-found: warn
   summarize:
     if: always() && needs.preflight.result == 'success'
