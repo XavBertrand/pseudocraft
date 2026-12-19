@@ -1,0 +1,128 @@
+name: PR57 exact Windows pair diagnostic
+on:
+  push:
+    branches: [research/legal-pair-diagnostic]
+    paths: ['benchmarks/legal-pair-diagnostic/run-approved.json']
+permissions:
+  contents: read
+concurrency:
+  group: pr57-exact-windows-pair
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: coordinator
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d99410a997f4178698c138585eb7eea2226d0b12
+          path: observer
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(git -C coordinator diff --name-only HEAD^ HEAD)" = benchmarks/legal-pair-diagnostic/run-approved.json
+          python -B -c "import json; d=json.load(open('coordinator/benchmarks/legal-pair-diagnostic/run-approved.json')); assert d=={'pr':57,'base':'ff0e9c078e79e58de6bb948bbc65be653e265c32','head':'39bdf03d1e745a90f789107938557c97590457b4','runner_min_cap':101}"
+          python -B coordinator/benchmarks/legal-pair-diagnostic/coordinator.py --observer observer preflight --output "$RUNNER_TEMP/live.json"
+          python -B -m unittest discover -s observer/benchmarks/legal-acceptance-non-regression -p 'test_*.py'
+  windows-arm:
+    needs: preflight
+    runs-on: windows-2025
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: base
+            sha: ff0e9c078e79e58de6bb948bbc65be653e265c32
+          - role: head
+            sha: 39bdf03d1e745a90f789107938557c97590457b4
+    env:
+      ARM: ${{ matrix.sha }}
+      ROLE: ${{ matrix.role }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-pair
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 39bdf03d1e745a90f789107938557c97590457b4
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 8097fe69f5c6adc5206a64db655825bd82c98661
+          path: v1-observer
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4c19bb5b5e0ab9a880d9a5320710ea091bde5cd8
+          path: v2-observer
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          key: pr57-windows-pair
+      - name: Run exact V1 WebView/DPAPI diagnostic and V2 native observer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C engine rev-parse HEAD) -cne $env:ARM -or
+              (git -C suite rev-parse HEAD) -cne '39bdf03d1e745a90f789107938557c97590457b4' -or
+              (git -C v1-observer rev-parse HEAD) -cne '8097fe69f5c6adc5206a64db655825bd82c98661' -or
+              (git -C v2-observer rev-parse HEAD) -cne '4c19bb5b5e0ab9a880d9a5320710ea091bde5cd8') { throw 'checkout not pinned' }
+          $safe = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'legal-pair-aggregate')
+          $v1 = Join-Path $env:RUNNER_TEMP 'v1-observation'
+          $v1Result = 'not_observed'
+          try {
+            & ./v1-observer/benchmarks/legal-observational/v1/run-v1-arm.ps1 -Source ./engine -Suite ./suite -Role $env:ROLE -Output $v1 -WithDpapi
+            $v1Result = 'wrapper_returned'
+          } catch { $v1Result = 'wrapper_failed' }
+
+          $v2Result = 'not_observed'
+          try {
+            $overlayOid = '8266927f5df10570f5b4ce0aca3acc46f129718d'
+            $suitePath = 'benchmarks/legal-fr-acceptance-v2/native_acceptance.rs'
+            if ((git -C suite rev-parse "HEAD:$suitePath") -cne $overlayOid) { throw 'frozen evaluator changed' }
+            $raw = Join-Path $env:RUNNER_TEMP 'native-frozen.rs'
+            python -B -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','-C','suite','cat-file','blob',sys.argv[2]]))" $raw $overlayOid
+            if ($LASTEXITCODE -ne 0) { throw 'blob extraction failed' }
+            $sha = (Get-FileHash -LiteralPath $raw -Algorithm SHA256).Hash.ToLowerInvariant()
+            $over = Join-Path $env:RUNNER_TEMP 'native-tap.rs'
+            python -B v2-observer/benchmarks/legal-observational/stage_v2_observer.py --frozen-source $raw --frozen-sha256 $sha --out $over
+            if ($LASTEXITCODE -ne 0) { throw 'V2 tap materialization failed' }
+            $overlaySuite = Join-Path $env:RUNNER_TEMP 'suite-tapped'
+            Copy-Item -LiteralPath ./suite/benchmarks -Destination $overlaySuite -Recurse
+            Copy-Item -LiteralPath $over -Destination (Join-Path $overlaySuite 'legal-fr-acceptance-v2/native_acceptance.rs') -Force
+            $env:PSEUDOCRAFT_LEGAL_OBSERVATION_OUTPUT = Join-Path $env:RUNNER_TEMP 'v2-tap.json'
+            $report = Join-Path $env:RUNNER_TEMP 'v2-native'
+            & (Join-Path $overlaySuite 'legal-fr-acceptance-v2/run-native-ci.ps1') -Source ./engine -Revision candidate -CandidateSha $env:ARM -ReportDirectory $report
+            $v2Result = 'wrapper_returned'
+          } catch { $v2Result = 'wrapper_failed' }
+          $tapAvailable = Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'v2-tap.json') -PathType Leaf
+          $v1Available = Test-Path -LiteralPath (Join-Path $v1 'v1-observation.json') -PathType Leaf
+          [ordered]@{
+            schema=1; engine_sha=$env:ARM; role=$env:ROLE; v1=$v1Result; v2=$v2Result
+            v1_observed=$v1Available; v2_tap_observed=$tapAvailable
+            paired_verdict='not_evaluated'
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $safe 'arm-summary.json') -Encoding utf8NoBOM
+          if (-not ($tapAvailable -and $v1Available)) { throw 'paired evidence missing or incomplete' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr57-legal-pair-${{ matrix.role }}-status
+          path: ${{ runner.temp }}/legal-pair-aggregate/arm-summary.json
+          if-no-files-found: warn
