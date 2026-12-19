@@ -1146,6 +1146,28 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a3_direct_nominal_contrast_does_not_partition_the_group() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupContext, ExactPersonGroupVeto};
+        for (text, blocked) in [
+            ("Dominique Vironne, distincte de Dominique Vironne, signe.", true),
+            ("Dominique Vironne n’est pas la même personne que Dominique Vironne.", true),
+            ("Dominique Vironne évoque l’autre dossier. Dominique Vironne a relu.", false),
+            ("Dominique Vironne, experte du dossier A. Dominique Vironne, témoin du dossier B.", false),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut bare_group_fixture(text, "Dominique Vironne")).unwrap();
+            let groups = inspect_exact_person_groups(&session, input, &report).unwrap();
+            let [group] = groups.as_slice() else { panic!("expected one whole tentative group") };
+            assert_eq!(group.vetoes.contains(&ExactPersonGroupVeto::ExplicitDocumentaryDistinctness), blocked);
+            assert_eq!(group.context == ExactPersonGroupContext::ContradictoryOrAmbiguous, blocked);
+            assert_eq!(group.members.len(), 2);
+            assert_eq!(report.identifier_reviews().len(), 2);
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

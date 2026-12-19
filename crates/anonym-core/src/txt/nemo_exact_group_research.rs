@@ -23,6 +23,7 @@ pub enum ExactPersonGroupVeto {
     ActivePeerSameGraphy,
     TooFewEligible,
     DistinctDirectlyAttributedBirthDates,
+    ExplicitDocumentaryDistinctness,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -88,6 +89,19 @@ fn directly_attributed_birth(text: &str, span: ByteSpan) -> Option<time::Date> {
     };
     if year < 1 { return None; }
     time::Date::from_calendar_date(i32::from(year), time::Month::try_from(month as u8).ok()?, day as u8).ok()
+}
+
+// A closed nominal contrast. Do not treat 'other', different jobs, or
+// distant occurrences as distinctness, and never partition on this signal.
+fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
+    matches!(
+        text.get(left.end..right.start),
+        Some(", distinct de " | ", distincte de " | " n'est pas la même personne que "
+            | " n’est pas la même personne que ")
+    )
+        && text.get(right.end..).is_some_and(|tail| {
+            tail.is_empty() || tail.starts_with(['.', ',', ';', '\r', '\n'])
+        })
 }
 
 fn propose(
@@ -164,6 +178,9 @@ fn propose(
         if active_names.contains(spelling) { vetoes.push(ActivePeerSameGraphy); }
         if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
             vetoes.push(TooFewEligible);
+        }
+        if members.windows(2).any(|p| directly_asserts_distinctness(text, p[0].span, p[1].span)) {
+            vetoes.push(ExplicitDocumentaryDistinctness);
         }
         let dates: Vec<_> = members.iter().filter_map(|member| {
             directly_attributed_birth(text, member.span)
