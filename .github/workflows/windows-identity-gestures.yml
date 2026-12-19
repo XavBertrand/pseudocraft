@@ -6,6 +6,7 @@ on:
       - '.github/workflows/windows-identity-gestures.yml'
       - 'benchmarks/pr57-identity-ux/**'
       - 'scripts/windows-webview-e2e/**'
+      - 'apps/desktop/src-tauri/src/experimental/**'
 permissions:
   contents: read
 concurrency:

@@ -894,7 +894,7 @@ impl Workspace {
             }
             let rendered = operation.suggested_spellings.get(&(spans[0], alias.to_owned()))
                 .ok_or(Error::ReviewExpired)?.clone();
-            if current_aliases.iter().any(|existing| existing == alias || existing == rendered) {
+            if current_aliases.iter().any(|existing| existing.as_str() == alias || existing.as_str() == rendered.as_str()) {
                 return Err(Error::InvalidReview);
             }
             self.operation.as_mut().expect("checked operation").grouped_alias_scopes.remove(&scope);
