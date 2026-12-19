@@ -149,6 +149,8 @@ export async function connectBackend(): Promise<BackendConnection> {
             poll: (selection, token, kind, jobId) => invoke("poll_txt_assistance", { selection, token, kind, jobId }),
             cancel: (selection, token, kind, jobId) => invoke("cancel_txt_assistance", { selection, token, kind, jobId }),
           },
+          suggestGroupAlias: (selection, token, groupId, spans, detached, currentAliases, expectedAlias) =>
+            invoke("suggest_group_alias", { selection, token, groupId, spans, detached, currentAliases, expectedAlias }),
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),

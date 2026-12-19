@@ -472,6 +472,25 @@ async fn delete_case(app: AppHandle, case_id: String) -> Result<(), Error> {
 }
 
 #[tauri::command]
+async fn suggest_group_alias(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    detached: bool,
+    current_aliases: Vec<String>,
+    expected_alias: Option<String>,
+) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.suggest_group_alias(
+            &selection, &token, group_id, &spans, detached, &current_aliases, expected_alias.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 async fn suggest_mapping_alias(
     app: AppHandle,
     selection: Selection,
@@ -944,6 +963,7 @@ pub fn run() {
             case_history,
             reopen_case_mappings,
             suggest_mapping_alias,
+            suggest_group_alias,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,

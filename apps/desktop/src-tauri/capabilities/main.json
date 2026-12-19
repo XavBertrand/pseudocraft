@@ -29,6 +29,7 @@
     "allow-poll-txt-assistance",
     "allow-cancel-txt-assistance",
     "allow-suggest-mapping-alias",
+    "allow-suggest-group-alias",
     "allow-resume-txt-review",
     "allow-cancel-txt-review",
     "allow-export-txt",

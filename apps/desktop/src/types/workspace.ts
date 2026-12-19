@@ -164,7 +164,15 @@ export interface ReviewAssistance {
   poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
   cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
 }
+export interface GroupedReview {
+  id: number;
+  kind: "person" | "organization";
+  vetoes: string[];
+  members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[] }[];
+}
+
 export interface ReviewDraft {
+  groupedReview?: GroupedReview[];
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
   nemoLlmEnabled?: boolean;
@@ -424,6 +432,8 @@ export interface CaseBackend {
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   assistance?: ReviewAssistance;
+  suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
+    spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;

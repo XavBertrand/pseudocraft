@@ -118,6 +118,8 @@ pub struct Review {
     nemo_llm_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nemo_mapping: Option<NemoMappingSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    grouped_review: Vec<GroupedReview>,
     filename: String,
     format: &'static str,
     ocr_reviewed: bool,
@@ -132,6 +134,47 @@ pub struct Review {
     historical_edits: Option<HistoricalEdits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) augmentation: Option<anonym_core::txt::augmentation::AugmentationAdvice>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupedReview {
+    id: usize,
+    kind: &'static str,
+    vetoes: Vec<String>,
+    members: Vec<GroupedReviewMember>,
+}
+
+#[derive(Serialize)]
+struct GroupedReviewMember {
+    span: ByteSpan,
+    vetoes: Vec<String>,
+}
+
+fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedReview>, Error> {
+    let mut groups: Vec<_> = anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
+        draft.text(), draft.report(), plan,
+    )?.into_iter().enumerate().map(|(id, group)| GroupedReview {
+        id,
+        kind: "person",
+        vetoes: group.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+        members: group.members.into_iter().map(|item| GroupedReviewMember {
+            span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+        }).collect(),
+    }).collect();
+    {
+        use anonym_core::txt::nemo_organization_group_research;
+        let first = groups.len();
+        groups.extend(nemo_organization_group_research::organization_suggestions_in_prepared_review(
+            draft.text(), draft.report(), plan,
+        )?.into_iter().enumerate().map(|(index, candidate)| GroupedReview {
+            id: first + index,
+            kind: "organization",
+            vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+            members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new() }).collect(),
+        }));
+    }
+    Ok(groups)
 }
 
 #[derive(Serialize)]
@@ -318,6 +361,7 @@ struct ReviewOperation {
     basis: ReviewBasis,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
+    grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
 }
 
 #[derive(Default)]
@@ -333,7 +377,8 @@ pub struct Workspace {
 impl Workspace {
     pub fn initialize(&mut self, recover: bool) -> Result<Startup, Error> {
         if self.store.is_none() {
-            self.store = Some(Store::open_local()?);
+            let store = Store::open_local()?;
+            self.store = Some(store);
         }
         let should_recover = recover || !self.recovered;
         self.recovered = false;
@@ -571,6 +616,7 @@ impl Workspace {
             basis,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(review)
     }
@@ -699,6 +745,7 @@ impl Workspace {
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(view)
     }
@@ -772,6 +819,61 @@ impl Workspace {
         self.operation(selection, token)?;
         self.operation = None;
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn suggest_group_alias(
+        &mut self,
+        selection: &Selection,
+        token: &str,
+        group_id: usize,
+        spans: &[ByteSpan],
+        detached: bool,
+        current_aliases: &[String],
+        expected_alias: Option<&str>,
+    ) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
+        let operation = self.operation(selection, token)?;
+        if operation.approved.is_some() {
+            return Err(Error::ReviewExpired);
+        }
+        let groups = grouped_review(&operation.draft, &operation.plan)?;
+        let group = groups.get(group_id).filter(|group| group.id == group_id)
+            .ok_or(Error::InvalidReview)?;
+        if !group.vetoes.is_empty() || spans.len() < if detached { 1 } else { 2 }
+            || spans.len() > group.members.len() || (detached && spans.len() == group.members.len())
+            || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
+            || spans.iter().any(|span| !group.members.iter().any(|m| m.span == *span && m.vetoes.is_empty()))
+        {
+            return Err(Error::InvalidReview);
+        }
+        let category = match group.kind {
+            "person" => Category::Person,
+            "organization" => Category::Organization,
+            _ => return Err(Error::InvalidReview),
+        };
+        // This only validates the current proposal and prepares the display
+        // alias. No dictionary, protection, review or export state is committed.
+        // The usual atomic approval validates the entire resulting review.
+        if let Some(alias) = expected_alias {
+            let scope = (group_id, spans.to_vec(), detached, alias.to_owned());
+            if !operation.grouped_alias_scopes.contains(&scope) {
+                return Err(Error::ReviewExpired);
+            }
+            let rendered = operation.suggested_spellings.get(&(spans[0], alias.to_owned()))
+                .ok_or(Error::ReviewExpired)?.clone();
+            if current_aliases.iter().any(|existing| existing.as_str() == alias || existing.as_str() == rendered.as_str()) {
+                return Err(Error::InvalidReview);
+            }
+            self.operation.as_mut().expect("checked operation").grouped_alias_scopes.remove(&scope);
+            return Ok(anonym_core::txt::SuggestedReviewAlias { alias: alias.to_owned(), rendered });
+        }
+        if operation.grouped_alias_scopes.len() >= 4096 {
+            return Err(Error::ReviewExpired);
+        }
+        let suggestion = self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)?;
+        self.operation.as_mut().expect("checked operation").grouped_alias_scopes
+            .insert((group_id, spans.to_vec(), detached, suggestion.alias.clone()));
+        Ok(suggestion)
     }
 
     pub fn suggest_mapping_alias(
@@ -1256,6 +1358,7 @@ fn review_view(
         nemo_profile: draft.report().nemo_profile(),
         nemo_llm_enabled: draft.report().nemo_llm_enabled(),
         nemo_mapping,
+        grouped_review: grouped_review(draft, plan)?,
         filename,
         format: if page_starts.is_some() { "pdf" } else { "txt" },
         ocr_reviewed: draft.is_ocr(),
