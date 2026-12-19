@@ -478,7 +478,7 @@ fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>)
     let gap = &text[span.end..next.start];
     matches!(
         title,
-        "M." | "Mme" | "Mlle" | "Monsieur" | "Madame" | "Mademoiselle"
+        "M." | "Mr" | "Mr." | "Mme" | "Mlle" | "Monsieur" | "Madame" | "Mademoiselle"
     ) && restoration_boundary(text, span.start, span.end)
         && gap
             .chars()

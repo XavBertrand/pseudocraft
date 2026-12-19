@@ -327,3 +327,80 @@ fn measure_automatic_people_on_public_panel() {
         );
     }
 }
+
+#[test]
+fn an_established_full_name_reuses_its_alias_when_the_detector_includes_a_variant_title() {
+    for (first_title, other_title, name) in [
+        ("Monsieur", "Mr", "Éloi Varnel"),
+        ("Mme", "Madame", "Élodie Varnel"),
+    ] {
+        let input = format!("{first_title} {name} signe.\r\n{other_title}\u{202f}{name} répond.");
+        let other_observation = format!("{other_title}\u{202f}{name}");
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = detect(
+            &session,
+            &input,
+            &[
+                (name, "person_name", 0.0),
+                (&other_observation, "person_name", 0.0),
+            ],
+        );
+        assert!(
+            report.identifier_reviews().is_empty(),
+            "{first_title}/{other_title}"
+        );
+        let plan = session
+            .prepare_review(input.as_bytes(), &mut report)
+            .unwrap();
+        assert_eq!(plan.proposed.len(), 2);
+        assert_eq!(plan.proposed[0].group, plan.proposed[1].group);
+        let result = session.rewrite(input.as_bytes(), report).unwrap();
+        let rendered = std::str::from_utf8(&result.bytes).unwrap();
+        let replacements: Vec<_> = result
+            .replacement_spans()
+            .iter()
+            .map(|r| {
+                assert_eq!(&input[r.source.start..r.source.end], name);
+                &rendered[r.output.start..r.output.end]
+            })
+            .collect();
+        assert_eq!(replacements.len(), 2);
+        assert_eq!(replacements[0], replacements[1]);
+        assert!(rendered.starts_with(&format!("{first_title} ")));
+        assert!(rendered.contains(&format!("\r\n{other_title}\u{202f}")));
+        let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+        assert_eq!(
+            reopened.restore(rendered).plain_text.as_bytes(),
+            input.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_title_variant_does_not_override_coordination_or_contradictory_evidence() {
+    for (input, other) in [
+        (
+            "M. Éloi Varnel et Mr Éloi Varnel signeront séparément.",
+            "Mr Éloi Varnel",
+        ),
+        (
+            "M. Éloi Varnel signe. Madame Éloi Varnel répond.",
+            "Madame Éloi Varnel",
+        ),
+    ] {
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = detect(
+            &session,
+            input,
+            &[
+                ("Éloi Varnel", "person_name", 0.0),
+                (other, "person_name", 0.0),
+            ],
+        );
+        assert_eq!(report.identifier_reviews().len(), 2);
+        assert!(matches!(
+            session.rewrite(input.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+    }
+}

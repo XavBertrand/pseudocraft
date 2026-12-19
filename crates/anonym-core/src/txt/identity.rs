@@ -78,7 +78,7 @@ pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
 
 pub(super) fn person_title_end(surface: &str) -> Option<usize> {
     static TITLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:mme\.?|m\.|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
+        Regex::new(r"(?i)^(?:mme\.?|m\.|mr\.?|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
     });
     TITLE.find(surface).map(|prefix| prefix.end())
 }

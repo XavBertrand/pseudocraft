@@ -1,4 +1,6 @@
 //! Assign only admitted S2 full names with independent civil-title evidence.
+//! The existing external-title anchor can corroborate an equivalent row
+//! whose native span included its title; the title itself stays visible.
 //! Unresolved observations retain their original protection and review span.
 use super::{
     ByteSpan, Category, Detection, DetectionReport, DetectionSource, NemoDisposition,
@@ -23,11 +25,13 @@ struct Name {
     title_start: usize,
     title: Option<GivenNameGender>,
     eligible: bool,
+    outside_anchor: bool,
 }
 
 fn name(text: &str, item: &Detection) -> Option<Name> {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:m\.|monsieur|mme\.?|madame|mlle\.?|mademoiselle)\p{Zs}+").unwrap()
+        Regex::new(r"(?i)^(?:m\.|mr\.?|monsieur|mme\.?|madame|mlle\.?|mademoiselle)\p{Zs}+")
+            .unwrap()
     });
     let original = item.span;
     let raw = original.slice(text).ok()?;
@@ -68,6 +72,7 @@ fn name(text: &str, item: &Detection) -> Option<Name> {
         title_start,
         title,
         eligible,
+        outside_anchor: false,
     })
 }
 
@@ -87,17 +92,29 @@ pub(super) fn assign_established_people(
     history: Option<&Dictionary>,
     report: &mut DetectionReport,
 ) {
-    let rows: BTreeSet<_> = report
+    let rows: BTreeMap<_, _> = report
         .nemo_product_observations
         .iter()
         .filter(|row| {
-            row.raw.label == "person_name"
-                && row.mapped_category == Some(Category::Person)
-                && row.disposition == NemoDisposition::ReviewRequired
+            row.raw.label == "person_name" && row.mapped_category == Some(Category::Person)
         })
-        .map(|row| ByteSpan {
-            start: row.raw.start,
-            end: row.raw.end,
+        .filter_map(|row| {
+            let raw = ByteSpan {
+                start: row.raw.start,
+                end: row.raw.end,
+            };
+            match row.disposition {
+                NemoDisposition::ReviewRequired => Some((raw, (true, raw))),
+                NemoDisposition::CivilTitleReview => {
+                    let prefix = super::identity::person_title_end(raw.slice(text).ok()?)?;
+                    let exact_name = ByteSpan {
+                        start: raw.start + prefix,
+                        end: raw.end,
+                    };
+                    Some((exact_name, (false, raw)))
+                }
+                _ => None,
+            }
         })
         .collect();
     let mut upper_end = 0;
@@ -123,9 +140,12 @@ pub(super) fn assign_established_people(
             continue;
         };
         name.eligible &= item.source == DetectionSource::Nemo
-            && rows.contains(&item.span)
+            && rows.contains_key(&item.span)
             && isolated.contains(&item.span)
+            && !report.homonym_reviews.contains(&item.span)
             && !protected.overlaps(item.span);
+        name.outside_anchor =
+            name.title.is_some() && rows.get(&item.span).is_some_and(|(ordinary, _)| *ordinary);
         let surface = &text[name.detection.span.start..name.detection.span.end];
         groups
             .entry(remove_accents(&person_spelling(surface)))
@@ -150,6 +170,9 @@ pub(super) fn assign_established_people(
         group.sort_by_key(|name| name.original);
         let titles: BTreeSet<_> = group.iter().filter_map(|name| name.title).collect();
         if titles.len() != 1
+            // A title stripped by the adapter never establishes a group
+            // by itself. Require the existing ordinary, explicit anchor.
+            || !group.iter().any(|name| name.eligible && name.outside_anchor)
             || group.iter().any(|name| !name.eligible)
             || group
                 .windows(2)
@@ -214,12 +237,20 @@ pub(super) fn assign_established_people(
     if assigned.is_empty() {
         return;
     }
+    let promoted_raw: BTreeSet<_> = assigned
+        .keys()
+        .filter_map(|span| rows.get(span).map(|(_, raw)| *raw))
+        .collect();
     for row in Arc::make_mut(&mut report.nemo_product_observations) {
         let span = ByteSpan {
             start: row.raw.start,
             end: row.raw.end,
         };
-        if row.disposition == NemoDisposition::ReviewRequired && assigned.contains_key(&span) {
+        if matches!(
+            row.disposition,
+            NemoDisposition::ReviewRequired | NemoDisposition::CivilTitleReview
+        ) && promoted_raw.contains(&span)
+        {
             row.disposition = NemoDisposition::Accepted;
         }
     }

@@ -1061,7 +1061,7 @@ fn title_gender(title: &str) -> Option<GivenNameGender> {
         "mme" | "mme." | "madame" | "mlle" | "mlle." | "mademoiselle" => {
             Some(GivenNameGender::Feminine)
         }
-        "m." | "monsieur" => Some(GivenNameGender::Masculine),
+        "m." | "mr" | "mr." | "monsieur" => Some(GivenNameGender::Masculine),
         _ => None,
     }
 }
