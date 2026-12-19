@@ -145,7 +145,7 @@ fn frozen_acc_contract_counts() {
     let docs = capture["documents"].as_array().unwrap();
     assert_eq!(docs.len(),6);
     let mut out = BTreeMap::new();
-    let mut overall = BTreeMap::new();
+    let mut overall = BTreeMap::<String,usize>::new();
     for (i,d) in docs.iter().enumerate() {
         let id = format!("ACC-{:02}",i+1);
         assert_eq!(d["id"],id);
