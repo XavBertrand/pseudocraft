@@ -919,6 +919,116 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    fn verify_nonadjacent_bare_homographs(
+        surface: &str,
+        label_a: &str,
+        label_b: &str,
+        count_a: usize,
+        count_b: usize,
+    ) {
+        use crate::txt::identity_diagnostics::{capture, capture_s2_trial_title_refinement};
+        use std::collections::BTreeSet;
+
+        let mut text = String::from("Le registre distingue deux personnes sans lien portant le même nom.\n");
+        let mut entities = Vec::new();
+        for index in 0..count_a.max(count_b) {
+            for (role, bound) in [(label_a, count_a), (label_b, count_b)] {
+                if index >= bound {
+                    continue;
+                }
+                text.push_str("Dans la pièce scellée, ");
+                let start = text.len();
+                text.push_str(surface);
+                let end = text.len();
+                text.push_str(&format!(", {role}, intervient séparément.\n"));
+                entities.push(NemoEntity {
+                    start,
+                    end,
+                    label: "person_name".into(),
+                    source: "fallback".into(),
+                    score: Some(0.0),
+                });
+            }
+        }
+        let bytes = text.as_bytes();
+        let expected = entities.len();
+        let mut baseline_aliases = None;
+        for trial_mode in [false, true] {
+            let mut session = TxtSession::with_seed([42; 32]);
+            let (detected, trace) = {
+                let detect = || {
+                    session.detect(bytes, &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: entities.clone(),
+                    })))
+                };
+                if trial_mode {
+                    capture_s2_trial_title_refinement(detect)
+                } else {
+                    capture(detect)
+                }
+            };
+            assert_eq!(trace.s2_title_refinement_trial, trial_mode);
+            let mut report = detected.unwrap();
+            assert_eq!(report.identifier_reviews().len(), expected);
+            assert!(report.nemo_product_observations().iter().all(|row|
+                row.disposition == NemoDisposition::ReviewRequired
+            ));
+            let plan = session.prepare_review(bytes, &mut report).unwrap();
+            assert!(plan.proposed.is_empty());
+            assert_eq!(plan.pending.len(), expected);
+            assert!(plan.pending.iter().all(|row| row.candidates.is_empty()));
+            let known = report.clone();
+            assert!(report.resolve_export_review(bytes, &plan, &[], &known).is_err());
+            let mut report = known.clone();
+            report.resolve_export_review(
+                bytes, &plan, &vec![ReviewDecision::Separate; expected], &known,
+            ).unwrap();
+            let written = session.rewrite(bytes, report).unwrap();
+            let output = std::str::from_utf8(&written.bytes).unwrap();
+            assert!(!output.contains(surface));
+            assert_eq!(written.restore(output).plain_text, text);
+            let aliases: BTreeSet<_> = written.replacement_spans().iter()
+                .map(|pair| pair.output.slice(output).unwrap().to_owned())
+                .collect();
+            // The chosen neutral/split handling may fragment once the reviewer
+            // supplies no identity. It must not infer that either owner is shared.
+            assert_eq!(aliases.len(), expected);
+            if let Some(baseline) = &baseline_aliases {
+                assert_eq!(&aliases, baseline);
+            } else {
+                baseline_aliases = Some(aliases);
+            }
+        }
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_homographs_balanced_seven_and_seven() {
+        verify_nonadjacent_bare_homographs(
+            "Camille Vesperin", "ancienne locataire du lot A", "experte du lot B", 7, 7,
+        );
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_homographs_asymmetric_eight_and_nine() {
+        verify_nonadjacent_bare_homographs(
+            "Dominique Clairmont", "responsable des archives", "déposante du dossier distinct", 8, 9,
+        );
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_homographs_asymmetric_four_and_six() {
+        verify_nonadjacent_bare_homographs(
+            "Sacha Levérant", "demandeur du premier dossier", "traducteur du second dossier", 4, 6,
+        );
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
