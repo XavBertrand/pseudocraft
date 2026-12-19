@@ -227,11 +227,18 @@ fn b2_bound_claim_is_recomputed_but_never_supersedes_guard() {
         bad.pending_index = plan.pending.len();
         assert!(!preservation_b2::independently_matches(&text, &report, &plan, &bad));
         assert!(!preservation_b2::independently_matches(&format!("{text}\n"), &report, &plan, &cert));
-        let mut fresh_with_conflict = session.detect(
+        // In the exact double-label case B1 may reject the injected evidence
+        // earlier at detection. If it does prepare a plan, B2 must abstain.
+        match session.detect(
             text.as_bytes(), &mut fixture(&text, &[("PX-42","sensitive_account_id"), ("PX-42","employee_id")]),
-        ).unwrap();
-        let other_plan = session.prepare_review(text.as_bytes(), &mut fresh_with_conflict).unwrap();
-        assert!(!preservation_b2::independently_matches(&text, &fresh_with_conflict, &other_plan, &cert));
+        ) {
+            Err(TxtError::Inference(InferenceError::IncompleteAnalysis)) => (),
+            Ok(mut fresh_with_conflict) => {
+                let other_plan = session.prepare_review(text.as_bytes(), &mut fresh_with_conflict).unwrap();
+                assert!(!preservation_b2::independently_matches(&text, &fresh_with_conflict, &other_plan, &cert));
+            }
+            Err(other) => panic!("unexpected error in conflicting evidence: {other:?}"),
+        }
         choices[cert.pending_index] = ReviewDecision::Keep;
     }
     assert!(matches!(
