@@ -27,6 +27,7 @@ jobs:
           set -euo pipefail
           test "$(git -C coordinator diff --name-only HEAD^ HEAD)" = benchmarks/legal-pair-diagnostic/run-approved.json
           python -B -c "import json; d=json.load(open('coordinator/benchmarks/legal-pair-diagnostic/run-approved.json')); assert d=={'pr':57,'base':'ff0e9c078e79e58de6bb948bbc65be653e265c32','head':'39bdf03d1e745a90f789107938557c97590457b4','runner_min_cap':101}"
+          python -B -m unittest discover -s coordinator/benchmarks/legal-pair-diagnostic -p 'test_*.py'
           python -B coordinator/benchmarks/legal-pair-diagnostic/coordinator.py --observer observer preflight --output "$RUNNER_TEMP/live.json"
           python -B -m unittest discover -s observer/benchmarks/legal-acceptance-non-regression -p 'test_*.py'
   windows-arm:
