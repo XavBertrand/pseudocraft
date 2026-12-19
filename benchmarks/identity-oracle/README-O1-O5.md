@@ -13,3 +13,9 @@ Le seul bras Rust exécuté ici est **B1 `0ffd0511464133e0e5d624ef0c43ecaac0d62c
 ## Reproduction du job (Ubuntu / WSL)
 
 Depuis un checkout du commit de recherche, reproduire les étapes de `.github/workflows/s2-identity-oracle-joint.yml` avec un checkout séparé du SHA B1. Uniquement `cargo test` ciblé `identity_oracle_blind`; pas de CI complète. Seul l'artefact `acc-v2-o1-o5-aggregate` est transférable. Pour contrôler le calcul du scoreur, valider au minimum deux homonymes exacts, une variante unique avec propriétaire commun, une mention de règle indépendante et une référence indéterminée.
+
+## Extension : actions restantes par niveau
+
+O1–O4 projettent chaque partition sur les mêmes lignes B1 éligibles qu'O5 : ne jamais soustraire les liens théoriques à la charge de revue. Un groupe fait économiser `n−1` actions lorsque `n` de ses mentions sont encore en attente et éligibles ; auparavant automatiques, veto et hors champ ne sont pas soustraits. L'ancre n'est pas une confirmation gratuite. O4 donne donc le même total conditionnel qu'O5 dans ce panel, avec des interprétations distinctes (titulaire parfait pour O4, nombre de gestes/groupes et disponibilité d'une ancre pour O5).
+
+L'agrégat version actions inclut aussi une ventilation conservatrice des lignes contenues dans une annotation de préservation (sans recouvrement sensible), limitée aux gabarits publics ACC : références T-/F-/C-, dates textuelles procédurales, code du département, rubrique, numéro de lot, éventuellement folio. Les natures non reconnues restent non classées. Aucun remplacement n'est autorisé par cette ventilation.

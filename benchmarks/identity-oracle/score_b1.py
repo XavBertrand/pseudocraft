@@ -67,7 +67,47 @@ def rows_overlapping(row, other):
     return row["start"] < other["end"] and other["start"] < row["end"]
 
 
-def score_doc(capture, blind, refs):
+def classify_preservation(source, row):
+    """Recognize only fixed public ACC generator patterns; not production code."""
+    surface=row["surface"]
+    if re.fullmatch(r"[TFC]-[0-9]{2}",surface):
+        return "procedural_piece_or_reference"
+    if re.fullmatch(r"[0-9]{1,2} (?:février|mars|avril) 2025",surface):
+        return "procedural_text_date"
+    if re.fullmatch(r"[0-9]{2}",surface):
+        left=source[max(0,row["start"]-80):row["start"]].decode("utf-8","ignore").casefold()
+        right=source[row["end"]:row["end"]+100].decode("utf-8","ignore").casefold()
+        if left.endswith("le numéro ") and right.startswith(" est imprimé dans la colonne du département"):
+            return "department_code"
+        if left.endswith("le département ") and right.startswith("."):
+            return "department_code"
+        if left.endswith("la rubrique ") and right.startswith(" mentionnent le département "):
+            return "rubrique_number"
+        if left.endswith("le lot ") and right.startswith(", non sous le nom du prestataire"):
+            return "lot_code"
+        if left.endswith("le folio "):
+            return "folio_number"
+    return "business_preserve_unclassified"
+
+
+def nature_counts(blind, refs, source):
+    out=Counter()
+    sensitivity=[r for r in refs if r["status"]=="sensitive"]
+    preserve=[r for r in refs if r["status"]=="preserve"]
+    for row in blind["pending"]:
+        span=row["span"]
+        if any(rows_overlapping(r,span) for r in sensitivity):
+            continue
+        options=[r for r in preserve if r["start"]<=span["start"] and span["end"]<=r["end"]]
+        if not options:
+            continue
+        categories={classify_preservation(source,r) if r["category"]=="business"
+                    else "other_preserve_annotation_category" for r in options}
+        out[next(iter(categories)) if len(categories)==1 else "unknown_multiple_reference_natures"]+=1
+    return dict(out)
+
+
+def score_doc(capture, blind, refs, source=None):
     names = [r for r in refs if r["status"] == "sensitive" and r["category"] in CATS]
     known = [r for r in names if owner(r)]
     captured_keys = {(LABELS[r["label"]], r["start"], r["end"])
@@ -210,7 +250,23 @@ def score_doc(capture, blind, refs):
 
     levels={}
     for level in ("O1","O2","O3","O4"):
-        v,_=partition(level)
+        v,groups=partition(level)
+        eligible_groups=0
+        confirmed_group_rows=0
+        avoided=0
+        for group in groups:
+            n=sum(disp.get(key(r),("",None))[0]=="pending_nominal" for r in group)
+            if n>1:
+                eligible_groups+=1
+                confirmed_group_rows+=n
+                avoided+=n-1
+        v.update({
+            "b1_baseline_pending_rows":len(blind["pending"]),
+            "b1_candidate_confirmation_groups":eligible_groups,
+            "b1_pending_rows_in_confirmation_groups":confirmed_group_rows,
+            "actions_avoided_theoretical":avoided,
+            "remaining_actions_lower_bound":len(blind["pending"])-avoided,
+        })
         levels[level]=v
 
     # For O5 the pending row count in Rust is unchanged. Assume one
@@ -239,6 +295,8 @@ def score_doc(capture, blind, refs):
     action["b1_pending_outside_eligible_exact_cohort"] = len(blind["pending"])-action["nominal_rows_eligible"]
     action["remaining_actions_lower_bound"] = len(blind["pending"])-action["actions_avoided_theoretical"]
     levels["O5"]=dict(action)
+    if levels["O4"]["remaining_actions_lower_bound"] != action["remaining_actions_lower_bound"]:
+        raise ValueError("O4 perfect-owner confirmation projection and O5 action bound disagree")
     return {
         "status":"measured_plan_only",
         "capture_exact_known":len(cohort), "capture_exact_owners":len(known_groups),
@@ -247,6 +305,8 @@ def score_doc(capture, blind, refs):
         "b1_excess_detail":{k:dict(v) for k,v in joint_details.items()},
         "annotated_nominal_owner_indeterminate":len(names)-len(known),
         "levels":levels, "actual_gestures":None, "production_equivalence":None,
+        "explicit_preserve_only_pending_by_generator_nature":(
+            nature_counts(blind,refs,source) if source is not None else None),
         "export_authorized":None, "o5_bound_does_not_clear_export_blockers":True,
     }
 
@@ -283,11 +343,13 @@ def main():
         refs=json.loads(annotation)["spans"]
         if not all(text[r["start"]:r["end"]].decode("utf-8")==r["surface"] for r in refs):
             raise ValueError("non-exact gold offsets")
-        result=score_doc(c,b,refs)
+        result=score_doc(c,b,refs,text)
         out["documents"][name]=result
         if result["levels"]:
             for level,v in result["levels"].items():
                 totals[level].update(v)
+            totals["preserve_only_pending_by_generator_nature"].update(
+                result["explicit_preserve_only_pending_by_generator_nature"])
     out["levels_sums_on_measured_docs"]={k:dict(v) for k,v in totals.items()}
     out["measured_documents"]=sum(v["levels"] is not None for v in out["documents"].values())
     out["capture_cohort_excess"]=sum(v["capture_cohort_excess"] for v in out["documents"].values())

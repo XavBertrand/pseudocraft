@@ -52,10 +52,10 @@ jobs:
           python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
           python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$RUNNER_TEMP/acc-identity-oracle-corpus"
           python -B benchmarks/identity-oracle/score_b1.py --capture "$RUNNER_TEMP/acc-identity-blind/s2-acceptance-v2.json" \
-            --corpus "$RUNNER_TEMP/acc-identity-oracle-corpus" --blind-sidecar "$RUNNER_TEMP/acc-identity-private-sidecar.json" > "$RUNNER_TEMP/acc-v2-o1-o5-aggregate.json"
-          python -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps({k:v for k,v in p.items() if k != "documents"},indent=2))' "$RUNNER_TEMP/acc-v2-o1-o5-aggregate.json"
+            --corpus "$RUNNER_TEMP/acc-identity-oracle-corpus" --blind-sidecar "$RUNNER_TEMP/acc-identity-private-sidecar.json" > "$RUNNER_TEMP/acc-v2-o1-o5-actions-aggregate.json"
+          python -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps({k:v for k,v in p.items() if k != "documents"},indent=2))' "$RUNNER_TEMP/acc-v2-o1-o5-actions-aggregate.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: acc-v2-o1-o5-aggregate
-          path: ${{ runner.temp }}/acc-v2-o1-o5-aggregate.json
+          name: acc-v2-o1-o5-actions-aggregate
+          path: ${{ runner.temp }}/acc-v2-o1-o5-actions-aggregate.json
           if-no-files-found: error
