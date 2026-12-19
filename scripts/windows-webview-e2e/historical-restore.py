@@ -17,11 +17,7 @@ def scenario(driver, app, work, mode):
     check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode in ("projection", "restart") else mode))
     driver.step("opening a real WebView2 and DPAPI-backed case")
     driver.start(app)
-    url = driver.cmd(driver.session + "/url")
-    check("not native Tauri", url.split("/", 3)[:3] in (
-        ["http:", "", "tauri.localhost"], ["https:", "", "tauri.localhost"],
-        ["tauri:", "", "localhost"],
-    ))
+    require_native_tauri(driver)
     driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
     if mode == "extended":
         exports = extend_through_native_review(driver, app, work, witness)
@@ -128,6 +124,17 @@ def prepared_replacement(driver):
         time.sleep(.2)
 
 
+def require_native_tauri(driver):
+    # A new WebDriver session can be returned before WebView2 has navigated.
+    # Require both the production Tauri origin and native IPC, never a placeholder.
+    driver.wait_for("""
+        const nativeOrigin = ['http://tauri.localhost', 'https://tauri.localhost',
+            'tauri://localhost'].includes(location.protocol + '//' + location.host);
+        return nativeOrigin && typeof window.__TAURI_INTERNALS__?.invoke === 'function'
+            && !!document.querySelector('main');
+    """, "real Tauri page and native bridge")
+
+
 def restart_native(driver, app):
     driver.step("restarting the staged application")
     old_pids = process_ids(app)
@@ -142,6 +149,7 @@ def restart_native(driver, app):
     driver.start(app)
     pids = process_ids(app)
     check("new native application was not observed", pids and not (old_pids & pids))
+    require_native_tauri(driver)
     driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
 
 
