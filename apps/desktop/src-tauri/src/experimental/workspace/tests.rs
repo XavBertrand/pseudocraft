@@ -1984,8 +1984,8 @@ fn seed_native_historical_restore_probe() {
     assert_eq!(root.parent(), Some(temp.as_path()));
     let db_root = dirs::data_local_dir().unwrap().join("PseudoCraft");
     assert!(!db_root.exists(), "the hosted profile must be fresh");
-    let source = root.join("source.pdf");
-    fs::write(&source, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/signed.pdf")).unwrap();
+    let source = root.join("synthetic-webview.pdf");
+    fs::write(&source, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf")).unwrap();
     let original = "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
     let spans: Vec<_> = original.match_indices("gabarit").map(|(start, word)| ByteSpan { start, end: start + word.len() }).collect();
     let edits = |alias: &str, generation| ReviewEdits {

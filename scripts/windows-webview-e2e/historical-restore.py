@@ -9,7 +9,7 @@ import time
 
 from run import (Driver, Failure, check, choose_option, literal,
                  qualify_restoration, process_ids, set_alias, mention_group,
-                 mention_row, emitted_alias, save)
+                 mention_row, emitted_alias, save, paste_synthetic_restoration)
 
 
 def scenario(driver, app, work):
@@ -47,7 +47,8 @@ def scenario(driver, app, work):
     set_alias(driver, group, "Clara Rochelin")
     alias = emitted_alias(driver, mention_row("gabarit"))
     check("changing the alias must change the emitted form", alias != prior["alias"])
-    new_file = work / "probe-ui.md"
+    driver.step("publishing the new Markdown revision")
+    new_file = work / "synthetic-v2.anon.md"
     written, projection = save(driver, app, new_file)
     check("exact new alias absent from the exported Markdown",
           written.decode("utf-8").count(alias) == 2 and projection.count(alias) == 2
@@ -58,32 +59,59 @@ def scenario(driver, app, work):
     driver.button("Restaurer une réponse")
     current_id = driver.wait_for("""
         return [...(document.getElementById('restoration-export')?.options ?? [])]
-            .find(option => option.textContent.includes('probe-ui.md'))?.value;
+            .find(option => option.textContent.includes('synthetic-v2.anon.md'))?.value;
     """, "newly published Markdown operation")
     check("new revision operation missing or reused", current_id and current_id != prior["id"])
     current = {"name": new_file.name, "id": current_id, "alias": alias, "projection": projection}
     field = "//textarea[@id='llm-response']"
     observed = []
+    legacy_failures = []
     for index, export in enumerate((prior, current), start=1):
         driver.step(f"restoring revision {index}")
         choose_option(driver, "//select[@id='restoration-export']/option[@value=" + literal(export["id"]) + "]")
-        # Intentionally preserve the original failing gesture sequence.
+        # Observe the legacy gesture before the independent visible-control
+        # comparison; a failing legacy sequence still makes this run red.
+        read = "return document.getElementById('llm-response').value"
+        before_nonempty = bool(driver.script(read))
         driver.clear(field)
+        clear_empty = driver.script(read) == ""
         driver.type(field, export["alias"])
-        driver.locate("//div[@role='region' and @aria-label='Texte restauré' "
-                      "and not(@aria-busy='true')]/mark[normalize-space(.)='gabarit']")
-        facts = driver.script("""
+        typed_exact = driver.script(read) == export["alias"]
+        settled = """
             const input = document.getElementById('llm-response');
             const output = document.querySelector('[aria-label="Texte restauré"]');
+            if (!output || output.getAttribute('aria-busy') !== 'false') return null;
+            if (input.value && output.querySelector('.placeholder')) return null;
             return { input_exact: input.value === arguments[0],
                 output_exact: output.textContent === 'gabarit',
                 scope_exact: document.getElementById('restoration-export').value === arguments[1],
                 literal_nonempty: [...output.querySelectorAll('span')].some(s => s.textContent !== ''),
+                busy: false, error: !!output.querySelector('[role=alert]'),
                 restored_segments: output.querySelectorAll('mark').length };
-        """, export["alias"], export["id"])
+        """
+        facts = driver.wait_for(settled, "settled legacy restoration", export["alias"], export["id"])
+        facts.update(before_nonempty=before_nonempty, clear_empty=clear_empty, typed_exact=typed_exact)
         facts.update({key: export[key] for key in ("backend_alias_exact", "backend_file_exact") if key in export})
-        print("revision evidence: " + json.dumps(facts, sort_keys=True), flush=True)
-        for key in ("input_exact", "output_exact", "scope_exact", "backend_alias_exact", "backend_file_exact"):
+        print("legacy revision evidence: " + json.dumps(facts, sort_keys=True), flush=True)
+        exact = lambda result: (result["input_exact"] and result["output_exact"] and result["scope_exact"]
+                                and not result["error"] and not result["literal_nonempty"]
+                                and result["restored_segments"] == 1)
+        if not (clear_empty and typed_exact and exact(facts)):
+            legacy_failures.append(index)
+        # Compare an actual React-wired button and native clipboard gesture.
+        erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
+        if driver.script(read):
+            driver.click(erase)
+        check("visible clear did not empty the field", driver.script(read) == "")
+        driver.wait_for("""
+            const result = document.querySelector('[aria-label="Texte restauré"]');
+            return result?.getAttribute('aria-busy') === 'false' && !!result.querySelector('.placeholder');
+        """, "React acknowledged empty restoration input")
+        paste_synthetic_restoration(driver, field, export["alias"])
+        control = driver.wait_for(settled, "settled native-paste restoration", export["alias"], export["id"])
+        print("native-paste revision evidence: " + json.dumps(control, sort_keys=True), flush=True)
+        check("native paste must restore the exact alias and not a previous response", exact(control))
+        for key in ("backend_alias_exact", "backend_file_exact"):
             if key in facts:
                 check(key, facts[key] is True)
         projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
@@ -92,6 +120,7 @@ def scenario(driver, app, work):
         check("both forms must use the exact producing export", projection_scope == artifact_scope == export["id"])
         observed.append(artifact_scope)
     check("expected two distinct historical operations", len(observed) == len(set(observed)) == 2)
+    check("historical/current alias does not restore exactly with legacy input", not legacy_failures)
 
 
 def main():
