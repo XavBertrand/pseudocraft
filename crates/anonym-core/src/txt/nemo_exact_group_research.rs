@@ -9,6 +9,7 @@ use super::{
     surface::{canonical, restoration_boundary},
 };
 use crate::inference::NemoProfile;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -29,12 +30,12 @@ pub struct ExactPersonGroupMember {
     pub vetoes: Vec<ExactPersonGroupVeto>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct ExactPersonGroup {
     pub members: Vec<ExactPersonGroupMember>,
     pub vetoes: Vec<ExactPersonGroupVeto>,
     // Prevent reusing a displayed proposal under a changed source/dictionary.
-    scope: ([u8; 32], Option<[u8; 32]>),
+    scope: ([u8; 32], Option<[u8; 32]>, [u8; 32]),
 }
 
 fn bounded_full_name(surface: &str) -> bool {
@@ -51,12 +52,12 @@ fn propose(
     text: &str,
     report: &DetectionReport,
     plan: &ReviewPlan,
-) -> Vec<ExactPersonGroup> {
+) -> Result<Vec<ExactPersonGroup>, TxtError> {
     use ExactPersonGroupVeto::*;
     if report.nemo_profile != Some(NemoProfile::ExperimentalS2)
         || report.nemo_llm_enabled != Some(false)
     {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let protected = ProtectedRanges::find(text);
     let native: BTreeSet<_> = report.nemo_product_observations.iter().filter(|row| {
@@ -99,7 +100,15 @@ fn propose(
         if contradictions.contains(&span) { vetoes.push(ConflictingCivilTitles); }
         groups.entry(spelling).or_default().push(ExactPersonGroupMember { span, vetoes });
     }
-    groups.into_iter().filter(|(_, members)| members.len() >= 2).map(|(spelling, members)| {
+    // Bind positional decisions and candidate indices to the whole prepared
+    // review, not only the selected hypothesis. This private digest is never
+    // serialized or shown by Debug.
+    let pending_categories: Vec<_> = pending.iter().map(|item| item.category).collect();
+    let review = serde_json::to_vec(&(
+        plan.historical_keys(), &plan.pending, &plan.proposed, pending_categories,
+    )).map_err(|_| TxtError::Integrity)?;
+    let scope = (plan.source_digest, plan.dictionary_digest, Sha256::digest(review).into());
+    Ok(groups.into_iter().filter(|(_, members)| members.len() >= 2).map(|(spelling, members)| {
         let mut vetoes = Vec::new();
         if members.iter().any(|member| member.vetoes.contains(&ConflictingCivilTitles)) {
             vetoes.push(ConflictingCivilTitles);
@@ -114,8 +123,8 @@ fn propose(
         if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
             vetoes.push(TooFewEligible);
         }
-        ExactPersonGroup { members, vetoes, scope: (plan.source_digest, plan.dictionary_digest) }
-    }).collect()
+        ExactPersonGroup { members, vetoes, scope }
+    }).collect())
 }
 
 /// Return hypotheses including hard-blocked buckets, not authorization to
@@ -128,7 +137,7 @@ pub fn inspect_exact_person_groups(
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    Ok(propose(text, &staged, &plan))
+    propose(text, &staged, &plan)
 }
 
 /// A single explicit human confirmation of the precisely selected subset.
@@ -146,7 +155,7 @@ pub fn confirm_exact_person_group(
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    if !propose(text, &staged, &plan).contains(proposal) {
+    if !propose(text, &staged, &plan)?.contains(proposal) {
         return Err(StaleReport);
     }
     if !proposal.vetoes.is_empty() || selected.len() < 2 {

@@ -1047,7 +1047,7 @@ mod tests {
     fn s2_b1_exact_graphy_group_requires_confirmation_and_preserves_excluded_rows() {
         use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, confirm_exact_person_group};
         let text = concat!("Camille Vesperin signe la première note. Camille Vesperin signe la seconde. ",
-                          "Camille Vesperin est mentionnée dans un autre dossier.");
+                          "Camille Vesperin est mentionnée dans un autre dossier. Lise Valneige signe à part.");
         let bytes = text.as_bytes();
         let mut session = TxtSession::with_seed([42; 32]);
         let report = session.detect(bytes, &mut bare_group_fixture(text, "Camille Vesperin")).unwrap();
@@ -1058,6 +1058,17 @@ mod tests {
         assert_eq!(report.identifier_reviews().len(), 3);
         let selected = [group.members[0].span, group.members[1].span];
         let before = serde_json::to_value(session.snapshot()).unwrap();
+        let mut changed_evidence = bare_group_fixture(text, "Camille Vesperin");
+        let extra = text.find("Lise Valneige").unwrap();
+        changed_evidence.0.as_mut().unwrap().entities.push(NemoEntity {
+            start: extra, end: extra + "Lise Valneige".len(), label: "person_name".into(),
+            source: "fallback".into(), score: Some(0.0),
+        });
+        let changed_report = session.detect(bytes, &mut changed_evidence).unwrap();
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, bytes, &changed_report, group, &selected,
+            &[None, None, Some(ReviewDecision::Separate), Some(ReviewDecision::Separate)],
+        ), Err(TxtError::StaleReport)));
         assert!(matches!(confirm_exact_person_group(
             &mut session, bytes, &report, group, &selected, &[None, None, None],
         ), Err(TxtError::ReviewRequired)));
