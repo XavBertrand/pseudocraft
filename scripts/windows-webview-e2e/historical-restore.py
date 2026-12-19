@@ -1,4 +1,4 @@
-"""Single native WebView2 regression: two sealed historical Markdown exports."""
+"""Single native WebView2 regression: two sealed historical exports."""
 import argparse
 import json
 import os
@@ -9,11 +9,12 @@ import time
 
 from run import (Driver, Failure, check, choose_option, literal,
                  qualify_restoration, process_ids, set_alias, mention_group,
-                 mention_row, emitted_alias, save, paste_synthetic_restoration)
+                 mention_row, save, paste_synthetic_restoration)
 
 
-def scenario(driver, app, work):
+def scenario(driver, app, work, mode):
     witness = json.loads((work / "witness.json").read_text(encoding="utf-8"))
+    check("fixture scenario binding mismatch", witness["scenario"] == mode)
     driver.step("opening a real WebView2 and DPAPI-backed case")
     driver.start(app)
     url = driver.cmd(driver.session + "/url")
@@ -22,51 +23,17 @@ def scenario(driver, app, work):
         ["tauri:", "", "localhost"],
     ))
     driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
-    prior = witness["exports"][-1]
-    prior_bytes = (work / prior["name"]).read_bytes()
-    driver.step("restarting the staged application")
-    old_pids = process_ids(app)
-    check("first native application was not observed", old_pids)
-    driver.stop()
-    for _ in range(40):
-        if not (old_pids & process_ids(app)):
-            break
-        time.sleep(.25)
+    if mode == "extended":
+        exports = extend_through_native_review(driver, app, work, witness)
     else:
-        raise Failure("first native application did not close")
-    driver.start(app)
-    pids = process_ids(app)
-    check("new native application was not observed", pids and not (old_pids & pids))
-    driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
-    driver.button("Documents")
-    history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.md')]]"
-    driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
-    group = mention_group("gabarit")
-    driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
-    check("reopened historical alias differs", emitted_alias(driver, mention_row("gabarit")) == prior["alias"])
-    set_alias(driver, group, "Clara Rochelin")
-    alias = emitted_alias(driver, mention_row("gabarit"))
-    check("changing the alias must change the emitted form", alias != prior["alias"])
-    driver.step("publishing the new Markdown revision")
-    new_file = work / "synthetic-v2.anon.md"
-    written, projection = save(driver, app, new_file)
-    check("exact new alias absent from the exported Markdown",
-          written.decode("utf-8").count(alias) == 2 and projection.count(alias) == 2
-          and "gabarit" not in written.decode("utf-8").casefold()
-          and "service@exemple.invalid" not in written.decode("utf-8")
-          and "reste à relire" in written.decode("utf-8"))
-    check("historical Markdown bytes changed", (work / prior["name"]).read_bytes() == prior_bytes)
-    driver.button("Restaurer une réponse")
-    current_id = driver.wait_for("""
-        return [...(document.getElementById('restoration-export')?.options ?? [])]
-            .find(option => option.textContent.includes('synthetic-v2.anon.md'))?.value;
-    """, "newly published Markdown operation")
-    check("new revision operation missing or reused", current_id and current_id != prior["id"])
-    current = {"name": new_file.name, "id": current_id, "alias": alias, "projection": projection}
+        exports = witness["exports"]
+        check("minimal witness must use exactly two TXT exports",
+              len(exports) == 2 and all(e["name"].endswith(".txt") for e in exports))
+        driver.button("Restaurer une réponse")
     field = "//textarea[@id='llm-response']"
     observed = []
     legacy_failures = []
-    for index, export in enumerate((prior, current), start=1):
+    for index, export in enumerate(exports, start=1):
         driver.step(f"restoring revision {index}")
         choose_option(driver, "//select[@id='restoration-export']/option[@value=" + literal(export["id"]) + "]")
         # Observe the legacy gesture before the independent visible-control
@@ -114,19 +81,102 @@ def scenario(driver, app, work):
         for key in ("backend_alias_exact", "backend_file_exact"):
             if key in facts:
                 check(key, facts[key] is True)
-        projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
-        artifact = (work / export["name"]).read_bytes().decode("utf-8")
-        artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
-        check("both forms must use the exact producing export", projection_scope == artifact_scope == export["id"])
-        observed.append(artifact_scope)
+        if mode == "extended":
+            projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
+            artifact = (work / export["name"]).read_bytes().decode("utf-8")
+            artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
+            check("both forms must use the exact producing export", projection_scope == artifact_scope == export["id"])
+        observed.append(export["id"])
     check("expected two distinct historical operations", len(observed) == len(set(observed)) == 2)
     check("historical/current alias does not restore exactly with legacy input", not legacy_failures)
+
+
+def replacement_state(driver):
+    return driver.script("""
+        const matches = [...document.querySelectorAll('.identity-map-mention')]
+            .filter(row => row.firstElementChild?.textContent?.trim() === 'gabarit');
+        const rows = matches.filter(row => row.getClientRects().length);
+        const replacements = rows.map(row => {
+            const title = row.title;
+            const split = title.lastIndexOf(' → ');
+            return split < 0 ? null : title.slice(split + 3);
+        });
+        return { visible: rows.length, active: rows.filter(row =>
+            row.closest('[data-export-state=active]')).length,
+            replacements, alert: !!document.querySelector('.review-action-bar [role=alert]') };
+    """)
+
+
+def prepared_replacement(driver):
+    # The folded group is visible before a Rust preparation necessarily
+    # returns. Wait for the active row and actual prepared text on that row.
+    # An absent replacement still fails and reports only structural evidence.
+    deadline = time.monotonic() + 15
+    while True:
+        state = replacement_state(driver)
+        values = state["replacements"]
+        if state["visible"] and state["active"] == state["visible"] and values and all(values):
+            check("prepared replacements disagree across the two mentions", len(set(values)) == 1)
+            return values[0]
+        if state["alert"] or time.monotonic() >= deadline:
+            print("prepared replacement evidence: " + json.dumps(
+                {k: state[k] for k in ("visible", "active", "alert")}
+                | {"nonempty_replacements": sum(bool(v) for v in values)}, sort_keys=True), flush=True)
+            raise Failure("no exact prepared replacement on synthetic mention")
+        time.sleep(.2)
+
+
+def extend_through_native_review(driver, app, work, witness):
+    prior = witness["exports"][-1]
+    prior_bytes = (work / prior["name"]).read_bytes()
+    driver.step("restarting the staged application")
+    old_pids = process_ids(app)
+    check("first native application was not observed", old_pids)
+    driver.stop()
+    for _ in range(40):
+        if not (old_pids & process_ids(app)):
+            break
+        time.sleep(.25)
+    else:
+        raise Failure("first native application did not close")
+    driver.start(app)
+    pids = process_ids(app)
+    check("new native application was not observed", pids and not (old_pids & pids))
+    driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
+    driver.button("Documents")
+    history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.md')]]"
+    driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
+    group = mention_group("gabarit")
+    driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
+    driver.step("awaiting the prepared replacement for the reopened alias")
+    check("reopened historical alias differs", prepared_replacement(driver) == prior["alias"])
+    set_alias(driver, group, "Clara Rochelin")
+    alias = prepared_replacement(driver)
+    check("changing the alias must change the emitted form", alias != prior["alias"])
+    driver.step("publishing the new Markdown revision")
+    new_file = work / "synthetic-v2.anon.md"
+    written, projection = save(driver, app, new_file)
+    check("exact new alias absent from the exported Markdown",
+          written.decode("utf-8").count(alias) == 2 and projection.count(alias) == 2
+          and "gabarit" not in written.decode("utf-8").casefold()
+          and "service@exemple.invalid" not in written.decode("utf-8")
+          and "reste à relire" in written.decode("utf-8"))
+    check("historical Markdown bytes changed", (work / prior["name"]).read_bytes() == prior_bytes)
+    driver.button("Restaurer une réponse")
+    current_id = driver.wait_for("""
+        return [...(document.getElementById('restoration-export')?.options ?? [])]
+            .find(option => option.textContent.includes('synthetic-v2.anon.md'))?.value;
+    """, "newly published Markdown operation")
+    check("new revision operation missing or reused", current_id and current_id != prior["id"])
+    current = {"name": new_file.name, "id": current_id, "alias": alias, "projection": projection}
+    return (prior, current)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("application", "driver", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--scenario", choices=("minimal", "extended"), default="minimal")
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("requires a disposable hosted Windows runner")
@@ -148,7 +198,7 @@ def main():
                 time.sleep(.2)
             else:
                 raise Failure("EdgeDriver unavailable")
-            scenario(controller, args.application.resolve(), args.work.resolve())
+            scenario(controller, args.application.resolve(), args.work.resolve(), args.scenario)
             elapsed = time.monotonic() - started
             check("native regression exceeded 120 seconds", elapsed < 120)
             print(f"PASS: exact historical restoration in {elapsed:.2f} seconds", flush=True)

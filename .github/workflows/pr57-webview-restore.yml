@@ -3,6 +3,11 @@ on:
   push:
     branches: [ci/pr57-webview-restore]
   workflow_dispatch:
+    inputs:
+      scenario:
+        type: choice
+        options: [minimal, extended]
+        default: minimal
 permissions:
   contents: read
 jobs:
@@ -10,6 +15,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
+      PC57_RESTORE_SCENARIO: ${{ inputs.scenario || 'minimal' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
@@ -74,5 +80,5 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work 'witness.json'))) { throw 'DPAPI fixture was not produced' }
           $app = 'target/x86_64-pc-windows-msvc/release/pseudocraft.exe'
           "Candidate: $(git rev-parse HEAD); binary SHA-256: $((Get-FileHash $app).Hash)"
-          python scripts/windows-webview-e2e/historical-restore.py --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work
+          python scripts/windows-webview-e2e/historical-restore.py --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work --scenario $env:PC57_RESTORE_SCENARIO
           exit $LASTEXITCODE

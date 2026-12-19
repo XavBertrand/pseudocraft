@@ -1984,9 +1984,19 @@ fn seed_native_historical_restore_probe() {
     assert_eq!(root.parent(), Some(temp.as_path()));
     let db_root = dirs::data_local_dir().unwrap().join("PseudoCraft");
     assert!(!db_root.exists(), "the hosted profile must be fresh");
-    let source = root.join("synthetic-webview.pdf");
-    fs::write(&source, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf")).unwrap();
+    let scenario = hosted("PC57_RESTORE_SCENARIO");
+    assert!(matches!(scenario.as_str(), "minimal" | "extended"));
+    let extended = scenario == "extended";
     let original = "Le gabarit reste à relire.\nContact : service@exemple.invalid.\nRelire le gabarit.";
+    let source = if extended {
+        let pdf = root.join("synthetic-webview.pdf");
+        fs::write(&pdf, include_bytes!("../../../../../../crates/anonym-service/tests/fixtures/ocr-review/printed.pdf")).unwrap();
+        pdf
+    } else {
+        let txt = root.join("synthetic-witness.txt");
+        fs::write(&txt, original.as_bytes()).unwrap();
+        txt
+    };
     let spans: Vec<_> = original.match_indices("gabarit").map(|(start, word)| ByteSpan { start, end: start + word.len() }).collect();
     let edits = |alias: &str, generation| ReviewEdits {
         added: spans.iter().map(|span| ManualSpan {
@@ -2004,11 +2014,15 @@ fn seed_native_historical_restore_probe() {
     let case = workspace.create("PC57 témoin restauration").unwrap();
     let inspection = workspace.import_revision(&case.selection).unwrap();
     let revision = inspection.revision_id().to_owned();
-    let draft = inspection.inspect_ocr(
-        OcrReviewSource::from_test_fixture(&source).unwrap(),
-        vec![OcrReviewedPage::Transcribed(original.into())],
-        &mut Fixture,
-    ).unwrap();
+    let draft = if extended {
+        inspection.inspect_ocr(
+            OcrReviewSource::from_test_fixture(&source).unwrap(),
+            vec![OcrReviewedPage::Transcribed(original.into())],
+            &mut Fixture,
+        ).unwrap()
+    } else {
+        inspection.inspect_txt(&source, &mut Fixture).unwrap()
+    };
     let mut review = workspace.begin(&case.selection, revision, draft).unwrap();
     let mut selection = case.selection.clone();
     let mut exports = Vec::new();
@@ -2017,7 +2031,8 @@ fn seed_native_historical_restore_probe() {
         let emitted = approved.text.strip_prefix("Le ").unwrap().split_once(" reste").unwrap().0;
         assert_ne!(emitted, "gabarit");
         assert_eq!(approved.text.matches(emitted).count(), 2);
-        let name = format!("probe-{}.md", index + 1);
+        let extension = if extended { "md" } else { "txt" };
+        let name = format!("probe-{}.{extension}", index + 1);
         let record = workspace.export(&selection, &review.token, &root, &name).unwrap();
         let target = RestoreTarget { revision_id: record.details.unwrap().revision_id, operation_id: Some(record.id.clone()) };
         let artifact = fs::read_to_string(root.join(&name)).unwrap();
@@ -2035,6 +2050,6 @@ fn seed_native_historical_restore_probe() {
         }
     }
     fs::write(root.join("witness.json"), serde_json::to_vec(&serde_json::json!({
-        "source": original, "exports": exports
+        "source": original, "exports": exports, "scenario": scenario
     })).unwrap()).unwrap();
 }
