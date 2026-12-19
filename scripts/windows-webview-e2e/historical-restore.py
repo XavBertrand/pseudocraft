@@ -14,7 +14,7 @@ from run import (Driver, Failure, check, choose_option, literal,
 
 def scenario(driver, app, work, mode):
     witness = json.loads((work / "witness.json").read_text(encoding="utf-8"))
-    check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode in ("projection", "restart") else mode))
+    check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode in ("projection", "restart", "reopen") else mode))
     driver.step("opening a real WebView2 and DPAPI-backed case")
     driver.start(app)
     require_native_tauri(driver)
@@ -25,8 +25,10 @@ def scenario(driver, app, work, mode):
         exports = witness["exports"]
         check("minimal witness must use exactly two TXT exports",
               len(exports) == 2 and all(e["name"].endswith(".txt") for e in exports))
-        if mode == "restart":
+        if mode in ("restart", "reopen"):
             restart_native(driver, app)
+        if mode == "reopen":
+            inspect_reopened_txt_review(driver, work, witness)
         driver.button("Restaurer une réponse")
     field = "//textarea[@id='llm-response']"
     observed = []
@@ -79,7 +81,7 @@ def scenario(driver, app, work, mode):
         for key in ("backend_alias_exact", "backend_file_exact"):
             if key in facts:
                 check(key, facts[key] is True)
-        if mode in ("projection", "restart", "extended"):
+        if mode in ("projection", "restart", "reopen", "extended"):
             projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
             artifact = (work / export["name"]).read_bytes().decode("utf-8")
             artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
@@ -153,6 +155,27 @@ def restart_native(driver, app):
     driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
 
 
+def inspect_reopened_txt_review(driver, work, witness):
+    prior = witness["exports"][-1]
+    sealed_bytes = [(e["name"], (work / e["name"]).read_bytes()) for e in witness["exports"]]
+    driver.step("reopening the historical review without editing or exporting")
+    driver.button("Documents")
+    history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.txt')]]"
+    driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
+    group = mention_group("gabarit")
+    driver.locate(group + "//button[contains(@aria-label,'2 occurrences')]")
+    check("reopened historical alias differs", prepared_replacement(driver) == prior["alias"])
+    check("history changed the accepted source", driver.script(
+        'return document.querySelector(\'pre[aria-label="Texte original du document"]\').textContent;'
+    ) == witness["source"])
+    driver.click("(//div[contains(@class,'review-footer-actions')]/div[contains(@class,'review-controls')])[1]/button[1]")
+    driver.wait_for("""
+        return ![...document.querySelectorAll('.identity-map')].some(n => n.getClientRects().length);
+    """, "closed historical review")
+    for filename, original in sealed_bytes:
+        check("reopening modified a historical export", (work / filename).read_bytes() == original)
+
+
 def extend_through_native_review(driver, app, work, witness):
     prior = witness["exports"][-1]
     prior_bytes = (work / prior["name"]).read_bytes()
@@ -190,7 +213,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("application", "driver", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--scenario", choices=("minimal", "projection", "restart", "extended"), default="minimal")
+    parser.add_argument("--scenario", choices=("minimal", "projection", "restart", "reopen", "extended"), default="minimal")
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("requires a disposable hosted Windows runner")
