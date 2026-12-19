@@ -694,6 +694,48 @@ mod tests {
     }
 
     #[test]
+    fn s2_b1_characterizes_equivalent_title_boundary_asymmetry() {
+        let text = "Mme Élodie Terval a signé.";
+        let bytes = text.as_bytes();
+        let mut outside = TxtSession::with_seed([42; 32]);
+        let outside_report = outside
+            .detect(bytes, &mut s2_fallback(text, &["Élodie Terval"]))
+            .unwrap();
+        assert!(outside_report.identifier_reviews().is_empty());
+        assert_eq!(
+            outside_report.nemo_product_observations()[0].disposition,
+            NemoDisposition::Accepted,
+        );
+        let before = outside.rewrite(bytes, outside_report).unwrap();
+
+        let mut inside = TxtSession::with_seed([42; 32]);
+        let mut inside_report = inside
+            .detect(bytes, &mut s2_fallback(text, &["Mme Élodie Terval"]))
+            .unwrap();
+        let retained = inside_report.identifier_reviews()[0].span();
+        assert_eq!(retained.slice(text).unwrap(), "Élodie Terval");
+        assert_eq!(
+            inside_report.nemo_product_observations()[0].disposition,
+            NemoDisposition::CivilTitleReview,
+        );
+        let plan = inside.prepare_review(bytes, &mut inside_report).unwrap();
+        let known = inside_report.clone();
+        let no_decision = inside_report.resolve_export_review(bytes, &plan, &[], &known);
+        assert!(no_decision.is_err(), "pending civil-title review must not be bypassed");
+        let mut inside_report = known.clone();
+        inside_report
+            .resolve_export_review(bytes, &plan, &[ReviewDecision::Automatic], &known)
+            .unwrap();
+        let after = inside.rewrite(bytes, inside_report).unwrap();
+        for result in [before, after] {
+            let output = std::str::from_utf8(&result.bytes).unwrap();
+            assert!(output.starts_with("Mme "));
+            assert!(!output.contains("Élodie Terval"));
+            assert_eq!(result.restore(output).plain_text, text);
+        }
+    }
+
+    #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
             "Mme Élodie Terval et Luc Mirande",
