@@ -1,0 +1,7 @@
+# V1 exact paired diagnostic, no absolute verdict change
+
+The wrapper requires clean exact arm checkouts and a separately pinned trusted suite. Live native V1 keeps stock reference policy, checks, corpus and probes. The official V1 native Rust script's develop role points to 1aeb675, not the actual PR base, so the wrapper explicitly uses its candidate technical mode with the exact pin for either arm and records the real role outside the historic runner.
+
+No absence, aggregate or shared blocker authenticates occurrence coverage or downstream behavior. The optional existing Rust workspace-reload test is only a same-process workspace control; it does not prove native browser shutdown/restart. The historic WebView2 DPAPI seed entered later than the base, and only the head previously ran that exact seeded control. Strong minimum evidence for an independent neutral paired restart is an ordinary native UI-created synthetic case via the existing app route on each exact binary, authorized export, output-disk scope and bytes check, terminate all app PIDs, new PID + exact producing revision, visible erase plus native paste, and exact original text. Do not copy the candidate seed into the base app, or substitute one browser probe for passing V1 scopes.
+
+Runner must remain separate from any PR-triggered workflow, no user documents/secrets and no test disablement. read_v1.py compares closed stage labels only after checking receipt hashes; it cannot output a merge criterion. Not yet executed on Windows.
