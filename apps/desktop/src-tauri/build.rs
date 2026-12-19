@@ -25,6 +25,7 @@ fn main() {
             "poll_txt_assistance",
             "cancel_txt_assistance",
             "suggest_mapping_alias",
+            "suggest_group_alias",
             "resume_txt_review",
             "cancel_txt_review",
             "export_txt",
