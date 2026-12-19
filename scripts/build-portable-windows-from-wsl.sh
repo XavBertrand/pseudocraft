@@ -65,7 +65,8 @@ git ls-files -z --cached --others --exclude-standard --deduplicate |
 (
     cd -- "$snapshot"
     helper=$(wslpath -w "$PWD/scripts/build-portable-windows.ps1")
-    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${python_args[@]}"
+    #pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${python_args[@]}"
+    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" -S2 "${python_args[@]}"
 ) || fail "Le build Windows a échoué. Consultez le diagnostic ci-dessus."
 
 zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip
