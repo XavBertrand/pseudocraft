@@ -1,5 +1,7 @@
 """Exercise the actual CLI dispatch in an isolated child, with external handoffs mocked."""
+import builtins
 import os
+import symtable
 from pathlib import Path
 import subprocess
 import sys
@@ -50,7 +52,27 @@ with patch.object(pathlib.Path,"read_bytes",read),patch.object(subprocess,"check
     try: exec(compile(src,"coordinator.py","exec"),{"__name__":"__main__"})
     except SystemExit as error: sys.exit(error.code)
 """
+def undefined_globals(text, filename):
+    table=symtable.symtable(text,filename,"exec")
+    defined=set(vars(builtins)) | {"__name__","__file__","__package__","__spec__"}
+    defined.update(s.get_name() for s in table.get_symbols()
+                   if s.is_assigned() or s.is_imported() or s.is_namespace())
+    def find(t):
+        result={s.get_name() for s in t.get_symbols()
+                if s.is_global() and s.is_referenced() and s.get_name() not in defined}
+        for child in t.get_children():
+            result.update(find(child))
+        return result
+    return find(table)
+
 class TestCoordinatorCLI(unittest.TestCase):
+    def test_no_undefined_global(self):
+        for name in ("coordinator.py","summarize.py","test_coordinator.py"):
+            override=os.environ.get("PAIR_TEST_SOURCE") if name=="coordinator.py" else None
+            if override is None:
+                override=Path(__file__).with_name(name).read_text(encoding="utf-8")
+            self.assertEqual(undefined_globals(override,name),set(),name)
+
     def test_preflight_stage_and_aggregate(self):
         for mode,expected in (("preflight",0),("stage-v2",0),("aggregate",3),("missing",5)):
             with self.subTest(mode=mode):
