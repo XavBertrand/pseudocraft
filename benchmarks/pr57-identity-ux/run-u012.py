@@ -78,9 +78,14 @@ def main():
                 else:
                     raise RuntimeError('EdgeDriver readiness timeout')
                 browser.start(a.application.resolve())
-                if browser.cmd(browser.session+'/url').split('/',3)[:3] not in (
-                   ['https:','','tauri.localhost'],['http:','','tauri.localhost'],['tauri:','','localhost']):
-                    raise RuntimeError("Not a native Tauri WebView2 origin")
+                browser.step("waiting for native app, " + mode)
+                browser.wait_for("""
+                    const nativeOrigin = ['http://tauri.localhost', 'https://tauri.localhost',
+                        'tauri://localhost'].includes(location.protocol + '//' + location.host);
+                    return nativeOrigin && typeof window.__TAURI_INTERNALS__?.invoke === 'function'
+                        && !!document.querySelector('main');
+                """, "real Tauri page and native bridge")
+                browser.step("native app and bridge ready, " + mode)
                 if a.smoke:
                     smoke[mode]=check_startup(browser,w,a.application.resolve(),fixture,trace,work,a.evidence)
                     browser.screenshot(a.evidence/(mode + '-startup-UI1.png'))
