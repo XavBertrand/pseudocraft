@@ -102,6 +102,18 @@ impl Dictionary {
             )
     }
 
+    pub(super) fn separated_person_surfaces(&self) -> impl Iterator<Item = &str> {
+        self.reviewed
+            .iter()
+            .filter_map(|((category, surface), owners)| {
+                (*category == Category::Person
+                    && owners
+                        .iter()
+                        .any(|(owner, (form, _))| separate_owner(owner) && *form == Form::Full))
+                .then_some(surface.as_str())
+            })
+    }
+
     fn legacy_organization_form(&self, key: &Key, owner: &str) -> Option<Form> {
         let surface = &key.1;
         let form = if (2..=8).contains(&surface.len())

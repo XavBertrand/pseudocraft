@@ -404,3 +404,129 @@ fn a_title_variant_does_not_override_coordination_or_contradictory_evidence() {
         ));
     }
 }
+
+#[test]
+fn corroborated_surname_is_active_on_open_and_restores_exactly() {
+    let input = "Varnel a signé. Mme Élodie Varnel confirme. Madame\u{a0}Varnel répond.\r\n";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        input,
+        &[
+            ("Varnel", "last_name", 0.95),
+            ("Élodie Varnel", "person_name", 0.95),
+            ("Madame\u{a0}Varnel", "person_name", 0.95),
+        ],
+    );
+    assert!(report.identifier_reviews().is_empty());
+    let plan = session
+        .prepare_review(input.as_bytes(), &mut report.clone())
+        .unwrap();
+    assert_eq!(plan.proposed.len(), 3);
+    assert!(
+        plan.proposed
+            .iter()
+            .all(|row| row.pseudonym.is_some() && row.group == plan.proposed[0].group)
+    );
+    let output = session.rewrite(input.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    let replacements: Vec<_> = output
+        .replacement_spans()
+        .iter()
+        .map(|r| &rendered[r.output.start..r.output.end])
+        .collect();
+    assert_eq!(replacements.len(), 3);
+    assert_ne!(replacements[0], "Varnel");
+    assert_eq!(replacements[0], replacements[2]);
+    assert_eq!(
+        replacements[0],
+        replacements[1].split_whitespace().last().unwrap()
+    );
+    assert!(rendered.contains(&format!("Madame\u{a0}{}", replacements[0])));
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        input.as_bytes()
+    );
+}
+
+#[test]
+fn surname_review_survives_unresolved_competitors_and_role_conflicts() {
+    let session = TxtSession::with_seed([42; 32]);
+    for (input, a, b, label) in [
+        (
+            "Mme Élodie Varnel signe. Luc Varnel répond. Varnel confirme.",
+            "Luc Varnel",
+            "Varnel",
+            "last_name",
+        ),
+        (
+            "Mme Élodie Varnel signe. Varnel Claverie répond. Varnel confirme.",
+            "Varnel Claverie",
+            "Varnel",
+            "last_name",
+        ),
+        (
+            "Mme Élodie Varnel signe. Un pli arrive. M. Varnel confirme.",
+            "",
+            "Varnel",
+            "last_name",
+        ),
+        (
+            "Mme Élodie Varnel signe. Un pli arrive. Varnel confirme.",
+            "",
+            "Varnel",
+            "person_name",
+        ),
+        (
+            "Mme Élodie Varnel signe. Un pli arrive. Varnel confirme.",
+            "",
+            "Varnel",
+            "first_name",
+        ),
+        (
+            "Mme Élodie Varnel et Mme Varnel signent.",
+            "",
+            "Varnel",
+            "last_name",
+        ),
+    ] {
+        let mut mentions = vec![("Élodie Varnel", "person_name", 0.95)];
+        if !a.is_empty() {
+            mentions.push((a, "person_name", 0.95));
+        }
+        mentions.push((b, label, 0.95));
+        let report = detect(&session, input, &mentions);
+        let start = input.rfind(b).unwrap();
+        assert!(
+            report
+                .identifier_reviews()
+                .iter()
+                .any(|row| row.span().start == start),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn historical_competitor_vetoes_a_short_automatic_link_after_reopening() {
+    let first = "M. Luc Varnel signe.";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(&session, first, &[("Luc Varnel", "person_name", 0.95)]);
+    session.rewrite(first.as_bytes(), report).unwrap();
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    let second = "Mme Élodie Varnel signe. Varnel revient.";
+    let report = detect(
+        &reopened,
+        second,
+        &[
+            ("Élodie Varnel", "person_name", 0.95),
+            ("Varnel", "last_name", 0.95),
+        ],
+    );
+    assert_eq!(report.identifier_reviews().len(), 1);
+    assert_eq!(
+        report.identifier_reviews()[0].span().start,
+        second.rfind("Varnel").unwrap()
+    );
+}
