@@ -48,6 +48,8 @@ pub struct ExactPersonGroup {
     /// Number of members with direct, syntactically bound birth-date evidence.
     /// No dates or persistent derived identity are exposed.
     pub direct_birth_evidence_members: usize,
+    /// Review-priority metadata only, never an identity proof or veto.
+    pub explicit_other_contrast_pairs: usize,
     // Prevent reusing a displayed proposal under a changed source/dictionary.
     scope: ([u8; 32], Option<[u8; 32]>, [u8; 32]),
 }
@@ -102,6 +104,28 @@ fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) ->
         && text.get(right.end..).is_some_and(|tail| {
             tail.is_empty() || tail.starts_with(['.', ',', ';', '\r', '\n'])
         })
+}
+
+// Priority hint only: exact repeated full names in one explicit, closed
+// contrast. Reject quoted examples, shifted speakers and loose referents.
+fn explicit_other_contrast(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
+    if !matches!(
+        text.get(left.end..right.start),
+        Some(", mais l’autre " | ", mais l'autre " | "; en revanche, l’autre "
+            | "; en revanche, l'autre ")
+    ) || !text.get(right.end..).is_some_and(|tail| tail.starts_with(['.', ',', ';', '!', '?']))
+    {
+        return false;
+    }
+    let Some(before) = text.get(..left.start) else { return false; };
+    let line = before.rsplit(['\r', '\n']).next().unwrap_or("");
+    let unquoted_french = match (line.rfind('«'), line.rfind('»')) {
+        (None, _) => true,
+        (Some(open), Some(close)) => open < close,
+        _ => false,
+    };
+    unquoted_french && line.matches('"').count() % 2 == 0
+        && line.rsplit(['.', '!', '?']).next().is_some_and(|start| start.trim().is_empty())
 }
 
 fn propose(
@@ -182,6 +206,9 @@ fn propose(
         if members.windows(2).any(|p| directly_asserts_distinctness(text, p[0].span, p[1].span)) {
             vetoes.push(ExplicitDocumentaryDistinctness);
         }
+        let explicit_other_contrast_pairs = members.windows(2)
+            .filter(|pair| explicit_other_contrast(text, pair[0].span, pair[1].span))
+            .count();
         let dates: Vec<_> = members.iter().filter_map(|member| {
             directly_attributed_birth(text, member.span)
         }).collect();
@@ -189,13 +216,14 @@ fn propose(
         if disagreement { vetoes.push(DistinctDirectlyAttributedBirthDates); }
         let context = if !vetoes.is_empty() {
             ExactPersonGroupContext::ContradictoryOrAmbiguous
-        } else if dates.len() == members.len() {
+        } else if dates.len() == members.len() && members.iter().all(|member| member.vetoes.is_empty()) {
             ExactPersonGroupContext::StronglyCorroborated
         } else {
             ExactPersonGroupContext::Plausible
         };
         ExactPersonGroup {
-            members, vetoes, context, direct_birth_evidence_members: dates.len(), scope,
+            members, vetoes, context, direct_birth_evidence_members: dates.len(),
+            explicit_other_contrast_pairs, scope,
         }
     }).collect())
 }

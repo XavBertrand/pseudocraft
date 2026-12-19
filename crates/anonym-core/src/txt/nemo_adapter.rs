@@ -1079,6 +1079,11 @@ mod tests {
             &mut session, bytes, &report, group, &selected,
             &[None, None, Some(ReviewDecision::Link { candidate: 999 })],
         ), Err(_)));
+        let edited = format!("{text} Note ajoutée après préparation.");
+        assert!(matches!(confirm_exact_person_group(
+            &mut session, edited.as_bytes(), &report, group, &selected,
+            &[None, None, Some(ReviewDecision::Separate)],
+        ), Err(TxtError::StaleReport)));
         assert_eq!(serde_json::to_value(session.snapshot()).unwrap(), before);
         let rendered = confirm_exact_person_group(
             &mut session, bytes, &report, group, &selected, &[None, None, Some(ReviewDecision::Separate)],
@@ -1164,6 +1169,30 @@ mod tests {
             assert_eq!(group.vetoes.contains(&ExactPersonGroupVeto::ExplicitDocumentaryDistinctness), blocked);
             assert_eq!(group.context == ExactPersonGroupContext::ContradictoryOrAmbiguous, blocked);
             assert_eq!(group.members.len(), 2);
+            assert_eq!(report.identifier_reviews().len(), 2);
+        }
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a3_direct_other_contrast_only_prioritizes_review() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupContext};
+        for (text, priority) in [
+            ("Dominique Vironne, mais l’autre Dominique Vironne, a relu.", 1),
+            ("« Dominique Vironne, mais l’autre Dominique Vironne, a relu. »", 0),
+            ("« Note d’école. Dominique Vironne, mais l’autre Dominique Vironne, a relu. »", 0),
+            ("Le témoin cite Dominique Vironne, mais l’autre Dominique Vironne, a relu.", 0),
+            ("Dominique Vironne, experte du dossier A. Dominique Vironne, témoin du dossier B.", 0),
+            ("Dominique Vironne exerce l’autre fonction. Dominique Vironne a relu.", 0),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut bare_group_fixture(text, "Dominique Vironne")).unwrap();
+            let groups = inspect_exact_person_groups(&session, input, &report).unwrap();
+            let [group] = groups.as_slice() else { panic!("expected one whole tentative group") };
+            assert_eq!(group.explicit_other_contrast_pairs, priority);
+            assert!(group.vetoes.is_empty());
+            assert_eq!(group.context, ExactPersonGroupContext::Plausible);
             assert_eq!(report.identifier_reviews().len(), 2);
         }
     }
