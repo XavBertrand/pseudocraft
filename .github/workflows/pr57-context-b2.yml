@@ -60,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.95.0 --profile minimal
-          cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind --no-run
+          cargo +1.95.0 test --release --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind --no-run
       - name: Generate the four arms without annotations
         working-directory: engine
         env:
@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           test -z "$(find "$PC57_BLIND_INPUT" -name 'ACC-*.json' -print)"
-          cargo +1.95.0 test --offline --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind blind_context_b2_acc_v2 -- --ignored --exact
+          cargo +1.95.0 test --release --offline --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind blind_context_b2_acc_v2 -- --ignored --exact
       - name: Materialize references only after generation is finished and score
         working-directory: suite
         run: |
@@ -85,6 +85,6 @@ jobs:
             --output "$RUNNER_TEMP/pr57-context-b2-aggregate.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: pr57-context-b2-public-aggregate
+          name: pr57-context-b2-public-aggregate-release
           path: ${{ runner.temp }}/pr57-context-b2-aggregate.json
           if-no-files-found: error
