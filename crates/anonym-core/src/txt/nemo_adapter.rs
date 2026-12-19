@@ -1253,6 +1253,40 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_role_cues_are_bounded_unverified_and_never_resolve_identity() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupContext};
+        use crate::txt::nemo_role_cue_research::inspect_exact_person_role_cues;
+        for (text, expected) in [
+            ("Dominique Vironne, en qualité de témoin, relit. Dominique Vironne, en qualité d’experte, signe.", vec!["témoin", "experte"]),
+            ("Dominique Vironne, en qualité de témoin, relit. Dominique Vironne, en qualité de témoin, signe.", vec![]),
+            ("Dominique Vironne présente la personne en qualité de témoin. Dominique Vironne relit.", vec![]),
+            ("Le greffier rapporte que Dominique Vironne, en qualité de témoin, relit. Dominique Vironne signe.", vec![]),
+            ("« Selon la convocation.\nDominique Vironne, en qualité de témoin, relit. » Dominique Vironne signe.", vec![]),
+            ("M. Dominique Vironne relit. M. Dominique Vironne signe.", vec![]),
+            ("Dominique Vironne, en qualité de représentant de la société, agit. Dominique Vironne signe.", vec![]),
+            ("Dominique Vironne, témoin, relit. Dominique Vironne, experte, signe.", vec![]),
+        ] {
+            let input = text.as_bytes();
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session.detect(input, &mut bare_group_fixture(text, "Dominique Vironne")).unwrap();
+            let before = inspect_exact_person_groups(&session, input, &report).unwrap();
+            let cues = inspect_exact_person_role_cues(&session, input, &report).unwrap();
+            let roles: Vec<_> = cues.iter().map(|cue| cue.role_surface.slice(text).unwrap()).collect();
+            assert_eq!(roles, expected);
+            assert!(cues.iter().all(|cue| cue.person.slice(text).unwrap() == "Dominique Vironne"));
+            let after = inspect_exact_person_groups(&session, input, &report).unwrap();
+            assert!(before == after);
+            if !expected.is_empty() {
+                let [group] = before.as_slice() else { panic!("expected unchanged plausible group") };
+                assert_eq!(group.context, ExactPersonGroupContext::Plausible);
+                assert!(group.vetoes.is_empty());
+                assert_eq!(report.identifier_reviews().len(), 2);
+            }
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
