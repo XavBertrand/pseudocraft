@@ -9,15 +9,16 @@ def check_startup(browser, native, exe, fixture, trace, work, evidence, *, open_
       const btn=[...document.querySelectorAll('button')]
         .find(n=>n.textContent.trim()==='Aperçu avant export');
       const map=document.querySelector('.identity-map');
-      if(!btn || !map || !map.querySelector('[data-export-state=pending]')) return null;
+      const direct=document.querySelector('button.review-preview-action');
+      if(!btn || !direct || !map || !map.querySelector('[data-export-state=pending]')) return null;
       if(arguments[0] !== 'U0' && !document.querySelector('[data-identity-group]')) return null;
       const group=document.querySelector('[data-identity-group]');
-      return {preview_disabled:btn.disabled, pending:true,
+      return {preview_disabled:btn.disabled, direct_export_disabled:direct.disabled, pending:true,
         group_id:group?.getAttribute('data-identity-group') || null,
         experimental:!!document.querySelector('[data-grouped-review]')};
     """, "real UI-1 with pending identities and export gate",trace.mode)
-    if not state['preview_disabled']:
-        raise RuntimeError('UI-1 unresolved review does not block preview')
+    if not state['direct_export_disabled']:
+        raise RuntimeError('UI-1 unresolved review does not block direct export')
     if trace.mode == 'U0':
         if state['experimental'] or state['group_id'] is not None:
             raise RuntimeError('Experimental grouped view visible in U0')
@@ -32,5 +33,6 @@ def check_startup(browser, native, exe, fixture, trace, work, evidence, *, open_
     return dict(mode=trace.mode,stage='unresolved_ui1_import_native',
                 input_sha256=hashlib.sha256(expected).hexdigest(),
                 preview_disabled=state['preview_disabled'],
+                direct_export_disabled=state['direct_export_disabled'],
                 pending=state['pending'],grouped_view=state['experimental'],
                 group_rendered=state['group_id'] is not None)

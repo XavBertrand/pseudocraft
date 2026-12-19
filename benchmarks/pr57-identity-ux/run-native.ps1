@@ -73,7 +73,7 @@ try {
         }
         foreach ($mode in @('U0','U1','U2')) {
             $r = $decision.modes.$mode.first_decision
-            if ($r.selected_protected -ne 4 -or !$r.same_owner -or !$r.remaining_review_blocks_preview -or $r.exported) {
+            if ($r.selected_protected -ne 4 -or !$r.same_owner -or !$r.remaining_review_blocks_direct_export -or $r.exported) {
                 throw 'No exact scope-safe first-decision evidence'
             }
         }
@@ -83,9 +83,9 @@ try {
         $startup = Get-Content -LiteralPath (Join-Path $reportedPath 'startup-smoke.json') -Raw | ConvertFrom-Json
         if ($startup.status -ne 'native_startup_only' -or
             $startup.native_runtime -ne 'webview2' -or !$startup.model_preferences_disabled -or
-            !$startup.modes.U0.preview_disabled -or $startup.modes.U0.grouped_view -or
-            !$startup.modes.U1.preview_disabled -or !$startup.modes.U1.group_rendered -or
-            !$startup.modes.U2.preview_disabled -or !$startup.modes.U2.group_rendered) {
+            !$startup.modes.U0.direct_export_disabled -or $startup.modes.U0.grouped_view -or
+            !$startup.modes.U1.direct_export_disabled -or !$startup.modes.U1.group_rendered -or
+            !$startup.modes.U2.direct_export_disabled -or !$startup.modes.U2.group_rendered) {
             throw 'Incomplete native startup evidence'
         }
         return

@@ -86,11 +86,16 @@ def lucie_first_decision(browser,native,fixture,trace):
     """,'prepared active protection on the four independent ranges',keys)
     if not owners[0] or len(set(owners))!=1:
         raise RuntimeError('Expected one exact owner across pure Lucie subset')
-    preview_disabled=browser.wait_for("""
-      const control=[...document.querySelectorAll('button')]
+    safety=browser.wait_for("""
+      const direct=document.querySelector('button.review-preview-action');
+      const preview=[...document.querySelectorAll('button')]
         .find(n=>n.textContent.trim()==='Aperçu avant export');
-      return !!control && control.disabled;
-    """,'other pending identities still block preview')
+      const map=document.querySelector('.identity-map');
+      return direct?.disabled && !document.querySelector('form#review-export')
+          && map?.querySelector('[data-export-state=pending]')
+          && {direct_export_disabled:true,preview_enabled:!!preview && !preview.disabled};
+    """,'other pending identities remain and direct export is disabled')
     return {'scope':'first_decision_subset','selected_protected':4,
-            'same_owner':True,'remaining_review_blocks_preview':preview_disabled,
+            'same_owner':True,'remaining_review_blocks_direct_export':safety['direct_export_disabled'],
+            'preview_enabled':safety['preview_enabled'],
             'exported':False,'full_comparability':False,'verification_actions':verification_actions}
