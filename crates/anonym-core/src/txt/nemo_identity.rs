@@ -91,7 +91,11 @@ pub(super) fn assign_established_people(
     history: Option<&Dictionary>,
     report: &mut DetectionReport,
 ) {
-    assign_people(text, protected, history, report, false);
+    #[cfg(feature = "identity-diagnostics")]
+    let trial = super::identity_diagnostics::s2_title_refinement_trial_enabled();
+    #[cfg(not(feature = "identity-diagnostics"))]
+    let trial = false;
+    assign_people(text, protected, history, report, trial);
 }
 
 /// R2 research witness only; the product entry point never enables it.
@@ -165,7 +169,9 @@ fn assign_people(
     {
         let Some(mut name) = name(text, item) else {
             #[cfg(feature = "identity-diagnostics")]
-            super::identity_diagnostics::observe_s2_identity_gates(&["not_parsed_as_full_name"]);
+            if !trial_title_refinement {
+                super::identity_diagnostics::observe_s2_identity_gates(&["not_parsed_as_full_name"]);
+            }
             continue;
         };
         #[cfg(feature = "identity-diagnostics")]
@@ -207,7 +213,7 @@ fn assign_people(
         group.sort_by_key(|name| name.original);
         let titles: BTreeSet<_> = group.iter().filter_map(|name| name.title).collect();
         #[cfg(feature = "identity-diagnostics")]
-        {
+        if !trial_title_refinement {
             let ineligible = group.iter().any(|name| !name.eligible);
             let adjacent = group.windows(2).any(|pair| adjacent_distinct(text, &pair[0], &pair[1]));
             for member in &group {

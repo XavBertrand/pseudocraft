@@ -308,6 +308,7 @@ pub struct Trace {
     pub identity_evidence: EvidenceTrace,
     /// Exact joint B1 automatic-person gate failures by mention; no offsets or identities.
     pub s2_identity_primary_gates: BTreeMap<String, usize>,
+    pub s2_title_refinement_trial: bool,
 }
 
 pub(super) fn observe_s2_identity_gates(failures: &[&str]) {
@@ -347,6 +348,24 @@ pub fn capture<R>(run: impl FnOnce() -> R) -> (R, Trace) {
 /// Optional document byte spans restrict raw score detail (not counts).
 /// They do not affect inference, candidate admission, or other trace stages.
 pub fn capture_with_focus<R>(spans: &[ByteSpan], run: impl FnOnce() -> R) -> (R, Trace) {
+    capture_inner(spans, false, run)
+}
+
+/// Experiment-only S2 capture. Existing supported title refinements can
+/// reach the current identity safeguards. Run on a separately seeded session,
+/// never on a production case. Unlike baseline capture, this intentionally
+/// changes R2 admission of the enclosed call. The B1 gate histogram is absent.
+pub fn capture_s2_trial_title_refinement<R>(run: impl FnOnce() -> R) -> (R, Trace) {
+    capture_inner(&[], true, run)
+}
+
+pub(super) fn s2_title_refinement_trial_enabled() -> bool {
+    ACTIVE.with_borrow(|current| {
+        current.as_ref().is_some_and(|capture| capture.trace.s2_title_refinement_trial)
+    })
+}
+
+fn capture_inner<R>(spans: &[ByteSpan], trial: bool, run: impl FnOnce() -> R) -> (R, Trace) {
     struct Restore(Option<Capture>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -355,6 +374,7 @@ pub fn capture_with_focus<R>(spans: &[ByteSpan], run: impl FnOnce() -> R) -> (R,
     }
     let current = Capture {
         focus: spans.iter().copied().take(FOCUS_LIMIT).collect(),
+        trace: Trace { s2_title_refinement_trial: trial, ..Trace::default() },
         ..Capture::default()
     };
     let restore = Restore(ACTIVE.with(|cell| cell.replace(Some(current))));

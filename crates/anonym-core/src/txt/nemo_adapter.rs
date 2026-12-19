@@ -812,6 +812,30 @@ mod tests {
         ), Some(&1));
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_r2_replay_scope_is_opt_in_and_restores_the_baseline() {
+        use crate::txt::identity_diagnostics::{capture, capture_s2_trial_title_refinement};
+        let text = "Mme Élodie Terval a signé.";
+        let process = || {
+            TxtSession::with_seed([42; 32])
+                .detect(text.as_bytes(), &mut s2_fallback(text, &["Mme Élodie Terval"]))
+                .unwrap()
+        };
+        let ((before, experimental, after), baseline) = capture(|| {
+            let before = process();
+            let (experimental, trial) = capture_s2_trial_title_refinement(process);
+            assert!(trial.s2_title_refinement_trial);
+            assert!(trial.s2_identity_primary_gates.is_empty());
+            (before, experimental, process())
+        });
+        assert_eq!(before.identifier_reviews().len(), 1);
+        assert!(experimental.identifier_reviews().is_empty());
+        assert_eq!(after.identifier_reviews().len(), 1);
+        assert_eq!(process().identifier_reviews().len(), 1);
+        assert_eq!(baseline.s2_identity_primary_gates.values().sum::<usize>(), 2);
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
