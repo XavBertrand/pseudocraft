@@ -42,7 +42,7 @@ def load(path):
     return json.loads(path.read_bytes(),object_pairs_hook=unique)
 
 def observe_live(observer):
-    module_path=a.observer/"tools/legal-nr-observation/preflight.py"
+    module_path=observer/"tools/legal-nr-observation/preflight.py"
     spec=importlib.util.spec_from_file_location("preflight_observer",module_path)
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
