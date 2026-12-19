@@ -1,0 +1,62 @@
+name: PR57 · frozen native and Rust stage census
+on:
+  push:
+    branches: [research/pr57-identity-resolver]
+    paths: ['.github/workflows/pr57-native-stage-audit.yml', 'benchmarks/pr57-native-stage-audit/**']
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PIN_ORG: 798a3e52586420976648dfd067cfbeb0b63957d8
+      PIN_SUITE: af314c70641fdfc0970a9b4baa638ed887e3d96d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          ref: ${{ env.PIN_SUITE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: engine
+          ref: ${{ env.PIN_ORG }}
+          persist-credentials: false
+      - name: Verify the three experiment revisions and stage sealed public inputs
+        run: |
+          set -euo pipefail
+          test "$(git -C suite rev-parse HEAD)" = "$PIN_SUITE"
+          test "$(git -C engine rev-parse HEAD)" = "$PIN_ORG"
+          staged=$(mktemp -d "$RUNNER_TEMP/context-stage.XXXXXX")
+          trap 'rm -rf -- "$staged"' EXIT
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$staged/corpus"
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$staged/corpus"
+          mkdir -p "$RUNNER_TEMP/context-blind/texts"
+          cp "$staged"/corpus/ACC-*.txt "$RUNNER_TEMP/context-blind/texts/"
+          gzip -dc suite/benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$RUNNER_TEMP/context-blind/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$RUNNER_TEMP/context-blind/s2-acceptance-v2.json" | sha256sum -c
+      - name: Build and execute blinded matched arms on the same runner
+        env:
+          PC57_BLIND_INPUT: ${{ runner.temp }}/context-blind
+        run: |
+          set -euo pipefail
+          test -z "$(find "$PC57_BLIND_INPUT" -name 'ACC-*.json' -print)"
+          rustup toolchain install 1.95.0 --profile minimal
+          lscpu | grep -E '^Model name:|^CPU\(s\):' || true
+          cp harness/benchmarks/pr57-native-stage-audit/blind.rs engine/crates/anonym-core/tests/pr57_org_blind.rs
+          export PC57_BLIND_OUTPUT="$RUNNER_TEMP/organization-blind.json"
+          (cd engine && cargo +1.95.0 test --locked --release -p anonym-core \
+            --features identity-diagnostics,serde_json/float_roundtrip --test pr57_org_blind \
+            blind_native_stage_audit -- --ignored --exact)
+      - name: Show aggregate counts only
+        run: cat "$RUNNER_TEMP/organization-blind.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pr57-native-stage-audit-aggregate
+          path: ${{ runner.temp }}/organization-blind.json
+          if-no-files-found: error
