@@ -42,7 +42,7 @@ jobs:
           if ((git hash-object -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator blob mismatch' }
           $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
           python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import pathlib; p=pathlib.Path('$f'); b=p.read_bytes(); import hashlib; h=hashlib.sha256(b).hexdigest(); assert b != m['generate'](b,h); assert p.read_bytes()==b"
-          python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import hashlib; b=b'genuinely different synthetic input'; h=hashlib.sha256(b).hexdigest(); exec('for data, digest in [(b, chr(48)*64), (b,h)]:\n try: m['generate'](data,digest)\n except ValueError: continue\n raise AssertionError(chr(33))')"
+          python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import hashlib; fn=m.get('generate'); b=b'genuinely different synthetic input'; h=hashlib.sha256(b).hexdigest(); exec('for data, digest in [(b, chr(48)*64), (b,h)]:\n try: fn(data,digest)\n except ValueError: continue\n raise AssertionError(chr(33))')"
           $stage = Join-Path $env:RUNNER_TEMP 'native_acceptance_observed.rs'
           python -B observer/benchmarks/legal-observational/stage_v2_observer.py --frozen-source $f --frozen-sha256 $hash --out $stage
           $dest = 'engine/apps/desktop/src-tauri/src/experimental/native_acceptance_observed.rs'
