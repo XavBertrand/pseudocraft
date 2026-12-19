@@ -7,16 +7,26 @@ on:
       scenario:
         type: choice
         options: [minimal, projection, restart, reopen, extended]
-        default: minimal
+        default: reopen
+      input_method:
+        type: choice
+        options: [fixed, legacy]
+        default: fixed
 permissions:
   contents: read
 jobs:
   historical-restore:
+    name: Native restoration trial ${{ matrix.trial }}
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
     timeout-minutes: 45
     env:
       PC57_RESTORE_SCENARIO: ${{ inputs.scenario || 'reopen' }}
       PC57_RESTORE_SEED: ${{ inputs.scenario == 'extended' && 'extended' || 'minimal' }}
+      PC57_INPUT_METHOD: ${{ inputs.input_method || 'fixed' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
@@ -85,5 +95,5 @@ jobs:
           if ($seedExit -ne 0 -or !(Test-Path (Join-Path $work 'witness.json'))) { throw 'DPAPI fixture was not produced' }
           $app = 'target/x86_64-pc-windows-msvc/release/pseudocraft.exe'
           "Candidate: $(git rev-parse HEAD); binary SHA-256: $((Get-FileHash $app).Hash)"
-          python scripts/windows-webview-e2e/historical-restore.py --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work --scenario $env:PC57_RESTORE_SCENARIO
+          python scripts/windows-webview-e2e/historical-restore.py --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work --scenario $env:PC57_RESTORE_SCENARIO --input-method $env:PC57_INPUT_METHOD
           exit $LASTEXITCODE

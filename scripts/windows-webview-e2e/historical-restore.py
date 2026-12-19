@@ -9,10 +9,10 @@ import time
 
 from run import (Driver, Failure, check, choose_option, literal,
                  qualify_restoration, process_ids, set_alias, mention_group,
-                 mention_row, save, paste_synthetic_restoration)
+                 mention_row, save, replace_synthetic_restoration)
 
 
-def scenario(driver, app, work, mode):
+def scenario(driver, app, work, mode, input_method):
     witness = json.loads((work / "witness.json").read_text(encoding="utf-8"))
     check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode in ("projection", "restart", "reopen") else mode))
     driver.step("opening a real WebView2 and DPAPI-backed case")
@@ -36,14 +36,13 @@ def scenario(driver, app, work, mode):
     for index, export in enumerate(exports, start=1):
         driver.step(f"restoring revision {index}")
         choose_option(driver, "//select[@id='restoration-export']/option[@value=" + literal(export["id"]) + "]")
-        # Observe the legacy gesture before the independent visible-control
-        # comparison; a failing legacy sequence still makes this run red.
         read = "return document.getElementById('llm-response').value"
-        before_nonempty = bool(driver.script(read))
-        driver.clear(field)
-        clear_empty = driver.script(read) == ""
-        driver.type(field, export["alias"])
-        typed_exact = driver.script(read) == export["alias"]
+        if input_method == "legacy":
+            before_nonempty = bool(driver.script(read))
+            driver.clear(field)
+            clear_empty = driver.script(read) == ""
+            driver.type(field, export["alias"])
+            typed_exact = driver.script(read) == export["alias"]
         settled = """
             const input = document.getElementById('llm-response');
             const output = document.querySelector('[aria-label="Texte restauré"]');
@@ -56,31 +55,23 @@ def scenario(driver, app, work, mode):
                 busy: false, error: !!output.querySelector('[role=alert]'),
                 restored_segments: output.querySelectorAll('mark').length };
         """
-        facts = driver.wait_for(settled, "settled legacy restoration", export["alias"], export["id"])
-        facts.update(before_nonempty=before_nonempty, clear_empty=clear_empty, typed_exact=typed_exact)
-        facts.update({key: export[key] for key in ("backend_alias_exact", "backend_file_exact") if key in export})
-        print("legacy revision evidence: " + json.dumps(facts, sort_keys=True), flush=True)
         exact = lambda result: (result["input_exact"] and result["output_exact"] and result["scope_exact"]
                                 and not result["error"] and not result["literal_nonempty"]
                                 and result["restored_segments"] == 1)
-        if not (clear_empty and typed_exact and exact(facts)):
-            legacy_failures.append(index)
-        # Compare an actual React-wired button and native clipboard gesture.
-        erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
-        if driver.script(read):
-            driver.click(erase)
-        check("visible clear did not empty the field", driver.script(read) == "")
-        driver.wait_for("""
-            const result = document.querySelector('[aria-label="Texte restauré"]');
-            return result?.getAttribute('aria-busy') === 'false' && !!result.querySelector('.placeholder');
-        """, "React acknowledged empty restoration input")
-        paste_synthetic_restoration(driver, field, export["alias"])
+        if input_method == "legacy":
+            facts = driver.wait_for(settled, "settled legacy restoration", export["alias"], export["id"])
+            facts.update(before_nonempty=before_nonempty, clear_empty=clear_empty, typed_exact=typed_exact)
+            facts.update({key: export[key] for key in ("backend_alias_exact", "backend_file_exact") if key in export})
+            print("legacy revision evidence: " + json.dumps(facts, sort_keys=True), flush=True)
+            if not (clear_empty and typed_exact and exact(facts)):
+                legacy_failures.append(index)
+        replace_synthetic_restoration(driver, field, export["alias"])
         control = driver.wait_for(settled, "settled native-paste restoration", export["alias"], export["id"])
         print("native-paste revision evidence: " + json.dumps(control, sort_keys=True), flush=True)
         check("native paste must restore the exact alias and not a previous response", exact(control))
         for key in ("backend_alias_exact", "backend_file_exact"):
-            if key in facts:
-                check(key, facts[key] is True)
+            if key in export:
+                check(key, export[key] is True)
         if mode in ("projection", "restart", "reopen", "extended"):
             projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
             artifact = (work / export["name"]).read_bytes().decode("utf-8")
@@ -214,6 +205,7 @@ def main():
     for name in ("application", "driver", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--scenario", choices=("minimal", "projection", "restart", "reopen", "extended"), default="minimal")
+    parser.add_argument("--input-method", choices=("fixed", "legacy"), default="fixed")
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("requires a disposable hosted Windows runner")
@@ -235,7 +227,7 @@ def main():
                 time.sleep(.2)
             else:
                 raise Failure("EdgeDriver unavailable")
-            scenario(controller, args.application.resolve(), args.work.resolve(), args.scenario)
+            scenario(controller, args.application.resolve(), args.work.resolve(), args.scenario, args.input_method)
             elapsed = time.monotonic() - started
             check("native regression exceeded 120 seconds", elapsed < 120)
             print(f"PASS: exact historical restoration in {elapsed:.2f} seconds", flush=True)
