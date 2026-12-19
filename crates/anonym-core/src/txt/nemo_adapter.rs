@@ -291,13 +291,28 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
     let Ok(surface) = span.slice(text) else {
         return false;
     };
-    if !restoration_boundary(text, span.start, span.end)
-        || surface
-            .chars()
-            .any(|c| !c.is_lowercase() && !matches!(c, ' ' | '\u{00a0}' | '\u{202f}') && c != '-')
-    {
+    if !restoration_boundary(text, span.start, span.end) || surface.trim() != surface {
         return false;
     }
+    let before = &text[..span.start];
+    let after = text[span.end..].trim_start_matches([' ', '\u{00a0}', '\u{202f}']);
+    let role_field = category == Category::Person
+        && super::rules::professional_role_field(before)
+        && (after.is_empty() || after.starts_with(['\r', '\n', '\t', ';', '|', '.']));
+    let lexical_surface = surface
+        .strip_prefix("L’")
+        .or_else(|| surface.strip_prefix("L'"))
+        .unwrap_or(surface);
+    if lexical_surface.chars().any(|c| {
+        !(if role_field {
+            c.is_alphabetic()
+        } else {
+            c.is_lowercase()
+        }) && !matches!(c, ' ' | '\u{00a0}' | '\u{202f}' | '-' | '\'' | '’')
+    }) {
+        return false;
+    }
+    let normalized = super::surface::canonical(surface);
     let is_determiner = |word: &str| {
         matches!(
             word,
@@ -326,29 +341,42 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
                 | "leur"
         )
     };
-    if surface.trim() != surface {
-        return false;
-    }
-    let mut words = surface.split_whitespace();
+    let mut words = normalized.split_whitespace();
     let Some(first) = words.next() else {
         return false;
     };
+    let starts_with_elided_article = |prefix: &str| {
+        let Some(stem) = prefix
+            .strip_suffix("l'")
+            .or_else(|| prefix.strip_suffix("L'"))
+            .or_else(|| prefix.strip_suffix("l’"))
+            .or_else(|| prefix.strip_suffix("L’"))
+        else {
+            return false;
+        };
+        !stem.ends_with(char::is_alphabetic)
+    };
     let role = if is_determiner(first) {
         words.collect::<Vec<_>>().join(" ")
+    } else if let Some(body) = normalized.strip_prefix("l'") {
+        body.split_whitespace().collect::<Vec<_>>().join(" ")
     } else {
-        // Require an immediately adjacent determiner; never bridge a
-        // paragraph or consume punctuation from the source.
-        let prefix = &text[..span.start];
-        let before = prefix.trim_end_matches([' ', '\u{00a0}', '\u{202f}']);
-        let determiner = before
+        let trimmed = before.trim_end_matches([' ', '\u{00a0}', '\u{202f}']);
+        let determiner = trimmed
             .rsplit(|c: char| !c.is_alphabetic())
             .next()
             .unwrap_or_default();
-        if prefix == before || !is_determiner(&determiner.to_lowercase()) {
+        if !role_field
+            && !starts_with_elided_article(before)
+            && (before == trimmed || !is_determiner(&determiner.to_lowercase()))
+        {
             return false;
         }
-        surface.split_whitespace().collect::<Vec<_>>().join(" ")
+        normalized.split_whitespace().collect::<Vec<_>>().join(" ")
     };
+    if role_field && super::rules::generic_professional_role(&role, before) {
+        return true;
+    }
     if category == Category::Organization {
         return matches!(
             role.as_str(),
@@ -357,6 +385,10 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
                 | "services de police"
                 | "centre de médiation"
                 | "équipe pédagogique"
+                | "service social"
+                | "services sociaux"
+                | "service médico-social"
+                | "services médico-sociaux"
         );
     }
     category == Category::Person
@@ -389,6 +421,8 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
                 | "assistantes sociales"
                 | "enseignant"
                 | "enseignants"
+                | "enseignante"
+                | "enseignantes"
                 | "équipe pédagogique"
                 | "psychologue"
                 | "psychologues"
@@ -400,6 +434,30 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
                 | "infirmière"
                 | "médiatrice"
                 | "médiatrices"
+                | "médiateur"
+                | "médiateurs"
+                | "infirmier"
+                | "infirmiers"
+                | "infirmières"
+                | "professionnel de santé"
+                | "professionnels de santé"
+                | "greffier"
+                | "greffière"
+                | "huissier"
+                | "commissaire de justice"
+                | "assistants sociaux"
+                | "chef d'établissement"
+                | "cheffe d'établissement"
+                | "proviseur"
+                | "proviseure"
+                | "proviseur adjoint"
+                | "proviseure adjointe"
+                | "conseiller principal d'éducation"
+                | "conseillère principale d'éducation"
+                | "collégien"
+                | "collégienne"
+                | "adolescent"
+                | "adolescente"
         )
 }
 
@@ -910,6 +968,127 @@ mod tests {
         assert!(!written.contains("Éloi Terval"));
         assert!(!written.contains("eloi@example.org"));
         assert_eq!(result.restore(written).plain_text.as_bytes(), bytes);
+    }
+
+    #[test]
+    fn s2_preserves_bounded_case_roles_and_generic_services_without_clearing_real_entities() {
+        for (text, value, category, expected) in [
+            (
+                "L’enseignante est entendue.",
+                "enseignante",
+                Category::Person,
+                true,
+            ),
+            (
+                "L’équipe pédagogique répond.",
+                "L’équipe pédagogique",
+                Category::Organization,
+                true,
+            ),
+            (
+                "Les services médico-sociaux répondent.",
+                "services médico-sociaux",
+                Category::Organization,
+                true,
+            ),
+            (
+                "Fonction : Greffière\r\n",
+                "Greffière",
+                Category::Person,
+                true,
+            ),
+            (
+                "Fonction : Greffière Pauline Arveil\r\n",
+                "Greffière Pauline Arveil",
+                Category::Person,
+                false,
+            ),
+            (
+                "Fonction : Greffière Pauline Arveil\r\n",
+                "Greffière",
+                Category::Person,
+                false,
+            ),
+            ("Mme Adjointe signe.", "Adjointe", Category::Person, false),
+            (
+                "Le centre de médiation Arveil ouvre.",
+                "centre de médiation Arveil",
+                Category::Organization,
+                false,
+            ),
+            (
+                "L'enseignante Aline signe.",
+                "enseignante Aline",
+                Category::Person,
+                false,
+            ),
+            (
+                "Un médecin traitant répond.",
+                "médecin traitant",
+                Category::SensitiveData,
+                false,
+            ),
+            (
+                "Fonction : Médecin\n",
+                "Médecin",
+                Category::Organization,
+                false,
+            ),
+            ("Le\nmédecin signe.", "médecin", Category::Person, false),
+            ("Profession : Médecin\n", "Médecin", Category::Person, true),
+            (
+                "L'adolescente est retenue.",
+                "adolescente",
+                Category::Person,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                generic_role_surface(
+                    text,
+                    interval(&entity(text, value, "person_name")),
+                    category
+                ),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn s2_role_forms_preserve_real_names_and_independent_contacts_at_export() {
+        let text = concat!(
+            "Fonction : Greffière\r\n",
+            "L’enseignante répond aux services médico-sociaux. ",
+            "Mme Alice Terval envoie un courriel à alice@example.invalid."
+        );
+        let bytes = text.as_bytes();
+        let mut engine = s2_fallback(text, &["Greffière", "enseignante", "Alice Terval"]);
+        let output = engine.0.as_mut().unwrap();
+        output.entities.push(NemoEntity {
+            source: "fallback".to_owned(),
+            ..entity(text, "services médico-sociaux", "organization_name")
+        });
+        output.entities.sort_by_key(|row| row.start);
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session.detect(bytes, &mut engine).unwrap();
+        assert!(report.identifier_reviews().is_empty());
+        assert_eq!(
+            report
+                .nemo_product_observations
+                .iter()
+                .filter(|row| { row.disposition == NemoDisposition::PreservedGenericNominalRole })
+                .count(),
+            3,
+        );
+        let result = session.rewrite(bytes, report).unwrap();
+        let rendered = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(rendered.starts_with(
+            "Fonction : Greffière\r\nL’enseignante répond aux services médico-sociaux."
+        ));
+        assert!(!rendered.contains("Alice Terval"));
+        assert!(!rendered.contains("alice@example.invalid"));
+        assert_eq!(result.restore(rendered).plain_text.as_bytes(), bytes);
     }
 
     #[test]
