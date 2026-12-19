@@ -1,0 +1,22 @@
+name: PR57 frozen identity stage contract
+on:
+  push:
+    branches: [research/pr57-identity-stage-contract]
+    paths: ['.github/workflows/pr57-identity-stage-contract.yml','crates/anonym-core/tests/pr57_identity_stage_contract.rs']
+permissions:
+  contents: read
+jobs:
+  frozen-synthetic-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          test -z "$(git diff 0ffd0511464133e0e5d624ef0c43ecaac0d62c23 HEAD -- crates/anonym-core/src crates/anonym-core/Cargo.toml Cargo.lock)"
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --test pr57_identity_stage_contract --no-run
+          cargo +1.95.0 test --offline --locked -p anonym-core --test pr57_identity_stage_contract
