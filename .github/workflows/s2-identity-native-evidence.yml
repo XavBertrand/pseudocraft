@@ -1,0 +1,57 @@
+name: S2 · research native evidence and preservation
+on:
+  push:
+    branches: [research/s2-identity-native-evidence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-title-trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PIN: 0ffd0511464133e0e5d624ef0c43ecaac0d62c23
+      PSEUDOCRAFT_IDENTITY_AUDIT_REVISION: 0ffd0511464133e0e5d624ef0c43ecaac0d62c23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PIN }}
+          path: engine
+          persist-credentials: false
+      - name: Materialize only the pinned public ACC V2 captures
+        env:
+          PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/identity-preserve-native
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          mkdir -p "$PSEUDOCRAFT_IDENTITY_REPLAY"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$PSEUDOCRAFT_IDENTITY_REPLAY/corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$PSEUDOCRAFT_IDENTITY_REPLAY/corpus"
+          gzip -dc benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$PSEUDOCRAFT_IDENTITY_REPLAY/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$PSEUDOCRAFT_IDENTITY_REPLAY/s2-acceptance-v2.json" | sha256sum -c
+          cp benchmarks/identity-oracle/identity_preserve_native.rs ../engine/crates/anonym-core/tests/
+      - name: Compile the isolated diagnostic crate without neuron runtime
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PIN"
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preserve_native --no-run
+      - name: Replay pinned B1 and measure native and preservation evidence
+        env:
+          PSEUDOCRAFT_IDENTITY_REPLAY: ${{ runner.temp }}/identity-preserve-native
+          PSEUDOCRAFT_IDENTITY_AUDIT_OUTPUT: ${{ runner.temp }}/identity-preserve-native-result.json
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preserve_native
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test identity_preserve_native pinned_public_preserve_native_audit -- --ignored --exact
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s2-identity-preserve-native-public
+          path: ${{ runner.temp }}/identity-preserve-native-result.json
+          if-no-files-found: error
