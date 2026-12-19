@@ -1,0 +1,126 @@
+import { useState } from "react";
+import type { GroupedReview, ManualSpan, SuggestedReviewAlias } from "../types/workspace";
+
+type Range = Pick<ManualSpan, "start" | "end">;
+type Visible = { before: string; mention: string; after: string };
+type Props = {
+  groups: GroupedReview[];
+  disabled: boolean;
+  canUse(span: Range): boolean;
+  context(span: Range): Visible;
+  focus(span: Range): void;
+  prepare(group: number, spans: Range[], detached: boolean, expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  undo?(): void;
+  english: boolean;
+};
+
+const key = (span: Range) => span.start + ":" + span.end;
+const messages: Record<string, [string, string]> = {
+  NonExactNativeRange: ["Bornes natives incertaines", "Uncertain native bounds"],
+  BoundaryOrProtection: ["Bornes ou protection concurrente", "Boundary or competing protection"],
+  OverlappingReview: ["Plages de revue superposées", "Overlapping review spans"],
+  CompetingDecision: ["Décision d’identité concurrente", "Competing identity decision"],
+  ConflictingCivilTitles: ["Civilités contradictoires", "Conflicting honorifics"],
+  ExplicitCoordination: ["Coordination explicite de mentions", "Explicit mention coordination"],
+  ActivePeerSameGraphy: ["Une mention identique est déjà active", "A matching spelling is already active"],
+  TooFewEligible: ["Pas assez de mentions éligibles", "Not enough eligible mentions"],
+};
+
+export function GroupedIdentityReview(props: Props) {
+  const { groups, disabled, english, undo } = props;
+  const [open, setOpen] = useState<number>();
+  const tr = (fr: string, en: string) => english ? en : fr;
+  return <section data-grouped-review aria-label={tr("Identités candidates", "Identity candidates")}>
+    <h3>{tr("Identités candidates", "Identity candidates")}</h3>
+    <p>{tr("Une graphie commune ne prouve pas une identité. Vérifiez les contextes avant de confirmer.",
+      "A common spelling does not prove identity. Check the contexts before confirming.")}</p>
+    {undo && <button type="button" className="button" data-group-undo disabled={disabled}
+      onClick={undo}>{tr("Annuler la dernière modification", "Undo last edit")}</button>}
+    {groups.map(group => <Candidate key={group.id} group={group} {...props} open={open === group.id}
+      onToggle={() => setOpen(open === group.id ? undefined : group.id)} />)}
+  </section>;
+}
+
+function Candidate({ group, disabled, canUse, context, focus, prepare, english, open, onToggle }:
+  Props & { group: GroupedReview; open: boolean; onToggle(): void }) {
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [alias, setAlias] = useState<{ scope: string; value: SuggestedReviewAlias }>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const tr = (fr: string, en: string) => english ? en : fr;
+  const possible = group.members.filter(m => !m.vetoes.length && canUse(m.span));
+  const kept = possible.filter(m => !excluded.includes(key(m.span))).map(m => m.span);
+  const detached = possible.filter(m => excluded.includes(key(m.span))).map(m => m.span);
+  const variants = new Set(group.members.map(m => context(m.span).mention));
+  const reasons = (codes: string[]) => codes.map(code => messages[code]?.[english ? 1 : 0]
+    ?? tr("Indice à vérifier", "Evidence needs review")).join(" · ");
+  const eligible = !group.vetoes.length;
+  const actions = [
+    { rows: kept, detached: false, allowed: kept.length >= 2 },
+    { rows: detached, detached: true, allowed: detached.length > 0 && detached.length < group.members.length },
+  ];
+  async function act(rows: Range[], isDetached: boolean, previous?: string) {
+    if (pending || disabled || !eligible) return;
+    setError(false);
+    setPending(true);
+    try {
+      const value = await prepare(group.id, rows, isDetached, previous);
+      setAlias({ scope: rows.map(key).join(","), value });
+      if (previous !== undefined) setConfirmed(true);
+    } catch { setAlias(undefined); setError(true); }
+    finally { setPending(false); }
+  }
+  return <article className="review-card" data-identity-group={group.id}>
+    <button type="button" className="button" data-group-toggle disabled={disabled || pending}
+      aria-expanded={open} onClick={onToggle}>
+      {Array.from(variants)[0]} · {group.members.length} {tr("occurrences", "occurrences")} · {variants.size} {tr("graphies", "spellings")}
+    </button>
+    <p>{eligible ? tr("Identité plausible, à confirmer", "Plausible identity, confirmation required")
+      : tr("Identité ambiguë : traiter les occurrences séparément", "Ambiguous identity: review occurrences separately")}</p>
+    {group.vetoes.length > 0 && <p role="status">{reasons(group.vetoes)}</p>}
+    {open && <>
+      <p data-group-count={group.members.length}>{possible.length} {tr("encore en attente", "still pending")} · {kept.length} {tr("sélectionnées", "selected")}</p>
+      <ol style={{ maxHeight: "24rem", overflowY: "auto" }} data-group-context-scroll tabIndex={0}
+        aria-label={tr("Contextes des occurrences", "Occurrence contexts")}>
+        {group.members.map(({ span, vetoes }) => {
+          const id = key(span);
+          const visible = context(span);
+          const candidate = eligible && vetoes.length === 0 && canUse(span);
+          return <li key={id}>
+            <blockquote data-group-context={id}>
+              {visible.before}<mark>{visible.mention}</mark>{visible.after}
+            </blockquote>
+            <label><input type="checkbox" data-group-member={id} disabled={!candidate || disabled || pending}
+              checked={candidate && !excluded.includes(id)}
+              onChange={event => {
+                setAlias(undefined); setConfirmed(false);
+                setExcluded(event.target.checked ? excluded.filter(x => x !== id) : [...excluded, id]);
+              }} />{tr("Inclure cette occurrence", "Include this occurrence")}</label>
+            {" "}<button type="button" className="button" data-group-navigate disabled={disabled || pending}
+              onClick={() => focus(span)}>{tr("Voir dans le texte", "Show in source")}</button>
+            {vetoes.length > 0 && <p>{reasons(vetoes)}</p>}
+          </li>;
+        })}
+      </ol>
+      {confirmed && <p role="status">{tr("Choix ajouté à la revue. Aucun export effectué.", "Choice staged for review. No export was made.")}</p>}
+      {actions.filter(action => action.allowed && eligible).map(action => {
+        const scope = action.rows.map(key).join(",");
+        const ready = alias?.scope === scope ? alias.value : undefined;
+        return <div key={String(action.detached)}>
+          {ready && <p data-group-alias>{tr("Pseudonyme proposé :", "Proposed alias:")} <strong>{ready.rendered}</strong></p>}
+          <button type="button" className="button" disabled={disabled || pending}
+            {...(action.detached ? { "data-group-detached": true } : ready ? { "data-group-confirm": true } : { "data-group-preview": true })}
+            onClick={() => void act(action.rows, action.detached, ready?.alias)}>
+            {action.detached
+              ? ready ? tr("Confirmer une autre identité pour le retrait", "Confirm a different identity for detached mentions")
+                : tr("Préparer une autre identité pour le retrait", "Prepare a different identity for detached mentions")
+              : ready ? tr("Confirmer les occurrences sélectionnées", "Confirm selected occurrences")
+                : tr("Voir le pseudonyme proposé", "Show proposed alias")}
+          </button>
+        </div>;
+      })}
+      {error && <p role="alert">{tr("Proposition périmée ou non valide. Aucun choix n’a été appliqué.", "Stale or invalid proposal. No decision was applied.")}</p>}
+    </>}
+  </article>;
+}

@@ -695,6 +695,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     augmentationEnabled={draft.detectionEngine !== "nemo" && model.contextual?.augmentation_enabled === true}
     validatorEnabled={draft.detectionEngine !== "nemo" && model.contextual?.contextual_enabled === true}
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
+    onSuggestGroupAlias={backend.suggestGroupAlias ? (groupId, spans, detached, currentAliases, expectedAlias) =>
+      backend.suggestGroupAlias!(draft.selection, draft.token, groupId, spans, detached, currentAliases, expectedAlias) : undefined}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :

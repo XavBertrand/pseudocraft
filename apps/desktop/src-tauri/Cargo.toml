@@ -9,6 +9,7 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
+research-grouped-review = ["experimental"]
 experimental = ["dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 
 s2-portable = ["experimental", "anonym-core/nemo-live-s2", "anonym-service/s2-storage"]

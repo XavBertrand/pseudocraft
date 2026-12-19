@@ -1,0 +1,25 @@
+name: Research grouped review · React contracts
+on:
+  push:
+    branches: [research/pr57-grouped-review-ux]
+    paths: ["apps/desktop/src/**", ".github/workflows/research-grouped-review-ui.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  react:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm test -- src/components/GroupedIdentityReview.test.tsx src/components/IdentityDirectEditing.test.tsx src/components/IdentityExportMap.test.tsx
+      - run: npm run build

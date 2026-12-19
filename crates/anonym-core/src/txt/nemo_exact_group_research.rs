@@ -48,7 +48,8 @@ fn bounded_full_name(surface: &str) -> bool {
     })
 }
 
-fn propose(
+/// Prepared immutable review snapshot; a proposal still authorizes nothing.
+pub fn exact_person_groups_in_prepared_review(
     text: &str,
     report: &DetectionReport,
     plan: &ReviewPlan,
@@ -65,6 +66,9 @@ fn propose(
             && row.disposition == NemoDisposition::ReviewRequired
     }).map(|row| ByteSpan { start: row.raw.start, end: row.raw.end }).collect();
     let pending = &report.identifier_reviews;
+    if plan.pending.len() != pending.len() {
+        return Err(TxtError::StaleReport);
+    }
     let contradictions = incompatible_full_names(text, pending);
     let active_names: BTreeSet<_> = report.entities.iter().filter(|item| item.category == Category::Person)
         .filter_map(|item| item.span.slice(text).ok()).collect();
@@ -137,7 +141,7 @@ pub fn inspect_exact_person_groups(
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    propose(text, &staged, &plan)
+    exact_person_groups_in_prepared_review(text, &staged, &plan)
 }
 
 /// A single explicit human confirmation of the precisely selected subset.
@@ -155,7 +159,7 @@ pub fn confirm_exact_person_group(
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    if !propose(text, &staged, &plan)?.contains(proposal) {
+    if !exact_person_groups_in_prepared_review(text, &staged, &plan)?.contains(proposal) {
         return Err(StaleReport);
     }
     if !proposal.vetoes.is_empty() || selected.len() < 2 {
