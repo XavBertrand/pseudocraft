@@ -1,0 +1,619 @@
+{
+  "capture_cohort_excess": 464,
+  "capture_sha256": "ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9",
+  "documents": {
+    "ACC-01": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 1,
+      "b1_disposition_all_exact": {
+        "automatic_pure_anchor": 33,
+        "pending_nominal": 128
+      },
+      "b1_disposition_excess_only": {
+        "automatic_pure_anchor": 32,
+        "pending_nominal": 108
+      },
+      "b1_excess_detail": {
+        "automatic_pure_anchor": {
+          "identical_to_representative": 32,
+          "known_pure_b1_anchor": 32,
+          "native_tag:accepted": 32
+        },
+        "pending_nominal": {
+          "different_from_representative": 34,
+          "identical_to_representative": 74,
+          "known_pure_b1_anchor": 24,
+          "native_tag:review_required": 108,
+          "no_candidates_offered": 108,
+          "no_compatible_candidate": 108,
+          "no_known_pure_b1_anchor": 84
+        }
+      },
+      "capture_cohort_excess": 140,
+      "capture_exact_known": 161,
+      "capture_exact_owners": 21,
+      "explicit_preserve_only_pending_by_generator_nature": {
+        "business_preserve_unclassified": 3,
+        "department_code": 12,
+        "procedural_piece_or_reference": 32
+      },
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 88,
+          "b1_baseline_pending_rows": 208,
+          "b1_candidate_confirmation_groups": 24,
+          "b1_pending_rows_in_confirmation_groups": 112,
+          "groups": 25,
+          "possible_links_beyond_one_representative": 120,
+          "remaining_actions_lower_bound": 120,
+          "rows_in_consistent_groups": 145,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 14
+        },
+        "O2": {
+          "actions_avoided_theoretical": 88,
+          "b1_baseline_pending_rows": 208,
+          "b1_candidate_confirmation_groups": 24,
+          "b1_pending_rows_in_confirmation_groups": 112,
+          "groups": 25,
+          "possible_links_beyond_one_representative": 120,
+          "remaining_actions_lower_bound": 120,
+          "rows_in_consistent_groups": 145,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 14
+        },
+        "O3": {
+          "actions_avoided_theoretical": 95,
+          "b1_baseline_pending_rows": 208,
+          "b1_candidate_confirmation_groups": 18,
+          "b1_pending_rows_in_confirmation_groups": 113,
+          "groups": 18,
+          "possible_links_beyond_one_representative": 128,
+          "remaining_actions_lower_bound": 113,
+          "rows_in_consistent_groups": 146,
+          "singletons": 1,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 14
+        },
+        "O4": {
+          "actions_avoided_theoretical": 107,
+          "b1_baseline_pending_rows": 208,
+          "b1_candidate_confirmation_groups": 20,
+          "b1_pending_rows_in_confirmation_groups": 127,
+          "groups": 20,
+          "possible_links_beyond_one_representative": 140,
+          "remaining_actions_lower_bound": 101,
+          "rows_in_consistent_groups": 160,
+          "singletons": 1,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 107,
+          "b1_pending_outside_eligible_exact_cohort": 80,
+          "b1_total_pending_without_reclassification": 208,
+          "nominal_rows_eligible": 128,
+          "proven_pure_anchor_available": 1,
+          "remaining_actions_lower_bound": 101,
+          "requires_creation_or_separately_proven_anchor": 20,
+          "theoretical_group_interventions": 21
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    },
+    "ACC-02": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 1,
+      "b1_disposition_all_exact": {
+        "pending_nominal": 267
+      },
+      "b1_disposition_excess_only": {
+        "pending_nominal": 242
+      },
+      "b1_excess_detail": {
+        "pending_nominal": {
+          "different_from_representative": 59,
+          "identical_to_representative": 183,
+          "native_tag:review_required": 242,
+          "no_candidates_offered": 242,
+          "no_compatible_candidate": 242,
+          "no_known_pure_b1_anchor": 242
+        }
+      },
+      "capture_cohort_excess": 242,
+      "capture_exact_known": 267,
+      "capture_exact_owners": 25,
+      "explicit_preserve_only_pending_by_generator_nature": {
+        "business_preserve_unclassified": 2,
+        "department_code": 22,
+        "procedural_piece_or_reference": 29
+      },
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 209,
+          "b1_baseline_pending_rows": 360,
+          "b1_candidate_confirmation_groups": 31,
+          "b1_pending_rows_in_confirmation_groups": 240,
+          "groups": 31,
+          "possible_links_beyond_one_representative": 209,
+          "remaining_actions_lower_bound": 151,
+          "rows_in_consistent_groups": 240,
+          "singletons": 11,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 17
+        },
+        "O2": {
+          "actions_avoided_theoretical": 209,
+          "b1_baseline_pending_rows": 360,
+          "b1_candidate_confirmation_groups": 31,
+          "b1_pending_rows_in_confirmation_groups": 240,
+          "groups": 31,
+          "possible_links_beyond_one_representative": 209,
+          "remaining_actions_lower_bound": 151,
+          "rows_in_consistent_groups": 240,
+          "singletons": 11,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 17
+        },
+        "O3": {
+          "actions_avoided_theoretical": 218,
+          "b1_baseline_pending_rows": 360,
+          "b1_candidate_confirmation_groups": 21,
+          "b1_pending_rows_in_confirmation_groups": 239,
+          "groups": 21,
+          "possible_links_beyond_one_representative": 218,
+          "remaining_actions_lower_bound": 142,
+          "rows_in_consistent_groups": 239,
+          "singletons": 7,
+          "structural_multiple_anchors_rows": 4,
+          "veto_buckets": 1,
+          "veto_rows": 18
+        },
+        "O4": {
+          "actions_avoided_theoretical": 242,
+          "b1_baseline_pending_rows": 360,
+          "b1_candidate_confirmation_groups": 22,
+          "b1_pending_rows_in_confirmation_groups": 264,
+          "groups": 22,
+          "possible_links_beyond_one_representative": 242,
+          "remaining_actions_lower_bound": 118,
+          "rows_in_consistent_groups": 264,
+          "singletons": 4,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 242,
+          "b1_pending_outside_eligible_exact_cohort": 93,
+          "b1_total_pending_without_reclassification": 360,
+          "nominal_rows_eligible": 267,
+          "remaining_actions_lower_bound": 118,
+          "requires_creation_or_separately_proven_anchor": 25,
+          "theoretical_group_interventions": 25
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    },
+    "ACC-03": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 1,
+      "b1_disposition_all_exact": {
+        "pending_nominal": 102
+      },
+      "b1_disposition_excess_only": {
+        "pending_nominal": 80
+      },
+      "b1_excess_detail": {
+        "pending_nominal": {
+          "different_from_representative": 30,
+          "identical_to_representative": 50,
+          "native_tag:review_required": 80,
+          "no_candidates_offered": 80,
+          "no_compatible_candidate": 80,
+          "no_known_pure_b1_anchor": 80
+        }
+      },
+      "capture_cohort_excess": 80,
+      "capture_exact_known": 102,
+      "capture_exact_owners": 22,
+      "explicit_preserve_only_pending_by_generator_nature": {
+        "procedural_piece_or_reference": 28
+      },
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 63,
+          "b1_baseline_pending_rows": 147,
+          "b1_candidate_confirmation_groups": 22,
+          "b1_pending_rows_in_confirmation_groups": 85,
+          "groups": 22,
+          "possible_links_beyond_one_representative": 63,
+          "remaining_actions_lower_bound": 84,
+          "rows_in_consistent_groups": 85,
+          "singletons": 8,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 10
+        },
+        "O2": {
+          "actions_avoided_theoretical": 63,
+          "b1_baseline_pending_rows": 147,
+          "b1_candidate_confirmation_groups": 22,
+          "b1_pending_rows_in_confirmation_groups": 85,
+          "groups": 22,
+          "possible_links_beyond_one_representative": 63,
+          "remaining_actions_lower_bound": 84,
+          "rows_in_consistent_groups": 85,
+          "singletons": 8,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 10
+        },
+        "O3": {
+          "actions_avoided_theoretical": 70,
+          "b1_baseline_pending_rows": 147,
+          "b1_candidate_confirmation_groups": 17,
+          "b1_pending_rows_in_confirmation_groups": 87,
+          "groups": 17,
+          "possible_links_beyond_one_representative": 70,
+          "remaining_actions_lower_bound": 77,
+          "rows_in_consistent_groups": 87,
+          "singletons": 5,
+          "structural_multiple_anchors_rows": 0,
+          "veto_buckets": 1,
+          "veto_rows": 11
+        },
+        "O4": {
+          "actions_avoided_theoretical": 80,
+          "b1_baseline_pending_rows": 147,
+          "b1_candidate_confirmation_groups": 18,
+          "b1_pending_rows_in_confirmation_groups": 98,
+          "groups": 18,
+          "possible_links_beyond_one_representative": 80,
+          "remaining_actions_lower_bound": 67,
+          "rows_in_consistent_groups": 98,
+          "singletons": 5,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 80,
+          "b1_pending_outside_eligible_exact_cohort": 45,
+          "b1_total_pending_without_reclassification": 147,
+          "nominal_rows_eligible": 102,
+          "remaining_actions_lower_bound": 67,
+          "requires_creation_or_separately_proven_anchor": 22,
+          "theoretical_group_interventions": 22
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    },
+    "ACC-04": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 0,
+      "b1_disposition_all_exact": {
+        "pending_nominal": 3
+      },
+      "b1_disposition_excess_only": {},
+      "b1_excess_detail": {},
+      "capture_cohort_excess": 0,
+      "capture_exact_known": 3,
+      "capture_exact_owners": 3,
+      "explicit_preserve_only_pending_by_generator_nature": {},
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 0,
+          "b1_baseline_pending_rows": 5,
+          "b1_candidate_confirmation_groups": 0,
+          "b1_pending_rows_in_confirmation_groups": 0,
+          "remaining_actions_lower_bound": 5,
+          "singletons": 3,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O2": {
+          "actions_avoided_theoretical": 0,
+          "b1_baseline_pending_rows": 5,
+          "b1_candidate_confirmation_groups": 0,
+          "b1_pending_rows_in_confirmation_groups": 0,
+          "remaining_actions_lower_bound": 5,
+          "singletons": 3,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O3": {
+          "actions_avoided_theoretical": 0,
+          "b1_baseline_pending_rows": 5,
+          "b1_candidate_confirmation_groups": 0,
+          "b1_pending_rows_in_confirmation_groups": 0,
+          "remaining_actions_lower_bound": 5,
+          "singletons": 3,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O4": {
+          "actions_avoided_theoretical": 0,
+          "b1_baseline_pending_rows": 5,
+          "b1_candidate_confirmation_groups": 0,
+          "b1_pending_rows_in_confirmation_groups": 0,
+          "remaining_actions_lower_bound": 5,
+          "singletons": 3,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 0,
+          "b1_pending_outside_eligible_exact_cohort": 2,
+          "b1_total_pending_without_reclassification": 5,
+          "nominal_rows_eligible": 3,
+          "remaining_actions_lower_bound": 5,
+          "requires_creation_or_separately_proven_anchor": 3,
+          "theoretical_group_interventions": 3
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    },
+    "ACC-05": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 0,
+      "b1_disposition_all_exact": {
+        "pending_nominal": 4
+      },
+      "b1_disposition_excess_only": {
+        "pending_nominal": 1
+      },
+      "b1_excess_detail": {
+        "pending_nominal": {
+          "identical_to_representative": 1,
+          "native_tag:review_required": 1,
+          "no_candidates_offered": 1,
+          "no_compatible_candidate": 1,
+          "no_known_pure_b1_anchor": 1
+        }
+      },
+      "capture_cohort_excess": 1,
+      "capture_exact_known": 4,
+      "capture_exact_owners": 3,
+      "explicit_preserve_only_pending_by_generator_nature": {
+        "business_preserve_unclassified": 1
+      },
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 7,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 6,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O2": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 7,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 6,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O3": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 7,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 6,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O4": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 7,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 6,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 1,
+          "b1_pending_outside_eligible_exact_cohort": 3,
+          "b1_total_pending_without_reclassification": 7,
+          "nominal_rows_eligible": 4,
+          "remaining_actions_lower_bound": 6,
+          "requires_creation_or_separately_proven_anchor": 3,
+          "theoretical_group_interventions": 3
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    },
+    "ACC-06": {
+      "actual_gestures": null,
+      "annotated_nominal_owner_indeterminate": 0,
+      "b1_disposition_all_exact": {
+        "pending_nominal": 4
+      },
+      "b1_disposition_excess_only": {
+        "pending_nominal": 1
+      },
+      "b1_excess_detail": {
+        "pending_nominal": {
+          "identical_to_representative": 1,
+          "native_tag:review_required": 1,
+          "no_candidates_offered": 1,
+          "no_compatible_candidate": 1,
+          "no_known_pure_b1_anchor": 1
+        }
+      },
+      "capture_cohort_excess": 1,
+      "capture_exact_known": 4,
+      "capture_exact_owners": 3,
+      "explicit_preserve_only_pending_by_generator_nature": {
+        "business_preserve_unclassified": 1
+      },
+      "export_authorized": null,
+      "levels": {
+        "O1": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 6,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 5,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O2": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 6,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 5,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O3": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 6,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 5,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O4": {
+          "actions_avoided_theoretical": 1,
+          "b1_baseline_pending_rows": 6,
+          "b1_candidate_confirmation_groups": 1,
+          "b1_pending_rows_in_confirmation_groups": 2,
+          "groups": 1,
+          "possible_links_beyond_one_representative": 1,
+          "remaining_actions_lower_bound": 5,
+          "rows_in_consistent_groups": 2,
+          "singletons": 2,
+          "structural_multiple_anchors_rows": 0
+        },
+        "O5": {
+          "actions_avoided_theoretical": 1,
+          "b1_pending_outside_eligible_exact_cohort": 2,
+          "b1_total_pending_without_reclassification": 6,
+          "nominal_rows_eligible": 4,
+          "remaining_actions_lower_bound": 5,
+          "requires_creation_or_separately_proven_anchor": 3,
+          "theoretical_group_interventions": 3
+        }
+      },
+      "o5_bound_does_not_clear_export_blockers": true,
+      "production_equivalence": null,
+      "status": "measured_plan_only"
+    }
+  },
+  "levels_sums_on_measured_docs": {
+    "O1": {
+      "actions_avoided_theoretical": 362,
+      "b1_baseline_pending_rows": 733,
+      "b1_candidate_confirmation_groups": 79,
+      "b1_pending_rows_in_confirmation_groups": 441,
+      "groups": 80,
+      "possible_links_beyond_one_representative": 394,
+      "remaining_actions_lower_bound": 371,
+      "rows_in_consistent_groups": 474,
+      "singletons": 28,
+      "structural_multiple_anchors_rows": 0,
+      "veto_buckets": 3,
+      "veto_rows": 41
+    },
+    "O2": {
+      "actions_avoided_theoretical": 362,
+      "b1_baseline_pending_rows": 733,
+      "b1_candidate_confirmation_groups": 79,
+      "b1_pending_rows_in_confirmation_groups": 441,
+      "groups": 80,
+      "possible_links_beyond_one_representative": 394,
+      "remaining_actions_lower_bound": 371,
+      "rows_in_consistent_groups": 474,
+      "singletons": 28,
+      "structural_multiple_anchors_rows": 0,
+      "veto_buckets": 3,
+      "veto_rows": 41
+    },
+    "O3": {
+      "actions_avoided_theoretical": 385,
+      "b1_baseline_pending_rows": 733,
+      "b1_candidate_confirmation_groups": 58,
+      "b1_pending_rows_in_confirmation_groups": 443,
+      "groups": 58,
+      "possible_links_beyond_one_representative": 418,
+      "remaining_actions_lower_bound": 348,
+      "rows_in_consistent_groups": 476,
+      "singletons": 20,
+      "structural_multiple_anchors_rows": 4,
+      "veto_buckets": 3,
+      "veto_rows": 43
+    },
+    "O4": {
+      "actions_avoided_theoretical": 431,
+      "b1_baseline_pending_rows": 733,
+      "b1_candidate_confirmation_groups": 62,
+      "b1_pending_rows_in_confirmation_groups": 493,
+      "groups": 62,
+      "possible_links_beyond_one_representative": 464,
+      "remaining_actions_lower_bound": 302,
+      "rows_in_consistent_groups": 526,
+      "singletons": 17,
+      "structural_multiple_anchors_rows": 0
+    },
+    "O5": {
+      "actions_avoided_theoretical": 431,
+      "b1_pending_outside_eligible_exact_cohort": 225,
+      "b1_total_pending_without_reclassification": 733,
+      "nominal_rows_eligible": 508,
+      "proven_pure_anchor_available": 1,
+      "remaining_actions_lower_bound": 302,
+      "requires_creation_or_separately_proven_anchor": 76,
+      "theoretical_group_interventions": 77
+    },
+    "preserve_only_pending_by_generator_nature": {
+      "business_preserve_unclassified": 7,
+      "department_code": 34,
+      "procedural_piece_or_reference": 89
+    }
+  },
+  "measured_documents": 6,
+  "reference_revision": "0ffd0511464133e0e5d624ef0c43ecaac0d62c23",
+  "schema": 1,
+  "scope": "six_public_ACC_v2_existing_captures"
+}
