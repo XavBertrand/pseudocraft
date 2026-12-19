@@ -1,0 +1,80 @@
+name: Targeted native WebView2 layout UI2 (synthetic only)
+on:
+  push:
+    branches: [research/pr57-review-layout]
+    paths:
+      - '.github/workflows/windows-identity-layout.yml'
+      - 'benchmarks/pr57-review-layout/**'
+permissions:
+  contents: read
+concurrency:
+  group: target-native-layout-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-layout-ui2:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0-x86_64-pc-windows-msvc
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install native MSVC toolchain
+        run: rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pr57-grouped-ux-windows-2022-1.95
+          cache-on-failure: true
+      - name: Preflight the research-only contracts before compiling
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -ne 'refs/heads/research/pr57-review-layout') { throw 'Unexpected branch' }
+          $runner = 'benchmarks/pr57-review-layout/run-layout.py'
+          if (!(Test-Path -LiteralPath $runner)) {
+            throw 'The native startup smoke driver has not been integrated'
+          }
+          node benchmarks/pr57-review-layout/test_sample.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location benchmarks/pr57-review-layout
+          try { py -3 -B -m unittest -q test_measure.py; if ($LASTEXITCODE) { exit $LASTEXITCODE } } finally { Pop-Location }
+          py -3 -m py_compile $runner
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Materialize pinned synthetic fixtures separately from evaluation key
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'pc57-grouped-fixture'
+          $truth = Join-Path $env:RUNNER_TEMP 'pc57-grouped-fixture-evaluator'
+          py -3 -B benchmarks/pr57-review-ui-synth/generate_v2.py --runtime-out $runtime --scorer-out $truth
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build only the experimental synthetic review application
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run tauri -- build --debug --target x86_64-pc-windows-msvc --features s2-portable,research-grouped-review,research-grouped-fixture --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure independent native UI2 layout, no group decision
+        timeout-minutes: 9
+        shell: pwsh
+        run: |
+          ./benchmarks/pr57-review-layout/run-layout.ps1 -Application target/x86_64-pc-windows-msvc/debug/pseudocraft.exe -Evidence (Join-Path $env:GITHUB_WORKSPACE 'target/identity-layout-evidence')
+      - name: Upload startup receipt and synthetic screenshots
+        if: ${{ always() && hashFiles('target/identity-layout-evidence/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-layout-ui2
+          path: target/identity-layout-evidence/
+          retention-days: 7
+          if-no-files-found: error
