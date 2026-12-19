@@ -1,0 +1,81 @@
+name: PR57 · public context contrast replay
+on:
+  push:
+    branches: [research/pr57-identity-resolver]
+    paths: ['.github/workflows/pr57-context-replay.yml', 'benchmarks/pr57-context-replay/**']
+permissions:
+  contents: read
+jobs:
+  context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PIN_A: 31bee2d209cce34dd4d228e4c9a1f1871e316e8d
+      PIN_A3: 74a697a671b41d96537055fbafc8a927aeeb4e0a
+      PIN_SUITE: af314c70641fdfc0970a9b4baa638ed887e3d96d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          ref: ${{ env.PIN_SUITE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ${{ env.PIN_A }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: context
+          ref: ${{ env.PIN_A3 }}
+          persist-credentials: false
+      - name: Verify the three experiment revisions and stage sealed public inputs
+        run: |
+          set -euo pipefail
+          test "$(git -C suite rev-parse HEAD)" = "$PIN_SUITE"
+          test "$(git -C baseline rev-parse HEAD)" = "$PIN_A"
+          test "$(git -C context rev-parse HEAD)" = "$PIN_A3"
+          staged=$(mktemp -d "$RUNNER_TEMP/context-stage.XXXXXX")
+          trap 'rm -rf -- "$staged"' EXIT
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$staged/corpus"
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$staged/corpus"
+          mkdir -p "$RUNNER_TEMP/context-blind/texts"
+          cp "$staged"/corpus/ACC-*.txt "$RUNNER_TEMP/context-blind/texts/"
+          gzip -dc suite/benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$RUNNER_TEMP/context-blind/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$RUNNER_TEMP/context-blind/s2-acceptance-v2.json" | sha256sum -c
+      - name: Build and execute blinded matched arms on the same runner
+        env:
+          PC57_BLIND_INPUT: ${{ runner.temp }}/context-blind
+        run: |
+          set -euo pipefail
+          test -z "$(find "$PC57_BLIND_INPUT" -name 'ACC-*.json' -print)"
+          rustup toolchain install 1.95.0 --profile minimal
+          lscpu | grep -E '^Model name:|^CPU\(s\):' || true
+          for arm in baseline context; do
+            cp harness/benchmarks/pr57-context-replay/blind.rs "$arm/crates/anonym-core/tests/pr57_context_blind.rs"
+            export RUSTFLAGS='--check-cfg=cfg(pc57_context)'
+            if [ "$arm" = context ]; then export RUSTFLAGS="$RUSTFLAGS --cfg pc57_context"; fi
+            export PC57_BLIND_OUTPUT="$RUNNER_TEMP/context-$arm.json"
+            (cd "$arm" && cargo +1.95.0 test --locked --release -p anonym-core \
+              --features identity-diagnostics,serde_json/float_roundtrip --test pr57_context_blind \
+              blind_context_acc_v2 -- --ignored --exact)
+          done
+      - name: Open scoring references only after both arms finish
+        run: |
+          set -euo pipefail
+          trap 'rm -f -- "$RUNNER_TEMP/context-baseline.json" "$RUNNER_TEMP/context-context.json"' EXIT
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/context-score"
+          python -B suite/benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$RUNNER_TEMP/context-score"
+          python -B harness/benchmarks/pr57-context-replay/score.py \
+            suite/benchmarks/pr57-review-factorial/score.py "$RUNNER_TEMP/context-baseline.json" \
+            "$RUNNER_TEMP/context-context.json" "$RUNNER_TEMP/context-score" "$RUNNER_TEMP/context-aggregate.json"
+          cat "$RUNNER_TEMP/context-aggregate.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pr57-context-aggregate
+          path: ${{ runner.temp }}/context-aggregate.json
+          if-no-files-found: error
