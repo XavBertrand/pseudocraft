@@ -1,0 +1,90 @@
+name: PR57 · research context and preservation proofs
+on:
+  push:
+    branches: [research/pr57-context-b2]
+    paths: ['.github/workflows/pr57-context-b2.yml', 'benchmarks/pr57-context-b2/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-factorial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      PIN_A: c8658b201421a8f4d1e0a908192a688a400388cc
+      PIN_B: f4e4dd029ab7aaa4c6788d0a220f02a0e796e16d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: suite
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PIN_A }}
+          path: engine
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PIN_B }}
+          path: preservation
+          persist-credentials: false
+      - name: Verify the source trees and install the blind harness
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          test "$(git -C ../engine rev-parse HEAD)" = "$PIN_A"
+          test "$(git -C ../preservation rev-parse HEAD)" = "$PIN_B"
+          git -C ../engine show HEAD:crates/anonym-core/src/txt/nemo_exact_group_research.rs >/dev/null
+          mkdir -p ../engine/crates/anonym-core/tests/support
+          cp benchmarks/pr57-context-b2/blind.rs ../engine/crates/anonym-core/tests/pr57_factorial_blind.rs
+          for name in preservation_b preservation_b2; do
+            cp "../preservation/crates/anonym-core/tests/support/$name.rs" "../engine/crates/anonym-core/tests/support/$name.rs"
+          done
+          printf '%s  %s\n' c4f084b8bd0848169d45461d7013253fe24820c3c843d2f4420aeb09f26a7b7b benchmarks/pr57-context-b2/o5-public.json | sha256sum -c
+          python -B -m unittest discover -s benchmarks/pr57-context-b2
+      - name: Prepare only frozen public texts and native observations for generation
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          mktemp -d "$RUNNER_TEMP/acc-prepare.XXXXXX" > "$RUNNER_TEMP/acc-stage"
+          staged=$(cat "$RUNNER_TEMP/acc-stage")
+          trap 'rm -rf -- "$staged"' EXIT
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$staged/corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$staged/corpus"
+          mkdir -p "$RUNNER_TEMP/pr57-blind/texts"
+          cp "$staged"/corpus/ACC-*.txt "$RUNNER_TEMP/pr57-blind/texts/"
+          gzip -dc benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$RUNNER_TEMP/pr57-blind/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$RUNNER_TEMP/pr57-blind/s2-acceptance-v2.json" | sha256sum -c
+      - name: Compile test-only executable, no model runtime
+        working-directory: engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind --no-run
+      - name: Generate the four arms without annotations
+        working-directory: engine
+        env:
+          PC57_BLIND_INPUT: ${{ runner.temp }}/pr57-blind
+          PC57_BLIND_OUTPUT: ${{ runner.temp }}/pr57-blind.json
+        run: |
+          set -euo pipefail
+          test -z "$(find "$PC57_BLIND_INPUT" -name 'ACC-*.json' -print)"
+          cargo +1.95.0 test --offline --locked -p anonym-core --features identity-diagnostics,serde_json/float_roundtrip --test pr57_factorial_blind blind_context_b2_acc_v2 -- --ignored --exact
+      - name: Materialize references only after generation is finished and score
+        working-directory: suite
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pr57-blind.json"
+          trap 'rm -f -- "$RUNNER_TEMP/pr57-blind.json"' EXIT
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$RUNNER_TEMP/pr57-scoring-corpus"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$RUNNER_TEMP/pr57-scoring-corpus"
+          python -B benchmarks/pr57-context-b2/score.py \
+            --blind "$RUNNER_TEMP/pr57-blind.json" \
+            --oracle benchmarks/pr57-context-b2/o5-public.json \
+            --corpus "$RUNNER_TEMP/pr57-scoring-corpus" \
+            --output "$RUNNER_TEMP/pr57-context-b2-aggregate.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pr57-context-b2-public-aggregate
+          path: ${{ runner.temp }}/pr57-context-b2-aggregate.json
+          if-no-files-found: error
