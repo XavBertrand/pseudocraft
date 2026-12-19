@@ -17,6 +17,10 @@ use tauri_plugin_dialog::DialogExt;
 use super::workspace::{Review, Selection};
 use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, files, runtime_path};
 
+#[cfg(all(windows, feature = "research-grouped-fixture"))]
+#[path = "grouped_fixture.rs"]
+mod grouped_fixture;
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum Imported {
@@ -250,14 +254,24 @@ fn open_review(
     }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
+    #[cfg(all(windows, feature = "research-grouped-fixture"))]
+    let mut replay = grouped_fixture::for_path(path)?;
     match document::load(path)? {
         document::Loaded::Review(input) => {
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
-            let draft =
-                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model| {
-                    inspection.inspect_loaded(input, model)
-                })?;
+            let inspect = |model: &mut dyn anonym_core::inference::InferenceEngine| {
+                inspection.inspect_loaded(input, model)
+            };
+            #[cfg(all(windows, feature = "research-grouped-fixture"))]
+            let draft = if let Some(replay) = replay.as_mut() {
+                job.check()?;
+                inspect(replay).map_err(Error::from)?
+            } else {
+                super::nemo_engine::inspect(state, window, Some(&job), &revision, inspect)?
+            };
+            #[cfg(not(all(windows, feature = "research-grouped-fixture")))]
+            let draft = super::nemo_engine::inspect(state, window, Some(&job), &revision, inspect)?;
             job.finish()?;
             let is_nemo = draft.report().nemo_profile().is_some();
             let review = state
