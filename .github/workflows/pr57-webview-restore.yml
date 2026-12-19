@@ -1,7 +1,7 @@
 name: PR57 · WebView2 historical restore
 on:
   push:
-    branches: [ci/pr57-webview-restore]
+    branches: [ci/pr57-webview-restore, ci/pr57-webview-isolation]
   workflow_dispatch:
     inputs:
       scenario:
@@ -15,13 +15,38 @@ on:
 permissions:
   contents: read
 jobs:
+  frozen-preflight:
+    name: Verify the V1/V2 pins and both staging suites
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Check byte-level pins, synthetic stagers and driver regression tests
+        run: |
+          set -euo pipefail
+          python -B scripts/windows-webview-e2e/general_driver.py --check
+          python -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py' -v
+          for suite in legal-fr-acceptance legal-fr-acceptance-v2; do
+            python -B "benchmarks/$suite/corpus.py" build --out "$RUNNER_TEMP/$suite-a"
+            python -B "benchmarks/$suite/corpus.py" build --out "$RUNNER_TEMP/$suite-b"
+            diff -rq "$RUNNER_TEMP/$suite-a" "$RUNNER_TEMP/$suite-b"
+            python -B -m unittest discover -s "benchmarks/$suite" -p 'test_*.py'
+          done
+          python -B benchmarks/functional-baseline/corpus.py
+
   historical-restore:
+    needs: frozen-preflight
     name: Native restoration trial ${{ matrix.trial }}
     runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
-        trial: [1, 2, 3]
+        trial: ${{ fromJSON(github.ref == 'refs/heads/ci/pr57-webview-isolation' && '[1]' || '[1,2,3]') }}
     timeout-minutes: 45
     env:
       PC57_RESTORE_SCENARIO: ${{ inputs.scenario || 'reopen' }}
@@ -95,5 +120,8 @@ jobs:
           if ($seedExit -ne 0 -or !(Test-Path (Join-Path $work 'witness.json'))) { throw 'DPAPI fixture was not produced' }
           $app = 'target/x86_64-pc-windows-msvc/release/pseudocraft.exe'
           "Candidate: $(git rev-parse HEAD); binary SHA-256: $((Get-FileHash $app).Hash)"
-          python scripts/windows-webview-e2e/historical-restore.py --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work --scenario $env:PC57_RESTORE_SCENARIO --input-method $env:PC57_INPUT_METHOD
+          $general = Join-Path $work 'general-driver'
+          python -B scripts/windows-webview-e2e/general_driver.py --out $general --history
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B (Join-Path $general 'historical-restore.py') --application $app --driver (Join-Path $env:RUNNER_TEMP 'edge/msedgedriver.exe') --work $work --scenario $env:PC57_RESTORE_SCENARIO --input-method $env:PC57_INPUT_METHOD
           exit $LASTEXITCODE

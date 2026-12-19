@@ -22,9 +22,18 @@ normalisation du résultat.
   19,53 s et 36,14 s hors build, chacune sans texte résiduel.
 - Tests locaux du pilote :
   `python3 -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py'`.
-- Intégration du seul pilote et de ses témoins dans la PR #57 à partir de
-  `0ffd0511464133e0e5d624ef0c43ecaac0d62c23`. Le test de contrat s’exécute
-  dans le workflow Windows existant, avant la qualification native.
-  Aucun changement de règle métier, de modèle, d’application ou de seuil.
-  La régression ciblée ne qualifie pas les acceptations V1/V2 : elles restent
-  soumises à leurs contrôles existants.
+## Isolation du lanceur général
+
+La sonde partagée `scripts/windows-webview-e2e/run.py` est revenue aux octets
+figés de V1/V2. Le lanceur général prépare dans son répertoire temporaire
+un pilote dérivé au moyen de deux substitutions locales et contrôlées :
+l'empreinte du résultat doit être exactement celle du pilote qualifié
+sur les trois premiers runners. Tout écart de source, de substitution ou
+de résultat interrompt la préparation. Aucun oracle ni aucune empreinte
+des évaluateurs V1/V2 n'a été changé. Le même chemin préparé est employé
+par le témoin natif et la suite Windows générale.
+
+La vérification courte contrôle les 15 empreintes de staging avant les
+constructions longues, et la branche de diagnostic exécute les tests
+complets des deux stagers synthétiques puis le témoin natif réel. Les
+critères absolus V1/V2 et les conditions de fusion restent inchangés.

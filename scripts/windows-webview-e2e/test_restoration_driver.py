@@ -1,8 +1,19 @@
 """Contract tests for the Windows driver's React-controlled restoration input."""
+import importlib.util
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import run
+import general_driver
+
+# Run the three regression checks against the actual staged general driver.
+with TemporaryDirectory() as work:
+    module_path = general_driver.stage(Path(work) / "general")
+    spec = importlib.util.spec_from_file_location("qualified_general_webview_driver", module_path)
+    run = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run)
 
 
 class FakeDriver:
@@ -71,6 +82,34 @@ class RestorationHarnessTests(unittest.TestCase):
                                              "second.md", "alias", "original synthetic source")
         self.assertEqual(scope, "historical-operation-b")
         self.assertEqual(driver.events[-1], "exact historical restoration for second.md")
+
+
+class IsolationTests(unittest.TestCase):
+    def test_isolated_driver_has_qualified_bytes_and_never_rewrites_frozen_probe(self):
+        path = general_driver.HERE / "run.py"
+        before = path.read_bytes()
+        with TemporaryDirectory() as work:
+            folder = Path(work) / "general"
+            staged = general_driver.stage(folder, history=True)
+            self.assertEqual(general_driver.sha(staged.read_bytes()),
+                             general_driver.QUALIFIED_GENERAL_DRIVER)
+            self.assertTrue((folder / "historical-restore.py").is_file())
+            with self.assertRaises(FileExistsError):
+                general_driver.stage(folder)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(general_driver.sha(before.replace(b"\r\n", b"\n")),
+                         general_driver.FROZEN_RESTORE_PROBE)
+        self.assertGreater(general_driver.verify_acceptance_sources(), 0)
+
+    def test_tampering_with_input_or_patch_fails_closed(self):
+        source = general_driver.frozen_bytes(general_driver.HERE / "run.py")
+        replacements = json.loads(general_driver.frozen_bytes(
+            general_driver.HERE / "general-driver-delta.json"))
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            general_driver.derive(source + b" ", replacements)
+        replacements[0]["after"] += " "
+        with self.assertRaisesRegex(ValueError, "differs"):
+            general_driver.derive(source, replacements)
 
 
 if __name__ == "__main__":

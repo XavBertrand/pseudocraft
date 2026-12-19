@@ -44,6 +44,13 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
+      - name: Preflight the frozen acceptance probes and isolated WebView2 driver
+        shell: pwsh
+        run: |
+          py -3 -B scripts/windows-webview-e2e/general_driver.py --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          py -3 -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Parse packaging verification scripts
         run: |
           foreach ($script in 'tools/m3b/inspect-windows-imports.ps1', 'tools/m3b/verify-distribution-notices.ps1') {
@@ -226,8 +233,6 @@ jobs:
             -NoticeDirectory target/distribution-notices `
             -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
             -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
-      - name: Check the restoration driver's regression contract
-        run: py -3 -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py' -v
       - name: Qualify the actual Windows Tauri UI and native WebView2 (synthetic only)
         id: webview-qualification
         if: ${{ github.event.repository.private == false }}

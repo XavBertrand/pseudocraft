@@ -10,6 +10,11 @@ $app = (Get-Item -LiteralPath $Application).FullName
 $work = Join-Path $env:RUNNER_TEMP ('pseudocraft-webview-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
+    $general = Join-Path $work 'general-driver'
+    py -3 -B (Join-Path $PSScriptRoot 'general_driver.py') --out $general
+    if ($LASTEXITCODE -ne 0) { throw 'Isolated WebView2 driver preflight failed.' }
+    $generalDriver = Join-Path $general 'run.py'
+
     # Query the machine WebView2 runtime itself, not the Edge browser version.
     $wv = @(Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter msedgewebview2.exe -Recurse -File |
         Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
@@ -48,11 +53,11 @@ try {
     }
     # Application loaders independently check the staged immutable assets.
     $fixture = Join-Path $root 'crates/anonym-service/tests/fixtures/ocr-review/printed.pdf'
-    py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $work --fixture $fixture
+    py -3 $generalDriver --application $app --driver $driver --work $work --fixture $fixture
     $durableSmoke = $LASTEXITCODE
     $studyWork = Join-Path $work 'identity-study'
     New-Item -ItemType Directory -Path $studyWork | Out-Null
-    py -3 (Join-Path $PSScriptRoot 'run.py') --application $app --driver $driver --work $studyWork --fixture $fixture --identity-study direct
+    py -3 $generalDriver --application $app --driver $driver --work $studyWork --fixture $fixture --identity-study direct
     $directStudy = $LASTEXITCODE
     if ($durableSmoke -ne 0 -or $directStudy -ne 0) {
         throw "Real Windows WebView2 qualification did not pass (durable smoke: $durableSmoke, direct identities: $directStudy)."

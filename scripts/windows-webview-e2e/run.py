@@ -493,10 +493,13 @@ def run(args, driver):
         check("restoration did not bind the exact historical export", name in driver.script(
             "return document.querySelector('#restoration-export').selectedOptions[0].textContent"
         ))
-        operation = qualify_restoration(driver, text_field, name, known_alias, "gabarit")
+        driver.clear(text_field)
+        driver.type(text_field, known_alias)
         driver.locate(restored + "[not(@aria-busy='true')]/mark[normalize-space(.)='gabarit']")
-        check("projection restoration did not use the producing export",
-              qualify_restoration(driver, text_field, name, projection, accepted) == operation)
+        check("historical/current alias does not restore exactly", driver.script(
+            '''return document.querySelector('[aria-label="Texte restauré"]').textContent;'''
+        ) == "gabarit")
+        operation = qualify_restoration(driver, text_field, name, projection, accepted)
         check("file restoration did not use the producing projection's export",
               qualify_restoration(driver, text_field, name, written.decode("utf-8"), accepted) == operation)
         restored_operations.add(operation)
@@ -866,29 +869,19 @@ def study_direct(driver, study, fixture_text, exe, export, case_name, screenshot
 
 
 
-def replace_synthetic_restoration(driver, xpath, text):
-    # WebDriver clear can empty the DOM without clearing React state. Use
-    # the visible application action and a native paste; never fall back to
-    # a DOM assignment, nor accept a partially restored string.
-    read_value = "return document.querySelector('#llm-response').value;"
-    if driver.script(read_value):
-        driver.click("//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']")
-    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
-    driver.wait_for("""
-        const result = document.querySelector('[aria-label="Texte restauré"]');
-        return result?.getAttribute('aria-busy') === 'false' && !!result.querySelector('.placeholder');
-    """, "React acknowledged empty restoration input")
-    paste_synthetic_restoration(driver, xpath, text)
-    check("native paste changed the exact restoration input", driver.script(read_value) == text)
-
-
 def qualify_restoration(driver, text_field, filename, projection, accepted):
+    read_value = "return document.querySelector('#llm-response').value;"
     operation = driver.script("""
         const option = document.querySelector('#restoration-export')?.selectedOptions[0];
         return option?.value && option.textContent.includes(arguments[0]) ? option.value : null;
     """, filename)
     check("restoration did not bind the exact historical export", operation)
-    replace_synthetic_restoration(driver, text_field, projection)
+    erase = "//section[contains(@class,'restore-panel')]//button[normalize-space(.)='Effacer']"
+    if driver.script(read_value):
+        driver.click(erase)
+    check("the visible Effacer action did not clear the textarea", driver.script(read_value) == "")
+    paste_synthetic_restoration(driver, text_field, projection)
+    check("native paste changed the exact restoration input", driver.script(read_value) == projection)
     driver.wait_for("""
         const element = document.querySelector('[aria-label="Texte restauré"]');
         return element && element.getAttribute('aria-busy') !== 'true'
