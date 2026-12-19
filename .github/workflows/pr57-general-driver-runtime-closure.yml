@@ -1,0 +1,127 @@
+name: Targeted general WebView2 runtime closure
+on:
+  push:
+    branches: [research/pr57-general-driver-runtime-closure]
+    paths: ['.github/workflows/pr57-general-driver-runtime-closure.yml']
+permissions:
+  contents: read
+jobs:
+  native-webview-runtime-closure:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.ref == 'refs/heads/research/pr57-general-driver-runtime-closure'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require only this isolated workflow on top of the tested closure patch
+        shell: pwsh
+        run: |
+          $p=(git rev-parse HEAD^)
+          if ($p -cne 'baeb36feb5003d1eeeb86460210c125bce2a58d9') { throw 'Unexpected exact package source parent' }
+          $paths=@(git diff --name-only HEAD^ HEAD)
+          if ($paths.Count -ne 1 -or $paths[0] -cne '.github/workflows/pr57-general-driver-runtime-closure.yml') {
+            throw 'Unexpected diff in targeted qualification'
+          }
+      - name: Preflight the frozen acceptance probes and isolated WebView2 driver
+        shell: pwsh
+        run: |
+          py -3 -B scripts/windows-webview-e2e/general_driver.py --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          py -3 -B -m unittest discover -s scripts/windows-webview-e2e -p 'test_restoration_driver.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Select native Rust MSVC toolchain
+        run: |
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.95.0-x86_64-pc-windows-msvc
+      - name: Install locked frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build the confined PDFium worker and pin the release assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $wheel = Join-Path $env:RUNNER_TEMP 'pypdfium2-5.15.2-py3-none-win_amd64.whl'
+          Invoke-WebRequest -Uri 'https://files.pythonhosted.org/packages/fe/7f/8aa446529fa14523e5c18f89e823afc95526689f76a75efe68a82a10d850/pypdfium2-5.15.2-py3-none-win_amd64.whl' -OutFile $wheel -TimeoutSec 60
+          $files = Join-Path $env:RUNNER_TEMP 'pseudocraft-pdfium'
+          py -3 research/pdf-compat/pdfium-worker/windows_asset.py $wheel $files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:RUSTFLAGS = '-C target-feature=+crt-static'
+          $linkMap = Join-Path $env:RUNNER_TEMP 'pseudocraft-worker.map'
+          cargo rustc --locked --release --target-dir target/production-pdfium --target x86_64-pc-windows-msvc --manifest-path crates/pdfium-worker/Cargo.toml --features windows-confined -- -C "link-arg=/MAP:$linkMap"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Extract names only, never archive bytes, addresses or local paths.
+          $crtObjects = @(Select-String -LiteralPath $linkMap -AllMatches -Pattern '(?i)\b(libcmt|libvcruntime|libucrt|libcpmt|msvcrt|msvcprt|vcruntime|ucrt|oldnames|legacy_stdio_definitions)(?:\.lib)?:\S+' |
+            ForEach-Object { $_.Matches.Value } | Sort-Object -Unique)
+          $crtNames = @($crtObjects | ForEach-Object { ($_ -split ':', 2)[0] } | Sort-Object -Unique)
+          Write-Host "Worker linker map: visible CRT libraries: $($crtNames -join ', '); visible archive members: $($crtObjects.Count)."
+          $worker = Join-Path $files 'pseudocraft-pdfium-worker.exe'
+          Copy-Item 'target/production-pdfium/x86_64-pc-windows-msvc/release/pseudocraft-pdfium-worker.exe' $worker
+          $hash = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            worker_sha256 = $hash
+            crt_mode = 'static'
+            visible_crt_libraries = $crtNames
+            visible_crt_archive_members = $crtObjects
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath target/windows-worker-crt-evidence.json -Encoding utf8
+          "PSEUDOCRAFT_PDFIUM_WORKER_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "PSEUDOCRAFT_PDFIUM_TEST_ASSETS=$files" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build and link experimental Windows x64 release
+        working-directory: apps/desktop
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --features experimental --config src-tauri/tauri.m3b-experimental.conf.json --no-bundle --ci -- --locked
+      - name: Fetch and validate the pinned ONNX Runtime
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = (Get-Content tools/m2/runtime-assets.json -Raw | ConvertFrom-Json -AsHashtable).windows
+          $ortZip = Join-Path $env:RUNNER_TEMP 'm3b-ort.zip'
+          $expanded = Join-Path $env:RUNNER_TEMP 'm3b-ort-expanded'
+          $runtimeDir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'm3b-ort')
+          Invoke-WebRequest -Uri $runtime.url -OutFile $ortZip
+          if ((Get-FileHash -LiteralPath $ortZip -Algorithm SHA256).Hash -ne $runtime.archive_sha256) {
+            throw 'ONNX Runtime archive checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $ortZip -DestinationPath $expanded
+          foreach ($file in $runtime.files.Keys) {
+            Copy-Item -LiteralPath (Join-Path $expanded $file) -Destination $runtimeDir.FullName
+          }
+      - name: Collect notices for the exact Windows dependency graph
+        run: py -3 tools/m3b/collect-distribution-notices.py target/distribution-notices
+      - name: Build and test the independent Windows prerequisite diagnostic
+        run: ./tools/m3b/build-windows-prerequisites.ps1 -Destination target/prerequisites
+      - name: Assemble and validate the Windows runtime package
+        run: |
+          ./tools/m3b/assemble-experimental.ps1 `
+            -Executable "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/pseudocraft.exe" `
+            -RuntimeDirectory (Join-Path $env:RUNNER_TEMP 'm3b-ort') `
+            -Destination target/experimental-package `
+            -NoticeDirectory target/distribution-notices `
+            -PrerequisiteChecker target/prerequisites/PseudoCraft-Prerequisites.exe `
+            -PdfiumDirectory "$env:PSEUDOCRAFT_PDFIUM_TEST_ASSETS"
+      - name: Record actual newly built executable and run only durable/direct WebView2
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = 'target/experimental-package'
+          $app = Join-Path $package 'PseudoCraft-TXT-EXPERIMENTAL.exe'
+          $binary = (Get-FileHash -LiteralPath $app).Hash.ToLowerInvariant()
+          @{source_commit=$env:GITHUB_SHA; application_sha256=$binary; prior_binary_identity_proven=$false; scopes=@('durable','direct')} |
+            ConvertTo-Json | Set-Content -LiteralPath 'target/runtime-closure-provenance.json' -Encoding utf8NoBOM
+          ./scripts/windows-webview-e2e/run-ci.ps1 -Application $app
+      - name: Retain only aggregate provenance
+        if: always() && hashFiles('target/runtime-closure-provenance.json') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: general-webview-runtime-closure-provenance
+          path: target/runtime-closure-provenance.json
+          retention-days: 7
+          if-no-files-found: error
