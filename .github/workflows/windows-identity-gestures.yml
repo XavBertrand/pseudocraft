@@ -7,6 +7,9 @@ on:
       - 'benchmarks/pr57-identity-ux/**'
       - 'scripts/windows-webview-e2e/**'
       - 'apps/desktop/src-tauri/src/experimental/**'
+      - 'apps/desktop/src-tauri/build.rs'
+      - 'apps/desktop/src-tauri/capabilities/main.json'
+      - 'crates/anonym-core/src/txt/nemo_organization_group_research.rs'
 permissions:
   contents: read
 concurrency:
