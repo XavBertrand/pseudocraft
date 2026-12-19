@@ -41,6 +41,13 @@ def unique(rows):
 def load(path):
     return json.loads(path.read_bytes(),object_pairs_hook=unique)
 
+def observe_live(observer):
+    module_path=a.observer/"tools/legal-nr-observation/preflight.py"
+    spec=importlib.util.spec_from_file_location("preflight_observer",module_path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return [module.observe(57,BASE,HEAD,OBS,suite) for suite in SUITES]
+
 def aggregate(observer, observed, contract, base, head, authorization, output):
     fixed_observer(observer)
     expected={"repo":REPO,"pr":57,"base_ref":"develop","base_sha":BASE,"head_sha":HEAD}
@@ -60,6 +67,7 @@ def aggregate(observer, observed, contract, base, head, authorization, output):
     need(set(auth)=={"base_sha256","head_sha256","event","observer_sha","scorer_contract_sha256"} and
          auth["event"]==expected and auth["observer_sha"]==OBS and
          hashlib.sha256(contract.read_bytes()).hexdigest()==auth["scorer_contract_sha256"])
+    observe_live(observer)  # Reject a stale predetermined pair before consuming its receipts.
     return subprocess.run([sys.executable,"-B",str(observer/SCORE),
         "--contract",str(contract),"--base",str(base),"--head",str(head),
         "--base-sha256",auth["base_sha256"],"--head-sha256",auth["head_sha256"],
@@ -82,11 +90,7 @@ def main():
     try:
         fixed_observer(a.observer)
         if a.mode=="preflight":
-            module_path=a.observer/"tools/legal-nr-observation/preflight.py"
-            spec=importlib.util.spec_from_file_location("preflight_observer",module_path)
-            module=importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            observations=[module.observe(57,BASE,HEAD,OBS,suite) for suite in SUITES]
+            observations=observe_live(a.observer)
             with a.output.open("x",encoding="utf-8") as file:
                 json.dump({"live_observations":observations},file,sort_keys=True)
             return 0
