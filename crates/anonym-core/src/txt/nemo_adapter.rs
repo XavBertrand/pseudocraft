@@ -1287,6 +1287,45 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a5_unqualified_organization_suggestion_cannot_enter_a4_confirmation() {
+        use crate::txt::nemo_organization_group_research::{
+            inspect_organization_suggestions, inspect_exact_organization_groups,
+            confirm_exact_organization_group, confirm_organization_suggestion, OrganizationSuggestionTier, OrganizationGroupVeto,
+        };
+        for (text, surfaces, conflict) in [
+            ("Atelier Boréal signe. Atelier Boréal confirme.",
+             vec!["Atelier Boréal","Atelier Boréal"], false),
+            ("Atelier Boréal (SIREN 552100554) signe. Atelier Boréal (SIREN 732829320) répond.",
+             vec!["Atelier Boréal","Atelier Boréal"], true),
+        ] {
+            let input = text.as_bytes();
+            let mut session = TxtSession::with_seed([42; 32]);
+            let report = session.detect(input, &mut declared_organization_fixture(text, &surfaces)).unwrap();
+            assert!(inspect_exact_organization_groups(&session, input, &report).unwrap().is_empty());
+            let proposals = inspect_organization_suggestions(&session, input, &report).unwrap();
+            let [proposal] = proposals.as_slice() else { panic!("expected one cautious suggestion") };
+            assert_eq!(proposal.tier, OrganizationSuggestionTier::PlausibleUnqualifiedDenomination);
+            assert_eq!(proposal.vetoes.contains(&OrganizationGroupVeto::DistinctDirectlyBoundVerifiedSiren), conflict);
+            assert_eq!(report.identifier_reviews().len(), 2);
+            let before = serde_json::to_value(session.snapshot()).unwrap();
+            assert!(matches!(confirm_exact_organization_group(&mut session, input, &report,
+                proposal, &proposal.members, &[None, None]), Err(TxtError::StaleReport)));
+            assert_eq!(serde_json::to_value(session.snapshot()).unwrap(), before);
+            let accepted = confirm_organization_suggestion(
+                &mut session, input, &report, proposal, &proposal.members, &[None, None],
+            );
+            if conflict {
+                assert!(matches!(accepted, Err(TxtError::InvalidSpan)));
+                assert_eq!(serde_json::to_value(session.snapshot()).unwrap(), before);
+            } else {
+                let output = accepted.unwrap();
+                assert_eq!(output.restore(std::str::from_utf8(&output.bytes).unwrap()).plain_text, text);
+            }
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

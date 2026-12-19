@@ -20,8 +20,15 @@ pub enum OrganizationGroupVeto {
     ExistingExactActivePeer,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OrganizationSuggestionTier {
+    ExplicitLegalDenomination,
+    PlausibleUnqualifiedDenomination,
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExactOrganizationGroup {
+    pub tier: OrganizationSuggestionTier,
     pub members: Vec<ByteSpan>,
     pub vetoes: Vec<OrganizationGroupVeto>,
     // Always a hypothesis, never an identity proof; binding stays in memory.
@@ -38,8 +45,9 @@ fn verified_bound_siren<'a>(text: &'a str, span: ByteSpan, checked: &BTreeSet<By
     checked.contains(&ByteSpan { start, end: start + 9 }).then_some(value)
 }
 
-fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> Result<Vec<ExactOrganizationGroup>, TxtError> {
+fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan, include_unqualified: bool) -> Result<Vec<ExactOrganizationGroup>, TxtError> {
     use OrganizationGroupVeto::*;
+    use OrganizationSuggestionTier::*;
     if report.nemo_profile != Some(NemoProfile::ExperimentalS2) || report.nemo_llm_enabled != Some(false) {
         return Ok(Vec::new());
     }
@@ -62,7 +70,7 @@ fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> Result<Ve
             forms.entry(base).or_default().extend(name.legal_forms());
         }
     }
-    let mut groups = BTreeMap::<&str, (Vec<ByteSpan>, BTreeSet<OrganizationGroupVeto>)>::new();
+    let mut groups = BTreeMap::<&str, (OrganizationSuggestionTier, Vec<ByteSpan>, BTreeSet<OrganizationGroupVeto>)>::new();
     let pending = &report.identifier_reviews;
     let mut before_end = 0;
     for (index, item) in pending.iter().enumerate() {
@@ -72,8 +80,14 @@ fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> Result<Ve
         if item.category != Category::Organization { continue; }
         let surface = item.span.slice(text)?;
         let name = organization_name(surface);
-        if !name.has_uppercase_legal_form()
-            || !name.body.starts_with(char::is_uppercase)
+        let tier = if name.has_uppercase_legal_form() {
+            ExplicitLegalDenomination
+        } else if include_unqualified && name.legal_forms().next().is_none() {
+            PlausibleUnqualifiedDenomination
+        } else {
+            continue;
+        };
+        if !name.body.starts_with(char::is_uppercase)
             || name.body.contains(['\r', '\n', '\t'])
             || name.body.split_whitespace().filter(|word| {
                 word.chars().filter(|c| c.is_alphabetic()).count() >= 3 && word.chars().any(char::is_lowercase)
@@ -83,7 +97,8 @@ fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> Result<Ve
         }
         let Some(base) = organization_spelling(name.body) else { continue; };
         let row = &plan.pending[index];
-        let (members, vetoes) = groups.entry(surface).or_default();
+        let (_, members, vetoes) = groups.entry(surface)
+            .or_insert_with(|| (tier, Vec::new(), BTreeSet::new()));
         members.push(span);
         if item.source != DetectionSource::Nemo || !native.contains(&span) || overlap
             || protected.overlaps(span) || !restoration_boundary(text, span.start, span.end)
@@ -104,14 +119,14 @@ fn propose(text: &str, report: &DetectionReport, plan: &ReviewPlan) -> Result<Ve
     let encoded = serde_json::to_vec(&(plan.historical_keys(), &plan.pending, &plan.proposed, inventory))
         .map_err(|_| TxtError::Integrity)?;
     let scope = (plan.source_digest, plan.dictionary_digest, Sha256::digest(encoded).into());
-    Ok(groups.into_iter().filter(|(_, (members, _))| members.len() >= 2).map(|(surface, (members, mut vetoes))| {
+    Ok(groups.into_iter().filter(|(_, (_, members, _))| members.len() >= 2).map(|(surface, (tier, members, mut vetoes))| {
         let ids: BTreeSet<_> = members.iter().filter_map(|span| verified_bound_siren(text, *span, &check_siren)).collect();
         if ids.len() > 1 { vetoes.insert(DistinctDirectlyBoundVerifiedSiren); }
         if members.windows(2).any(|p| nemo_exact_group_research::directly_asserts_distinctness(text, p[0], p[1])) {
             vetoes.insert(DocumentaryDistinctness);
         }
         if active.contains(surface) { vetoes.insert(ExistingExactActivePeer); }
-        ExactOrganizationGroup { members, vetoes: vetoes.into_iter().collect(), scope }
+        ExactOrganizationGroup { tier, members, vetoes: vetoes.into_iter().collect(), scope }
     }).collect())
 }
 
@@ -122,7 +137,18 @@ pub fn inspect_exact_organization_groups(session: &TxtSession, input: &[u8], rep
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    propose(text, &staged, &plan)
+    propose(text, &staged, &plan, false)
+}
+
+/// Read-only A5 preview, including unqualified designations. Its weaker tier
+/// cannot be passed as an A4 decision and requires the separate A5 contract.
+pub fn inspect_organization_suggestions(session: &TxtSession, input: &[u8], report: &DetectionReport)
+    -> Result<Vec<ExactOrganizationGroup>, TxtError>
+{
+    let (text, _) = decode(input)?;
+    let mut staged = report.clone();
+    let plan = session.prepare_review(input, &mut staged)?;
+    propose(text, &staged, &plan, true)
 }
 
 /// Revalidate the chosen subset and full prepared review before the
@@ -131,10 +157,27 @@ pub fn confirm_exact_organization_group(
     session: &mut TxtSession, input: &[u8], report: &DetectionReport,
     proposal: &ExactOrganizationGroup, selected: &[ByteSpan], other_decisions: &[Option<ReviewDecision>],
 ) -> Result<ProcessingResult, TxtError> {
+    confirm_group(session, input, report, proposal, selected, other_decisions, false)
+}
+
+/// Experiment-only explicit confirmation; unqualified repeated strings are
+/// still hypotheses and all independent pending rows need their own decisions.
+pub fn confirm_organization_suggestion(
+    session: &mut TxtSession, input: &[u8], report: &DetectionReport,
+    proposal: &ExactOrganizationGroup, selected: &[ByteSpan], other_decisions: &[Option<ReviewDecision>],
+) -> Result<ProcessingResult, TxtError> {
+    confirm_group(session, input, report, proposal, selected, other_decisions, true)
+}
+
+fn confirm_group(
+    session: &mut TxtSession, input: &[u8], report: &DetectionReport,
+    proposal: &ExactOrganizationGroup, selected: &[ByteSpan], other_decisions: &[Option<ReviewDecision>],
+    include_unqualified: bool,
+) -> Result<ProcessingResult, TxtError> {
     let (text, _) = decode(input)?;
     let mut staged = report.clone();
     let plan = session.prepare_review(input, &mut staged)?;
-    if !propose(text, &staged, &plan)?.contains(proposal) { return Err(TxtError::StaleReport); }
+    if !propose(text, &staged, &plan, include_unqualified)?.contains(proposal) { return Err(TxtError::StaleReport); }
     let selection: BTreeSet<_> = selected.iter().copied().collect();
     if !proposal.vetoes.is_empty() || selection.len() < 2 || selection.len() != selected.len()
         || !selection.iter().all(|span| proposal.members.contains(span))
