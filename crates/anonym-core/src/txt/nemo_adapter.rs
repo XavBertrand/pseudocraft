@@ -1111,6 +1111,41 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a3_distinct_direct_birth_dates_block_equal_graphy() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupContext, ExactPersonGroupVeto};
+        let text = "Camille Vesperin (née le 1985-01-03) signe. Camille Vesperin (née le 13/04/1991) relit.";
+        let session = TxtSession::with_seed([42; 32]);
+        let report = session.detect(text.as_bytes(), &mut bare_group_fixture(text, "Camille Vesperin")).unwrap();
+        let groups = inspect_exact_person_groups(&session, text.as_bytes(), &report).unwrap();
+        let [group] = groups.as_slice() else { panic!("expected one blocked hypothesis") };
+        assert_eq!(group.context, ExactPersonGroupContext::ContradictoryOrAmbiguous);
+        assert!(group.vetoes.contains(&ExactPersonGroupVeto::DistinctDirectlyAttributedBirthDates));
+        assert_eq!(group.direct_birth_evidence_members, 2);
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a3_concordant_direct_dates_corroborate_but_never_confirm() {
+        use crate::txt::nemo_exact_group_research::{inspect_exact_person_groups, ExactPersonGroupContext::*};
+        for (text, tier, witnesses) in [
+            ("Camille Vesperin (née le 1985-01-03) signe. Camille Vesperin (née le 03/01/1985) relit.", StronglyCorroborated, 2),
+            ("Camille Vesperin, experte du premier dossier, signe. Camille Vesperin, témoin dans le second, relit.", Plausible, 0),
+            ("Camille Vesperin (née le 1985-01-03) signe. Camille Vesperin mentionne une personne née le 13/04/1991.", Plausible, 1),
+            ("Camille Vesperin (née le 1985-02-31) signe. Camille Vesperin (née le 13/04/1991) relit.", Plausible, 1),
+            ("Camille Vesperin (née le 1985-01-é) signe. Camille Vesperin (née le 13/04/1991) relit.", Plausible, 1),
+        ] {
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session.detect(text.as_bytes(), &mut bare_group_fixture(text, "Camille Vesperin")).unwrap();
+            let groups = inspect_exact_person_groups(&session, text.as_bytes(), &report).unwrap();
+            let [group] = groups.as_slice() else { panic!("expected an unconfirmed hypothesis") };
+            assert_eq!(group.context, tier);
+            assert_eq!(group.direct_birth_evidence_members, witnesses);
+            assert_eq!(report.identifier_reviews().len(), 2);
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

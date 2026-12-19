@@ -22,6 +22,7 @@ pub enum ExactPersonGroupVeto {
     ExplicitCoordination,
     ActivePeerSameGraphy,
     TooFewEligible,
+    DistinctDirectlyAttributedBirthDates,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,10 +31,22 @@ pub struct ExactPersonGroupMember {
     pub vetoes: Vec<ExactPersonGroupVeto>,
 }
 
+/// Even the strongest tier requires an explicit human confirmation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExactPersonGroupContext {
+    StronglyCorroborated,
+    Plausible,
+    ContradictoryOrAmbiguous,
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExactPersonGroup {
     pub members: Vec<ExactPersonGroupMember>,
     pub vetoes: Vec<ExactPersonGroupVeto>,
+    pub context: ExactPersonGroupContext,
+    /// Number of members with direct, syntactically bound birth-date evidence.
+    /// No dates or persistent derived identity are exposed.
+    pub direct_birth_evidence_members: usize,
     // Prevent reusing a displayed proposal under a changed source/dictionary.
     scope: ([u8; 32], Option<[u8; 32]>, [u8; 32]),
 }
@@ -46,6 +59,35 @@ fn bounded_full_name(surface: &str) -> bool {
                     && word.chars().filter(|c| c.is_alphabetic()).count() >= 2)
             })
     })
+}
+
+// Closed, same-clause apposition only. This is documentary attribution,
+// not an inference that a nearby date belongs to the mention.
+fn directly_attributed_birth(text: &str, span: ByteSpan) -> Option<time::Date> {
+    let tail = text.get(span.end..)?;
+    let value = tail.strip_prefix(" (né le ").or_else(|| tail.strip_prefix(" (née le "))?;
+    let token = value.get(..10)?;
+    if !token.is_ascii() || !value.get(10..)?.starts_with(')') {
+        return None;
+    }
+    let digits = |part: &str| {
+        if part.bytes().all(|byte| byte.is_ascii_digit()) {
+            part.parse::<u16>().ok()
+        } else {
+            None
+        }
+    };
+    let (year, month, day) = match token.as_bytes() {
+        [_, _, _, _, b'-', _, _, b'-', _, _] => (
+            digits(&token[..4])?, digits(&token[5..7])?, digits(&token[8..])?,
+        ),
+        [_, _, b'/', _, _, b'/', _, _, _, _] => (
+            digits(&token[6..])?, digits(&token[3..5])?, digits(&token[..2])?,
+        ),
+        _ => return None,
+    };
+    if year < 1 { return None; }
+    time::Date::from_calendar_date(i32::from(year), time::Month::try_from(month as u8).ok()?, day as u8).ok()
 }
 
 fn propose(
@@ -123,7 +165,21 @@ fn propose(
         if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
             vetoes.push(TooFewEligible);
         }
-        ExactPersonGroup { members, vetoes, scope }
+        let dates: Vec<_> = members.iter().filter_map(|member| {
+            directly_attributed_birth(text, member.span)
+        }).collect();
+        let disagreement = dates.iter().skip(1).any(|date| Some(date) != dates.first());
+        if disagreement { vetoes.push(DistinctDirectlyAttributedBirthDates); }
+        let context = if !vetoes.is_empty() {
+            ExactPersonGroupContext::ContradictoryOrAmbiguous
+        } else if dates.len() == members.len() {
+            ExactPersonGroupContext::StronglyCorroborated
+        } else {
+            ExactPersonGroupContext::Plausible
+        };
+        ExactPersonGroup {
+            members, vetoes, context, direct_birth_evidence_members: dates.len(), scope,
+        }
     }).collect())
 }
 
