@@ -330,6 +330,20 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     });
   }
 
+  function resetEditIntent() {
+    // Undo/redo restore the review, not a selection/search aimed at its
+    // previous aliases. Start the next association from a fresh selection.
+    setPicked(new Set());
+    setChoosingTarget(false);
+    setPendingPickerKey(undefined);
+    setTargetSearch("");
+    setTargetLimit(20);
+    setEditing(undefined);
+    setGroupProblem(false);
+    setNeedsSelection(false);
+    setExcludedNotice(undefined);
+  }
+
   function chooseAnotherIdentity() {
     setChoosingTarget(!choosingTarget || pendingPickerKey !== undefined);
     setPendingPickerKey(undefined); setTargetSearch(""); setTargetLimit(20);
@@ -445,8 +459,8 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>
       <div className="review-controls">
-        <button type="button" className="button" disabled={disabled || !undo} onClick={() => { setExcludedNotice(undefined); onUndo(); }}>{tr("Annuler l’action", "Undo action")}</button>
-        <button type="button" className="button" disabled={disabled || !redo} onClick={onRedo}>{tr("Rétablir l’action", "Redo action")}</button>
+        <button type="button" className="button" disabled={disabled || !undo} onClick={() => { resetEditIntent(); onUndo(); }}>{tr("Annuler l’action", "Undo action")}</button>
+        <button type="button" className="button" disabled={disabled || !redo} onClick={() => { resetEditIntent(); onRedo(); }}>{tr("Rétablir l’action", "Redo action")}</button>
         <button type="button" className="button" disabled={disabled} onClick={() => setAdding(!adding)}>{tr("Ajouter une mention", "Add a mention")}</button>
       </div>
     </header>
