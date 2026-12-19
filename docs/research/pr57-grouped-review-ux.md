@@ -3,8 +3,10 @@
 Frozen engine base for U1: exact-A commit 31bee2d209cce34dd4d228e4c9a1f1871e316e8d.
 Default build and default launch are U0. The independent research build uses
 `--features s2-portable,research-grouped-review` and launch environment
-`PSEUDOCRAFT_RESEARCH_GROUPS=A` for U1. U2 requires the separate A5 core
-and federation; it is not proven by running U1 under a different name.
+`PSEUDOCRAFT_RESEARCH_GROUPS=A` for U1. U2 adds A5 organization hypotheses with explicit human confirmation and
+read-only documentary person variants. Build the Windows qualification app
+with the additional `research-grouped-fixture` feature for the two pinned
+synthetic fixtures; use `PSEUDOCRAFT_RESEARCH_GROUPS=A5` for U2.
 
 The normal ReviewWorkspace retains the in-product IdentityMap and document viewer.
 Candidate cards add one open action to read context across all members, without

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "./GroupedIdentityReview.css";
 import type { GroupedReview, ManualSpan, SuggestedReviewAlias } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -16,6 +17,12 @@ type Props = {
 
 const key = (span: Range) => span.start + ":" + span.end;
 const messages: Record<string, [string, string]> = {
+  DocumentaryVariantOnly: ["Variante documentée : vérifier séparément", "Documented variant: review separately"],
+  MixedOrIneligibleMember: ["Occurrence hors périmètre ou plage mixte", "Ineligible member or mixed interval"],
+  ConflictingLegalForms: ["Formes juridiques contradictoires", "Conflicting legal forms"],
+  DistinctDirectlyBoundVerifiedSiren: ["SIREN distincts et directement rattachés", "Distinct directly attached SIREN codes"],
+  DocumentaryDistinctness: ["Distinction explicite dans le texte", "Explicit distinction in source"],
+  ExistingExactActivePeer: ["Dénomination déjà active", "Denomination is already active"],
   NonExactNativeRange: ["Bornes natives incertaines", "Uncertain native bounds"],
   BoundaryOrProtection: ["Bornes ou protection concurrente", "Boundary or competing protection"],
   OverlappingReview: ["Plages de revue superposées", "Overlapping review spans"],
@@ -93,7 +100,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
     {group.vetoes.length > 0 && <p role="status">{reasons(group.vetoes)}</p>}
     {open && <>
       <p data-group-count={group.members.length}>{possible.length} {tr("encore en attente", "still pending")} · {kept.length} {tr("sélectionnées", "selected")}</p>
-      <ol style={{ maxHeight: "24rem", overflowY: "auto" }} data-group-context-scroll tabIndex={0}
+      <ol data-group-context-scroll tabIndex={0}
         aria-label={tr("Contextes des occurrences", "Occurrence contexts")}>
         {group.members.map(({ span, vetoes }) => {
           const id = key(span);

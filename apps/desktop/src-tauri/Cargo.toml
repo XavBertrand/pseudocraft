@@ -9,7 +9,7 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
-research-grouped-review = ["experimental"]
+research-grouped-review = ["experimental", "anonym-core/identity-diagnostics"]
 research-grouped-fixture = ["s2-portable"]
 experimental = ["dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 

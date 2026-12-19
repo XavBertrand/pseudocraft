@@ -191,3 +191,44 @@ pub fn confirm_exact_person_group(
     staged.apply_mapping(&plan, &edits)?;
     session.rewrite(input, staged)
 }
+
+pub(super) fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
+    matches!(
+        text.get(left.end..right.start),
+        Some(", distinct de " | ", distincte de " | " n'est pas la même personne que "
+            | " n’est pas la même personne que ")
+    )
+        && text.get(right.end..).is_some_and(|tail| {
+            tail.is_empty() || tail.starts_with(['.', ',', ';', '\r', '\n'])
+        })
+}
+
+pub(super) fn confirm_selected(
+    session: &mut TxtSession,
+    input: &[u8],
+    mut staged: DetectionReport,
+    plan: ReviewPlan,
+    selection: &BTreeSet<ByteSpan>,
+    other_decisions: &[Option<ReviewDecision>],
+) -> Result<ProcessingResult, TxtError> {
+    use TxtError::*;
+    if other_decisions.len() != plan.pending.len() {
+        return Err(ReviewRequired);
+    }
+    let mut decisions = Vec::with_capacity(plan.pending.len());
+    for (row, choice) in plan.pending.iter().zip(other_decisions) {
+        decisions.push(match (selection.contains(&row.span), choice) {
+            (true, None) => ReviewDecision::Separate,
+            (false, Some(choice)) => *choice,
+            _ => return Err(ReviewRequired),
+        });
+    }
+    let known = staged.clone();
+    staged.resolve_export_review(input, &plan, &decisions, &known)?;
+    let anchor = *selection.first().ok_or(InvalidSpan)?;
+    let edits: Vec<_> = selection.iter().copied().map(|span| MappingEdit {
+        span, target: MappingTarget::New { anchor },
+    }).collect();
+    staged.apply_mapping(&plan, &edits)?;
+    session.rewrite(input, staged)
+}

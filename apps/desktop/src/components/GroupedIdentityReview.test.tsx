@@ -39,10 +39,13 @@ test("contradictions cannot be confirmed and stale proposals never look confirme
   await screen.findByRole("alert");
   expect(screen.queryByText(/Choix ajouté/)).toBeNull();
   clean.unmount();
+  const focus = vi.fn();
   render(<GroupedIdentityReview groups={[{ ...group, vetoes: ["ExplicitCoordination"] }]} disabled={false}
-    canUse={() => true} context={context} focus={() => {}} prepare={prepare} english={false} />);
+    canUse={() => true} context={context} focus={focus} prepare={prepare} english={false} />);
   fireEvent.click(screen.getByRole("button", { name: /Jeanne Test/ }));
   expect(screen.getByText("Coordination explicite de mentions")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Voir le pseudonyme proposé" })).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "Voir dans le texte" })[1]);
+  expect(focus).toHaveBeenCalledWith(spans[1]);
   expect(prepare).toHaveBeenCalledOnce();
 });

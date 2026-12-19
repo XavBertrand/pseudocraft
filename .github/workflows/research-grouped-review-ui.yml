@@ -23,3 +23,12 @@ jobs:
       - run: npm ci
       - run: npm test -- src/components/GroupedIdentityReview.test.tsx src/components/IdentityDirectEditing.test.tsx src/components/IdentityExportMap.test.tsx
       - run: npm run build
+  core-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 test --locked -p anonym-core --features identity-diagnostics txt::nemo_adapter::tests

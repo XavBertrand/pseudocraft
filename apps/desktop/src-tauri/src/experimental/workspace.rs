@@ -151,16 +151,22 @@ struct GroupedReviewMember {
     vetoes: Vec<String>,
 }
 
+#[cfg(feature = "research-grouped-review")]
 fn grouped_review_enabled() -> bool {
-    cfg!(feature = "research-grouped-review")
-        && matches!(std::env::var("PSEUDOCRAFT_RESEARCH_GROUPS").as_deref(), Ok("A" | "A5"))
+    matches!(std::env::var("PSEUDOCRAFT_RESEARCH_GROUPS").as_deref(), Ok("A" | "A5"))
 }
 
+#[cfg(not(feature = "research-grouped-review"))]
+fn grouped_review(_: &TxtDraft, _: &ReviewPlan) -> Result<Vec<GroupedReview>, Error> {
+    Ok(Vec::new())
+}
+
+#[cfg(feature = "research-grouped-review")]
 fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedReview>, Error> {
     if !grouped_review_enabled() {
         return Ok(Vec::new());
     }
-    Ok(anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
+    let mut groups: Vec<_> = anonym_core::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review(
         draft.text(), draft.report(), plan,
     )?.into_iter().enumerate().map(|(id, group)| GroupedReview {
         id,
@@ -169,7 +175,33 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
         members: group.members.into_iter().map(|item| GroupedReviewMember {
             span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
         }).collect(),
-    }).collect())
+    }).collect();
+    if matches!(std::env::var("PSEUDOCRAFT_RESEARCH_GROUPS").as_deref(), Ok("A5")) {
+        use anonym_core::txt::{nemo_organization_group_research, nemo_person_variant_research};
+        let first = groups.len();
+        groups.extend(nemo_organization_group_research::organization_suggestions_in_prepared_review(
+            draft.text(), draft.report(), plan,
+        )?.into_iter().enumerate().map(|(index, candidate)| GroupedReview {
+            id: first + index,
+            kind: "organization",
+            vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+            members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new() }).collect(),
+        }));
+        let first = groups.len();
+        // Variant hints are read-only: the A5 engine currently has no
+        // dedicated variant confirmation authority.
+        groups.extend(nemo_person_variant_research::documentary_variants_in_prepared_review(
+            draft.text(), draft.report(), plan,
+        )?.into_iter().enumerate().map(|(index, candidate)| GroupedReview {
+            id: first + index,
+            kind: "person",
+            vetoes: vec!["DocumentaryVariantOnly".into()],
+            members: [candidate.full_name, candidate.mention].into_iter().map(|span| GroupedReviewMember {
+                span, vetoes: Vec::new(),
+            }).collect(),
+        }));
+    }
+    Ok(groups)
 }
 
 #[derive(Serialize)]
