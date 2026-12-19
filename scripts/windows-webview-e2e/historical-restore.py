@@ -14,7 +14,7 @@ from run import (Driver, Failure, check, choose_option, literal,
 
 def scenario(driver, app, work, mode):
     witness = json.loads((work / "witness.json").read_text(encoding="utf-8"))
-    check("fixture scenario binding mismatch", witness["scenario"] == mode)
+    check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode == "projection" else mode))
     driver.step("opening a real WebView2 and DPAPI-backed case")
     driver.start(app)
     url = driver.cmd(driver.session + "/url")
@@ -81,7 +81,7 @@ def scenario(driver, app, work, mode):
         for key in ("backend_alias_exact", "backend_file_exact"):
             if key in facts:
                 check(key, facts[key] is True)
-        if mode == "extended":
+        if mode in ("projection", "extended"):
             projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
             artifact = (work / export["name"]).read_bytes().decode("utf-8")
             artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
@@ -176,7 +176,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("application", "driver", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--scenario", choices=("minimal", "extended"), default="minimal")
+    parser.add_argument("--scenario", choices=("minimal", "projection", "extended"), default="minimal")
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("requires a disposable hosted Windows runner")
