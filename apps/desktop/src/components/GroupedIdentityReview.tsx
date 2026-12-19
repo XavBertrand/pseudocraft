@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GroupedReview, ManualSpan, SuggestedReviewAlias } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -48,6 +48,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const attempted = useRef(new Set<string>());
   const tr = (fr: string, en: string) => english ? en : fr;
   const possible = group.members.filter(m => !m.vetoes.length && canUse(m.span));
   const kept = possible.filter(m => !excluded.includes(key(m.span))).map(m => m.span);
@@ -71,6 +72,17 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
     } catch { setAlias(undefined); setError(true); }
     finally { setPending(false); }
   }
+  // Open the card and the alias appears without a separate preview gesture.
+  // Never send a confirmation here: all confirmed requests carry an alias
+  // from that exact selection and originate in the explicit button handler.
+  useEffect(() => {
+    const scope = kept.map(key).join(",");
+    if (!open || !eligible || disabled || pending || error || confirmed
+      || kept.length < 2 || alias?.scope === scope || attempted.current.has(scope)) return;
+    attempted.current.add(scope);
+    void act(kept, false);
+  });
+
   return <article className="review-card" data-identity-group={group.id}>
     <button type="button" className="button" data-group-toggle disabled={disabled || pending}
       aria-expanded={open} onClick={onToggle}>
@@ -94,7 +106,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
             <label><input type="checkbox" data-group-member={id} disabled={!candidate || disabled || pending}
               checked={candidate && !excluded.includes(id)}
               onChange={event => {
-                setAlias(undefined); setConfirmed(false);
+                setAlias(undefined); setConfirmed(false); setError(false);
                 setExcluded(event.target.checked ? excluded.filter(x => x !== id) : [...excluded, id]);
               }} />{tr("Inclure cette occurrence", "Include this occurrence")}</label>
             {" "}<button type="button" className="button" data-group-navigate disabled={disabled || pending}

@@ -356,6 +356,7 @@ struct ReviewOperation {
     basis: ReviewBasis,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
+    grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
 }
 
 #[derive(Default)]
@@ -609,6 +610,7 @@ impl Workspace {
             basis,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(review)
     }
@@ -737,6 +739,7 @@ impl Workspace {
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),
             suggested_spellings: BTreeMap::new(),
+            grouped_alias_scopes: BTreeSet::new(),
         });
         Ok(view)
     }
@@ -846,16 +849,25 @@ impl Workspace {
         // alias. No dictionary, protection, review or export state is committed.
         // The usual atomic approval validates the entire resulting review.
         if let Some(alias) = expected_alias {
+            let scope = (group_id, spans.to_vec(), detached, alias.to_owned());
+            if !operation.grouped_alias_scopes.contains(&scope) {
+                return Err(Error::ReviewExpired);
+            }
             let rendered = operation.suggested_spellings.get(&(spans[0], alias.to_owned()))
-                .ok_or(Error::ReviewExpired)?;
+                .ok_or(Error::ReviewExpired)?.clone();
             if current_aliases.iter().any(|existing| existing == alias || existing == rendered) {
                 return Err(Error::InvalidReview);
             }
-            return Ok(anonym_core::txt::SuggestedReviewAlias {
-                alias: alias.to_owned(), rendered: rendered.clone(),
-            });
+            self.operation.as_mut().expect("checked operation").grouped_alias_scopes.remove(&scope);
+            return Ok(anonym_core::txt::SuggestedReviewAlias { alias: alias.to_owned(), rendered });
         }
-        self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)
+        if operation.grouped_alias_scopes.len() >= 4096 {
+            return Err(Error::ReviewExpired);
+        }
+        let suggestion = self.suggest_mapping_alias(selection, token, spans[0], category, current_aliases)?;
+        self.operation.as_mut().expect("checked operation").grouped_alias_scopes
+            .insert((group_id, spans.to_vec(), detached, suggestion.alias.clone()));
+        Ok(suggestion)
     }
 
     pub fn suggest_mapping_alias(
