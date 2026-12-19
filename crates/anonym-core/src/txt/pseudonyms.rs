@@ -803,6 +803,7 @@ fn assign(
             .then(|| french_phone_key(surface))
             .flatten();
         let assignment_key = phone.as_deref().unwrap_or(&identity_key.1);
+        let owner_start = random(seed, detection.category, assignment_key, 0);
         let organization_roots = (detection.category == Category::Organization
             && !dictionary.names.contains_key(&identity_key))
         .then(|| dictionary.organization_roots_in_use());
@@ -826,7 +827,9 @@ fn assign(
                             };
                             base
                         }
-                        (None, _, _) => name(detection.category, number, gender),
+                        (None, _, _) => {
+                            name(detection.category, number, gender, owner_start, attempt)
+                        }
                     };
                     if existing.is_none() {
                         let folded = canonical(&base);
@@ -1098,12 +1101,116 @@ fn given_name_gender(folded: &str) -> Option<GivenNameGender> {
     GENDERS.get(folded).copied()
 }
 
-fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> String {
-    const LAST: &[&str] = &[
-        "Bertrand", "Blanc", "Dupont", "Durand", "Fournier", "Gauthier", "Lefebvre", "Lemoine",
-        "Moreau", "Morin", "Perrin", "Petit", "Renard", "Roux", "Simon", "Vasseur", "Mercier",
-        "Rivière", "Lacroix", "Bérard", "Vallin", "Delmas", "Caron", "Leroux",
-    ];
+const PERSON_SURNAMES: &[&str] = &[
+    "Bertrand",
+    "Blanc",
+    "Dupont",
+    "Durand",
+    "Fournier",
+    "Gauthier",
+    "Lefebvre",
+    "Lemoine",
+    "Moreau",
+    "Morin",
+    "Perrin",
+    "Petit",
+    "Renard",
+    "Roux",
+    "Simon",
+    "Vasseur",
+    "Mercier",
+    "Rivière",
+    "Lacroix",
+    "Bérard",
+    "Vallin",
+    "Delmas",
+    "Caron",
+    "Leroux",
+    "Martin",
+    "Bernard",
+    "Thomas",
+    "Robert",
+    "Richard",
+    "Dubois",
+    "Laurent",
+    "Michel",
+    "Garcia",
+    "David",
+    "Vincent",
+    "François",
+    "Legrand",
+    "André",
+    "Girard",
+    "Bonnet",
+    "Lambert",
+    "Fontaine",
+    "Rousseau",
+    "Lopez",
+    "Giraud",
+    "Chevalier",
+    "Robin",
+    "Masson",
+    "Marchand",
+    "Duval",
+    "Denis",
+    "Dumont",
+    "Marie",
+    "Lemaire",
+    "Renaud",
+    "Barbier",
+    "Aubert",
+    "Colin",
+    "Carpentier",
+    "Gaillard",
+    "Picard",
+    "Roger",
+    "Roy",
+    "Charpentier",
+    "Garnier",
+    "Faure",
+    "Payet",
+    "Moulin",
+    "Brun",
+    "Guillet",
+    "Martel",
+    "Dumas",
+    "Maillard",
+    "Lacombe",
+    "Roussel",
+    "Rey",
+    "Boucher",
+    "Breton",
+    "Bouvier",
+    "Texier",
+    "Granger",
+    "Millet",
+    "Noël",
+    "Hubert",
+    "Bigot",
+    "Pasquier",
+    "Joly",
+    "Huguet",
+    "Cousin",
+    "Leclerc",
+    "Lecomte",
+    "Berger",
+    "Benoît",
+    "Adam",
+    "Fleury",
+    "Bourgeois",
+    "Deschamps",
+    "Renault",
+    "Bailly",
+    "Auvray",
+];
+
+fn name(
+    category: Category,
+    number: u64,
+    gender: Option<GivenNameGender>,
+    owner_start: u64,
+    attempt: u32,
+) -> String {
     const PLACE: &[&str] = &[
         "Aubeterre",
         "Bellecombe",
@@ -1144,13 +1251,18 @@ fn name(category: Category, number: u64, gender: Option<GivenNameGender>) -> Str
             None => UNISEX_NAMES,
         };
         let first = pick(pool, number);
-        let last = pick(LAST, number >> 24);
-        let second = pick(LAST, number >> 41);
-        return if (number >> 60) < 4 || second == last {
-            format!("{first} {last}")
-        } else {
-            format!("{first} {last}-{second}")
-        };
+        let count = PERSON_SURNAMES.len();
+        let rank = attempt as usize;
+        let start = ((owner_start >> 24) % count as u64) as usize;
+        let last = PERSON_SURNAMES[(start + rank % count) % count];
+        if rank < count {
+            return format!("{first} {last}");
+        }
+        // Try all simple surnames before cycling through distinct pairs.
+        // The callers' existing attempt budget and collision guards still apply.
+        let step = 1 + ((rank / count - 1) % (count - 1));
+        let second = PERSON_SURNAMES[(start + rank % count + step) % count];
+        return format!("{first} {last}-{second}");
     }
     format!("{}-{}", pick(PLACE, number), pick(QUALIFIER, number >> 24))
 }
@@ -1637,7 +1749,7 @@ fn address(original: &str, number: u64) -> String {
                 ),
                 &original[street.end()..zip.start()],
                 &original[zip.end()..city.start()],
-                name(Category::Location, number.rotate_right(24), None)
+                name(Category::Location, number.rotate_right(24), None, 0, 0)
             );
         }
     }
@@ -1676,7 +1788,7 @@ fn address(original: &str, number: u64) -> String {
                 return token.to_owned();
             }
             if locality {
-                return style(token, &name(Category::Location, pick, None));
+                return style(token, &name(Category::Location, pick, None, 0, 0));
             }
             style(token, WORDS[(pick % WORDS.len() as u64) as usize])
         })
@@ -1788,5 +1900,118 @@ fn restore(
             .collect(),
         segments,
         restored_count,
+    }
+}
+
+#[cfg(test)]
+mod surname_allocator_tests {
+    use super::*;
+    use crate::txt::{Confidence, DetectionSource};
+
+    #[test]
+    fn allocates_all_100_simple_surnames_then_compounds_and_restores_exactly() {
+        assert_eq!(PERSON_SURNAMES.len(), 100);
+        assert_eq!(
+            PERSON_SURNAMES
+                .iter()
+                .map(|name| canonical(name))
+                .collect::<BTreeSet<_>>()
+                .len(),
+            100
+        );
+        assert!(
+            PERSON_SURNAMES
+                .iter()
+                .all(|word| word.chars().all(char::is_alphabetic))
+        );
+        let mut text = String::new();
+        let mut detections = Vec::new();
+        for index in 0..107 {
+            if index != 0 {
+                text.push_str("\r\n");
+            }
+            text.push_str("M. ");
+            let start = text.len();
+            let suffix = [b'a' + (index / 26) as u8, b'a' + (index % 26) as u8];
+            let source = format!(
+                "Synthose Identifiant{}",
+                std::str::from_utf8(&suffix).unwrap()
+            );
+            text.push_str(&source);
+            detections.push(Detection {
+                span: ByteSpan {
+                    start,
+                    end: text.len(),
+                },
+                category: Category::Person,
+                confidence: Confidence::new(1.0).unwrap(),
+                source: DetectionSource::Manual,
+                identity: Some(Identity {
+                    canonical: canonical(&source),
+                    form: Form::Full,
+                }),
+            });
+        }
+        let original = canonical(&text);
+        for manual in [false, true] {
+            let seed = [16; 32];
+            let mut dictionary = Dictionary::default();
+            let aliases = if manual {
+                let mut reserved = BTreeSet::new();
+                detections
+                    .iter()
+                    .map(|detection| {
+                        assign_reviewed(
+                            &seed,
+                            &mut dictionary,
+                            &text,
+                            &original,
+                            detection,
+                            &IdentityChoice::Link(detection.identity.clone().unwrap()),
+                            &mut reserved,
+                        )
+                        .unwrap()
+                    })
+                    .collect()
+            } else {
+                assign(
+                    &seed,
+                    &mut dictionary,
+                    &text,
+                    &original,
+                    &detections,
+                    &mut AssignmentConflicts::default(),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                aliases
+                    .iter()
+                    .map(|alias| canonical(surname(alias)))
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                107
+            );
+            assert!(
+                aliases[..100]
+                    .iter()
+                    .all(|alias| !surname(alias).contains('-'))
+            );
+            assert!(
+                aliases[100..]
+                    .iter()
+                    .all(|alias| surname(alias).contains('-'))
+            );
+            let output = aliases
+                .iter()
+                .map(|alias| format!("M. {alias}"))
+                .collect::<Vec<_>>()
+                .join("\r\n");
+            let matcher = AhoCorasick::new(dictionary.reverse.keys()).unwrap();
+            assert_eq!(
+                restore(&output, &dictionary, Some(&matcher)).plain_text,
+                text
+            );
+        }
     }
 }

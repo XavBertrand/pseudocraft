@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
-import { GroupedIdentityReview } from "./GroupedIdentityReview";
 import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
@@ -198,7 +197,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias, onSuggestGroupAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -220,7 +219,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   assistanceSelection?: CaseSelection;
   augmentationEnabled?: boolean;
   validatorEnabled?: boolean;
-  onSuggestGroupAlias?(groupId: number, spans: Range[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -594,34 +592,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         ? await generatedTarget(target.anchor, rows[0].category) : target);
     } catch (error) {
       showAliasError(error);
-    }
-  }
-
-  const groupedRows = new Map(mapRows.filter(row => row.status === "pending" && row.canLink).map(row => [row.key, row]));
-  async function prepareGroupedAlias(groupId: number, spans: Range[], detached: boolean, expectedAlias?: string) {
-    if (busy || suggestActive.current || !onSuggestGroupAlias) throw "busy";
-    const rows = spans.map(span => groupedRows.get(spanKey(span)));
-    if (!rows.length || !rows.every((row): row is MapRow => row !== undefined && row.category === rows[0]?.category)) {
-      throw "invalid_review";
-    }
-    const currentAliases = [...new Set([...mapAliases.values()].flatMap(item =>
-      item.target.kind === "replacement" && item.target.alias ? [item.label, item.target.alias] : [item.label]))];
-    suggestActive.current = true;
-    setSuggesting(true);
-    try {
-      const proposed = await onSuggestGroupAlias(groupId, spans, detached, currentAliases, expectedAlias);
-      if (!proposed.alias.trim() || !proposed.rendered.trim() || (expectedAlias !== undefined && proposed.alias !== expectedAlias)) {
-        throw "integrity";
-      }
-      if (expectedAlias !== undefined) {
-        const target = { kind: "replacement" as const, anchor: spans[0], generation: 1, alias: proposed.alias };
-        updateLinks(rows, target);
-        setAliasSpellings(current => ({ ...current, [aliasKey(target)]: proposed.rendered }));
-      }
-      return proposed;
-    } finally {
-      suggestActive.current = false;
-      setSuggesting(false);
     }
   }
 
@@ -1326,25 +1296,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             </details>}
           </section>
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
-            {!approved && onSuggestGroupAlias && !!draft.groupedReview?.length &&
-              <GroupedIdentityReview key={draft.token} groups={draft.groupedReview} english={language === "en"} disabled={busy}
-                canUse={span => groupedRows.has(spanKey(span))}
-                context={span => {
-                  const left = offsets.units[span.start];
-                  const right = offsets.units[span.end];
-                  return {
-                    before: draft.text.slice(Math.max(0, left - 120), left),
-                    mention: textAt(span),
-                    after: draft.text.slice(right, right + 120),
-                  };
-                }}
-                focus={span => { setSourceReveal(undefined); refocusSource(spanKey(span)); }}
-                prepare={prepareGroupedAlias}
-                undo={past.length > 0 ? () => {
-                  const state = past.at(-1);
-                  if (!state) return;
-                  setFuture([snapshot(), ...future]); setPast(past.slice(0, -1)); restoreMap(state);
-                } : undefined} />}
             <IdentityMap rows={mapRows} aliases={[...mapAliases.values()]} text={draft.text}
               disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}
               onUndo={() => {

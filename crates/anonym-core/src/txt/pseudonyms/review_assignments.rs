@@ -594,6 +594,7 @@ pub(super) fn assign_reviewed(
     let root_start = organization_roots
         .as_ref()
         .map(|_| random(seed, category, owner, 0));
+    let owner_start = random(seed, category, owner, 0);
     for attempt in 0..512 {
         let base = match (saved, &organization_roots, root_start) {
             (Some(base), _, _) => base.clone(),
@@ -608,7 +609,13 @@ pub(super) fn assign_reviewed(
                 };
                 base
             }
-            (None, _, _) => name(category, random(seed, category, owner, attempt), gender),
+            (None, _, _) => name(
+                category,
+                random(seed, category, owner, attempt),
+                gender,
+                owner_start,
+                attempt,
+            ),
         };
         if saved.is_none()
             && (original.contains(&canonical(&base))

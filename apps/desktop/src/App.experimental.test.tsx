@@ -1731,6 +1731,7 @@ it("keeps the selection open and reports a native alias error where the Add acti
 
 it("resolves several ambiguities from the map without requiring a recommended identity or reopening their questions", async () => {
   const service = backend();
+  service.suggestGroupAlias = vi.fn(async () => ({ alias: "Unice Valombre", rendered: "Unice Valombre" }));
   const values = ["Noé Brumel", "Léo Brumel", "M. Brumel", "N. Brumel", "Jeune Brumel"];
   const text = values.join("\n");
   const spans = values.map(value => {
@@ -1740,6 +1741,7 @@ it("resolves several ambiguities from the map without requiring a recommended id
   const targets = ["Adrien Hivernal", "Bastien Clerval"];
   vi.mocked(service.pickDocument).mockResolvedValueOnce(reviewResult({
     ...draft, text,
+    groupedReview: [{ id: 1, kind: "person", vetoes: [], members: spans.slice(2, 4).map(span => ({ span, vetoes: [] })) }],
     entities: spans.slice(0, 2).map((span, i) => ({ ...span, index: i, source: "model", group: i, pseudonym: targets[i] })),
     identifierReviews: spans.slice(2).map(span => ({
       ...span, reason: "ambiguous_identity",
@@ -1756,6 +1758,8 @@ it("resolves several ambiguities from the map without requiring a recommended id
   fireEvent.click(button(/Glisser un fichier TXT/));
   const map = within(await screen.findByRole("region", { name: "Carte des identités" }));
   await map.findByText("Adrien Hivernal");
+  expect(screen.queryByText("Identités candidates")).toBeNull();
+  expect(service.suggestGroupAlias).not.toHaveBeenCalled();
   const picks = [2, 3].map(i => {
     const { start, end } = spans[i];
     return (screen.getByRole("region", { name: "Carte des identités" })
