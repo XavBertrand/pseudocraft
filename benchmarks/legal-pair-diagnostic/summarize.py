@@ -59,6 +59,7 @@ def arm(role,v1,v2,reg04):
                  "source":digest(d["source_sha256"]),"oracle":digest(d["oracle_sha256"]),
                  "exported":d["exported"],"restored_exact":d["restored_exact"],
                  "assertions":dict(sorted(zip(keys,[r["state"] for r in rows]))),"counts":dict(counts),
+                 "geometry_keys":sorted(r["key"] for r in d["assertions"]),
             }
     if reg04.is_file():
         r=load(reg04)
@@ -80,10 +81,11 @@ def pair(left,right):
         out["v2"]={}
         for id_ in sorted(SCENARIOS):
             c,d=left["v2"][id_],right["v2"][id_]
-            require(all(c[k]==d[k] for k in ("source","oracle")) and set(c["assertions"])==set(d["assertions"]))
+            require(all(c[k]==d[k] for k in ("source","oracle")) and c["geometry_keys"]==d["geometry_keys"])
             tr=Counter()
-            for key, old in c["assertions"].items():
-                new=d["assertions"][key]
+            for key in sorted(set(c["assertions"]) | set(d["assertions"])):
+                old=c["assertions"].get(key,"unobserved")
+                new=d["assertions"].get(key,"unobserved")
                 tr["unobserved"]+=("unobserved" in (old,new))
                 tr["stable_measured"]+=(old==new and old!="unobserved")
                 tr["differing_measured"]+=(old!=new and "unobserved" not in (old,new))
