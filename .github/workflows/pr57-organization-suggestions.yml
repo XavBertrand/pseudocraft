@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: witnesses
-          ref: 22b914e
+          ref: 22b914e5e5503595d598ee78481f43b884812b45
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
