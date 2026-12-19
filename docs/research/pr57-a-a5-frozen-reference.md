@@ -1,0 +1,8 @@
+# A + A5 (native organisation labels) : référence expérimentale figée
+
+- Produit inchangé : B1 `0ffd0511464133e0e5d624ef0c43ecaac0d62c23`; aucune fusion automatique.
+- A + A5 expérimental : `798a3e52586420976648dfd067cfbeb0b63957d8`. Rejeu figé : [run 50480656590](https://github.com/XavBertrand/pseudocraft/actions/runs/50480656590/artifacts/17306607334), capture `ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9`.
+- ACC V2 : A et A5 n’ont aucune intersection géométrique exacte/partielle ; 733 revues obligatoires préservées, plafond conditionnel 306 confirmations évitables sur groupes purs (249+57), 427 restantes. Les 5 groupes A5 non scorables restent exclus du plafond (12 bornages non exacts et 4 mentions exactes regroupées avec eux).
+- Les 12 écarts de géométrie à conserver sont 8/2/2 sur ACC‑01/02/03. A5 n’étend ni ne redécoupe ces occurrences : il propose les bornes déjà retenues sur les observations natives finales. La comparaison est seulement diagnostique : le recouvrement ne prouve ni le titulaire ni une correction possible par le modèle seul.
+- Reproduction : le workflow dédié vérifie source/capture et produit les propositions avant d’ouvrir les références. Son artefact ne contient aucun texte : identifiants document/digest UTF‑8/offsets, seules références géométriques visibles, disposition Rust et rapprochements structurels exacts label/plage sur les observations natives possibles. Une correspondance structurelle ne prouve pas une filiation si elle est multiple.
+- Témoins à conserver inchangés pour une comparaison future N0/C11, pas une cible de réglage. Pas de nouveau seuil, mécanisme de bornage, exécution de C11, VAL ou TEST.
