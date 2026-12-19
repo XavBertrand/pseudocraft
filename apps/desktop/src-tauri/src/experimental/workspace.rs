@@ -139,6 +139,7 @@ pub struct Review {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GroupedReview {
+    explicit_selection: bool,
     id: usize,
     kind: &'static str,
     vetoes: Vec<String>,
@@ -157,6 +158,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
     )?.into_iter().enumerate().map(|(id, group)| GroupedReview {
         id,
         kind: "person",
+        explicit_selection: group.explicit_selection,
         vetoes: group.vetoes.iter().map(|item| format!("{item:?}")).collect(),
         members: group.members.into_iter().map(|item| GroupedReviewMember {
             span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
@@ -170,6 +172,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
         )?.into_iter().enumerate().map(|(index, candidate)| GroupedReview {
             id: first + index,
             kind: "organization",
+            explicit_selection: false,
             vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
             members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new() }).collect(),
         }));
@@ -839,7 +842,7 @@ impl Workspace {
         let groups = grouped_review(&operation.draft, &operation.plan)?;
         let group = groups.get(group_id).filter(|group| group.id == group_id)
             .ok_or(Error::InvalidReview)?;
-        if !group.vetoes.is_empty() || spans.len() < if detached { 1 } else { 2 }
+        if !group.vetoes.is_empty() || (detached && group.explicit_selection) || spans.len() < if detached { 1 } else { 2 }
             || spans.len() > group.members.len() || (detached && spans.len() == group.members.len())
             || spans.iter().copied().collect::<BTreeSet<_>>().len() != spans.len()
             || spans.iter().any(|span| !group.members.iter().any(|m| m.span == *span && m.vetoes.is_empty()))

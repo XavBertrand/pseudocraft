@@ -32,6 +32,7 @@ pub struct ExactPersonGroupMember {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExactPersonGroup {
+    pub explicit_selection: bool,
     pub members: Vec<ExactPersonGroupMember>,
     pub vetoes: Vec<ExactPersonGroupVeto>,
     // Prevent reusing a displayed proposal under a changed source/dictionary.
@@ -61,10 +62,10 @@ pub fn exact_person_groups_in_prepared_review(
         return Ok(Vec::new());
     }
     let protected = ProtectedRanges::find(text);
-    let native: BTreeSet<_> = report.nemo_product_observations.iter().filter(|row| {
-        row.raw.label == "person_name" && row.mapped_category == Some(Category::Person)
+    let native: BTreeMap<_,_> = report.nemo_product_observations.iter().filter(|row| {
+        matches!(row.raw.label.as_str(), "person_name" | "first_name") && row.mapped_category == Some(Category::Person)
             && row.disposition == NemoDisposition::ReviewRequired
-    }).map(|row| ByteSpan { start: row.raw.start, end: row.raw.end }).collect();
+    }).map(|row| (ByteSpan { start: row.raw.start, end: row.raw.end }, row.raw.label.as_str())).collect();
     let pending = &report.identifier_reviews;
     if plan.pending.len() != pending.len() {
         return Err(TxtError::StaleReport);
@@ -72,7 +73,7 @@ pub fn exact_person_groups_in_prepared_review(
     let contradictions = incompatible_full_names(text, pending);
     let active_names: BTreeSet<_> = report.entities.iter().filter(|item| item.category == Category::Person)
         .filter_map(|item| item.span.slice(text).ok()).collect();
-    let mut groups = BTreeMap::<&str, Vec<ExactPersonGroupMember>>::new();
+    let mut groups = BTreeMap::<(&str, bool), Vec<ExactPersonGroupMember>>::new();
     let mut furthest = 0;
     for (index, item) in pending.iter().enumerate() {
         let span = item.span;
@@ -81,10 +82,12 @@ pub fn exact_person_groups_in_prepared_review(
         furthest = furthest.max(span.end);
         if item.category != Category::Person { continue; }
         let Ok(spelling) = span.slice(text) else { continue };
-        if !bounded_full_name(spelling) { continue; }
+        let short = native.get(&span) == Some(&"first_name") && spelling.starts_with(char::is_uppercase)
+            && spelling.chars().count() >= 2 && spelling.chars().all(char::is_alphabetic);
+        if !bounded_full_name(spelling) && !short { continue; }
         let reason = &plan.pending[index];
         let mut vetoes = Vec::new();
-        if item.source != DetectionSource::Nemo || !native.contains(&span) {
+        if item.source != DetectionSource::Nemo || native.get(&span) != Some(&if short { "first_name" } else { "person_name" }) {
             vetoes.push(NonExactNativeRange);
         }
         if !restoration_boundary(text, span.start, span.end)
@@ -102,7 +105,7 @@ pub fn exact_person_groups_in_prepared_review(
             vetoes.push(CompetingDecision);
         }
         if contradictions.contains(&span) { vetoes.push(ConflictingCivilTitles); }
-        groups.entry(spelling).or_default().push(ExactPersonGroupMember { span, vetoes });
+        groups.entry((spelling, short)).or_default().push(ExactPersonGroupMember { span, vetoes });
     }
     // Bind positional decisions and candidate indices to the whole prepared
     // review, not only the selected hypothesis. This private digest is never
@@ -112,7 +115,7 @@ pub fn exact_person_groups_in_prepared_review(
         plan.historical_keys(), &plan.pending, &plan.proposed, pending_categories,
     )).map_err(|_| TxtError::Integrity)?;
     let scope = (plan.source_digest, plan.dictionary_digest, Sha256::digest(review).into());
-    Ok(groups.into_iter().filter(|(_, members)| members.len() >= 2).map(|(spelling, members)| {
+    Ok(groups.into_iter().filter(|(_, members)| members.len() >= 2).map(|((spelling, explicit_selection), members)| {
         let mut vetoes = Vec::new();
         if members.iter().any(|member| member.vetoes.contains(&ConflictingCivilTitles)) {
             vetoes.push(ConflictingCivilTitles);
@@ -127,7 +130,7 @@ pub fn exact_person_groups_in_prepared_review(
         if members.iter().filter(|member| member.vetoes.is_empty()).count() < 2 {
             vetoes.push(TooFewEligible);
         }
-        ExactPersonGroup { members, vetoes, scope }
+        ExactPersonGroup { members, vetoes, scope, explicit_selection }
     }).collect())
 }
 

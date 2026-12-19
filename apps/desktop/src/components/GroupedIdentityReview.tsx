@@ -51,6 +51,7 @@ export function GroupedIdentityReview(props: Props) {
 function Candidate({ group, disabled, canUse, context, focus, prepare, english, open, onToggle }:
   Props & { group: GroupedReview; open: boolean; onToggle(): void }) {
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [included, setIncluded] = useState<string[]>([]);
   const [alias, setAlias] = useState<{ scope: string; value: SuggestedReviewAlias }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -58,7 +59,8 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   const attempted = useRef(new Set<string>());
   const tr = (fr: string, en: string) => english ? en : fr;
   const possible = group.members.filter(m => !m.vetoes.length && canUse(m.span));
-  const kept = possible.filter(m => !excluded.includes(key(m.span))).map(m => m.span);
+  const chosen = (id: string) => group.explicitSelection ? included.includes(id) : !excluded.includes(id);
+  const kept = possible.filter(m => chosen(key(m.span))).map(m => m.span);
   const detached = possible.filter(m => excluded.includes(key(m.span))).map(m => m.span);
   const variants = new Set(group.members.map(m => context(m.span).mention));
   const reasons = (codes: string[]) => codes.map(code => messages[code]?.[english ? 1 : 0]
@@ -66,7 +68,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   const eligible = !group.vetoes.length;
   const actions = [
     { rows: kept, detached: false, allowed: kept.length >= 2 },
-    { rows: detached, detached: true, allowed: detached.length > 0 && detached.length < group.members.length },
+    { rows: detached, detached: true, allowed: !group.explicitSelection && detached.length > 0 && detached.length < group.members.length },
   ];
   async function act(rows: Range[], isDetached: boolean, previous?: string) {
     if (pending || disabled || !eligible) return;
@@ -95,7 +97,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   // from that exact selection and originate in the explicit button handler.
   useEffect(() => {
     const scope = kept.map(key).join(",");
-    if (!open || !eligible || disabled || pending || error || confirmed
+    if (group.explicitSelection || !open || !eligible || disabled || pending || error || confirmed
       || kept.length < 2 || alias?.scope === scope || attempted.current.has(scope)) return;
     attempted.current.add(scope);
     void act(kept, false);
@@ -108,6 +110,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
     </button>
     <p>{eligible ? tr("Identité plausible, à confirmer", "Plausible identity, confirmation required")
       : tr("Identité ambiguë : traiter les occurrences séparément", "Ambiguous identity: review occurrences separately")}</p>
+    {group.explicitSelection && <p>{tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
     {group.vetoes.length > 0 && <p role="status">{reasons(group.vetoes)}</p>}
     {open && <>
       <p data-group-count={group.members.length}>{possible.length} {tr("encore en attente", "still pending")} · {kept.length} {tr("sélectionnées", "selected")}</p>
@@ -122,10 +125,14 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
               {visible.before}<mark>{visible.mention}</mark>{visible.after}
             </blockquote>
             <label><input type="checkbox" data-group-member={id} disabled={!candidate || disabled || pending}
-              checked={candidate && !excluded.includes(id)}
+              checked={candidate && chosen(id)}
               onChange={event => {
                 setAlias(undefined); setConfirmed(false); setError(undefined);
-                setExcluded(event.target.checked ? excluded.filter(x => x !== id) : [...excluded, id]);
+                if (group.explicitSelection) {
+                  setIncluded(event.target.checked ? [...included, id] : included.filter(x => x !== id));
+                } else {
+                  setExcluded(event.target.checked ? excluded.filter(x => x !== id) : [...excluded, id]);
+                }
               }} />{tr("Inclure cette occurrence", "Include this occurrence")}</label>
             {" "}<button type="button" className="button" data-group-navigate disabled={disabled || pending}
               onClick={() => focus(span)}>{tr("Voir dans le texte", "Show in source")}</button>
