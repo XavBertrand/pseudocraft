@@ -191,3 +191,22 @@ fn an_organization_fragment_does_not_absorb_a_hyphenated_reference() {
     ));
     assert_eq!(session.mappings().count(), 0);
 }
+
+#[test]
+fn legacy_kernel_iban_and_amount_share_the_independent_safety_boundary() {
+    // Synthetic bank numbers only; the fallback path uses injected empty predictions.
+    use anonym_core::txt::TxtError;
+    let iban = "FR09 0000 0000 0000 0000 0000 042";
+    let source = format!("IBAN : {iban}\u{202f}1\u{a0}200,42 €");
+    let mut session = TxtSession::with_seed([107; 32]);
+    let result = process(source.as_bytes(), &mut Predictions(&[]), &mut session).unwrap();
+    assert_eq!(result.substitution_count, 1);
+    assert!(!output(&result).contains(iban));
+    assert!(output(&result).ends_with("\u{202f}1\u{a0}200,42 €"));
+    assert_eq!(result.restore(output(&result)).plain_text, source);
+    let ambiguous = format!("IBAN : {iban} 123 12 EUR");
+    assert!(matches!(
+        session.detect(ambiguous.as_bytes(), &mut Predictions(&[])),
+        Err(TxtError::UnmaskedCritical)
+    ));
+}

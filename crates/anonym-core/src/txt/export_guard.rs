@@ -194,8 +194,18 @@ impl DetectionReport {
                 kept.insert(item.span());
             }
         }
-        let (verified, suspicious) = rules::account_identifiers(text);
-        let protected = ProtectedRanges::find(text);
+        let iban = rules::iban_amount_boundaries(text)?;
+        let (verified, suspicious) = rules::account_identifiers(text, &iban);
+        let protected = ProtectedRanges::find_with_iban_splits(text, &iban.splits);
+        if iban.malformed.iter().any(|&span| {
+            protected.overlaps(span)
+                || !staged
+                    .entities
+                    .iter()
+                    .any(|d| d.category() == Category::SensitiveData && d.span() == span)
+        }) {
+            return Err(TxtError::UnmaskedCritical);
+        }
         let mut required: Vec<_> = verified
             .iter()
             .chain(&suspicious)
