@@ -1,0 +1,39 @@
+name: Public S2 location and identifier contract
+on:
+  push:
+    branches: [research/pr57-location-identifier-contract]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - name: Run synthetic contract witnesses
+        run: cargo +1.95.0 test --locked -p anonym-core --features serde_json/float_roundtrip --test s2_location_identifier_contract
+      - name: Verify pinned capture and expose only public text plus observations to Rust
+        run: |
+          set -euo pipefail
+          blind="$RUNNER_TEMP/s2-contract-input"
+          generated="$RUNNER_TEMP/s2-contract-generate"
+          umask 077
+          mkdir -p "$blind"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py build --out "$generated"
+          python -B benchmarks/legal-fr-acceptance-v2/corpus.py check --out "$generated"
+          for id in 01 02 03 04 05 06; do cp "$generated/ACC-$id.txt" "$blind/"; done
+          rm -r "$generated"
+          gzip -dc benchmarks/core-v2/captures/s2-acceptance-v2.json.gz > "$blind/s2-acceptance-v2.json"
+          printf '%s  %s\n' ac12d86e88c09a85245721f52731699e209a8e62f9ccfadf94ec86e1ffa5a6c9 "$blind/s2-acceptance-v2.json" | sha256sum -c
+          export PSEUDOCRAFT_ORACLE_BLIND_INPUT="$blind"
+          export PSEUDOCRAFT_ORACLE_BLIND_OUTPUT="$RUNNER_TEMP/s2-location-identifier-counts.json"
+          cargo +1.95.0 test --offline --locked -p anonym-core --features serde_json/float_roundtrip --test s2_location_identifier_contract frozen_acc_contract_counts -- --ignored --exact
+          python -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["all_documents"], indent=2))' "$PSEUDOCRAFT_ORACLE_BLIND_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s2-location-identifier-counts
+          path: ${{ runner.temp }}/s2-location-identifier-counts.json
+          if-no-files-found: error

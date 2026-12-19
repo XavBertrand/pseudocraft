@@ -1,0 +1,55 @@
+native_s2_query;projected_label_when_retained;rust_category;ordinary_fallback_review;mandatory_mask_category;identity_suggestion_family;explicit_mapping
+person;person_name (contextual);Person;yes;no;identity;yes
+full_name;person_name (contextual);Person;yes;no;identity;yes
+first_name;first_name (contextual);Person;yes;no;identity;yes
+middle_name;middle_name;SensitiveData;yes;yes;none;no
+last_name;last_name (contextual);Person;yes;no;identity;yes
+date_of_birth;date_of_birth;SensitiveData;yes;yes;none;no
+email;email;Email;yes;yes;none;no
+phone_number;phone_number;PhoneNumber;yes;yes;none;no
+address;address;Address;yes;no;none;no
+street_address;street_address;Address;yes;no;none;no
+city;city;Location;yes;no;none;yes
+state_or_region;state;Location;yes;no;none;yes
+postal_code;postcode;SensitiveData;yes;yes;none;no
+country;country;Location;yes;no;none;yes
+government_id;government_id;SensitiveData;yes;yes;none;no
+national_id_number;national_id_number;SensitiveData;yes;yes;none;no
+passport_number;passport_number;Passport;yes;yes;none;no
+drivers_license_number;drivers_license_number;SensitiveData;yes;yes;none;no
+license_number;license_number;SensitiveData;yes;yes;none;no
+tax_id;tax_id;SensitiveData;yes;yes;none;no
+tax_number;tax_number;SensitiveData;yes;yes;none;no
+bank_account;bank_account;SensitiveData;yes;yes;none;no
+account_number;account_number;SensitiveData;yes;yes;none;no
+routing_number;bank_routing_number;SensitiveData;yes;yes;none;no
+iban;iban;Iban;yes;yes;none;no
+payment_card;credit_debit_card;CreditCard;yes;yes;none;no
+card_number;card_number;SensitiveData;yes;yes;none;no
+card_expiry;card_expiry;SensitiveData;yes;yes;none;no
+card_cvv;card_cvv;SensitiveData;yes;yes;none;no
+username;user_name;Username;yes;no;none;no
+ip_address;ip_address;SensitiveData;yes;yes;none;no
+account_id;account_id;SensitiveData;yes;yes;none;no
+sensitive_account_id;sensitive_account_id;SensitiveData;yes;yes;none;no
+password;password;SensitiveData;yes;yes;none;no
+secret;secret;SensitiveData;yes;yes;none;no
+api_key;api_key;SensitiveData;yes;yes;none;no
+access_token;access_token;SensitiveData;yes;yes;none;no
+recovery_code;recovery_code;SensitiveData;yes;yes;none;no
+sensitive_date;sensitive_date;SensitiveData;yes;yes;none;no
+document_date;document_date;SensitiveData;yes;yes;none;no
+expiration_date;expiration_date;SensitiveData;yes;yes;none;no
+transaction_date;transaction_date;SensitiveData;yes;yes;none;no
+company_name;company_name;Organization;yes;no;identity;yes
+organization_name;organization_name;Organization;yes;no;identity;yes
+court_name;court_name;None;none;no;none;no
+date;date;None;none;no;none;no
+monetary_amount;monetary_amount;None;none;no;none;no
+employee_id;employee_id;EmployeeId;yes;yes;none;no
+license_plate;license_plate;LicensePlate;yes;yes;none;no
+swift_bic;swift_bic;SensitiveData;yes;yes;none;no
+url;url;Url;yes;no;none;no
+mac_address;mac_address;SensitiveData;yes;yes;none;no
+medical_record_number;medical_record_number;SensitiveData;yes;yes;none;no
+health_plan_beneficiary_number;health_plan_beneficiary_number;SensitiveData;yes;yes;none;no
