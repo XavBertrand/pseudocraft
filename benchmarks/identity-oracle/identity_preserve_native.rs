@@ -622,7 +622,7 @@ fn surface_shape(s: &str) -> &'static str {
 // Descriptive strata of the published synthetic generator only. These
 // strings never authorize exclusion of an occurrence in the product.
 fn fixture_business_nature(text: &str, row: &Gold) -> &'static str {
-    let v = row.surface.trim();
+    let v = text.get(row.start..row.end).unwrap_or_default().trim();
     if surface_shape(v) == "currency_shape_only" { return "explicit_financial_amount"; }
     if v.starts_with("Folio ") { return "document_folio"; }
     if v.split_once('-').is_some_and(|(p,n)| matches!(p,"T"|"F"|"C")
