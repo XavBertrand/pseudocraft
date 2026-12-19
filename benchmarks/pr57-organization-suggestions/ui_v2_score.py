@@ -17,6 +17,8 @@ for doc,plan in json.loads(plans.read_bytes()).items():
             refs=[byspan.get(tuple(span),{}) for span in g["members"]]
             owners={a.get("holder") for a in refs}
             stats["eligible"]+=1
+            if "tier" in g:
+                stats["eligible_tier_"+g["tier"]]+=1
             stats["eligible_members"]+=len(refs)
             stats["max_group_size"]=max(len(refs),stats["max_group_size"])
             if None in owners:

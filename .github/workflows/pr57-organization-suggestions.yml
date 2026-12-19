@@ -9,8 +9,16 @@ jobs:
   context:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: frozen
+            engine: 955e2740e00b007f5b77582f3f0cbe1e6d0b50d5
+          - arm: equivalent-labels
+            engine: 798a3e52586420976648dfd067cfbeb0b63957d8
     env:
-      PIN_ORG: 955e2740e00b007f5b77582f3f0cbe1e6d0b50d5
+      PIN_ORG: ${{ matrix.engine }}
       PIN_SUITE: af314c70641fdfc0970a9b4baa638ed887e3d96d
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +66,13 @@ jobs:
           (cd engine && cargo +1.95.0 test --locked --release -p anonym-core \
             --features identity-diagnostics,serde_json/float_roundtrip --test pr57_org_blind \
             blind_organization_suggestions_acc_v2 -- --ignored --exact)
+      - name: Exercise cross-label confirmation and contradiction veto
+        if: matrix.arm == 'equivalent-labels'
+        run: |
+          set -euo pipefail
+          (cd engine && cargo +1.95.0 test --locked --release -p anonym-core \
+            --features identity-diagnostics,serde_json/float_roundtrip --lib \
+            s2_b1_a5_exact_organization_labels_keep_cross_label_veto)
       - name: Prepare and run blind synthetic UI witnesses
         run: |
           set -euo pipefail
@@ -86,7 +101,7 @@ jobs:
           cat "$RUNNER_TEMP/organization-aggregate.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: pr57-organization-aggregate
+          name: pr57-organization-aggregate-${{ matrix.arm }}
           path: |
             ${{ runner.temp }}/organization-aggregate.json
             ${{ runner.temp }}/ui-aggregate.json
