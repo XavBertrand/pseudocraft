@@ -53,7 +53,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   const [excluded, setExcluded] = useState<string[]>([]);
   const [alias, setAlias] = useState<{ scope: string; value: SuggestedReviewAlias }>();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const [confirmed, setConfirmed] = useState(false);
   const attempted = useRef(new Set<string>());
   const tr = (fr: string, en: string) => english ? en : fr;
@@ -70,13 +70,24 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   ];
   async function act(rows: Range[], isDetached: boolean, previous?: string) {
     if (pending || disabled || !eligible) return;
-    setError(false);
+    setError(undefined);
     setPending(true);
     try {
       const value = await prepare(group.id, rows, isDetached, previous);
       setAlias({ scope: rows.map(key).join(","), value });
       if (previous !== undefined) setConfirmed(true);
-    } catch { setAlias(undefined); setError(true); }
+    } catch (cause) {
+      // Only fixed codes leave this local branch; never surface raw bridge messages.
+      const raw = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "";
+      const known = ["busy", "invalid_review", "review_expired", "stale_selection", "missing_case",
+        "invalid_source", "integrity", "conflict", "store_error", "operation_unavailable",
+        "invalid_input", "stale_revision", "export_error", "operation_pending"] as const;
+      const code = known.find(k => raw === k || raw === JSON.stringify(k));
+      const bridge = /^invalid args? /i.test(raw) ? "bridge_arguments"
+        : /^command .*not found/i.test(raw) ? "bridge_missing_command"
+        : /not allowed|not found in the ACL/i.test(raw) ? "bridge_acl" : "unknown";
+      setAlias(undefined); setError(code ?? bridge);
+    }
     finally { setPending(false); }
   }
   // Open the card and the alias appears without a separate preview gesture.
@@ -113,7 +124,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
             <label><input type="checkbox" data-group-member={id} disabled={!candidate || disabled || pending}
               checked={candidate && !excluded.includes(id)}
               onChange={event => {
-                setAlias(undefined); setConfirmed(false); setError(false);
+                setAlias(undefined); setConfirmed(false); setError(undefined);
                 setExcluded(event.target.checked ? excluded.filter(x => x !== id) : [...excluded, id]);
               }} />{tr("Inclure cette occurrence", "Include this occurrence")}</label>
             {" "}<button type="button" className="button" data-group-navigate disabled={disabled || pending}
@@ -139,7 +150,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
           </button>
         </div>;
       })}
-      {error && <p role="alert">{tr("Proposition périmée ou non valide. Aucun choix n’a été appliqué.", "Stale or invalid proposal. No decision was applied.")}</p>}
+      {error && <p role="alert" data-group-error={error}>{tr("Proposition périmée ou non valide. Aucun choix n’a été appliqué.", "Stale or invalid proposal. No decision was applied.")}</p>}
     </>}
   </article>;
 }

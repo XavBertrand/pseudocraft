@@ -74,6 +74,7 @@ def lucie_first_decision(browser,native,fixture,trace,evidence):
               return {present:true, expanded:toggle?.getAttribute('aria-expanded')==='true',
                 checked, context_count:item.querySelectorAll('[data-group-context]').length,
                 alert:!!item.querySelector('[role=alert]'),
+                error_code:item.querySelector('[data-group-error]')?.getAttribute('data-group-error') || null,
                 alias_present:!!item.querySelector('[data-group-alias]'),
                 confirm_present:!!confirm, confirm_enabled:!!confirm && !confirm.disabled,
                 preview_present:!!retry, preview_enabled:!!retry && !retry.disabled};
