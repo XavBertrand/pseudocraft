@@ -6,7 +6,7 @@ on:
     inputs:
       scenario:
         type: choice
-        options: [minimal, projection, extended]
+        options: [minimal, projection, restart, extended]
         default: minimal
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      PC57_RESTORE_SCENARIO: ${{ inputs.scenario || 'projection' }}
+      PC57_RESTORE_SCENARIO: ${{ inputs.scenario || 'restart' }}
       PC57_RESTORE_SEED: ${{ inputs.scenario == 'extended' && 'extended' || 'minimal' }}
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:

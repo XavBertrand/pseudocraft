@@ -14,7 +14,7 @@ from run import (Driver, Failure, check, choose_option, literal,
 
 def scenario(driver, app, work, mode):
     witness = json.loads((work / "witness.json").read_text(encoding="utf-8"))
-    check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode == "projection" else mode))
+    check("fixture scenario binding mismatch", witness["scenario"] == ("minimal" if mode in ("projection", "restart") else mode))
     driver.step("opening a real WebView2 and DPAPI-backed case")
     driver.start(app)
     url = driver.cmd(driver.session + "/url")
@@ -29,6 +29,8 @@ def scenario(driver, app, work, mode):
         exports = witness["exports"]
         check("minimal witness must use exactly two TXT exports",
               len(exports) == 2 and all(e["name"].endswith(".txt") for e in exports))
+        if mode == "restart":
+            restart_native(driver, app)
         driver.button("Restaurer une réponse")
     field = "//textarea[@id='llm-response']"
     observed = []
@@ -81,7 +83,7 @@ def scenario(driver, app, work, mode):
         for key in ("backend_alias_exact", "backend_file_exact"):
             if key in facts:
                 check(key, facts[key] is True)
-        if mode in ("projection", "extended"):
+        if mode in ("projection", "restart", "extended"):
             projection_scope = qualify_restoration(driver, field, export["name"], export["projection"], witness["source"])
             artifact = (work / export["name"]).read_bytes().decode("utf-8")
             artifact_scope = qualify_restoration(driver, field, export["name"], artifact, witness["source"])
@@ -126,9 +128,7 @@ def prepared_replacement(driver):
         time.sleep(.2)
 
 
-def extend_through_native_review(driver, app, work, witness):
-    prior = witness["exports"][-1]
-    prior_bytes = (work / prior["name"]).read_bytes()
+def restart_native(driver, app):
     driver.step("restarting the staged application")
     old_pids = process_ids(app)
     check("first native application was not observed", old_pids)
@@ -143,6 +143,12 @@ def extend_through_native_review(driver, app, work, witness):
     pids = process_ids(app)
     check("new native application was not observed", pids and not (old_pids & pids))
     driver.click("//button[@aria-label=" + literal("PC57 témoin restauration") + "]")
+
+
+def extend_through_native_review(driver, app, work, witness):
+    prior = witness["exports"][-1]
+    prior_bytes = (work / prior["name"]).read_bytes()
+    restart_native(driver, app)
     driver.button("Documents")
     history = "//li[contains(@class,'result-card')][.//p[contains(.,'probe-2.md')]]"
     driver.click(history + "//button[normalize-space(.)='Modifier les mappings']")
@@ -176,7 +182,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("application", "driver", "work"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--scenario", choices=("minimal", "projection", "extended"), default="minimal")
+    parser.add_argument("--scenario", choices=("minimal", "projection", "restart", "extended"), default="minimal")
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("requires a disposable hosted Windows runner")
