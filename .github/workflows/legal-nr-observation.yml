@@ -1,0 +1,81 @@
+name: Legal non-regression observation (metadata only)
+
+on:
+  push:
+    branches: [ci/legal-nr-observation]
+    paths:
+      - '.github/workflows/legal-nr-observation.yml'
+      - 'tools/legal-nr-observation/**'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        type: string
+        required: true
+      expected_base_sha:
+        type: string
+        required: true
+      expected_head_sha:
+        type: string
+        required: true
+      expected_evaluator_sha:
+        type: string
+        required: true
+      suite_id:
+        type: choice
+        options: [legal-acc-v1, legal-acc-v2]
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legal-nr-metadata-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract-self-test:
+    if: github.repository == 'XavBertrand/pseudocraft' && github.event_name == 'push' && github.ref == 'refs/heads/ci/legal-nr-observation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Checkout only the observer implementation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observer contract unit tests, no application runs
+        run: |
+          cd tools/legal-nr-observation
+          python3 -B -m unittest -v test_preflight.py
+          echo "Synthetic metadata contract only; no ACC verdict." >> "$GITHUB_STEP_SUMMARY"
+
+  metadata-preflight:
+    # A develop PR does not grant default-branch dispatch. Arm execution and
+    # historic absolute checks are intentionally absent from this workflow.
+    if: github.repository == 'XavBertrand/pseudocraft' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Checkout only the trusted default-branch evaluator
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check expected PR source pins, without executing either arm
+        env:
+          NR_PR: ${{ inputs.pr_number }}
+          NR_BASE: ${{ inputs.expected_base_sha }}
+          NR_HEAD: ${{ inputs.expected_head_sha }}
+          NR_EVALUATOR: ${{ inputs.expected_evaluator_sha }}
+          NR_SUITE: ${{ inputs.suite_id }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B tools/legal-nr-observation/preflight.py --pr "$NR_PR"             --base "$NR_BASE" --head "$NR_HEAD" --evaluator "$NR_EVALUATOR"             --suite "$NR_SUITE" --output "${RUNNER_TEMP}/legal-nr-metadata-only.json"
+          echo "Inputs checked; no application, corpus, model, or Windows runner exercised." >> "$GITHUB_STEP_SUMMARY"
+      - name: Archive metadata receipt, not a verdict
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: legal-nr-metadata-only
+          path: ${{ runner.temp }}/legal-nr-metadata-only.json
+          retention-days: 7
+          if-no-files-found: error
