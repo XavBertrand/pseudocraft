@@ -19,6 +19,8 @@ pub mod nemo_exact_group_research;
 pub mod nemo_organization_group_research;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_role_cue_research;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_person_variant_research;
 mod name_recovery;
 mod nemo_adapter;
 mod nemo_identity;

@@ -1326,6 +1326,52 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a5_literal_person_alias_variety_is_read_only() {
+        use crate::txt::nemo_person_variant_research::{
+            inspect_documentary_person_variants, PersonVariantShape::*,
+        };
+        for (alias, expected) in [
+            ("Terval Élodie", InvertedName), ("É. Terval", InitialAndSurname),
+            ("É. T.", Initials), ("Terval", Surname), ("Elodie Terval", TypographicalFullName),
+        ] {
+            let text = format!("Élodie Terval (aussi nommée {alias}) a signé.");
+            let mut engine = declared_organization_fixture(&text, &["Élodie Terval", alias]);
+            for row in &mut engine.0.as_mut().unwrap().entities { row.label = "person_name".into(); }
+            let session = TxtSession::with_seed([42;32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut engine).unwrap();
+            let pairs = inspect_documentary_person_variants(&session, input, &report).unwrap();
+            let [pair] = pairs.as_slice() else { panic!("expected direct alias suggestion:{expected:?}") };
+            assert_eq!(pair.shape, expected);
+            assert_eq!(pair.full_name.slice(&text).unwrap(), "Élodie Terval");
+            assert_eq!(pair.mention.slice(&text).unwrap(), alias);
+            assert_eq!(report.identifier_reviews().len(), 2);
+        }
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_a5_variant_never_links_unasserted_or_competing_nominal_candidates() {
+        use crate::txt::nemo_person_variant_research::inspect_documentary_person_variants;
+        for (text, mentions) in [
+            ("Élodie Terval et É. Terval ont signé.", vec!["Élodie Terval","É. Terval"]),
+            ("Élodie Terval (aussi nommée É. Morin) signe.", vec!["Élodie Terval","É. Morin"]),
+            ("Élodie Terval (aussi nommée Terval) signe. Alice Terval relit.",
+                vec!["Élodie Terval","Terval","Alice Terval"]),
+            ("Élodie Terval (aussi nommée Terval) signe. Terval relit.",
+                vec!["Élodie Terval","Terval","Terval"]),
+        ] {
+            let mut engine = declared_organization_fixture(text, &mentions);
+            for row in &mut engine.0.as_mut().unwrap().entities { row.label = "person_name".into(); }
+            let session = TxtSession::with_seed([42;32]);
+            let input = text.as_bytes();
+            let report = session.detect(input, &mut engine).unwrap();
+            assert!(inspect_documentary_person_variants(&session, input, &report).unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
