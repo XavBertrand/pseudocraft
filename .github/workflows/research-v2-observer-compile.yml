@@ -38,8 +38,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $f = 'engine/benchmarks/legal-fr-acceptance-v2/native_acceptance.rs'
-          if ((git hash-object -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator blob mismatch' }
+          $f = 'frozen-evaluator.rs'
+          python -B -c "import pathlib,subprocess; p='benchmarks/legal-fr-acceptance-v2/native_acceptance.rs'; blob=subprocess.check_output(['git','-C','engine','rev-parse','HEAD:'+p]).strip(); assert blob == b'8266927f5df10570f5b4ce0aca3acc46f129718d'; pathlib.Path('$f').write_bytes(subprocess.check_output(['git','-C','engine','cat-file','blob',blob.decode('ascii')]))"
+          if ((git hash-object --no-filters -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator raw blob mismatch' }
           $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
           python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import pathlib; p=pathlib.Path('$f'); b=p.read_bytes(); import hashlib; h=hashlib.sha256(b).hexdigest(); assert b != m['generate'](b,h); assert p.read_bytes()==b"
           python -B -c "import runpy; m=runpy.run_path('observer/benchmarks/legal-observational/stage_v2_observer.py'); import hashlib; fn=m.get('generate'); b=b'genuinely different synthetic input'; h=hashlib.sha256(b).hexdigest(); exec('for data, digest in [(b, chr(48)*64), (b,h)]:\n try: fn(data,digest)\n except ValueError: continue\n raise AssertionError(chr(33))')"
@@ -56,7 +57,7 @@ jobs:
               include!("native_acceptance_observed.rs");
           }
           '@
-          if ((git hash-object -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator modified' }
+          if ((git hash-object --no-filters -- $f) -cne '8266927f5df10570f5b4ce0aca3acc46f129718d') { throw 'Frozen evaluator modified' }
       - name: Type-check generated test target without model or native acceptance
         working-directory: engine
         shell: pwsh
