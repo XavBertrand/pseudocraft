@@ -836,6 +836,22 @@ mod tests {
         assert_eq!(baseline.s2_identity_primary_gates.values().sum::<usize>(), 2);
     }
 
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_trial_r2_does_not_merge_nonadjacent_same_title_homonyms() {
+        let text = "Mme Camille Terval dépose. Mme Camille Terval, témoin distinct, répond.";
+        let surface = "Mme Camille Terval";
+        let mut engine = s2_fallback(text, &[surface]);
+        let mut other = engine.0.as_ref().unwrap().entities[0].clone();
+        other.start = text.rfind(surface).unwrap();
+        other.end = other.start + surface.len();
+        engine.0.as_mut().unwrap().entities.push(other);
+        let (report, _) = crate::txt::identity_diagnostics::capture_s2_trial_title_refinement(|| {
+            TxtSession::with_seed([42; 32]).detect(text.as_bytes(), &mut engine)
+        });
+        assert_eq!(report.unwrap().identifier_reviews().len(), 2);
+    }
+
     #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [

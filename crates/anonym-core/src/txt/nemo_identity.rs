@@ -212,6 +212,16 @@ fn assign_people(
     for (spelling, mut group) in groups {
         group.sort_by_key(|name| name.original);
         let titles: BTreeSet<_> = group.iter().filter_map(|name| name.title).collect();
+        // This trial resolves a boundary, not a homonym. Never enlarge an
+        // existing multi-mention cohort using the newly available evidence.
+        if trial_title_refinement
+            && group.len() > 1
+            && group.iter().any(|name| {
+                !rows.contains(&name.original) && refinements.contains_key(&name.original)
+            })
+        {
+            continue;
+        }
         #[cfg(feature = "identity-diagnostics")]
         if !trial_title_refinement {
             let ineligible = group.iter().any(|name| !name.eligible);
