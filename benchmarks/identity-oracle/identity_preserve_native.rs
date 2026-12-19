@@ -625,6 +625,7 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     let mut preserve = BTreeMap::<(Category, DetectionSource, String, Vec<&str>, &'static str, bool, bool, bool), usize>::new();
     let mut native_overlap = BTreeMap::<(String, String, &'static str), usize>::new();
     let mut final_overlap = BTreeMap::<(String, String, &'static str), usize>::new();
+    let mut identifier_rows = BTreeMap::<(Category, DetectionSource, String, bool, bool), usize>::new();
     let mut matched_final_rows = 0;
     let mut matched_native_rows = 0;
     let mut exclusive_rows = 0;
@@ -663,7 +664,27 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     }
     for (d, p) in report.identifier_reviews().iter().zip(&plan.pending) {
         let span=d.span();
-        if gold.iter().any(|g| g.status == "sensitive" && overlaps(g.span(),span)) { continue }
+        let sensitive = gold.iter().any(|g| g.status == "sensitive" && overlaps(g.span(),span));
+        let preserve = gold.iter().any(|g| g.status == "preserve" && contains(g.span(),span));
+        if matches!(p.reason, anonym_core::txt::ReviewReason::Identifier) {
+            let category_match_exact = gold.iter().any(|g| g.status == "sensitive" && g.exact(d));
+            let scope = match (sensitive,preserve,category_match_exact) {
+                (true,true,_) => "mixed_with_contained_preservation",
+                (true,false,true) => "exact_sensitive_category",
+                (true,false,false) => "overlapping_sensitive_nonexact_or_type",
+                (false,true,_) => "explicit_preserve_only",
+                _ => "no_explicit_polarity",
+            };
+            let flags = serde_json::to_value(p).expect("known review contract");
+            let rule = report.nemo_product_observations().iter().any(|r| {
+                let b=ByteSpan{start:r.raw.start,end:r.raw.end};
+                overlaps(b,span) && matches!(r.disposition,
+                    NemoDisposition::CoveredByIndependentRule | NemoDisposition::PartialIndependentCoverage { .. })
+            });
+            count_key(&mut identifier_rows,(d.category(),d.source(),scope.to_owned(),
+                flags["canExcludeAsFalsePositive"] == true,rule));
+        }
+        if sensitive { continue }
         let mut nature: Vec<_> = gold.iter()
             .filter(|g| g.status == "preserve" && contains(g.span(),span))
             .map(|g|g.category.as_str()).collect();
@@ -704,6 +725,10 @@ fn preserve_native_diagnostic(text: &str, gold: &[Gold], report: &DetectionRepor
     }
     json!({
         "preserve_only_rows":exclusive_rows,
+        "identifier_pending_breakdown":identifier_rows.iter().map(|((category,source,scope,exclude,independent),n)|
+            json!({"rust_category":category,"rust_source":source,"reference_relation":scope,
+                   "rust_exclusion_offer":exclude,"independent_coverage_signal":independent,"rows":n}))
+            .collect::<Vec<_>>(),
         "rows_matched_to_any_final_neural_observation":matched_final_rows,
         "rows_matched_to_any_native_observation":native.map(|_| matched_native_rows),
         "rows_with_rust_exclusion_offer":proof_flag_rows,
