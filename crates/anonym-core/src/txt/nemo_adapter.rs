@@ -775,6 +775,44 @@ mod tests {
     }
 
     #[test]
+    fn s2_b1_r1_repetition_without_title_is_not_homonym_proof() {
+        let text = "Camille Terval (requérante). Camille Terval (témoin distinct).";
+        let bytes = text.as_bytes();
+        let name = "Camille Terval";
+        let mut engine = s2_fallback(text, &[name]);
+        let mut second = engine.0.as_ref().unwrap().entities[0].clone();
+        second.start = text.rfind(name).unwrap();
+        second.end = second.start + name.len();
+        engine.0.as_mut().unwrap().entities.push(second);
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session.detect(bytes, &mut engine).unwrap();
+        let plan = session.prepare_review(bytes, &mut report).unwrap();
+        assert_eq!(plan.pending.len(), 2);
+        assert!(plan.pending.iter().all(|row| row.candidates.is_empty()));
+        assert!(plan.proposed.is_empty());
+    }
+
+    #[cfg(feature = "identity-diagnostics")]
+    #[test]
+    fn s2_b1_r3_measures_group_veto_from_one_refined_member() {
+        let text = "Mme Élodie Terval a signé. Élodie Terval a relu.";
+        let mut engine = s2_fallback(text, &["Mme Élodie Terval"]);
+        let mut second = engine.0.as_ref().unwrap().entities[0].clone();
+        let name = "Élodie Terval";
+        second.start = text.rfind(name).unwrap();
+        second.end = second.start + name.len();
+        engine.0.as_mut().unwrap().entities.push(second);
+        let (report, trace) = crate::txt::identity_diagnostics::capture(|| {
+            TxtSession::with_seed([42; 32]).detect(text.as_bytes(), &mut engine)
+        });
+        assert_eq!(report.unwrap().identifier_reviews().len(), 2);
+        assert_eq!(trace.s2_identity_primary_gates.get("group_has_ineligible_member"), Some(&1));
+        assert_eq!(trace.s2_identity_primary_gates.get(
+            "no_exact_native_person_range+group_has_ineligible_member"
+        ), Some(&1));
+    }
+
+    #[test]
     fn s2_leaves_multi_owner_and_prose_ranges_unsplit() {
         for value in [
             "Mme Élodie Terval et Luc Mirande",
