@@ -47,7 +47,7 @@ enum Role {
 }
 
 fn term_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '-' | '_' | '‐' | '‑' | '’' | '\'')
+    c.is_alphanumeric() || matches!(c, '-' | '_' | '/' | ':' | '‐' | '‑' | '–' | '—' | '’' | '\'')
 }
 
 fn role(text: &str, span: ByteSpan) -> Option<Role> {
@@ -92,16 +92,27 @@ fn proof(text: &str, requested: ByteSpan) -> Option<Proof> {
     let mut declarations = 0;
     let mut markers = 0;
     let mut here = None;
-    for (a, matched) in text.match_indices(value) {
+    let ascii_folded = text.to_ascii_lowercase();
+    let folded_value = value.to_ascii_lowercase();
+    for (a, matched) in ascii_folded.match_indices(folded_value.as_str()) {
         let b = a + matched.len();
+        let right = &text[b..];
+        let dotted_continuation = right.strip_prefix('.')
+            .is_some_and(|tail| tail.chars().next().is_some_and(term_char));
         if text[..a].chars().next_back().is_some_and(term_char)
-            || text[b..].chars().next().is_some_and(term_char)
+            || right.chars().next().is_some_and(term_char)
+            || dotted_continuation
         {
             // Different tokens that contain the same code do not corroborate it.
             if a == requested.start {
                 return None;
             }
             continue;
+        }
+        // Case variants are searched only to detect contradictory reuse.
+        // They are not positive proof of the same administrative code.
+        if &text[a..b] != value {
+            return None;
         }
         let same_token = ByteSpan { start: a, end: b };
         let observed = role(text, same_token)?;
@@ -199,6 +210,10 @@ mod tests {
             "Pièce SX-31 et compte SX-31\nVoir le repère SX-31.",
             "Pièce SX-31\nVoir le repère SX-31.\nSon code d'accès est SX-31.",
             "Pièce SX-31\nVoir le repère SX-310.",
+            "Pièce SX-31\nVoir le repère SX-31/2.",
+            "Pièce SX-31\nVoir le repère SX-31:2.",
+            "Pièce SX-31\nVoir le repère SX-31.2.",
+            "Pièce SX-31\nVoir le repère SX-31.\nCompte privé : sx-31.",
             "Adresse : repère SX-31\nCompte privé : SX-31.",
             "Pièce SX-31\nPièce SX-31\nVoir le repère SX-31.",
             "Pièce SX-31\nVoir repère\tSX-31.",
