@@ -1,11 +1,15 @@
-//! Explicit-review-only experimental groups for exact full person spellings.
+//! Explicit-review-only groups for full names and corroborated short forms.
 //! The evidence is a UI hypothesis, not a proof of identity.
 use super::{
     ByteSpan, Category, DetectionReport, DetectionSource, MappingEdit, MappingTarget,
     NemoDisposition, ProcessingResult, ReviewDecision, ReviewPlan, ReviewReason, TxtError,
     TxtSession, decode,
-    identity::{incompatible_full_names, person_name, person_title_end, surname_particle},
+    identity::{
+        bounded_surname_shape, incompatible_full_names, person_name, person_title_end,
+        surname_particle,
+    },
     protected::ProtectedRanges,
+    pseudonyms::{GivenNameGender, explicit_person_gender},
     surface::{canonical, restoration_boundary},
 };
 use crate::inference::NemoProfile;
@@ -18,6 +22,7 @@ pub enum ExactPersonGroupVeto {
     BoundaryOrProtection,
     OverlappingReview,
     CompetingDecision,
+    CompetingSurnameOwners,
     ConflictingCivilTitles,
     ExplicitCoordination,
     DocumentaryDistinctness,
@@ -34,6 +39,7 @@ pub struct ExactPersonGroupMember {
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExactPersonGroup {
     pub explicit_selection: bool,
+    pub titled_surname: bool,
     pub members: Vec<ExactPersonGroupMember>,
     pub vetoes: Vec<ExactPersonGroupVeto>,
     // Prevent reusing a displayed proposal under a changed source/dictionary.
@@ -79,7 +85,7 @@ pub fn exact_person_groups_in_prepared_review(
             let label = row.raw.label.as_str();
             match row.disposition {
                 NemoDisposition::ReviewRequired
-                    if matches!(label, "person_name" | "first_name") =>
+                    if matches!(label, "person_name" | "first_name" | "last_name") =>
                 {
                     Some((raw, label))
                 }
@@ -94,7 +100,7 @@ pub fn exact_person_groups_in_prepared_review(
                         end: raw.end,
                     };
                     let spelling = span.slice(text).ok()?;
-                    (bounded_full_name(spelling)
+                    ((bounded_full_name(spelling) || bounded_surname_shape(spelling, false))
                         && restoration_boundary(text, raw.start, raw.end)
                         && restoration_boundary(text, span.start, span.end))
                     .then_some((span, label))
@@ -114,7 +120,36 @@ pub fn exact_person_groups_in_prepared_review(
         .filter(|item| item.category == Category::Person)
         .filter_map(|item| item.span.slice(text).ok())
         .collect();
-    let mut groups = BTreeMap::<(&str, bool), Vec<ExactPersonGroupMember>>::new();
+    // Distinct full-name anchors sharing a surname make short occurrences
+    // ambiguous even if the same civil title happens to be used. Do not rank
+    // family members by distance, frequency or model score.
+    let mut owners = BTreeMap::<String, BTreeSet<String>>::new();
+    for item in pending
+        .iter()
+        .chain(&report.entities)
+        .filter(|item| item.category == Category::Person)
+    {
+        let Ok(raw) = item.span.slice(text) else {
+            continue;
+        };
+        let spelling = person_title_end(raw).map_or(raw, |end| &raw[end..]);
+        if native.get(&item.span) != Some(&"last_name")
+            && bounded_full_name(spelling)
+            && let Some(parts) = person_name(spelling)
+        {
+            owners
+                .entry(surname_key(parts.surname))
+                .or_default()
+                .insert(surname_key(spelling));
+        }
+    }
+    #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+    enum Role {
+        Full,
+        Given,
+        TitledSurname(GivenNameGender),
+    }
+    let mut groups = BTreeMap::<(String, Role), Vec<ExactPersonGroupMember>>::new();
     let mut furthest = 0;
     for (index, item) in pending.iter().enumerate() {
         let span = item.span;
@@ -127,17 +162,34 @@ pub fn exact_person_groups_in_prepared_review(
         let Ok(spelling) = span.slice(text) else {
             continue;
         };
-        let short = native.get(&span) == Some(&"first_name")
+        let label = native.get(&span).copied();
+        let title = (with_local_title(text, span).start != span.start)
+            .then(|| explicit_person_gender(text, span.start, spelling))
+            .flatten();
+        let role = if let Some(title) = title
+            && matches!(label, Some("last_name" | "person_name"))
+            && bounded_surname_shape(spelling, label == Some("last_name"))
+        {
+            Role::TitledSurname(title)
+        } else if label == Some("first_name")
             && spelling.starts_with(char::is_uppercase)
             && spelling.chars().count() >= 2
-            && spelling.chars().all(char::is_alphabetic);
-        if !bounded_full_name(spelling) && !short {
+            && spelling.chars().all(char::is_alphabetic)
+        {
+            Role::Given
+        } else if bounded_full_name(spelling) {
+            Role::Full
+        } else {
             continue;
-        }
+        };
         let reason = &plan.pending[index];
         let mut vetoes = Vec::new();
         if item.source != DetectionSource::Nemo
-            || native.get(&span) != Some(&if short { "first_name" } else { "person_name" })
+            || !match role {
+                Role::Full => label == Some("person_name"),
+                Role::Given => label == Some("first_name"),
+                Role::TitledSurname(_) => matches!(label, Some("last_name" | "person_name")),
+            }
         {
             vetoes.push(NonExactNativeRange);
         }
@@ -159,11 +211,16 @@ pub fn exact_person_groups_in_prepared_review(
         {
             vetoes.push(CompetingDecision);
         }
-        if contradictions.contains(&span) {
+        if !matches!(role, Role::TitledSurname(_)) && contradictions.contains(&span) {
             vetoes.push(ConflictingCivilTitles);
         }
+        let spelling = if matches!(role, Role::TitledSurname(_)) {
+            surname_key(spelling)
+        } else {
+            spelling.to_owned()
+        };
         groups
-            .entry((spelling, short))
+            .entry((spelling, role))
             .or_default()
             .push(ExactPersonGroupMember { span, vetoes });
     }
@@ -186,7 +243,8 @@ pub fn exact_person_groups_in_prepared_review(
     Ok(groups
         .into_iter()
         .filter(|(_, members)| members.len() >= 2)
-        .map(|((spelling, explicit_selection), members)| {
+        .map(|((spelling, role), members)| {
+            let titled_surname = matches!(role, Role::TitledSurname(_));
             let mut vetoes = Vec::new();
             if members
                 .iter()
@@ -216,7 +274,12 @@ pub fn exact_person_groups_in_prepared_review(
             }) {
                 vetoes.push(DocumentaryDistinctness);
             }
-            if active_names.contains(spelling) {
+            if active_names.contains(spelling.as_str())
+                || (titled_surname
+                    && active_names
+                        .iter()
+                        .any(|name| surname_key(name) == spelling))
+            {
                 vetoes.push(ActivePeerSameGraphy);
             }
             if members
@@ -227,11 +290,15 @@ pub fn exact_person_groups_in_prepared_review(
             {
                 vetoes.push(TooFewEligible);
             }
+            if titled_surname && owners.get(&spelling).is_some_and(|known| known.len() > 1) {
+                vetoes.push(CompetingSurnameOwners);
+            }
             ExactPersonGroup {
                 members,
                 vetoes,
                 scope,
-                explicit_selection,
+                explicit_selection: role != Role::Full,
+                titled_surname,
             }
         })
         .collect())
@@ -306,6 +373,10 @@ pub fn confirm_exact_person_group(
         .collect();
     staged.apply_mapping(&plan, &edits)?;
     session.rewrite(input, staged)
+}
+
+fn surname_key(spelling: &str) -> String {
+    canonical(&spelling.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 fn with_local_title(text: &str, span: ByteSpan) -> ByteSpan {
@@ -497,6 +568,218 @@ mod tests {
                 .is_err()
             );
             assert!(session.rewrite(bytes, report).is_err());
+        }
+    }
+
+    fn repeated_replay(
+        input: &str,
+        surfaces: &[(&str, &str)],
+        session: &TxtSession,
+    ) -> DetectionReport {
+        let map: EntityMap = surfaces
+            .iter()
+            .flat_map(|(surface, label)| {
+                input.match_indices(surface).map(move |(start, _)| {
+                    let utf8 = [start, start + surface.len()];
+                    let char = utf8.map(|i| input[..i].chars().count());
+                    let entity = Entity {
+                        label: (*label).into(),
+                        utf8,
+                        char,
+                        score: 0.81,
+                    };
+                    ((char, entity.label.clone()), entity)
+                })
+            })
+            .collect();
+        let product = replay(
+            input.as_bytes(),
+            &map,
+            session,
+            &[],
+            NemoProfile::ExperimentalS2,
+        )
+        .unwrap()
+        .product;
+        match product {
+            ProductPhase::Ready { report, .. } => *report,
+            _ => panic!("expected prepared review"),
+        }
+    }
+
+    #[test]
+    fn fifty_feminine_and_forty_masculine_titled_surnames_are_two_collective_decisions() {
+        let source = format!(
+            "{}{}",
+            "Mme Martin signe. Madame Martin écrit. ".repeat(25),
+            "Monsieur Durand répond. M. Durand rappelle. ".repeat(20)
+        );
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = repeated_replay(
+            &source,
+            &[
+                ("Mme Martin", "person_name"),
+                ("Madame Martin", "person_name"),
+                ("Monsieur Durand", "person_name"),
+                ("M. Durand", "person_name"),
+            ],
+            &session,
+        );
+        assert!(
+            report.entities.is_empty(),
+            "surname-only hypotheses must never be automatic"
+        );
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(report.identifier_reviews.len(), 90);
+        for (group, wanted, count) in [(&groups[0], "Durand", 40), (&groups[1], "Martin", 50)] {
+            assert!(group.titled_surname && group.explicit_selection && group.vetoes.is_empty());
+            assert_eq!(group.members.len(), count);
+            assert!(
+                group.members.iter().all(|member| member.vetoes.is_empty()
+                    && member.span.slice(&source).unwrap() == wanted)
+            );
+        }
+        let selected: Vec<_> = groups[0].members.iter().map(|member| member.span).collect();
+        let row_decisions: Vec<_> = report
+            .identifier_reviews
+            .iter()
+            .map(|row| (!selected.contains(&row.span)).then_some(ReviewDecision::Separate))
+            .collect();
+        let output = confirm_exact_person_group(
+            &mut session,
+            source.as_bytes(),
+            &report,
+            &groups[0],
+            &selected,
+            &row_decisions,
+        )
+        .unwrap();
+        let rendered = std::str::from_utf8(&output.bytes).unwrap();
+        assert_eq!(
+            output.restore(rendered).plain_text.as_bytes(),
+            source.as_bytes()
+        );
+        assert_eq!(rendered.matches("Monsieur ").count(), 20);
+        assert_eq!(rendered.matches("M. ").count(), 20);
+        assert_eq!(rendered.matches("Durand").count(), 0);
+    }
+
+    #[test]
+    fn particle_and_compound_surnames_survive_unicode_title_separation() {
+        let source = "Mme\u{00a0}Le Gall signe. Madame\u{202f}Le Gall écrit. Mme Fontaine-Verne parle. Madame Fontaine-Verne constate.";
+        let session = TxtSession::with_seed([42; 32]);
+        let report = repeated_replay(
+            source,
+            &[
+                ("Mme\u{00a0}Le Gall", "person_name"),
+                ("Madame\u{202f}Le Gall", "person_name"),
+                ("Mme Fontaine-Verne", "person_name"),
+                ("Madame Fontaine-Verne", "person_name"),
+            ],
+            &session,
+        );
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert!(
+            groups
+                .iter()
+                .all(|g| g.titled_surname && g.vetoes.is_empty())
+        );
+    }
+
+    #[test]
+    fn explicitly_typed_surname_next_to_a_separate_title_is_the_same_proposal() {
+        let source = "Mme Le Gall signe. Madame\u{00a0}Le\u{202f}Gall écrit.";
+        let session = TxtSession::with_seed([42; 32]);
+        let report = repeated_replay(
+            source,
+            &[
+                ("Mme Le Gall", "person_name"),
+                ("Madame", "person_name"),
+                ("Le\u{202f}Gall", "last_name"),
+            ],
+            &session,
+        );
+        assert!(report.entities.is_empty());
+        assert_eq!(report.identifier_reviews.len(), 2);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let [group] = groups.as_slice() else {
+            panic!("both title representations in one group")
+        };
+        assert!(group.titled_surname && group.vetoes.is_empty());
+        assert_eq!(group.members.len(), 2);
+    }
+
+    #[test]
+    fn opposite_local_title_does_not_veto_one_hundred_compatible_short_mentions() {
+        let source = format!(
+            "{}Monsieur Varnel intervient.",
+            "Mme Varnel signe. ".repeat(100)
+        );
+        let session = TxtSession::with_seed([42; 32]);
+        let report = repeated_replay(
+            &source,
+            &[
+                ("Mme Varnel", "person_name"),
+                ("Monsieur Varnel", "person_name"),
+            ],
+            &session,
+        );
+        assert_eq!(report.identifier_reviews.len(), 101);
+        assert_eq!(report.entities.len(), 0);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let [group] = groups.as_slice() else {
+            panic!("one hypothesis")
+        };
+        assert_eq!(group.members.len(), 100);
+        assert!(group.vetoes.is_empty());
+        assert!(
+            group
+                .members
+                .iter()
+                .all(|m| m.span.start < source.rfind("Monsieur").unwrap())
+        );
+    }
+
+    #[test]
+    fn coordination_and_distinct_family_anchors_veto_short_surname_confirmation() {
+        let session = TxtSession::with_seed([42; 32]);
+        for (source, surfaces, veto) in [
+            (
+                "Mme Varnel et Madame Varnel signent.",
+                vec![
+                    ("Mme Varnel", "person_name"),
+                    ("Madame Varnel", "person_name"),
+                ],
+                ExactPersonGroupVeto::ExplicitCoordination,
+            ),
+            (
+                "Mme Varnel n’est pas la même personne que Madame Varnel.",
+                vec![
+                    ("Mme Varnel", "person_name"),
+                    ("Madame Varnel", "person_name"),
+                ],
+                ExactPersonGroupVeto::DocumentaryDistinctness,
+            ),
+            (
+                "Mme Élodie Varnel signe. Sa fille Claire Varnel répond. Mme Varnel écrit. Madame Varnel confirme.",
+                vec![
+                    ("Élodie Varnel", "person_name"),
+                    ("Claire Varnel", "person_name"),
+                    ("Mme Varnel", "person_name"),
+                    ("Madame Varnel", "person_name"),
+                ],
+                ExactPersonGroupVeto::CompetingSurnameOwners,
+            ),
+        ] {
+            let report = repeated_replay(source, &surfaces, &session);
+            let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+            let short = groups
+                .iter()
+                .find(|g| g.titled_surname)
+                .expect("short surname proposal");
+            assert!(short.vetoes.contains(&veto), "{:?}", short.vetoes);
         }
     }
 }

@@ -4,7 +4,8 @@ use super::{
     arbitration::reconcile,
     export_guard::name_hits,
     identity::{
-        incompatible_full_names, name_component, person_name, person_title_end, surname_particle,
+        bounded_surname_shape, incompatible_full_names, name_component, person_name,
+        person_title_end, surname_particle,
     },
     observations::ObservationRegistry,
     protected::ProtectedRanges,
@@ -269,13 +270,13 @@ fn titled_fallback_name(
         start: span.start + start,
         end: span.end,
     };
-    let plain = value.starts_with(char::is_uppercase)
-        && value.split(' ').all(|word| {
+    let full = value.starts_with(char::is_uppercase)
+        && value.split_whitespace().all(|word| {
             name_component(word) && (word.starts_with(char::is_uppercase) || surname_particle(word))
-        });
-    let bounded = !value.contains(' ') || person_name(value).is_some();
-    (plain
-        && bounded
+        })
+        && !value.chars().any(char::is_control)
+        && person_name(value).is_some();
+    ((full || bounded_surname_shape(value, false))
         && !protected.overlaps(candidate)
         && restoration_boundary(text, candidate.start, candidate.end)
         && generator_accepts(Category::Person, value))
@@ -722,8 +723,10 @@ fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>)
         && gap
             .chars()
             .all(|c| matches!(c, ' ' | '\u{00a0}' | '\u{202f}'))
-        && name.starts_with(char::is_uppercase)
-        && (name_component(name) || person_name(name).is_some())
+        && ((name.starts_with(char::is_uppercase)
+            && !name.chars().any(char::is_control)
+            && (name_component(name) || person_name(name).is_some()))
+            || bounded_surname_shape(name, next.label == "last_name"))
         && restoration_boundary(text, next.start, next.end)
 }
 

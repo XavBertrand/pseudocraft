@@ -76,6 +76,38 @@ pub(super) fn person_name(value: &str) -> Option<PersonName<'_>> {
     })
 }
 
+/// Exact surname geometry for review hypotheses, never a proof of ownership.
+/// An untyped multiword surface needs a leading surname particle; a native
+/// last_name label may also corroborate multiple capitalized components.
+pub(super) fn bounded_surname_shape(value: &str, typed: bool) -> bool {
+    if value.trim() != value
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() && !matches!(c, ' ' | '\u{00a0}' | '\u{202f}'))
+    {
+        return false;
+    }
+    let parts: Vec<_> = value.split_whitespace().collect();
+    if !(1..=4).contains(&parts.len()) || (parts.len() > 1 && !typed && !surname_particle(parts[0]))
+    {
+        return false;
+    }
+    let proper = |part: &str| {
+        let lexical = part
+            .strip_prefix("d'")
+            .or_else(|| part.strip_prefix("d’"))
+            .unwrap_or(part);
+        lexical.starts_with(char::is_uppercase)
+            && lexical.ends_with(|c: char| c.is_alphabetic() || is_combining_mark(c))
+            && lexical.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && name_component(part)
+    };
+    proper(parts[parts.len() - 1])
+        && parts[..parts.len() - 1]
+            .iter()
+            .all(|part| name_component(part) && (surname_particle(part) || proper(part)))
+}
+
 pub(super) fn person_title_end(surface: &str) -> Option<usize> {
     static TITLE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(?:mme\.?|m\.|mr\.?|monsieur|madame|mlle\.?|me|maître|dr\.?|docteur|docteure)[\p{Zs}\t]+").unwrap()
