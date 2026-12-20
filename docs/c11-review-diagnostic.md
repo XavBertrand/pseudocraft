@@ -53,6 +53,20 @@ prouve ni publication ni restauration. Les listes sont bornées et les
 totaux/indicateurs de limite permettent d’identifier la troncature,
 indépendamment des protections et de l’export réel.
 
+Dans le schéma détaillé 2, un choix `link` indique séparément la position
+locale dans la ligne (`chosen_candidate_index`, à partir de zéro) et
+l’identifiant du candidat dans le plan Rust validé (`chosen_candidate_id`).
+Le rapprochement se fait par `review_row_id`, puis par `candidate_index`
+et `candidate_id` dans les candidats initiaux de cette ligne. Si le plafond
+de la liste masque un candidat, l’identifiant du choix reste celui du plan
+complet. Dans le schéma détaillé 1, le champ `chosen_candidate_id` désignait
+en réalité la position. Le schéma agrégé reste inchangé.
+
+Pour certaines propositions avec civilité et patronyme, la trace détaillée
+conserve des compteurs et indicateurs de compatibilité documentaire.
+Ils décrivent les candidats observés, pas une liste exhaustive de titulaires,
+et ne prouvent ni attribution ni regroupement confirmé.
+
 ## Ce que les compteurs ne disent pas
 
 Les 496 lignes de revue du pilote ont été rapportées à l'état initial et

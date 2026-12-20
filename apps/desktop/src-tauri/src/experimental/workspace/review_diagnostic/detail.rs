@@ -175,6 +175,23 @@ fn group_kind(value: &str) -> &'static str {
     }
 }
 
+fn family_compatibility(
+    proof: anonym_core::txt::nemo_exact_group_research::FamilyCompatibility,
+) -> Value {
+    // Enumerate the approved fields; don't serialize a whole proof structure.
+    json!({
+        "compatible_candidates": proof.compatible,
+        "incompatible_candidates": proof.incompatible,
+        "indeterminate_candidates": proof.indeterminate,
+        "compatible_established_candidates": proof.established_compatible,
+        "explicit_civil_title": proof.explicit_civil_title,
+        "explicit_family_role": proof.explicit_family_role,
+        "role_corroborated": proof.role_corroborated,
+        "role_conflict": proof.role_conflict,
+        "anchor_conflict": proof.anchor_conflict,
+    })
+}
+
 fn masked_kind(report: &DetectionReport, span: ByteSpan) -> &'static str {
     if report.is_prepared_neutral_mask(span) {
         "neutral_mask"
@@ -372,6 +389,7 @@ pub(super) fn detail(
                 .map(|m| {
                     json!({
                         "span_id": spans.id(m.span),
+                        "documentary_candidate_compatibility_not_assignment": m.family_compatibility.map(family_compatibility),
                         "vetoes": m.vetoes.iter().map(|v| veto_key(v)).collect::<Vec<_>>(),
                     })
                 })
@@ -380,6 +398,7 @@ pub(super) fn detail(
             json!({
                 "proposal_group_id": g.id,
                 "kind": group_kind(g.kind),
+                "titled_surname": g.titled_surname,
                 "explicit_selection": g.explicit_selection,
                 "vetoes": g.vetoes.iter().map(|v| veto_key(v)).collect::<Vec<_>>(),
                 "members_total": g.members.len(),
@@ -528,6 +547,29 @@ mod tests {
         assert!(separate.get("chosen_candidate_index").is_none());
         assert!(separate.get("chosen_candidate_id").is_none());
     }
+    #[test]
+    fn documentary_compatibility_exports_only_fixed_counts_and_flags() {
+        let proof = family_compatibility(
+            anonym_core::txt::nemo_exact_group_research::FamilyCompatibility {
+                compatible: 2,
+                indeterminate: 1,
+                role_conflict: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(proof["compatible_candidates"], 2);
+        assert_eq!(proof["indeterminate_candidates"], 1);
+        assert_eq!(proof["role_conflict"], true);
+        let fields = proof.as_object().unwrap();
+        assert_eq!(fields.len(), 9);
+        assert!(
+            fields
+                .values()
+                .all(|value| value.is_u64() || value.is_boolean()),
+            "no text, owner ID, anchor fingerprint or nested content"
+        );
+    }
+
     #[test]
     fn privacy_codes_fail_closed_to_other_and_never_serialize_input_string() {
         let arbitrary = "PRIVATE-path_or_value";

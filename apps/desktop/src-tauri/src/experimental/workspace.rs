@@ -152,6 +152,8 @@ struct GroupedReview {
 struct GroupedReviewMember {
     span: ByteSpan,
     vetoes: Vec<String>,
+    #[serde(skip)]
+    family_compatibility: Option<anonym_core::txt::nemo_exact_group_research::FamilyCompatibility>,
 }
 
 fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedReview>, Error> {
@@ -165,6 +167,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
         vetoes: group.vetoes.iter().map(|item| format!("{item:?}")).collect(),
         members: group.members.into_iter().map(|item| GroupedReviewMember {
             span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
+            family_compatibility: item.family_compatibility,
         }).collect(),
     }).collect();
     {
@@ -178,7 +181,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
             explicit_selection: false,
             titled_surname: false,
             vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
-            members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new() }).collect(),
+            members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new(), family_compatibility: None }).collect(),
         }));
     }
     Ok(groups)
