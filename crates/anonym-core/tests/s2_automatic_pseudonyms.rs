@@ -530,3 +530,184 @@ fn historical_competitor_vetoes_a_short_automatic_link_after_reopening() {
         second.rfind("Varnel").unwrap()
     );
 }
+
+#[test]
+fn corroborated_given_name_is_active_on_open_with_the_full_names_first_component() {
+    let source = "Alix a signé. Mme Alix Varnel confirme. Alix revient.\r\n";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let mut report = detect(
+        &session,
+        source,
+        &[
+            ("Alix", "first_name", 0.95),
+            ("Alix Varnel", "person_name", 0.95),
+            ("Alix", "first_name", 0.95),
+        ],
+    );
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(plan.proposed.len(), 3);
+    assert!(
+        plan.proposed
+            .iter()
+            .all(|row| row.pseudonym.is_some() && row.group == plan.proposed[0].group)
+    );
+    let output = session.rewrite(source.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    let replacements: Vec<_> = output
+        .replacement_spans()
+        .iter()
+        .map(|r| &rendered[r.output.start..r.output.end])
+        .collect();
+    assert_eq!(replacements.len(), 3);
+    assert_ne!(replacements[0], "Alix");
+    assert_eq!(replacements[0], replacements[2]);
+    assert_eq!(
+        replacements[0],
+        replacements[1].split_whitespace().next().unwrap()
+    );
+    assert!(!rendered.contains("Alix"));
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        source.as_bytes()
+    );
+}
+
+#[test]
+fn short_first_name_stays_protected_if_a_surname_or_second_holder_competes() {
+    let session = TxtSession::with_seed([42; 32]);
+    for rival in ["Luc Alix", "Alix Claverie"] {
+        let source = format!("Mme Alix Varnel signe. {rival} répond. Alix confirme.");
+        let report = detect(
+            &session,
+            &source,
+            &[
+                ("Alix Varnel", "person_name", 0.95),
+                (rival, "person_name", 0.95),
+                ("Alix", "first_name", 0.95),
+            ],
+        );
+        let start = source.rfind("Alix").unwrap();
+        assert!(
+            report
+                .identifier_reviews()
+                .iter()
+                .any(|row| row.span().start == start)
+        );
+        assert!(matches!(
+            TxtSession::with_seed([42; 32]).rewrite(source.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
+    }
+}
+
+#[test]
+fn same_source_given_name_can_share_a_pseudonym_without_collapsing_full_identities() {
+    let source = "Mme Alix Varnel signe. Mme Alix Claverie répond. Alix Varnel revient.\r\n";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let mut report = detect(
+        &session,
+        source,
+        &[
+            ("Alix Varnel", "person_name", 0.95),
+            ("Alix Claverie", "person_name", 0.95),
+            ("Alix Varnel", "person_name", 0.95),
+        ],
+    );
+    let plan = session
+        .prepare_review(source.as_bytes(), &mut report)
+        .unwrap();
+    assert!(report.identifier_reviews().is_empty());
+    assert_eq!(plan.proposed[0].group, plan.proposed[2].group);
+    assert_ne!(plan.proposed[0].group, plan.proposed[1].group);
+    let output = session.rewrite(source.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    let replacements: Vec<_> = output
+        .replacement_spans()
+        .iter()
+        .map(|r| &rendered[r.output.start..r.output.end])
+        .collect();
+    assert_eq!(replacements[0], replacements[2]);
+    assert_ne!(replacements[0], replacements[1]);
+    let given = |i: usize| replacements[i].split_whitespace().next().unwrap();
+    assert_eq!(given(0), given(1));
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        source.as_bytes()
+    );
+}
+
+#[test]
+fn same_source_given_with_conflicting_civilities_keeps_distinct_gendered_aliases() {
+    let source = "Mme Alix Varnel signe. M. Alix Claverie répond.";
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = detect(
+        &session,
+        source,
+        &[
+            ("Alix Varnel", "person_name", 0.95),
+            ("Alix Claverie", "person_name", 0.95),
+        ],
+    );
+    let output = session.rewrite(source.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    let given = |i: usize| {
+        let span = output.replacement_spans()[i].output;
+        rendered[span.start..span.end]
+            .split_whitespace()
+            .next()
+            .unwrap()
+    };
+    assert_ne!(given(0), given(1));
+    assert_eq!(
+        output.restore(rendered).plain_text.as_bytes(),
+        source.as_bytes()
+    );
+}
+
+#[test]
+fn an_existing_compatible_given_alias_is_reused_without_changing_the_previous_export() {
+    let mut session = TxtSession::with_seed([42; 32]);
+    let first = "Mme Alix Varnel signe.";
+    let report = detect(&session, first, &[("Alix Varnel", "person_name", 0.95)]);
+    let first_export = session.rewrite(first.as_bytes(), report).unwrap();
+    let first_rendered = std::str::from_utf8(&first_export.bytes).unwrap();
+    let span = first_export.replacement_spans()[0].output;
+    let previous = &first_rendered[span.start..span.end];
+
+    let next = "Mme Alix Claverie signe. Mme Alix Varnel dépose.";
+    let mut session = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    let report = detect(
+        &session,
+        next,
+        &[
+            ("Alix Claverie", "person_name", 0.95),
+            ("Alix Varnel", "person_name", 0.95),
+        ],
+    );
+    let output = session.rewrite(next.as_bytes(), report).unwrap();
+    let rendered = std::str::from_utf8(&output.bytes).unwrap();
+    let name = |i: usize| {
+        let span = output.replacement_spans()[i].output;
+        &rendered[span.start..span.end]
+    };
+    assert_eq!(name(1), previous);
+    assert_ne!(name(0), previous);
+    assert_eq!(
+        name(0).split_whitespace().next(),
+        previous.split_whitespace().next()
+    );
+    let reopened = TxtSession::from_snapshot(session.snapshot()).unwrap();
+    assert_eq!(
+        reopened.restore(first_rendered).plain_text.as_bytes(),
+        first.as_bytes()
+    );
+    assert_eq!(
+        reopened.restore(rendered).plain_text.as_bytes(),
+        next.as_bytes()
+    );
+}

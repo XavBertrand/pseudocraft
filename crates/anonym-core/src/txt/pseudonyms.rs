@@ -422,6 +422,7 @@ impl TxtSession {
             set_date_shift(&self.seed, &mut staged, has_dates, attempt);
             let mut conflicts = AssignmentConflicts {
                 review: report.review_prepared,
+                s2_components: component_policy(&report),
                 ..Default::default()
             };
             let result = assign_report(
@@ -552,6 +553,7 @@ fn set_date_shift(seed: &[u8; 32], dictionary: &mut Dictionary, has_dates: bool,
 struct AssignmentConflicts {
     collect: bool,
     review: bool,
+    s2_components: bool,
     spans: Vec<ByteSpan>,
 }
 
@@ -655,6 +657,76 @@ fn assign_report(
         .collect()
 }
 
+// Only the explicitly experimental, no-Qwen report can opt in. These
+// components never change the owner keys or the reverse-map format.
+fn component_policy(report: &DetectionReport) -> bool {
+    report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2)
+        && report.nemo_llm_enabled == Some(false)
+}
+
+fn eligible_source_given(owner: &str) -> Option<&str> {
+    let mut parts = owner.split(' ');
+    let (first, last) = (parts.next()?, parts.next()?);
+    (parts.next().is_none()
+        && [first, last]
+            .into_iter()
+            .all(|part| part.chars().count() >= 2 && part.chars().all(char::is_alphabetic)))
+    .then_some(first)
+}
+
+fn stable_given_cohorts<'a>(
+    detections: &'a [Detection],
+    genders: &BTreeMap<String, Option<GivenNameGender>>,
+    dictionary: &Dictionary,
+) -> BTreeMap<&'a str, Option<String>> {
+    let mut cohorts = BTreeMap::<_, BTreeSet<_>>::new();
+    for item in detections {
+        if item.category == Category::Person
+            && item.source == super::DetectionSource::Nemo
+            && let Some(identity) = &item.identity
+            && identity.form == Form::Full
+            && let Some(first) = eligible_source_given(&identity.canonical)
+        {
+            cohorts
+                .entry(first)
+                .or_default()
+                .insert(identity.canonical.as_str());
+        }
+    }
+    cohorts
+        .into_iter()
+        .filter_map(|(first, owners)| {
+            if owners.len() < 2 {
+                return None;
+            }
+            let gender = genders.get(*owners.first()?)?.as_ref()?;
+            if !owners
+                .iter()
+                .all(|owner| genders.get(*owner) == Some(&Some(*gender)))
+            {
+                return None;
+            }
+            let pool = match gender {
+                GivenNameGender::Feminine => FEMININE_NAMES,
+                GivenNameGender::Masculine => MASCULINE_NAMES,
+            };
+            let prior: BTreeSet<_> = owners
+                .iter()
+                .filter_map(|owner| {
+                    dictionary
+                        .names
+                        .get(&(Category::Person, (*owner).to_owned()))
+                })
+                .filter_map(|base| base.split_whitespace().next())
+                .collect();
+            if prior.len() > 1 || prior.first().is_some_and(|alias| !pool.contains(alias)) {
+                return None;
+            }
+            Some((first, prior.first().map(|alias| (*alias).to_owned())))
+        })
+        .collect()
+}
+
 fn assign(
     seed: &[u8; 32],
     dictionary: &mut Dictionary,
@@ -731,6 +803,17 @@ fn assign(
         .map(|identity| identity.canonical.as_str())
         .collect();
     let person_titles = person_titles(text, detections)?;
+    let mut given_cohorts = if conflicts.s2_components {
+        stable_given_cohorts(detections, &person_titles, dictionary)
+    } else {
+        BTreeMap::new()
+    };
+    let needs_given: BTreeSet<_> = detections
+        .iter()
+        .filter_map(|item| item.identity.as_ref())
+        .filter(|identity| identity.form == Form::Given)
+        .map(|identity| identity.canonical.as_str())
+        .collect();
     let reviewed_emitted: BTreeSet<_> = dictionary
         .reviewed
         .values()
@@ -770,6 +853,29 @@ fn assign(
             canonical(surface)
         };
         let identity_key = (detection.category, owner);
+        let given_cohort = (detection.category == Category::Person
+            && form == Form::Full
+            && detection.source == super::DetectionSource::Nemo)
+            .then(|| eligible_source_given(&identity_key.1))
+            .flatten()
+            .filter(|first| given_cohorts.contains_key(first));
+        let strict_given = conflicts.s2_components && form == Form::Given;
+        if strict_given && let Some(base) = dictionary.names.get(&identity_key) {
+            let expected = render_name(Category::Person, base, Form::Given, surface, 0, true);
+            let folded = canonical(&expected);
+            if existing.is_some_and(|previous| *previous != expected)
+                || (existing.is_none()
+                    && (original.contains(&folded)
+                        || dictionary.reverse.contains_key(&expected)
+                        || reviewed_emitted.contains(&folded)
+                        || emitted
+                            .get(&folded)
+                            .is_some_and(|claim| claim != &(Category::Person, canonical(surface)))))
+            {
+                conflicts.record(detection)?;
+                continue;
+            }
+        }
         let linked = form.valid_for(detection.category)
             && (form != Form::Full || canonical(surface) != identity_key.1);
         if let Some(owners) = dictionary.reviewed.get(&key)
@@ -840,7 +946,16 @@ fn assign(
                             base
                         }
                         (None, _, _) => {
-                            name(detection.category, number, gender, owner_start, attempt)
+                            let base =
+                                name(detection.category, number, gender, owner_start, attempt);
+                            if let Some(alias) = given_cohort
+                                .and_then(|key| given_cohorts.get(key))
+                                .and_then(Option::as_deref)
+                            {
+                                format!("{alias} {}", surname(&base))
+                            } else {
+                                base
+                            }
                         }
                     };
                     if existing.is_none() {
@@ -852,6 +967,14 @@ fn assign(
                         if detection.category == Category::Person {
                             let surname = surname(&base);
                             if given_name(&base).map(fold_name) == person_first
+                                || (conflicts.s2_components
+                                    && needs_given.contains(identity_key.1.as_str())
+                                    && base.split_whitespace().next().is_some_and(|given| {
+                                        let given = canonical(given);
+                                        original.contains(&given)
+                                            || emitted.contains_key(&given)
+                                            || reviewed_emitted.contains(&given)
+                                    }))
                                 || dictionary.person_surnames.contains(&canonical(surname))
                                 || (needs_surname.contains(identity_key.1.as_str())
                                     && original.contains(&canonical(surname)))
@@ -861,8 +984,11 @@ fn assign(
                         }
                         new_base = Some(base.clone());
                     }
-                    let (attempt, allocated) =
-                        name_attempt(&base, form, attempt, existing.is_some(), conflicts.review);
+                    let (attempt, allocated) = if strict_given {
+                        (0, existing.is_some())
+                    } else {
+                        name_attempt(&base, form, attempt, existing.is_some(), conflicts.review)
+                    };
                     render_name(detection.category, &base, form, surface, attempt, allocated)
                 }
                 Category::Date => {
@@ -895,6 +1021,11 @@ fn assign(
             TxtError::PseudonymExhausted
         })?;
         if let Some(base) = new_base {
+            if let Some(first) = given_cohort
+                && let Some(alias @ None) = given_cohorts.get_mut(first)
+            {
+                *alias = base.split_whitespace().next().map(str::to_owned);
+            }
             dictionary.reserved_names.insert(canonical(&base));
             if detection.category == Category::Person {
                 dictionary.person_surnames.insert(canonical(surname(&base)));

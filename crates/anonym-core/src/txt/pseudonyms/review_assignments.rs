@@ -1,8 +1,8 @@
 use super::{
     AssignmentConflicts, Category, Detection, DetectionReport, Dictionary, Form, Identity, Key,
-    TxtError, TxtSession, assign, canonical, decode, fold_name, given_name, given_name_gender,
-    name, name_attempt, organization_name_candidate, random, render_name, separate_owner,
-    set_date_shift, surname,
+    TxtError, TxtSession, assign, canonical, component_policy, decode, fold_name, given_name,
+    given_name_gender, name, name_attempt, organization_name_candidate, random, render_name,
+    separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
     IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
@@ -36,6 +36,7 @@ impl TxtSession {
         let mut conflicts = AssignmentConflicts {
             collect: true,
             review: true,
+            s2_components: component_policy(report),
             spans: Vec::new(),
         };
         // Date allocation can retry during the verified preview. Probe names even

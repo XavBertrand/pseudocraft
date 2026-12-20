@@ -1,4 +1,4 @@
-//! Assign admitted S2 names using independent civil-title and surname evidence.
+//! Assign admitted S2 names using civil-title and name-component evidence.
 //! The existing external-title anchor can corroborate an equivalent row
 //! whose native span included its title; the title itself stays visible.
 //! Unresolved observations retain their original protection and review span.
@@ -117,8 +117,10 @@ pub(super) fn assign_established_people(
         .nemo_product_observations
         .iter()
         .filter(|row| {
-            matches!(row.raw.label.as_str(), "person_name" | "last_name")
-                && row.mapped_category == Some(Category::Person)
+            matches!(
+                row.raw.label.as_str(),
+                "person_name" | "last_name" | "first_name"
+            ) && row.mapped_category == Some(Category::Person)
         })
         .filter_map(|row| {
             let raw = ByteSpan {
@@ -278,24 +280,53 @@ pub(super) fn assign_established_people(
     // left in review: an unresolved competitor must not disappear merely
     // because it could not be assigned. Historical owners only veto; the
     // positive anchor always comes from this document.
-    fn index_name(
-        surface: &str,
-        identity: Option<&Identity>,
-        surnames: &mut BTreeMap<String, BTreeSet<Option<String>>>,
-        other_roles: &mut BTreeSet<String>,
-    ) {
-        if let Some(parts) = person_name(surface) {
-            other_roles.insert(canonical(parts.given));
-            other_roles.extend(parts.middle.split_whitespace().map(canonical));
-            surnames
-                .entry(canonical(parts.surname))
-                .or_default()
-                .insert(identity.map(|item| item.canonical.clone()));
+    #[derive(Default)]
+    struct Components {
+        owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
+        other_roles: BTreeSet<(Form, String)>,
+    }
+    impl Components {
+        fn note_role(&mut self, form: Form, surface: &str) {
+            self.other_roles.insert((form, canonical(surface)));
+        }
+
+        fn name(&mut self, surface: &str, owner: Option<&str>) {
+            if let Some(parts) = person_name(surface) {
+                for (form, component) in
+                    [(Form::Given, parts.given), (Form::Surname, parts.surname)]
+                {
+                    self.owners
+                        .entry((form, canonical(component)))
+                        .or_default()
+                        .insert(owner.map(str::to_owned));
+                }
+                for middle in parts.middle.split_whitespace() {
+                    self.note_role(Form::Given, middle);
+                    self.note_role(Form::Surname, middle);
+                }
+            }
+        }
+
+        fn unique_owner(&self, form: Form, spelling: &str) -> Option<&str> {
+            let (own, opposite) = match form {
+                Form::Given => (Form::Given, Form::Surname),
+                Form::Surname => (Form::Surname, Form::Given),
+                _ => return None,
+            };
+            let own = (own, spelling.to_owned());
+            let opposite = (opposite, spelling.to_owned());
+            if self.other_roles.contains(&opposite) || self.owners.contains_key(&opposite) {
+                return None;
+            }
+            self.owners
+                .get(&own)
+                .filter(|owners| owners.len() == 1)?
+                .first()?
+                .as_deref()
         }
     }
 
-    let mut surnames = BTreeMap::new();
-    let mut other_roles = BTreeSet::new();
+    let mut components = Components::default();
     for item in report
         .identifier_reviews
         .iter()
@@ -303,48 +334,38 @@ pub(super) fn assign_established_people(
         .filter(|item| item.category == Category::Person)
     {
         if let Some(name) = name(text, item) {
-            index_name(
+            components.name(
                 name.detection.span.slice(text).expect("validated name"),
                 assigned
                     .get(&item.span)
-                    .and_then(|item| item.identity.as_ref()),
-                &mut surnames,
-                &mut other_roles,
+                    .and_then(|item| item.identity.as_ref())
+                    .map(|identity| identity.canonical.as_str()),
             );
         }
     }
     if let Some(history) = history {
         for surface in history.separated_person_surfaces() {
-            index_name(surface, None, &mut surnames, &mut other_roles);
+            components.name(surface, None);
         }
         for (_, surface, owner, form) in history
             .identity_surfaces()
             .filter(|(category, _, _, _)| *category == Category::Person)
         {
             match form {
-                Some(Form::Full) => index_name(
-                    surface,
-                    Some(&Identity {
-                        canonical: owner.to_owned(),
-                        form: Form::Full,
-                    }),
-                    &mut surnames,
-                    &mut other_roles,
-                ),
-                Some(Form::Given) => {
-                    other_roles.insert(canonical(surface));
-                }
+                Some(Form::Full) => components.name(surface, Some(owner)),
+                Some(form @ (Form::Given | Form::Surname)) => components.note_role(form, surface),
                 _ => {}
             }
         }
     }
-    for row in report
-        .nemo_product_observations
-        .iter()
-        .filter(|row| row.raw.label == "first_name")
-    {
+    for row in report.nemo_product_observations.iter() {
+        let form = match row.raw.label.as_str() {
+            "first_name" => Form::Given,
+            "last_name" => Form::Surname,
+            _ => continue,
+        };
         if let Some(surface) = text.get(row.raw.start..row.raw.end) {
-            other_roles.insert(canonical(surface));
+            components.note_role(form, surface);
         }
     }
 
@@ -363,29 +384,40 @@ pub(super) fn assign_established_people(
         }
     }
     for (spelling, members) in short {
-        let Some(owners) = surnames.get(&spelling).filter(|owners| owners.len() == 1) else {
-            continue;
+        // A bare given name needs the explicit typed role on every occurrence.
+        // Never infer that role from a civil title or a generic person label.
+        let form = if members.iter().all(|(item, _)| {
+            rows.get(&item.span)
+                .is_some_and(|(_, _, label)| *label == "first_name")
+        }) {
+            Form::Given
+        } else {
+            Form::Surname
         };
-        let Some(Some(owner)) = owners.first() else {
+        let Some(owner) = components.unique_owner(form, &spelling) else {
             continue;
         };
         let Some((gender, full_spans)) = established.get(owner) else {
             continue;
         };
-        if other_roles.contains(&spelling) {
-            continue;
-        }
         let identity = Identity {
-            canonical: owner.clone(),
-            form: Form::Surname,
+            canonical: owner.to_owned(),
+            form,
         };
         let exact_surface = members[0].1;
         if members.iter().any(|(item, surface)| {
             let title = explicit_person_gender(text, item.span.start, surface);
             // Do not infer a role from a bare person_name label alone.
-            !rows.get(&item.span).is_some_and(|(_, _, label)| {
-                *label == "last_name" || (*label == "person_name" && title == Some(*gender))
-            }) || title.is_some_and(|title| title != *gender)
+            !rows
+                .get(&item.span)
+                .is_some_and(|(_, _, label)| match form {
+                    Form::Given => *label == "first_name" && title.is_none(),
+                    Form::Surname => {
+                        *label == "last_name" || (*label == "person_name" && title == Some(*gender))
+                    }
+                    _ => false,
+                })
+                || title.is_some_and(|title| title != *gender)
                 || *surface != exact_surface
                 || !surface.starts_with(char::is_uppercase)
                 || surface.chars().filter(|c| c.is_alphabetic()).count() < 2
