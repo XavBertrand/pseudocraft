@@ -230,6 +230,241 @@ pub(crate) fn project_native_evidence(
     with_review_evidence(source, &admitted(&evidence), &evidence)
 }
 
+#[cfg(feature = "nemo-c11")]
+fn c11_horizontal(c: char) -> bool {
+    matches!(c, ' ' | '\u{a0}' | '\u{202f}')
+}
+
+#[cfg(feature = "nemo-c11")]
+fn c11_name_atom(value: &str) -> bool {
+    value.starts_with(char::is_uppercase)
+        && super::identity::name_component(value)
+        && value.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
+}
+
+#[cfg(feature = "nemo-c11")]
+fn c11_surname(value: &str) -> bool {
+    let parts: Vec<_> = value
+        .split(c11_horizontal)
+        .filter(|v| !v.is_empty())
+        .collect();
+    (1..=4).contains(&parts.len())
+        && parts.iter().all(|v| {
+            super::identity::surname_particle(v) && super::identity::name_component(v)
+                || c11_name_atom(v)
+        })
+        && parts.last().is_some_and(|v| {
+            c11_name_atom(v)
+                || v.split_once(['\'', '’']).is_some_and(|(particle, core)| {
+                    matches!(particle, "d" | "D") && c11_name_atom(core)
+                })
+        })
+}
+
+/// Return the title and name separator, never incorporating either into the
+/// reconstructed span. For a reflowed line only accept one unindented break,
+/// no blank line or tab cell.
+#[cfg(feature = "nemo-c11")]
+fn c11_title_before(source: &str, name_start: usize) -> Option<(usize, usize)> {
+    let before = source.get(..name_start)?;
+    let line = before.trim_end_matches(c11_horizontal);
+    let (body, separator) = if line.len() != before.len() {
+        (line, &before[line.len()..])
+    } else {
+        let body = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))?;
+        (body, &line[body.len()..])
+    };
+    if separator.is_empty() || body.ends_with(c11_horizontal) || body.ends_with(['\t', '\r', '\n'])
+    {
+        return None;
+    }
+    let title_start = body.rfind(char::is_whitespace).map_or(0, |i| {
+        i + body[i..]
+            .chars()
+            .next()
+            .expect("whitespace boundary")
+            .len_utf8()
+    });
+    let title = &body[title_start..];
+    // Long forms and a single initial could be an independent name on
+    // the preceding line. Across a break only accept unambiguous courtesy
+    // abbreviations; ordinary full forms still work on the same line.
+    if separator.contains('\n')
+        && !matches!(
+            title.to_ascii_lowercase().as_str(),
+            "mme" | "mme." | "mlle" | "mlle." | "dr" | "dr."
+        )
+    {
+        return None;
+    }
+    let probe = format!("{title} ");
+    (super::identity::person_title_end(&probe) == Some(probe.len()))
+        .then_some((title_start, body.len()))
+}
+
+#[cfg(feature = "nemo-c11")]
+fn c11_full_name(source: &str, span: [usize; 2]) -> bool {
+    let [start, end] = span;
+    source.get(start..end).is_some_and(|value| {
+        if value.contains(['\t', '\r', '\n']) || super::identity::person_title_end(value).is_some()
+        {
+            return false;
+        }
+        let Some((given, surname)) = value.split_once(c11_horizontal) else {
+            return false;
+        };
+        c11_name_atom(given)
+            && c11_surname(surname.trim_start_matches(c11_horizontal))
+            && !value.ends_with(c11_horizontal)
+            && restoration_boundary(source, start, end)
+    })
+}
+
+/// The C11 projector has rekeyed rows by absolute UTF-8 start before this
+/// point. Prefix max ends avoid re-scanning the whole document for each local
+/// reconstruction while still seeing long overlapping candidates.
+#[cfg(feature = "nemo-c11")]
+struct C11SpanIndex<'a> {
+    rows: Vec<&'a Entity>,
+    max_ends: Vec<usize>,
+}
+
+#[cfg(feature = "nemo-c11")]
+impl<'a> C11SpanIndex<'a> {
+    fn new(map: &'a EntityMap) -> Self {
+        let rows: Vec<_> = map.values().collect();
+        let max_ends = rows
+            .iter()
+            .scan(0, |end, row| {
+                *end = (*end).max(row.utf8[1]);
+                Some(*end)
+            })
+            .collect();
+        Self { rows, max_ends }
+    }
+
+    fn overlapping(&self, [start, end]: [usize; 2]) -> impl Iterator<Item = &'a Entity> {
+        let left = self.max_ends.partition_point(|max| *max <= start);
+        let right = self.rows.partition_point(|row| row.utf8[0] < end);
+        self.rows
+            .get(left..right)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .filter(move |row| row.utf8[1] > start)
+    }
+}
+
+/// Combine independently admitted roles, not two capitalized neighbors.
+/// Preserve line separators (only a detached title can cross a line break),
+/// commas, coordination and uncertain overlaps. The derived confidence never
+/// exceeds either observed component. No new query/score cutoff is introduced.
+#[cfg(feature = "nemo-c11")]
+fn c11_recompose(source: &str, candidates: &EntityMap) -> Vec<Entity> {
+    let mut result = Vec::new();
+    let index = C11SpanIndex::new(candidates);
+    for first in candidates.values().filter(|row| row.label == "first_name") {
+        let [start, first_end] = first.utf8;
+        if !source.get(start..first_end).is_some_and(c11_name_atom) {
+            continue;
+        }
+        let Some(tail) = source.get(first_end..) else {
+            continue;
+        };
+        let surname = tail.trim_start_matches(c11_horizontal);
+        let gap_len = tail.len() - surname.len();
+        if gap_len == 0 || tail[..gap_len].chars().count() > 3 {
+            continue;
+        }
+        let last_start = first_end + gap_len;
+        let mut lasts = candidates
+            .range(([last_start, 0], String::new())..([last_start + 1, 0], String::new()))
+            .map(|(_, row)| row)
+            .filter(|row| row.label == "last_name" && c11_full_name(source, [start, row.utf8[1]]));
+        let Some(last) = lasts.next() else { continue };
+        if lasts.next().is_some() {
+            continue;
+        }
+        let full = [start, last.utf8[1]];
+        // An existing enclosing PERSON can still be repaired by proven
+        // internal geometry. Other incompatible overlaps veto the proposal.
+        if index.overlapping(full).any(|row| {
+            let other = row.utf8;
+            !(matches!(row.label.as_str(), "person" | "full_name") && includes(other, full))
+                && !(other == first.utf8 && row.label == "first_name")
+                && !(other == last.utf8 && row.label == "last_name")
+        }) {
+            continue;
+        }
+        result.push(Entity {
+            label: "person".into(),
+            utf8: full,
+            char: [first.char[0], last.char[1]],
+            score: first.score.min(last.score),
+        });
+    }
+    result
+}
+
+/// Add an exact title-anchored short name when the legacy line-local S2
+/// projector could not see the title. Remove an independently observed title
+/// only when a separate surviving Person span protects the following name.
+#[cfg(feature = "nemo-c11")]
+fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap) {
+    let index = C11SpanIndex::new(admitted);
+    for row in admitted.values().filter(|row| row.label == "last_name") {
+        let [start, end] = row.utf8;
+        let generic_same_span = (row.utf8, "person_name".into());
+        let exact_native_full = ["person", "full_name"]
+            .iter()
+            .any(|label| admitted.contains_key(&(row.utf8, (*label).into())));
+        if c11_title_before(source, start).is_some()
+            && source.get(start..end).is_some_and(c11_surname)
+            && restoration_boundary(source, start, end)
+            && !output.iter().any(|(key, r)| {
+                r.utf8[0] < end
+                    && start < r.utf8[1]
+                    && (exact_native_full || *key != generic_same_span)
+            })
+        {
+            // The generic S2 review may already have emitted the exact range
+            // as person_name for two capitalized tokens. Keep the explicit
+            // last_name role when it is the only evidence at these bounds.
+            output.remove(&generic_same_span);
+            insert(output, row, "last_name");
+        }
+    }
+    let clear_title: Vec<_> = output
+        .values()
+        .filter_map(|row| {
+            if !(row.label == "last_name"
+                && source
+                    .get(row.utf8[0]..row.utf8[1])
+                    .is_some_and(c11_surname)
+                || row.label == "person_name" && c11_full_name(source, row.utf8))
+            {
+                return None;
+            }
+            let (start, end) = c11_title_before(source, row.utf8[0])?;
+            // Never clear a separately observed nonnominal or overlapping span.
+            if index.overlapping([start, end]).any(|r| {
+                !(r.utf8 == [start, end]
+                    && matches!(r.label.as_str(), "person" | "full_name" | "first_name"))
+            }) {
+                return None;
+            }
+            Some([start, end])
+        })
+        .collect();
+    for span in clear_title {
+        for label in ["person_name", "first_name", "last_name"] {
+            output.remove(&(span, label.into()));
+        }
+    }
+}
+
 /// C11's shared boundary pool can present both an oversized PERSON and
 /// independently admitted inner names. Only remove the oversized candidate
 /// if exact inner observations and a closed grammatical proof account for
@@ -243,11 +478,17 @@ pub(crate) fn project_c11_native_evidence(
         .values()
         .map(|entity| ((entity.utf8, entity.label.clone()), entity.clone()))
         .collect();
+    for row in c11_recompose(source, &admitted(&evidence)) {
+        insert(&mut evidence, &row, "person");
+    }
     let ordinary = admitted(&evidence);
+    let index = C11SpanIndex::new(&ordinary);
     let overshoots: Vec<_> = ordinary
         .iter()
         .filter(|(_, row)| matches!(row.label.as_str(), "person" | "full_name"))
-        .filter_map(|(key, row)| c11_name_partition(source, &ordinary, row).then(|| key.clone()))
+        .filter_map(|(key, row)| {
+            c11_name_partition(source, &ordinary, &index, row).then(|| key.clone())
+        })
         .collect();
     for key in overshoots {
         // Remove the exact oversized span under both synonymous name labels,
@@ -256,84 +497,127 @@ pub(crate) fn project_c11_native_evidence(
             evidence.remove(&(key.0, label.into()));
         }
     }
-    with_review_evidence(source, &admitted(&evidence), &evidence)
+    let ordinary = admitted(&evidence);
+    let mut output = with_review_evidence(source, &ordinary, &evidence)?;
+    c11_finish_titles(source, &ordinary, &mut output);
+    Ok(output)
 }
 
 #[cfg(feature = "nemo-c11")]
-fn c11_name_partition(source: &str, candidates: &EntityMap, outer: &Entity) -> bool {
-    use super::identity::{person_name, person_title_end, surname_particle};
+fn c11_name_partition(
+    source: &str,
+    candidates: &EntityMap,
+    index: &C11SpanIndex<'_>,
+    outer: &Entity,
+) -> bool {
+    use super::identity::person_title_end;
 
     let [start, end] = outer.utf8;
     if start >= end || source.get(start..end).is_none() {
         return false;
     }
-    let h = |ch| matches!(ch, ' ' | '\u{a0}' | '\u{202f}');
+    let h = c11_horizontal;
     let title_only = |gap: &str| {
         let gap = gap.trim_start_matches(h);
-        !gap.contains('\t') && person_title_end(gap) == Some(gap.len())
+        let token = gap
+            .strip_prefix("le ")
+            .or_else(|| gap.strip_prefix("la "))
+            .unwrap_or(gap);
+        !token.contains(['\t', '\r', '\n']) && person_title_end(token) == Some(token.len())
     };
-    let plain_name = |span: [usize; 2]| {
-        let [left, right] = span;
+    let plain_name = |row: &Entity| {
+        let [left, right] = row.utf8;
         let Some(value) = source.get(left..right) else {
             return false;
         };
-        !value.contains(['\t', '\r', '\n'])
-            && person_title_end(value).is_none()
-            && person_name(value).is_some_and(|parts| {
-                parts.middle.is_empty()
-                    && parts
-                        .surname
-                        .split_whitespace()
-                        .next_back()
-                        .is_some_and(|last| !surname_particle(last))
-            })
-            && value.split_whitespace().all(|word| {
-                surname_particle(word)
-                    || (word.starts_with(char::is_uppercase)
-                        && word.chars().filter(|ch| ch.is_alphabetic()).count() >= 2)
-            })
-            && restoration_boundary(source, left, right)
+        (match row.label.as_str() {
+            "person" | "full_name" => c11_full_name(source, row.utf8),
+            "first_name" => c11_name_atom(value),
+            "last_name" => c11_title_before(source, left).is_some() && c11_surname(value),
+            _ => false,
+        }) && restoration_boundary(source, left, right)
     };
 
     let inside: BTreeSet<_> = candidates
         .range(([start, 0], String::new())..([end, 0], String::new()))
         .filter_map(|(_, row)| {
             let span = row.utf8;
-            (span != outer.utf8
-                && includes(outer.utf8, span)
-                && matches!(row.label.as_str(), "person" | "full_name")
-                && plain_name(span))
-            .then_some(span)
+            (span != outer.utf8 && includes(outer.utf8, span) && plain_name(row)).then_some(span)
         })
         .collect();
-    if !(1..=2).contains(&inside.len()) {
+    // A validated full name owns its interior components. Crossing
+    // alternatives remain competitors and stop the repair.
+    let mut spans = Vec::<[usize; 2]>::new();
+    for span in inside {
+        if let Some(previous) = spans.last_mut() {
+            if includes(*previous, span) {
+                continue;
+            }
+            if includes(span, *previous) {
+                *previous = span;
+                continue;
+            }
+            if previous[1] > span[0] {
+                return false;
+            }
+        }
+        spans.push(span);
+        if spans.len() > 4 {
+            return false;
+        }
+    }
+    if spans.is_empty() {
         return false;
     }
-    let spans: Vec<_> = inside.into_iter().collect();
     let prefix = &source[start..spans[0][0]];
     let suffix = &source[spans[spans.len() - 1][1]..end];
     let predicate = |value: &str| {
         // No unconstrained lower-case wildcard: a surname, identifier,
         // circumstance, or other unknown atom blocks the correction.
-        matches!(
-            value,
-            "signe"
-                | "signent"
-                | "a signé"
-                | "ont signé"
-                | "ne signe pas"
-                | "ne signent pas"
-                | "n'a pas signé"
-                | "n'ont pas signé"
-                | "répond"
-                | "a répondu"
-                | "ne répond pas"
-                | "n'a pas répondu"
-                | "confirme"
-                | "a confirmé"
-                | "ne confirme pas"
-                | "n'a pas confirmé"
-        )
+        let finite_report_verb = |word: &str| {
+            [
+                "menac", "menaç", "contact", "interrog", "inform", "signal", "invit", "écout",
+            ]
+            .iter()
+            .filter_map(|root| word.strip_prefix(root))
+            .any(|ending| {
+                matches!(
+                    ending,
+                    "e" | "es" | "ent" | "ait" | "aient" | "a" | "èrent" | "era" | "eront"
+                )
+            })
+        };
+        let negative_tail = value
+            .strip_prefix("n'")
+            .and_then(|tail| tail.split_once(" aucune "))
+            .is_some_and(|(verb, object)| {
+                matches!(object, "réponse" | "suite")
+                    && ["obtiend", "recev", "donne", "présente"]
+                        .iter()
+                        .filter_map(|root| verb.strip_prefix(root))
+                        .any(|ending| matches!(ending, "ra" | "ront" | "rait" | "raient"))
+            });
+        finite_report_verb(value)
+            || negative_tail
+            || matches!(
+                value,
+                "signe"
+                    | "signent"
+                    | "a signé"
+                    | "ont signé"
+                    | "ne signe pas"
+                    | "ne signent pas"
+                    | "n'a pas signé"
+                    | "n'ont pas signé"
+                    | "répond"
+                    | "a répondu"
+                    | "ne répond pas"
+                    | "n'a pas répondu"
+                    | "confirme"
+                    | "a confirmé"
+                    | "ne confirme pas"
+                    | "n'a pas confirmé"
+            )
     };
     let grammar = |gap: &str| {
         if gap.chars().any(|ch| ch.is_control() || ch.is_uppercase()) {
@@ -350,6 +634,9 @@ fn c11_name_partition(source: &str, candidates: &EntityMap, outer: &Entity) -> b
         let known = |fragment: &str| {
             grammar(fragment).is_some_and(|normalized| {
                 [
+                    ",",
+                    "à",
+                    "par",
                     "et",
                     "ou",
                     "mais",
@@ -358,6 +645,7 @@ fn c11_name_partition(source: &str, candidates: &EntityMap, outer: &Entity) -> b
                     "n'est pas la même personne que",
                 ]
                 .contains(&normalized.as_str())
+                    || predicate(&normalized)
                     || [
                         " et",
                         " ou",
@@ -380,25 +668,28 @@ fn c11_name_partition(source: &str, candidates: &EntityMap, outer: &Entity) -> b
     if (spans.len() == 1 && prefix.chars().all(h) && suffix.chars().all(h))
         || (!prefix.chars().all(h) && !title_only(prefix))
         || (!suffix.chars().all(h) && !grammar(suffix).is_some_and(|value| predicate(&value)))
-        || (spans.len() == 2
-            && (spans[0][1] >= spans[1][0] || !known_join(&source[spans[0][1]..spans[1][0]])))
+        || spans
+            .windows(2)
+            .any(|p| p[0][1] >= p[1][0] || !known_join(&source[p[0][1]..p[1][0]]))
     {
         return false;
     }
 
     // Do not reinterpret a competing admitted observation in material that
     // would be removed. Independent, wholly preserved inner components stay.
-    !candidates.values().any(|row| {
+    !index.overlapping(outer.utf8).any(|row| {
         let [left, right] = row.utf8;
-        left < end
-            && start < right
-            && !(row.utf8 == outer.utf8 && matches!(row.label.as_str(), "person" | "full_name"))
+        !(row.utf8 == outer.utf8 && matches!(row.label.as_str(), "person" | "full_name"))
             && !spans.iter().any(|span| includes(*span, row.utf8))
             && !(includes(outer.utf8, row.utf8)
                 && matches!(row.label.as_str(), "person" | "full_name")
                 && spans.iter().any(|span| {
                     let [a, b] = *span;
                     b == right && left < a && source.get(left..a).is_some_and(title_only)
+                }))
+            && !(matches!(row.label.as_str(), "person" | "full_name" | "first_name")
+                && spans.iter().any(|span| {
+                    c11_title_before(source, span[0]).is_some_and(|t| t == (left, right))
                 }))
     })
 }
@@ -497,6 +788,182 @@ mod tests {
                 ((char, (*label).into()), entity)
             })
             .collect()
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_rebuilds_adjacent_typed_first_and_surname_without_eating_layout() {
+        for (source, rows, expected) in [
+            (
+                "Éloane\u{202f}de Montfort répond.",
+                vec![
+                    ("Éloane", "first_name", 0.88),
+                    ("de Montfort", "last_name", 0.92),
+                ],
+                vec![("Éloane\u{202f}de Montfort", "person_name", 0.88)],
+            ),
+            (
+                "Mme Lucie d’Armont répond.",
+                vec![
+                    ("Mme", "person", 0.88),
+                    ("Lucie", "first_name", 0.83),
+                    ("d’Armont", "last_name", 0.82),
+                ],
+                vec![("Lucie d’Armont", "person_name", 0.82)],
+            ),
+            (
+                "Mme\r\nLe Gaven répond.",
+                vec![("Mme", "person", 0.88), ("Le Gaven", "last_name", 0.82)],
+                vec![("Le Gaven", "last_name", 0.82)],
+            ),
+            (
+                "Madame\u{a0}Méral répond.",
+                vec![("Madame", "person", 0.88), ("Méral", "last_name", 0.82)],
+                vec![("Méral", "last_name", 0.82)],
+            ),
+        ] {
+            let native = c11_native(source, &rows);
+            let result = project_c11_native_evidence(source, &native).unwrap();
+            let actual: Vec<_> = result
+                .values()
+                .map(|e| {
+                    assert_eq!(e.utf8.map(|b| source[..b].chars().count()), e.char);
+                    (&source[e.utf8[0]..e.utf8[1]], e.label.as_str(), e.score)
+                })
+                .collect();
+            assert_eq!(actual, expected, "{source}");
+        }
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_does_not_clear_a_potential_surname_on_another_line() {
+        let source = "Madame\nMéral.";
+        let native = c11_native(
+            source,
+            &[("Madame", "person", 0.88), ("Méral", "last_name", 0.82)],
+        );
+        let actual = project_c11_native_evidence(source, &native).unwrap();
+        assert!(actual.values().any(|e| e.utf8 == [0, "Madame".len()]));
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_does_not_clear_an_explicitly_observed_surname_like_a_courtesy_title() {
+        let source = "Madame Méral.";
+        let native = c11_native(
+            source,
+            &[("Madame", "last_name", 0.88), ("Méral", "last_name", 0.82)],
+        );
+        let input: EntityMap = native
+            .values()
+            .map(|r| ((r.utf8, r.label.clone()), r.clone()))
+            .collect();
+        let mut output = EntityMap::new();
+        for row in input.values() {
+            insert(
+                &mut output,
+                row,
+                if row.utf8[0] == 0 {
+                    "person_name"
+                } else {
+                    "last_name"
+                },
+            );
+        }
+        c11_finish_titles(source, &input, &mut output);
+        assert!(output.contains_key(&([0, "Madame".len()], "person_name".into())));
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_never_combines_rows_across_unrelated_layout_or_competing_role() {
+        for (source, surname, extra) in [
+            ("Éloane et Méral.", "Méral", None),
+            ("Éloane\r\n\r\nMéral.", "Méral", None),
+            ("Éloane\tMéral.", "Méral", None),
+            (
+                "Éloane Méral Dupin.",
+                "Méral Dupin",
+                Some(("Méral", "last_name", 0.83)),
+            ),
+            (
+                "Éloane Méral.",
+                "Méral",
+                Some(("Méral", "organization_name", 0.83)),
+            ),
+        ] {
+            let mut rows = vec![("Éloane", "first_name", 0.83), (surname, "last_name", 0.85)];
+            rows.extend(extra);
+            let native = c11_native(source, &rows);
+            let out = project_c11_native_evidence(source, &native).unwrap();
+            let base = project_native_evidence(source, &native).unwrap();
+            assert_eq!(
+                out.values().map(|e| (&e.label, e.utf8)).collect::<Vec<_>>(),
+                base.values()
+                    .map(|e| (&e.label, e.utf8))
+                    .collect::<Vec<_>>(),
+                "{source}"
+            );
+        }
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_structural_anchors_keep_courtesy_verbs_negation_and_prepositions_outside() {
+        for (source, rows, expected) in [
+            (
+                "Mme Méral menaçait Monsieur Dorval.",
+                vec![("Méral", "last_name"), ("Dorval", "last_name")],
+                vec!["Méral", "Dorval"],
+            ),
+            (
+                "Monsieur Dorval à Madame Méral.",
+                vec![("Dorval", "last_name"), ("Méral", "last_name")],
+                vec!["Dorval", "Méral"],
+            ),
+            (
+                "Monsieur Dorval par Madame Méral.",
+                vec![("Dorval", "last_name"), ("Méral", "last_name")],
+                vec!["Dorval", "Méral"],
+            ),
+            (
+                "Monsieur Dorval n’obtiendra aucune réponse.",
+                vec![("Dorval", "last_name")],
+                vec!["Dorval"],
+            ),
+            (
+                "Éloane, le Dr. Bernier.",
+                vec![("Éloane", "first_name"), ("Bernier", "last_name")],
+                vec!["Éloane", "Bernier"],
+            ),
+            (
+                "Arthur Méral à Nicolas Dorval.",
+                vec![
+                    ("Arthur", "first_name"),
+                    ("Méral", "last_name"),
+                    ("Nicolas", "first_name"),
+                    ("Dorval", "last_name"),
+                ],
+                vec!["Arthur Méral", "Nicolas Dorval"],
+            ),
+        ] {
+            let mut rows: Vec<_> = rows
+                .into_iter()
+                .map(|(value, label)| (value, label, 0.85))
+                .collect();
+            rows.push((source.trim_end_matches('.'), "person", 0.97));
+            let native = c11_native(source, &rows);
+            let actual = project_c11_native_evidence(source, &native).unwrap();
+            assert_eq!(
+                actual
+                    .values()
+                    .map(|r| &source[r.utf8[0]..r.utf8[1]])
+                    .collect::<Vec<_>>(),
+                expected,
+                "{source}"
+            );
+        }
     }
 
     #[cfg(feature = "nemo-c11")]
