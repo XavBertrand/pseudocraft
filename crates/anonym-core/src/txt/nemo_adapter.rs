@@ -39,6 +39,8 @@ pub enum NemoDisposition {
         neutral_fragments: usize,
     },
     Accepted,
+    /// A complete typed documentary field was independently identified.
+    PreservedDocumentaryField,
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +138,60 @@ fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
         // historical date shifter. A neutral exact-span mask is reversible.
         _ => SensitiveData,
     })
+}
+
+// Only an exact, complete field with an explicit documentary heading is a
+// preservation proof. A malformed address, a date merely near a marker, or a
+// mixed value never qualifies. Existing independent masks take precedence.
+fn documentary_field_proof(text: &str, span: ByteSpan, label: &str) -> bool {
+    if !matches!(label, "email" | "date_of_birth") {
+        return false;
+    }
+    let Ok(value) = span.slice(text) else {
+        return false;
+    };
+    if value.len() > 64 || value.trim() != value || value.contains(['\n', '\r', '\t']) {
+        return false;
+    }
+    let prefix = text[..span.start].rsplit(['\r', '\n']).next().unwrap_or("");
+    let suffix = text[span.end..].split(['\r', '\n']).next().unwrap_or("");
+    if prefix.len() > 96 || !suffix.trim().is_empty() {
+        return false;
+    }
+    let Some(heading) = prefix.trim().strip_suffix(':') else {
+        return false;
+    };
+    let heading = super::surface::canonical(heading.trim());
+    match label {
+        "email" => {
+            matches!(
+                heading.as_str(),
+                "mode de transmission"
+                    | "mode d'envoi"
+                    | "mode de correspondance"
+                    | "type de pièce"
+            ) && matches!(
+                super::surface::canonical(value).as_str(),
+                "courriel"
+                    | "mail"
+                    | "sms"
+                    | "rar"
+                    | "lettre recommandée"
+                    | "lettre recommandée avec accusé de réception"
+            )
+        }
+        "date_of_birth" => {
+            matches!(
+                heading.as_str(),
+                "date du jugement"
+                    | "date de l'audience"
+                    | "date du courrier"
+                    | "date de la décision"
+                    | "date d'envoi"
+            ) && super::date::ParsedDate::parse(value).is_some()
+        }
+        _ => false,
+    }
 }
 
 fn intersects(left: ByteSpan, right: ByteSpan) -> bool {
@@ -1060,7 +1116,15 @@ pub(super) fn integrate(
             } else if output.profile == NemoProfile::ExperimentalS2
                 && !output.llm_enabled
                 && raw.source == "fallback"
+                && documentary_field_proof(text, span, &raw.label)
+            {
+                NemoDisposition::PreservedDocumentaryField
+            } else if output.profile == NemoProfile::ExperimentalS2
+                && !output.llm_enabled
+                && raw.source == "fallback"
                 && (generic_role_surface(text, span, category)
+                    || (raw.label == "middle_name"
+                        && generic_role_surface(text, span, Category::Person))
                     || (category == Category::Person
                         && raw.label == "person_name"
                         && (certified_judicial_role(text, span)
@@ -2180,6 +2244,132 @@ mod tests {
             second.output.slice(output).unwrap()
         );
         assert_eq!(result.restore(output).plain_text, text);
+    }
+
+    #[test]
+    fn s2_preserves_only_exact_documentary_fields_and_generic_middle_name_roles() {
+        for (text, value, label, expected) in [
+            (
+                "Mode de transmission : RAR\r\n",
+                "RAR",
+                "email",
+                Some(NemoDisposition::PreservedDocumentaryField),
+            ),
+            (
+                "Date du jugement : 04 août 2022\r\n",
+                "04 août 2022",
+                "date_of_birth",
+                Some(NemoDisposition::PreservedDocumentaryField),
+            ),
+            (
+                "Le père a été entendu.\n",
+                "père",
+                "middle_name",
+                Some(NemoDisposition::PreservedGenericNominalRole),
+            ),
+            (
+                "Son second prénom est Renée.\n",
+                "Renée",
+                "middle_name",
+                None,
+            ),
+            (
+                "Mode de transmission : zoe [arobase] courrier [point] invalid\n",
+                "zoe [arobase] courrier [point] invalid",
+                "email",
+                None,
+            ),
+            (
+                "Mode de transmission : mail de Zoé Martin\r\n",
+                "mail",
+                "email",
+                None,
+            ),
+            (
+                "Date du jugement : 04 août 2022 ; née le même jour.\n",
+                "04 août 2022",
+                "date_of_birth",
+                None,
+            ),
+            (
+                "Date de naissance : 04 août 2022\n",
+                "04 août 2022",
+                "date_of_birth",
+                None,
+            ),
+            ("Âge : 14 ans\r\n", "14 ans", "date_of_birth", None),
+            (
+                "Date du jugement : 31/02/2022\n",
+                "31/02/2022",
+                "date_of_birth",
+                None,
+            ),
+        ] {
+            let mut observed = entity(text, value, label);
+            observed.source = "fallback".to_owned();
+            let raw = interval(&observed);
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![observed],
+                    })),
+                )
+                .unwrap();
+            let observed = &report.nemo_product_observations()[0];
+            if let Some(disposition) = expected {
+                assert_eq!(observed.disposition, disposition, "{text}");
+            } else {
+                assert!(
+                    !matches!(
+                        observed.disposition,
+                        NemoDisposition::PreservedDocumentaryField
+                            | NemoDisposition::PreservedGenericNominalRole
+                    ),
+                    "{text}"
+                );
+            }
+            let plan = session
+                .prepare_review(text.as_bytes(), &mut report)
+                .unwrap();
+            let known = report.clone();
+            report
+                .resolve_export_review(
+                    text.as_bytes(),
+                    &plan,
+                    &vec![ReviewDecision::Automatic; plan.pending.len()],
+                    &known,
+                )
+                .unwrap();
+            let result = session.rewrite(text.as_bytes(), report).unwrap();
+            let output = std::str::from_utf8(&result.bytes).unwrap();
+            if expected.is_some() {
+                assert!(
+                    result
+                        .replacement_spans()
+                        .iter()
+                        .all(|r| !intersects(r.source, raw)),
+                    "{text}"
+                );
+                assert!(output.contains(value), "{text}");
+            } else {
+                assert!(
+                    result
+                        .replacement_spans()
+                        .iter()
+                        .any(|r| contains(r.source, raw)),
+                    "{text}"
+                );
+            }
+            assert_eq!(
+                result.restore(output).plain_text.as_bytes(),
+                text.as_bytes()
+            );
+        }
     }
 
     #[test]

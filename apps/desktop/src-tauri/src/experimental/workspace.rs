@@ -1369,6 +1369,7 @@ fn review_view(
                         item.disposition,
                         NemoDisposition::PreservedByProfile
                             | NemoDisposition::PreservedGenericNominalRole
+                            | NemoDisposition::PreservedDocumentaryField
                     )
                 })
                 .count(),
