@@ -171,6 +171,15 @@ pub struct RecoveryBudget {
     pub reread_windows: usize,
 }
 
+/// Surface-free provenance for an additional safety mask. The anchor is one
+/// deterministic representative of the matching key, not an identity claim.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GuardAddition {
+    pub span: ByteSpan,
+    pub representative_anchor: ByteSpan,
+    pub contextual_conflict: bool,
+}
+
 #[derive(Clone, Serialize)]
 pub struct DetectionReport {
     pub entities: Vec<Detection>,
@@ -201,6 +210,10 @@ pub struct DetectionReport {
     #[serde(skip)]
     guard_context_conflicts: Vec<ByteSpan>,
     #[serde(skip)]
+    guard_additions: Vec<GuardAddition>,
+    #[serde(skip)]
+    guard_additions_count: usize,
+    #[serde(skip)]
     source_digest: [u8; 32],
     // Restored reviews keep their own occurrence namespace while their
     // analysis and publication are checked against the current dictionary.
@@ -229,6 +242,15 @@ impl DetectionReport {
         &self.nemo_product_observations
     }
 
+    /// Classify a staged replacement for local diagnostics only. No replacement
+    /// value, dictionary entry or identity is exposed.
+    pub fn is_prepared_neutral_mask(&self, span: ByteSpan) -> bool {
+        matches!(
+            self.review_choices.get(&span),
+            Some(review::IdentityChoice::Mask(_))
+        )
+    }
+
     /// Original analysis evidence stays available for local, in-memory review.
     /// Historical snapshots created without the register do not recreate it.
     pub fn observations(&self) -> &[observations::Observation] {
@@ -239,6 +261,11 @@ impl DetectionReport {
     /// These are diagnostic source spans; they never waive a protection.
     pub fn guard_context_conflicts(&self) -> &[ByteSpan] {
         &self.guard_context_conflicts
+    }
+
+    /// Bounded local diagnostic only; the count includes rows after the cap.
+    pub fn guard_additions(&self) -> (&[GuardAddition], usize) {
+        (&self.guard_additions, self.guard_additions_count)
     }
 
     pub fn recovery_budget(&self) -> RecoveryBudget {

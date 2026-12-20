@@ -1,5 +1,5 @@
 use super::{
-    ByteSpan, Category, Detection, DetectionReport, TxtError, decode,
+    ByteSpan, Category, Detection, DetectionReport, GuardAddition, TxtError, decode,
     identity::{person_name, person_title_end, surname_particle},
     observations::{Admission, Evidence},
     protected::ProtectedRanges,
@@ -66,12 +66,18 @@ fn overlaps(items: &[Detection], span: ByteSpan) -> bool {
         .is_some_and(|item| item.span().start < span.end)
 }
 
+/// Only geometry is carried beyond key matching.
+struct NameKey {
+    first_anchor: ByteSpan,
+    full_anchor: Option<ByteSpan>,
+}
+
 fn name_keys(
     text: &str,
     known: &[Detection],
     contextual_role_proof: bool,
-) -> Result<BTreeMap<String, bool>, TxtError> {
-    let mut keys = BTreeMap::<String, bool>::new();
+) -> Result<BTreeMap<String, NameKey>, TxtError> {
+    let mut keys = BTreeMap::<String, NameKey>::new();
     let people = || {
         known
             .iter()
@@ -115,7 +121,15 @@ fn name_keys(
                 })
                 && !surname_particle(value)
             {
-                *keys.entry(key(value)).or_default() |= full;
+                let entry = keys.entry(key(value)).or_insert(NameKey {
+                    first_anchor: span,
+                    full_anchor: None,
+                });
+                entry.first_anchor = entry.first_anchor.min(span);
+                if full {
+                    entry.full_anchor =
+                        Some(entry.full_anchor.map_or(span, |other| span.min(other)));
+                }
             }
         };
         if contextual_role_proof
@@ -146,20 +160,23 @@ fn name_keys(
 }
 
 pub(super) fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
-    name_hits_with_role_proof(text, known, false)
+    Ok(name_hits_with_role_proof(text, known, false)?
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect())
 }
 
 fn name_hits_with_role_proof(
     text: &str,
     known: &[Detection],
     contextual_role_proof: bool,
-) -> Result<Vec<ByteSpan>, TxtError> {
+) -> Result<Vec<(ByteSpan, ByteSpan)>, TxtError> {
     let keys = name_keys(text, known, contextual_role_proof)?;
     if keys.is_empty() {
         return Ok(Vec::new());
     }
     let matcher = AhoCorasick::new(keys.keys()).map_err(|_| TxtError::Integrity)?;
-    let full: Vec<_> = keys.values().copied().collect();
+    let anchors: Vec<_> = keys.values().collect();
     let mut normalized = String::new();
     let mut offsets = vec![0];
     for (offset, g) in text.grapheme_indices(true) {
@@ -180,14 +197,18 @@ fn name_hits_with_role_proof(
         }
         // One-word matches are weak evidence. Do not mask ordinary lowercase
         // prose just because it matches a first name or surname.
-        if full[found.pattern().as_usize()] || text[start..end].starts_with(char::is_uppercase) {
+        let key = anchors[found.pattern().as_usize()];
+        if key.full_anchor.is_some() || text[start..end].starts_with(char::is_uppercase) {
             if spans.len() == 100_000 {
                 return Err(crate::inference::InferenceError::InputLimit.into());
             }
-            spans.push(ByteSpan { start, end });
+            spans.push((
+                ByteSpan { start, end },
+                key.full_anchor.unwrap_or(key.first_anchor),
+            ));
         }
     }
-    spans.sort_unstable_by_key(|s| (s.start, std::cmp::Reverse(s.end)));
+    spans.sort_unstable_by_key(|(s, anchor)| (s.start, std::cmp::Reverse(s.end), *anchor));
     Ok(spans)
 }
 
@@ -286,11 +307,14 @@ impl DetectionReport {
             .map(|item| item.evaluated.0)
             .collect();
         staged.guard_context_conflicts.clear();
+        staged.guard_additions.clear();
+        staged.guard_additions_count = 0;
         let mut additions = Vec::new();
         let mut added_end = 0;
         let role_proof = self.nemo_profile() == Some(crate::inference::NemoProfile::ExperimentalS2)
             && self.nemo_llm_enabled() == Some(false);
-        for span in name_hits_with_role_proof(text, &anchors, role_proof)? {
+        for (span, representative_anchor) in name_hits_with_role_proof(text, &anchors, role_proof)?
+        {
             // Search literal source ranges only. A hit crossing a replacement
             // boundary is not a literal residual. Its wholly retained name
             // components are still checked as independent matches.
@@ -310,8 +334,17 @@ impl DetectionReport {
                 continue;
             }
             added_end = span.end;
-            if contextual_rejections.contains(&span) {
+            let contextual_conflict = contextual_rejections.contains(&span);
+            if contextual_conflict {
                 staged.guard_context_conflicts.push(span);
+            }
+            staged.guard_additions_count += 1;
+            if staged.guard_additions.len() < 8_192 {
+                staged.guard_additions.push(GuardAddition {
+                    span,
+                    representative_anchor,
+                    contextual_conflict,
+                });
             }
             required.push(span);
             additions.push(Detection::manual(span, Category::Person));
@@ -349,6 +382,85 @@ mod tests {
             start,
             end: start + surface.len(),
         }
+    }
+
+    #[test]
+    fn residual_trace_names_geometry_without_changing_the_protection() {
+        use crate::inference::{
+            EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+            NemoProfile,
+        };
+
+        struct Injected(NemoOutput);
+        impl InferenceEngine for Injected {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                unreachable!("test uses injected NeMo output")
+            }
+
+            fn final_nemo_entities(
+                &mut self,
+                _: &str,
+            ) -> Result<Option<NemoOutput>, InferenceError> {
+                Ok(Some(NemoOutput {
+                    profile: self.0.profile,
+                    llm_enabled: self.0.llm_enabled,
+                    evidence: Default::default(),
+                    entities: self.0.entities.clone(),
+                }))
+            }
+        }
+
+        let source = "Alixe Terval confirme. Alixe a répondu.\r\n";
+        let anchor = span(source, "Alixe Terval");
+        let residue = ByteSpan {
+            start: source.rfind("Alixe").unwrap(),
+            end: source.rfind("Alixe").unwrap() + "Alixe".len(),
+        };
+        let mut engine = Injected(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            evidence: Default::default(),
+            entities: vec![NemoEntity {
+                start: anchor.start,
+                end: anchor.end,
+                label: "person_name".into(),
+                score: Some(0.94),
+                source: "fallback".into(),
+            }],
+        });
+        let mut session = super::super::TxtSession::with_seed([42; 32]);
+        let mut report = session.detect(source.as_bytes(), &mut engine).unwrap();
+        let known = report.clone();
+        let plan = session
+            .prepare_review(source.as_bytes(), &mut report)
+            .unwrap();
+        report
+            .resolve_export_review(
+                source.as_bytes(),
+                &plan,
+                &[ReviewDecision::Automatic],
+                &known,
+            )
+            .unwrap();
+        assert_eq!(
+            report.guard_additions(),
+            (
+                &[GuardAddition {
+                    span: residue,
+                    representative_anchor: anchor,
+                    contextual_conflict: false,
+                }][..],
+                1
+            )
+        );
+        assert!(report.is_prepared_neutral_mask(residue));
+        let result = session.rewrite(source.as_bytes(), report).unwrap();
+        let bytes = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(!bytes.contains("Alixe"));
+        assert_eq!(
+            result.restore(bytes).plain_text.as_bytes(),
+            source.as_bytes()
+        );
     }
 
     #[test]

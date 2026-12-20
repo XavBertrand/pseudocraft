@@ -208,6 +208,8 @@ impl ReviewBasis {
             review_prepared: false,
             export_guard: Vec::new(),
             guard_context_conflicts: Vec::new(),
+            guard_additions: Vec::new(),
+            guard_additions_count: 0,
             source_digest: self.source_digest,
             historical_occurrence_scope: Some(self.occurrence_scope),
             dictionary_digest: Some(current.dictionary_digest()?),

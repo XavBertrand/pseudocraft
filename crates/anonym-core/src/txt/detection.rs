@@ -613,6 +613,8 @@ pub(super) fn detect_with_history(
         review_prepared: false,
         export_guard: Vec::new(),
         guard_context_conflicts: Vec::new(),
+        guard_additions: Vec::new(),
+        guard_additions_count: 0,
         source_digest: Sha256::digest(input).into(),
         historical_occurrence_scope: None,
         dictionary_digest: None,
