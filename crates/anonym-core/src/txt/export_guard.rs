@@ -357,7 +357,17 @@ impl DetectionReport {
             {
                 continue;
             }
-            if certified_prose.contains(&span)
+            let certified_article_and_role = certified_prose
+                .range(
+                    ByteSpan {
+                        start: span.start,
+                        end: 0,
+                    }..,
+                )
+                .take_while(|r| r.start < span.end)
+                .any(|r| r.end <= span.end)
+                && super::nemo_adapter::institutional_prose_fragment(text, span);
+            if (certified_prose.contains(&span) || certified_article_and_role)
                 && !required
                     .iter()
                     .any(|r| r.start < span.end && span.start < r.end)

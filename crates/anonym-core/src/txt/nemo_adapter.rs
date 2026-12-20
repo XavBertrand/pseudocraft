@@ -525,7 +525,7 @@ pub(super) fn certified_judicial_role(text: &str, span: ByteSpan) -> bool {
 // Institutional language licensed by both its grammatical frame and a
 // complete role or institutional complement. At most one short layout break
 // in the proof; never treat tabular/paragraph adjacency as a sentence.
-fn institutional_prose_fragment(text: &str, span: ByteSpan) -> bool {
+pub(super) fn institutional_prose_fragment(text: &str, span: ByteSpan) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     const G: &str = r"(?:[\x20\u{a0}\u{202f}]{1,3}|\r?\n[\x20\u{a0}\u{202f}]{0,2})";
@@ -562,22 +562,31 @@ fn institutional_prose_fragment(text: &str, span: ByteSpan) -> bool {
             let Some(proof) = caps.get(0) else {
                 return false;
             };
+            let proof_start = start + proof.start();
             let Some(role) = ["role", "institution"]
                 .into_iter()
                 .filter_map(|name| caps.name(name))
                 .find(|range| {
-                    start + range.start() <= span.start && span.end <= start + range.end()
+                    let role_start = start + range.start();
+                    let role_end = start + range.end();
+                    let in_role = role_start <= span.start && span.end <= role_end;
+                    let starts_with_article = proof_start <= span.start
+                        && span.start < role_start
+                        && role_start < span.end
+                        && span.end <= role_end
+                        && text.get(span.start..role_start).is_some_and(|p| {
+                            p.ends_with(char::is_whitespace)
+                                && matches!(
+                                    p.trim_end().to_ascii_lowercase().as_str(),
+                                    "le" | "la" | "du" | "au"
+                                )
+                        });
+                    in_role || starts_with_article
                 })
             else {
                 return false;
             };
-            let proof_start = start + proof.start();
-            let role_start = start + role.start();
-            let role_end = start + role.end();
-            if span.start < role_start
-                || role_end < span.end
-                || proof.as_str().matches('\n').count() > 1
-            {
+            if proof.as_str().matches('\n').count() > 1 {
                 return false;
             }
             let prefix = text[..proof_start].trim_end();
@@ -1585,6 +1594,39 @@ mod tests {
                 "{value}: {text}"
             );
         }
+    }
+
+    #[test]
+    fn s2_residual_guard_distinguishes_institution_from_compound_surname() {
+        let text = concat!(
+            "Le Juge aux affaires\r\nfamiliales, aux termes de laquelle… ",
+            "M. Armand Le Juge signe. Le Juge a répondu.\r\n"
+        );
+        let input = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(input, &mut s2_fallback(text, &["Juge", "Armand Le Juge"]))
+            .unwrap();
+        assert_eq!(
+            report.nemo_product_observations()[0].disposition,
+            NemoDisposition::PreservedGenericNominalRole
+        );
+        let plan = session.prepare_review(input, &mut report).unwrap();
+        let known = report.clone();
+        report
+            .resolve_export_review(
+                input,
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+                &known,
+            )
+            .unwrap();
+        let result = session.rewrite(input, report).unwrap();
+        let rendered = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(rendered.starts_with("Le Juge aux affaires\r\nfamiliales,"));
+        assert!(!rendered.contains("Armand Le Juge"));
+        assert!(!rendered.contains("Le Juge a répondu"));
+        assert_eq!(result.restore(rendered).plain_text.as_bytes(), input);
     }
 
     #[test]
