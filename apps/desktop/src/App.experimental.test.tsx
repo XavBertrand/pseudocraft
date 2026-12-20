@@ -2268,6 +2268,7 @@ describe("Rust-proposed identity groups in the production review map", () => {
         ({ ...edit.span, category: "person" as const, replacement: "Agnès Martin" })) },
     }));
     service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
+    if (current.nemoProfile === "experimental_s2") service.saveReviewDiagnostic = vi.fn(async () => true);
     await openFirst(service);
     fireEvent.click(button(/Glisser un fichier TXT/));
     await screen.findByRole("main", { name: "Vérifier le document" });
@@ -2276,10 +2277,10 @@ describe("Rust-proposed identity groups in the production review map", () => {
 
   it("uses the current case token, links only selected members in one update, and undoes both", async () => {
     const { service, map } = await setup();
-    expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions hors proposition/)).toBeTruthy();
+    expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();
     expect(screen.getByText("Décisions restantes (estimation prudente) : 1")).toBeTruthy();
     expect(screen.getByText("Mentions détectées dans le plan : 3")).toBeTruthy();
-    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
     fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
     const proposal = within(map.getByRole("article"));
     expect(proposal.getAllByRole("blockquote")).toHaveLength(3);
@@ -2297,11 +2298,11 @@ describe("Rust-proposed identity groups in the production review map", () => {
     }));
     expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans.slice(0, 2), false, [], "Agnès Martin");
     expect(map.getByRole("button", { name: /À décider \(1\)/ })).toBeTruthy();
-    expect(screen.getByText("Mentions isolées (hors proposition) : 1")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 1")).toBeTruthy();
     expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
     expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
-    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
     await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].mapping).toBeUndefined());
   });
 
@@ -2333,6 +2334,24 @@ describe("Rust-proposed identity groups in the production review map", () => {
     expect(vi.mocked(service.prepareReview!).mock.calls.every(([, , edit]) => !edit.mapping?.length)).toBe(true);
   });
 
+  it("reconciles an incompatible category with renderer and aggregate export", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({
+      ...groupedDraft,
+      nemoProfile: "experimental_s2", nemoLlmEnabled: false,
+      groupedReview: [{ ...group, kind: "organization" }],
+    });
+    expect(map.queryByRole("button", { name: /^Groupe à vérifier/ })).toBeNull();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
+    expect(screen.getByText("Couvertes par un groupe utilisable (sélection incluse, sans doublon) : 0 / 3")).toBeTruthy();
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Exporter le diagnostic JSON" }));
+    expect(service.saveReviewDiagnostic).toHaveBeenCalledExactlyOnceWith(selection, groupedDraft.token, false,
+      expect.objectContaining({ proposedDistinct: 3, coveredDistinct: 0, notCoveredDistinct: 3,
+        exclusive: [0, 0, 0, 3, 0], uiReasons: [0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0] }));
+    expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
+  });
+
   it("reports competing proposal mentions once and never proposes a globally-vetoed group", async () => {
     const group = groupedDraft.groupedReview![0];
     const { service, map } = await setup({ ...groupedDraft, groupedReview: [
@@ -2340,10 +2359,10 @@ describe("Rust-proposed identity groups in the production review map", () => {
       { ...group, id: 9, members: group.members.slice(1) },
       { ...group, id: 10, vetoes: ["ExplicitCoordination"] },
     ] });
-    expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions hors proposition/)).toBeTruthy();
+    expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();
     expect(screen.getByText("Mentions proposées (sans doublon) : 3")).toBeTruthy();
     expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
-    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
+    expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
     const card = map.getAllByRole("article").find(item => item.getAttribute("data-identity-group") === "10")!;
     expect(card).toBeTruthy();
     fireEvent.click(within(card).getByRole("button", { name: /^Groupe à vérifier/ }));

@@ -103,8 +103,8 @@ struct EvidenceStatus {
 }
 
 fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
-    use anonym_core::inference::nemo_evidence::{NemoEvidence, NemoEvidenceOmission};
     use ReviewEvidenceAvailability::*;
+    use anonym_core::inference::nemo_evidence::{NemoEvidence, NemoEvidenceOmission};
     let report = operation.draft.report();
     let reopened = operation.historical_edits.is_some();
     let product = if reopened {
@@ -121,7 +121,11 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
     };
     let c11 = operation.basis.persisted_c11_diagnostic_availability();
     #[cfg(feature = "s2-portable")]
-    let c11 = if operation.draft.c11_review_evidence().is_some() { Complete } else { c11 };
+    let c11 = if operation.draft.c11_review_evidence().is_some() {
+        Complete
+    } else {
+        c11
+    };
     let native = match report.nemo_native_evidence() {
         NemoEvidence::Unavailable => Unavailable,
         NemoEvidence::Complete { .. } => Complete,
@@ -151,6 +155,7 @@ struct Summary<'a> {
     scope: &'static str,
     aggregation_revision: u8,
     engine_package_version: &'static str,
+    identity_engine_revision: &'static str,
     nominal_workload: anonym_core::txt::NominalSummary,
     review_counts: aggregate::ReviewCounts<'a>,
     preview_guard_additions_count: Option<usize>,
@@ -199,14 +204,16 @@ fn summary<'a>(
         scope: "rust_initial_review_before_user_edits",
         aggregation_revision: 2,
         engine_package_version: env!("CARGO_PKG_VERSION"),
+        identity_engine_revision: "c11_documentary_v1",
         nominal_workload: report.nominal_summary(source),
         review_counts: aggregate::counts(report, plan, queries, groups),
         preview_guard_additions_count,
         #[cfg(feature = "s2-portable")]
         c11_before_s2: None,
-        final_product_observations_by_label_and_disposition:
-            (evidence_status.product_and_automatic_family_proofs == ReviewEvidenceAvailability::Complete)
-                .then_some(counts),
+        final_product_observations_by_label_and_disposition: (evidence_status
+            .product_and_automatic_family_proofs
+            == ReviewEvidenceAvailability::Complete)
+            .then_some(counts),
         rust_initial_review_rows: report.identifier_reviews().len(),
         rust_initial_automatic_rows: report.entities.len(),
         rust_group_proposals: groups.len(),

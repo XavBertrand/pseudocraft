@@ -44,7 +44,11 @@ it("exports only aggregate counts when the aggregate button is clicked", async (
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole("group", { name: "Exports du diagnostic" }).contains(aggregate())).toBe(true);
   fireEvent.click(aggregate());
-  expect(save).toHaveBeenCalledExactlyOnceWith();
+  expect(save).toHaveBeenCalledExactlyOnceWith(false, {
+    reviewEditingView: true, proposedGroups: 0, proposedDistinct: 0, actionableGroups: 0, coveredDistinct: 0,
+    notCoveredDistinct: 0, exclusive: Array(5).fill(0), globalReasons: Array(18).fill(0),
+    memberReasons: Array(18).fill(0), uiReasons: Array(12).fill(0),
+  });
   expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
 });
 it("does not expose either export outside the supported native action", () => {
@@ -75,7 +79,7 @@ it("keeps both action-bar exports available after preview approval", async () =>
   expect(screen.getByText(/L’aperçu validé et les ajouts de sécurité sont inclus/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Continuer vers l’enregistrement" }));
   await vi.waitFor(() => expect((aggregate() as HTMLButtonElement).disabled).toBe(false));
-  expect(save.mock.calls).toEqual([[], [true]]);
+  expect(save.mock.calls).toEqual([[false, expect.objectContaining({ reviewEditingView: false, proposedDistinct: 0 })], [true]]);
 });
 it("serializes the two native save actions while one dialogue is pending", async () => {
   let finish!: (value: boolean) => void;

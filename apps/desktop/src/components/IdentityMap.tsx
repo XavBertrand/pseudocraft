@@ -1,3 +1,4 @@
+import { groupEligibility, type GroupEligibility } from "./groupEligibility";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { Pencil, RotateCw, Pin, X, Plus, Ellipsis } from "lucide-react";
 import { InlineIdentityProposal, type InlineProposalActions } from "./GroupedIdentityReview";
@@ -45,7 +46,7 @@ const rowHeight = 34;
 export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo, onUndo, onRedo,
   onLink, onExclude, onRestore, onAdd, onAddBatch, onOriginal, onAlias,
   focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending, proposals }: {
-  proposals?: Omit<InlineProposalActions, "disabled" | "english"> & { groups: GroupedReview[] };
+  proposals?: Omit<InlineProposalActions, "disabled" | "english"> & { groups: GroupedReview[]; assessment?: GroupEligibility };
   rows: MapRow[]; aliases: MapAlias[]; text: string; disabled: boolean; english: boolean;
   undo: boolean; redo: boolean; onUndo(): void; onRedo(): void;
   onLink(rows: MapRow[], target: MappingTarget): void;
@@ -150,15 +151,15 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   // Each compatible span can contribute to the counter only once. If a
   // span belongs to competing proposals, do not compact it into either group.
   const proposalCandidates = new Map<string, GroupedReview[]>();
-  const actionableProposals = proposals?.groups.filter(group => !group.vetoes.length
-    && group.members.filter(member => !member.vetoes.length && proposals.canUse(member.span)).length >= 2) ?? [];
+  const assessment = proposals?.assessment ?? groupEligibility(proposals?.groups ?? [],
+    (span, kind) => proposals?.canUse(span, kind) ? undefined : "cannot_link");
+  const actionableProposals = assessment.entries.filter(entry => entry.actionable);
   function keyOf(span: Range) { return span.start + ":" + span.end; }
-  for (const candidate of actionableProposals) {
-    for (const member of candidate.members) {
-      if (member.vetoes.length || !proposals?.canUse(member.span)) continue;
+  for (const { group, members } of actionableProposals) {
+    for (const member of members) {
       const key = keyOf(member.span);
       const candidates = proposalCandidates.get(key) ?? [];
-      candidates.push(candidate);
+      candidates.push(group);
       proposalCandidates.set(key, candidates);
     }
   }
@@ -219,12 +220,12 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       if (group?.length) visibleAnchors.set(row.key, group[0].row.key);
     }
   }
-  const usableProposalIds = new Set(actionableProposals.map(group => group.id));
+  const usableProposalIds = new Set(actionableProposals.map(({ group }) => group.id));
   const proposalsAtRow = new Map<string, GroupedReview[]>();
   for (const candidate of proposals?.groups ?? []) {
     if (!candidate.vetoes.length && !usableProposalIds.has(candidate.id)) continue;
     const member = candidate.members.find(member => visibleAnchors.has(keyOf(member.span))
-      && (candidate.vetoes.length > 0 || (!member.vetoes.length && proposals?.canUse(member.span))));
+      && (candidate.vetoes.length > 0 || (!member.vetoes.length && Boolean(proposalCandidates.get(keyOf(member.span))?.includes(candidate)))));
     if (!member) continue;
     const anchor = visibleAnchors.get(keyOf(member.span))!;
     const at = proposalsAtRow.get(anchor) ?? [];
@@ -642,7 +643,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       {actionableProposals.length} {actionableProposals.length === 1
         ? tr("groupe à vérifier", "proposal to review") : tr("groupes à vérifier", "proposals to review")} ·{" "}
       {proposalCandidates.size} {tr("mentions dans ces groupes", "mentions in those proposals")} ·{" "}
-      {remainingIndividual} {tr("mentions hors proposition", "mentions outside proposals")}
+      {remainingIndividual} {tr("mentions sans groupe utilisable", "mentions without a usable group")}
     </small>}
     <div className="identity-map-graph" ref={graph}>
     {[...grouped].map(([key, group]) => {
@@ -763,7 +764,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
                 onClick={() => onDecision?.(first)}>{stateLabel}</button>
             : <strong id={`identity-replacement-${replacementId}`}>{label}</strong>}
           {proposals && inlineGroups.map(candidate =>
-            <InlineIdentityProposal key={candidate.id} group={candidate} {...proposals}
+            <InlineIdentityProposal key={candidate.id} group={candidate} {...proposals} eligibleMembers={assessment.entries.find(entry => entry.group === candidate)?.members}
               disabled={disabled} english={english} />)}
           {first.replacementReason && <small>{first.replacementReason}</small>}
         </div>}

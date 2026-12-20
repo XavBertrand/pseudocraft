@@ -1,18 +1,21 @@
 import type { GroupedReview } from "../types/workspace";
 
-type Span = GroupedReview["members"][number]["span"];
-const key = (span: Span) => `${span.start}:${span.end}`;
+import { groupEligibility, groupSpanKey, type GroupEligibility, type GroupSpan } from "./groupEligibility";
 
-// This is a scenario count for the currently
-// displayed proposals, not a measure of validation, reading, or corrections.
+// This is a scenario count for currently displayed proposals, not measured gestures.
 export function reviewEffort(groups: readonly GroupedReview[], pending: Iterable<string>,
-  canUse: (span: Span, kind: GroupedReview["kind"]) => boolean) {
+  canUse: (span: GroupSpan, kind: GroupedReview["kind"]) => boolean) {
   const unresolved = new Set(pending);
-  const scopes = groups.filter(group => !group.vetoes.length).map(group => ({
-    explicit: Boolean(group.explicitSelection),
-    members: new Set(group.members.filter(member => !member.vetoes.length
-      && unresolved.has(key(member.span)) && canUse(member.span, group.kind)).map(member => key(member.span))),
-  })).filter(group => group.members.size >= 2);
+  const assessment = groupEligibility(groups, (span, kind) =>
+    !unresolved.has(groupSpanKey(span)) ? "not_in_workload" : canUse(span, kind) ? undefined : "cannot_link");
+  return eligibleReviewEffort(assessment, unresolved);
+}
+
+export function eligibleReviewEffort(assessment: GroupEligibility, unresolved: Set<string>) {
+  const scopes = assessment.entries.filter(entry => entry.actionable).map(entry => ({
+    explicit: Boolean(entry.group.explicitSelection),
+    members: new Set(entry.members.map(member => groupSpanKey(member.span))),
+  }));
   const frequencies = new Map<string, number>();
   for (const { members } of scopes) {
     for (const member of members) frequencies.set(member, (frequencies.get(member) ?? 0) + 1);

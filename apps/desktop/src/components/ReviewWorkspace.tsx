@@ -1,7 +1,9 @@
+import type { FrontendGroupProjection } from "../types/workspace";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
-import { reviewEffort } from "./reviewEffort";
+import { eligibleReviewEffort } from "./reviewEffort";
+import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGroupBlock } from "./groupEligibility";
 import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
@@ -221,7 +223,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   augmentationEnabled?: boolean;
   validatorEnabled?: boolean;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
-  onSaveDiagnostic?(advanced?: boolean): Promise<boolean>;
+  onSaveDiagnostic?(advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   onSuggestGroupAlias?(groupId: number, spans: Range[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -246,7 +248,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     diagnosticSaving.current = true;
     setDiagnosticState("saving");
     try {
-      const saved = await (advanced ? onSaveDiagnostic(true) : onSaveDiagnostic());
+      const saved = await (advanced ? onSaveDiagnostic(true)
+        : onSaveDiagnostic(false, diagnosticGroupProjection(groupAssessment, !approved)));
       setDiagnosticState(saved ? "saved" : undefined);
     } catch {
       setDiagnosticState("failed");
@@ -581,10 +584,26 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setDecisions(next);
     setIndex(undefined);
   }
-  const groupRows = new Map(mapRows.filter(row => row.status === "pending" && row.decision
-    && row.canLink && !row.unassigned && !row.target && !structural.replaced.has(row.key)
-    && !structural.types.has(row.key)).map(row => [row.key, row]));
-  function canUseGroupSpan(span: Range) { return groupRows.has(spanKey(span)); }
+  const allGroupRows = new Map(mapRows.map(row => [row.key, row]));
+  function uiGroupBlocks(span: Range, kind: GroupKind): UiGroupBlock[] {
+    const key = spanKey(span);
+    const row = allGroupRows.get(key);
+    const reasons: UiGroupBlock[] = [];
+    if (approved) return ["group_action_unavailable"];
+    if (!onSuggestGroupAlias) reasons.push("group_action_unavailable");
+    if (structural.replaced.has(key)) reasons.push("structural_replacement");
+    if (structural.types.has(key)) reasons.push("structural_category");
+    if (!row) return [...reasons, "missing_row"];
+    if (row.unassigned) reasons.push("detached");
+    if (row.target) reasons.push("already_linked");
+    if (row.status !== "pending") reasons.push("not_pending");
+    if (!row.decision) reasons.push("no_decision");
+    if (row.category !== kind) reasons.push("category_mismatch");
+    if (!row.canLink) reasons.push("cannot_link");
+    return reasons;
+  }
+  const groupAssessment = groupEligibility(draft.groupedReview ?? [], uiGroupBlocks);
+  function canUseGroupSpan(span: Range, kind: GroupKind) { return !uiGroupBlocks(span, kind).length; }
   function groupContext(span: Range) {
     const start = offsets.units[span.start], end = offsets.units[span.end];
     if (start === undefined || end === undefined || end <= start
@@ -599,13 +618,14 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   async function suggestGroup(groupId: number, spans: Range[], detached: boolean, expectedAlias?: string) {
     const scope = proposalScope.current;
     const group = draft.groupedReview?.find(group => group.id === groupId);
-    const rows = spans.map(span => groupRows.get(spanKey(span)));
+    const eligible = groupAssessment.entries.find(entry => entry.group === group)?.members ?? [];
+    const rows = spans.map(span => allGroupRows.get(spanKey(span)));
     if (!onSuggestGroupAlias || busy || suggestActive.current || !scope?.open || scope.edits !== edits
       || !group || group.vetoes.length !== 0 || (detached && group.explicitSelection)
       || spans.length < (detached ? 1 : 2) || (detached && spans.length === group.members.length)
       || new Set(spans.map(spanKey)).size !== spans.length
       || !rows.every((row): row is MapRow => Boolean(row && row.category === group.kind))
-      || spans.some(span => !group.members.some(member => spanKey(member.span) === spanKey(span) && !member.vetoes.length))) {
+      || spans.some(span => !eligible.some(member => spanKey(member.span) === spanKey(span)))) {
       throw "invalid_review";
     }
     const aliases = [...new Set([...mapAliases.values()].flatMap(item =>
@@ -822,9 +842,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const remaining = unresolved.length + unmapped + waitingForChecks;
   const showEffort = !approved && (draft.nemoProfile === "experimental_s2"
     || Boolean(onSuggestGroupAlias && draft.groupedReview?.length));
-  const effort = showEffort ? reviewEffort(onSuggestGroupAlias ? draft.groupedReview ?? [] : [],
-    [...unresolved, ...unmappedSpans, ...unassigned].map(spanKey),
-    (span, kind) => groupRows.get(spanKey(span))?.category === kind) : undefined;
+  const effort = showEffort ? eligibleReviewEffort(groupAssessment,
+    new Set([...unresolved, ...unmappedSpans, ...unassigned].map(spanKey))) : undefined;
   const detectedCount = new Set([...draft.entities, ...pending].map(spanKey)).size;
   const baseline = new Set(draft.entities.map(spanKey));
   const automaticCount = new Set(mapRows.filter(row => row.status === "automatic"
@@ -1214,9 +1233,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 `Collectively confirmable groups: ${effort.collective} (${effort.covered} mentions)`)}</span>
               <span>{tr(`Propositions à sélectionner : ${effort.explicit} · concurrentes : ${effort.contested}`,
                 `Proposals requiring selection: ${effort.explicit} · overlapping: ${effort.contested}`)}</span>
+              <span>{tr(`Couvertes par un groupe utilisable (sélection incluse, sans doublon) : ${groupAssessment.totals.coveredDistinct} / ${groupAssessment.totals.proposedDistinct}`,
+                `Covered by a usable proposal (selection included, distinct): ${groupAssessment.totals.coveredDistinct} / ${groupAssessment.totals.proposedDistinct}`)}</span>
               <span>{tr(`Mentions proposées (sans doublon) : ${effort.proposed}`, `Distinct proposed mentions: ${effort.proposed}`)}</span>
               <span>{tr(`Mentions en attente de décision : ${effort.pending}`, `Mentions awaiting a decision: ${effort.pending}`)}</span>
-              <span>{tr(`Mentions isolées (hors proposition) : ${effort.isolated}`, `Isolated mentions (outside proposals): ${effort.isolated}`)}</span>
+              <span>{tr(`Mentions sans groupe utilisable : ${effort.isolated}`, `Mentions without a usable group: ${effort.isolated}`)}</span>
               <span>{tr(`Décisions (borne basse si les groupes sont acceptés) : ${effort.minimum}`,
                 `Decisions (lower bound if groups are accepted): ${effort.minimum}`)}</span>
               <span>{tr(`Mentions protégées dans l’aperçu sans attribution : ${protectedWithoutOwner}`,
@@ -1448,7 +1469,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
             <IdentityMap rows={mapRows} aliases={[...mapAliases.values()]} text={draft.text}
               proposals={onSuggestGroupAlias && draft.groupedReview ? {
-                groups: draft.groupedReview, canUse: canUseGroupSpan, context: groupContext,
+                groups: draft.groupedReview, assessment: groupAssessment, canUse: canUseGroupSpan, context: groupContext,
                 focus: span => refocusSource(spanKey(span)), prepare: suggestGroup,
               } : undefined}
               disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}

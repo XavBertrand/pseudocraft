@@ -698,7 +698,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
     onSaveDiagnostic={backend.saveReviewDiagnostic && draft.nemoProfile === "experimental_s2" && draft.nemoLlmEnabled === false
-      ? advanced => backend.saveReviewDiagnostic!(draft.selection, draft.token, advanced) : undefined}
+      ? (advanced, clientProjection) => backend.saveReviewDiagnostic!(draft.selection, draft.token, advanced, clientProjection) : undefined}
     onSuggestGroupAlias={backend.suggestGroupAlias && backend.prepareReview ?
       (groupId, spans, detached, currentAliases, expectedAlias) =>
         backend.suggestGroupAlias!(draft.selection, draft.token, groupId, spans, detached, currentAliases, expectedAlias) : undefined}

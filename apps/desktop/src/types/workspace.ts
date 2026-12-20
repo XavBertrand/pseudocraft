@@ -165,6 +165,20 @@ export interface ReviewAssistance {
   poll(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<AssistanceUpdate>;
   cancel(selection: CaseSelection, token: string, kind: AssistanceKind, jobId: number): Promise<void>;
 }
+// Advisory React snapshot only. Numeric positions are versioned in the
+// native diagnostic serializer; there are no document spans or free strings.
+export interface FrontendGroupProjection {
+  reviewEditingView: boolean;
+  proposedGroups: number;
+  proposedDistinct: number;
+  actionableGroups: number;
+  coveredDistinct: number;
+  notCoveredDistinct: number;
+  exclusive: number[];
+  globalReasons: number[];
+  memberReasons: number[];
+  uiReasons: number[];
+}
 export interface GroupedReview {
   id: number;
   kind: "person" | "organization";
@@ -444,7 +458,7 @@ export interface CaseBackend {
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
-  saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean): Promise<boolean>;
+  saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;

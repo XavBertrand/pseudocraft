@@ -6,7 +6,8 @@ type Range = Pick<ManualSpan, "start" | "end">;
 type Visible = { before: string; mention: string; after: string };
 export type InlineProposalActions = {
   disabled: boolean;
-  canUse(span: Range): boolean;
+  canUse(span: Range, kind: GroupedReview["kind"]): boolean;
+  eligibleMembers?: GroupedReview["members"];
   context(span: Range): Visible;
   focus(span: Range): void;
   prepare(group: number, spans: Range[], detached: boolean, expectedAlias?: string): Promise<SuggestedReviewAlias>;
@@ -55,7 +56,7 @@ export function InlineIdentityProposal(props: InlineProposalActions & { group: G
   return <Candidate {...props} open={open} onToggle={() => setOpen(current => !current)} inline />;
 }
 
-function Candidate({ group, disabled, canUse, context, focus, prepare, english, open, onToggle, inline }:
+function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, prepare, english, open, onToggle, inline }:
   InlineProposalActions & { group: GroupedReview; open: boolean; onToggle(): void; inline?: boolean }) {
   const [excluded, setExcluded] = useState<string[]>([]);
   const [included, setIncluded] = useState<string[]>([]);
@@ -65,7 +66,8 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
   const [confirmed, setConfirmed] = useState(false);
   const attempted = useRef(new Set<string>());
   const tr = (fr: string, en: string) => english ? en : fr;
-  const possible = group.members.filter(m => !m.vetoes.length && canUse(m.span));
+  const possible = eligibleMembers ?? group.members.filter(m => !m.vetoes.length && canUse(m.span, group.kind));
+  const possibleKeys = new Set(possible.map(m => key(m.span)));
   const chosen = (id: string) => group.explicitSelection ? included.includes(id) : !excluded.includes(id);
   const kept = possible.filter(m => chosen(key(m.span))).map(m => m.span);
   const detached = possible.filter(m => excluded.includes(key(m.span))).map(m => m.span);
@@ -129,7 +131,7 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
         {group.members.map(({ span, vetoes }) => {
           const id = key(span);
           const visible = context(span);
-          const candidate = eligible && vetoes.length === 0 && canUse(span);
+          const candidate = eligible && possibleKeys.has(id);
           return <li key={id}>
             <blockquote data-group-context={id}>
               {visible.before}<mark>{visible.mention}</mark>{visible.after}

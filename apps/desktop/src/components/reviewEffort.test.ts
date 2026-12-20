@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { GroupedReview } from "../types/workspace";
 import { reviewEffort } from "./reviewEffort";
+import { groupEligibility } from "./groupEligibility";
 
 const span = (start: number) => ({ start, end: start + 1 });
 const group = (id: number, indices: number[], explicitSelection = false): GroupedReview => ({
@@ -29,4 +30,26 @@ test("overlapping groups neither cover an occurrence twice nor promise a joint c
 test("overlap still counts when both groups require explicit selection", () => {
   expect(reviewEffort([group(1, [0, 1, 1], true), group(2, [1, 2], true)], pending(4), () => true))
     .toMatchObject({ pending: 4, explicit: 2, contested: 2, proposed: 3, isolated: 1, minimum: 3, conservative: 4 });
+});
+
+test("distinct proposed span output reconciles vetoes, category, and incompatible duplicate memberships", () => {
+  const pure = group(1, [0, 1, 2]);
+  pure.members[2].vetoes = ["NonExactNativeRange", "CompetingDecision"];
+  const alternative = group(2, [1, 3]);
+  alternative.vetoes = ["CompetingSurnameOwners"];
+  const singleton = group(3, [4, 5]);
+  singleton.kind = "organization";
+  const duplicate = group(4, [6, 6, 7]);
+  duplicate.members[0].vetoes = ["CompetingDecision"];
+  const result = groupEligibility([pure, alternative, singleton, duplicate], (span, kind) =>
+    kind === "organization" && span.start === 5 ? "category_mismatch" : undefined);
+  expect(result.entries.map(entry => entry.members.map(m => m.span.start))).toEqual([[0, 1], [], [], []]);
+  expect(result.totals).toMatchObject({
+    proposedGroups: 4, proposedDistinct: 8, actionableGroups: 1, coveredDistinct: 2, notCoveredDistinct: 6,
+    exclusive: { actionable: 2, global_veto: 1, member_veto: 2, ui_ineligible: 1, fewer_than_two_eligible: 2 },
+    cumulative: {
+      "global:CompetingSurnameOwners": 2, "member:CompetingDecision": 2,
+      "member:NonExactNativeRange": 1, "ui:category_mismatch": 1, "ui:fewer_than_two_eligible": 2,
+    },
+  });
 });

@@ -713,6 +713,8 @@ async fn deanonymize_text(
     .await
 }
 
+mod diagnostic_projection;
+
 #[tauri::command]
 async fn save_txt_review_diagnostic(
     app: AppHandle,
@@ -720,6 +722,7 @@ async fn save_txt_review_diagnostic(
     selection: Selection,
     token: String,
     advanced: Option<bool>,
+    client_projection: Option<diagnostic_projection::FrontendGroupProjection>,
 ) -> Result<bool, Error> {
     let handle = app.clone();
     exclusive(app, move |state| {
@@ -727,6 +730,9 @@ async fn save_txt_review_diagnostic(
         let bytes = state
             .workspace()?
             .review_diagnostic(&selection, &token, advanced)?;
+        let bytes = if advanced { bytes } else {
+            diagnostic_projection::append_aggregate(bytes, client_projection)?
+        };
         let Some(file) = handle
             .dialog()
             .file()
