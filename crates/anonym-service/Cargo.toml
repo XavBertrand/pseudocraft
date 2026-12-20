@@ -42,6 +42,9 @@ sha2 = "0.10"
 zeroize = "1"
 tempfile = "3"
 
+[dev-dependencies]
+anonym-core = { path = "../anonym-core", features = ["identity-diagnostics"] }
+
 [target.'cfg(windows)'.dependencies]
 pseudocraft-windows-sandbox-probe = { path = "../windows-sandbox", optional = true }
 dirs = "6"

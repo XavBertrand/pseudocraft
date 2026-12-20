@@ -1798,22 +1798,35 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
     // Before the fix, reopened mappings retained the pending spans but lost
     // the product rows used to assess group eligibility.
     let historical = store.revision(&case.id, base).unwrap().dictionary;
-    let active = store.revision(&case.id, &record.revision_id).unwrap().dictionary;
     let (mut reopened, saved, _) = store.reopen_review(&case.id, &record.revision_id, &record.id).unwrap();
     assert_eq!(saved.persisted_functional_availability(), ReviewEvidenceAvailability::Complete);
     assert_eq!(reopened.report().nemo_product_observations().len(), 3);
     let current = store.prepare_reopened_review(&case.id, &record.revision_id, &mut reopened).unwrap();
     let groups = exact_person_groups_in_prepared_review(reopened.text(), reopened.report(), &current).unwrap();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].members, initial[0].members);
-    assert_eq!(groups[0].vetoes, initial[0].vetoes);
+    use anonym_core::txt::nemo_exact_group_research::ExactPersonGroupVeto;
+    // The exported document has populated the active dictionary. Its new,
+    // legitimate candidate conflicts may change the suggestions, but not
+    // the availability of the original native coordinates.
+    assert_eq!(
+        groups[0].members.iter().map(|member| member.span).collect::<Vec<_>>(),
+        initial[0].members.iter().map(|member| member.span).collect::<Vec<_>>(),
+    );
+    assert!(groups[0].members.iter().all(|member| !member.vetoes.contains(&ExactPersonGroupVeto::NonExactNativeRange)));
+
+    // At the same dictionary revision, the saved evidence yields identical
+    // suggestions; replacing it with the legacy DTO reproduces the defect.
+    let mut same = saved.restore(text.as_bytes(), &historical, &historical).unwrap();
+    let same_plan = historical.prepare_review(text.as_bytes(), &mut same).unwrap();
+    let same = exact_person_groups_in_prepared_review(reopened.text(), &same, &same_plan).unwrap();
+    assert_eq!(same[0].members, initial[0].members);
+    assert_eq!(same[0].vetoes, initial[0].vetoes);
     let old = saved.without_review_evidence_metadata().unwrap();
-    let mut without = old.restore(text.as_bytes(), &historical, &active).unwrap();
+    let mut without = old.restore(text.as_bytes(), &historical, &historical).unwrap();
     assert_eq!(without.identifier_reviews().len(), reopened.report().identifier_reviews().len());
     assert!(without.nemo_product_observations().is_empty());
-    let old_plan = active.prepare_review(text.as_bytes(), &mut without).unwrap();
+    let old_plan = historical.prepare_review(text.as_bytes(), &mut without).unwrap();
     let old = exact_person_groups_in_prepared_review(reopened.text(), &without, &old_plan).unwrap();
-    use anonym_core::txt::nemo_exact_group_research::ExactPersonGroupVeto;
     assert_eq!(old.len(), 1);
     assert!(old[0].vetoes.contains(&ExactPersonGroupVeto::TooFewEligible));
     assert!(old[0].members.iter().all(|member| member.vetoes.contains(&ExactPersonGroupVeto::NonExactNativeRange)));
