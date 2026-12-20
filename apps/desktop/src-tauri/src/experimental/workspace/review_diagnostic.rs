@@ -59,6 +59,7 @@ struct C11Summary {
     retained_rows: usize,
     duplicate_observations_in_retained_rows: usize,
     retention_limit_reached: bool,
+    uncapped_projection_census: Option<anonym_core::c11_trace::NominalProjectionCensus>,
     rows_by_label_and_projection:
         BTreeMap<anonym_core::c11_trace::NominalLabel, BTreeMap<&'static str, usize>>,
 }
@@ -86,6 +87,7 @@ fn c11_counts(ledger: &anonym_core::c11_trace::C11NominalLedger) -> C11Summary {
         retained_rows: ledger.hypotheses.len(),
         duplicate_observations_in_retained_rows: ledger.duplicate_observations_in_retained_rows,
         retention_limit_reached: ledger.row_limit_reached,
+        uncapped_projection_census: ledger.projection_census.clone(),
         rows_by_label_and_projection: counts,
     }
 }

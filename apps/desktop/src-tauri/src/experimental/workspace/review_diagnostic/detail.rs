@@ -281,6 +281,7 @@ fn c11_rows(operation: &ReviewOperation, spans: &mut Spans) -> Option<Value> {
         json!({
             "reconstruction_events": event_rows,
             "reconstruction_event_limit_reached": truncated,
+            "uncapped_projection_census": ledger.projection_census,
             "windows": ledger.window_count,
             "native_observations": ledger.observations,
             "invalid_observations": ledger.invalid_observations,

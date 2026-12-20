@@ -278,7 +278,7 @@ def save_case(driver, args, folder, pname, mode, method):
     except (UnicodeError, ValueError):
         raise Failure("native diagnostic output is not valid UTF-8 JSON") from None
     check("native diagnostic export returned the wrong JSON schema",
-          isinstance(data, dict) and data.get("schema") == (2 if mode == "detailed" else 1))
+          isinstance(data, dict) and data.get("schema") == (3 if mode == "detailed" else 2))
     check("native diagnostic unexpectedly contains synthetic source text",
           "preuve@domaine.invalid" not in raw and "Correspondance fictive" not in raw)
     print(f"PASS {pname} {mode} {method}: native JSON saved and parsed", flush=True)
