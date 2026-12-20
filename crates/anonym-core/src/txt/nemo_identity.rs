@@ -158,7 +158,9 @@ pub struct FamilyCompatibility {
     pub explicit_civil_title: bool,
     pub explicit_family_role: bool,
     pub role_corroborated: bool,
-    pub role_conflict: bool,
+    pub family_role_indeterminate: bool,
+    pub family_role_conflict: bool,
+    pub nominal_component_conflict: bool,
     pub anchor_conflict: bool,
 }
 
@@ -197,13 +199,63 @@ fn family_field(text: &str, phrase_start: usize) -> Option<FamilyField> {
     }
 }
 
+// A possessive immediately attached to this short mention is a
+// relation with an unresolved reference, not a document-wide role fact.
+fn unresolved_family_possessor(text: &str, phrase_start: usize) -> bool {
+    let prefix = &text[..phrase_start];
+    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(96));
+    let recent = &prefix[start..];
+    let line = recent.rsplit(['\r', '\n']).next().unwrap_or_default();
+    let Some(phrase) = line.trim_end_matches(horizontal).strip_suffix(',') else {
+        return false;
+    };
+    let mut words = phrase.rsplit(horizontal).filter(|word| !word.is_empty());
+    let Some(role) = words.next().map(canonical) else {
+        return false;
+    };
+    let Some(possessor) = words.next().map(canonical) else {
+        return false;
+    };
+    matches!(
+        role.as_str(),
+        "père" | "mère" | "fils" | "fille" | "frère" | "sœur"
+    ) && matches!(possessor.as_str(), "son" | "sa" | "leur")
+}
+
+// Only standalone explicit headings open a family frame. Heading byte
+// offsets (not their labels) distinguish repeated sections with the same title.
+fn written_family_frames(text: &str) -> Vec<usize> {
+    let mut offset = 0;
+    let mut frames = Vec::new();
+    for line in text.split_inclusive(['\r', '\n']) {
+        let surface = line.trim_end_matches(['\r', '\n']).trim_matches(horizontal);
+        if surface.len() <= 96
+            && let Some((heading, label)) = surface.split_once(':')
+            && matches!(
+                canonical(heading.trim_end_matches(horizontal)).as_str(),
+                "foyer" | "relation"
+            )
+            && !label.trim_matches(horizontal).is_empty()
+            && !label.contains(':')
+        {
+            frames.push(offset);
+        }
+        offset += line.len();
+    }
+    frames
+}
+
+type FamilyFrame = Option<usize>;
+type ScopedFamilyField = (FamilyFrame, FamilyField);
+
 #[derive(Default)]
 struct FamilyAnchor {
     spans: Vec<(usize, usize)>,
     titles: BTreeSet<GivenNameGender>,
-    fields: BTreeSet<FamilyField>,
+    fields: BTreeMap<FamilyFrame, BTreeSet<FamilyField>>,
     established: bool,
     proof_span: Option<ByteSpan>,
+    role_proof_spans: BTreeMap<ScopedFamilyField, ByteSpan>,
     contradicted: bool,
 }
 
@@ -212,6 +264,7 @@ struct FamilyAnchor {
 #[derive(Default)]
 pub(super) struct FamilyOwners {
     surnames: BTreeMap<String, BTreeMap<String, FamilyAnchor>>,
+    frames: Vec<usize>,
     given_names: BTreeSet<String>,
 }
 
@@ -222,7 +275,10 @@ impl FamilyOwners {
         assigned: &BTreeMap<ByteSpan, Detection>,
         typed_surnames: &BTreeSet<ByteSpan>,
     ) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            frames: written_family_frames(text),
+            ..Self::default()
+        };
         for candidate in report.identifier_reviews.iter().chain(&report.entities) {
             if candidate.category != Category::Person || typed_surnames.contains(&candidate.span) {
                 continue;
@@ -253,6 +309,7 @@ impl FamilyOwners {
                 .map(|id| id.canonical.clone())
                 .unwrap_or_else(|| canonical(surface));
             index.given_names.insert(component_key(parts.given));
+            let frame = index.frame_at(name.title_start);
             let slot = index
                 .surnames
                 .entry(component_key(parts.surname))
@@ -261,7 +318,10 @@ impl FamilyOwners {
                 .or_default();
             slot.spans.push((name.title_start, candidate.span.end));
             slot.titles.extend(name.title);
-            slot.fields.extend(family_field(text, name.title_start));
+            let field = family_field(text, name.title_start);
+            if let Some(field) = field {
+                slot.fields.entry(frame).or_default().insert(field);
+            }
             slot.established |= item.identity.is_some();
             if name.title.is_some() && item.identity.is_some() {
                 let proof = name.detection.span;
@@ -269,6 +329,12 @@ impl FamilyOwners {
                     slot.proof_span
                         .map_or(proof, |existing| proof.min(existing)),
                 );
+                if let Some(field) = field {
+                    slot.role_proof_spans
+                        .entry((frame, field))
+                        .and_modify(|existing| *existing = proof.min(*existing))
+                        .or_insert(proof);
+                }
             }
             slot.contradicted |= report.homonym_reviews.contains(&candidate.span);
         }
@@ -291,8 +357,28 @@ impl FamilyOwners {
             .is_some_and(|owners| owners.contains_key(owner))
     }
 
-    fn proof_anchor(&self, surname: &str, owner: &str) -> Option<ByteSpan> {
-        self.surnames.get(surname)?.get(owner)?.proof_span
+    fn frame_at(&self, phrase_start: usize) -> FamilyFrame {
+        self.frames
+            .partition_point(|offset| *offset < phrase_start)
+            .checked_sub(1)
+            .map(|index| self.frames[index])
+    }
+
+    fn proof_anchor(
+        &self,
+        surname: &str,
+        owner: &str,
+        role: Option<FamilyField>,
+        title_start: usize,
+    ) -> Option<ByteSpan> {
+        let anchor = self.surnames.get(surname)?.get(owner)?;
+        match role {
+            Some(role) => anchor
+                .role_proof_spans
+                .get(&(self.frame_at(title_start), role))
+                .copied(),
+            None => anchor.proof_span,
+        }
     }
 
     pub(super) fn known_surname(&self, spelling: &str) -> bool {
@@ -308,10 +394,13 @@ impl FamilyOwners {
     ) -> (FamilyCompatibility, Option<&str>) {
         let key = component_key(spelling);
         let role = family_field(text, title_start);
+        let unresolved_possessor = unresolved_family_possessor(text, title_start);
+        let frame = self.frame_at(title_start);
         let mut evidence = FamilyCompatibility {
             explicit_civil_title: title.is_some(),
-            explicit_family_role: role.is_some(),
-            role_conflict: self.given_names.contains(&key),
+            explicit_family_role: role.is_some() || unresolved_possessor,
+            family_role_indeterminate: unresolved_possessor,
+            nominal_component_conflict: self.given_names.contains(&key),
             ..FamilyCompatibility::default()
         };
         let mut unique = None;
@@ -327,8 +416,32 @@ impl FamilyOwners {
                 (Some(local), Some(remote)) if local != *remote => evidence.incompatible += 1,
                 (Some(_), Some(_)) if !anchor.contradicted => {
                     evidence.compatible += 1;
-                    evidence.role_corroborated |=
-                        role.is_some_and(|role| anchor.fields.contains(&role));
+                    // Roles are relations, not intrinsic personal properties.
+                    // A second/missing role does not eliminate a holder: it
+                    // leaves this occurrence unscoped for auto attribution.
+                    let role_matches = role.is_some_and(|role| {
+                        anchor
+                            .fields
+                            .get(&frame)
+                            .is_some_and(|fields| fields.len() == 1 && fields.contains(&role))
+                    });
+                    evidence.role_corroborated |= role_matches;
+                    if let Some(role) = role {
+                        let conflicting = frame.is_some()
+                            && anchor.fields.get(&frame).is_some_and(|fields| {
+                                fields.len() == 1
+                                    && fields.iter().any(|field| {
+                                        *field != role
+                                            && anchor
+                                                .role_proof_spans
+                                                .contains_key(&(frame, *field))
+                                    })
+                            });
+                        evidence.family_role_conflict |= conflicting;
+                        evidence.family_role_indeterminate |= !conflicting
+                            && (!role_matches
+                                || !anchor.role_proof_spans.contains_key(&(frame, role)));
+                    }
                     if anchor.established {
                         evidence.established_compatible += 1;
                         unique = Some(owner.as_str());
@@ -340,10 +453,14 @@ impl FamilyOwners {
                 }
             }
         }
+        evidence.family_role_indeterminate |=
+            role.is_some() && !evidence.role_corroborated && !evidence.family_role_conflict;
         if evidence.compatible != 1
             || evidence.indeterminate != 0
             || evidence.established_compatible != 1
-            || evidence.role_conflict
+            || evidence.nominal_component_conflict
+            || evidence.family_role_indeterminate
+            || evidence.family_role_conflict
         {
             unique = None;
         }
@@ -701,16 +818,27 @@ pub(super) fn assign_established_people(
             if *wrapped {
                 continue;
             }
+            let local_role = (form == Form::Surname)
+                .then(|| family_field(text, *title_start))
+                .flatten();
             let (owner, used_compatibility) = if form == Form::Surname
                 && title.is_some()
                 && !historical_surname_competition.contains(&spelling)
             {
                 let (proof, compatible) = family.assess(text, surface, *title, *title_start);
-                if proof.compatible + proof.incompatible + proof.indeterminate > 1 {
+                if proof.explicit_family_role
+                    || proof.compatible + proof.incompatible + proof.indeterminate > 1
+                {
                     (compatible, Some(proof))
                 } else {
                     (legacy_owner, None)
                 }
+            } else if form == Form::Surname
+                && (local_role.is_some() || unresolved_family_possessor(text, *title_start))
+            {
+                // A short explicit relation without documentary proof (or
+                // with a historical competitor) cannot use the legacy path.
+                (None, None)
             } else {
                 (legacy_owner, None)
             };
@@ -730,7 +858,9 @@ pub(super) fn assign_established_people(
             }
             let edge = match used_compatibility {
                 Some(compatibility) => {
-                    let Some(anchor) = family.proof_anchor(&spelling, owner) else {
+                    let Some(anchor) =
+                        family.proof_anchor(&spelling, owner, local_role, *title_start)
+                    else {
                         continue;
                     };
                     Some(FamilyAttributionProof {
@@ -1104,6 +1234,125 @@ mod tests {
             .map(|id| id.canonical.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(short_owners, ["abel varmont"].into_iter().collect());
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn one_unproven_family_role_does_not_veto_one_hundred_compatible_surname_occurrences() {
+        let mut fixture = Fixture::default();
+        fixture.push("Père : Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+        fixture.push("Fille : Madame ", "Léonie Varmont", ".\r\n", "person_name");
+        for _ in 0..100 {
+            fixture.push("Père : M. ", "Varmont", ".\r\n", "last_name");
+        }
+        fixture.push("Fils : Monsieur ", "Varmont", ".\r\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 102);
+        assert_eq!(report.identifier_reviews().len(), 1);
+        assert_eq!(report.family_attribution_proofs().len(), 100);
+        for proof in report.family_attribution_proofs() {
+            assert!(proof.compatibility.role_corroborated);
+            assert_eq!(proof.anchor.slice(&fixture.text).unwrap(), "Abel Varmont");
+        }
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn written_role_without_qualification_cannot_fall_back_to_the_sole_legacy_owner() {
+        for anchor_prefix in ["Monsieur ", "Père : Monsieur "] {
+            let mut fixture = Fixture::default();
+            fixture.push(anchor_prefix, "Abel Varmont", ".\n", "person_name");
+            fixture.push("Fils : M. ", "Varmont", ".\n", "last_name");
+            fixture.push("M. ", "Varmont", " confirme.\n", "last_name");
+            let (mut session, report) = fixture.inspect();
+            assert_eq!(count_automatic(&report), 2);
+            assert_eq!(report.identifier_reviews().len(), 1);
+            assert_round_trip(&fixture, &mut session, report);
+        }
+    }
+
+    #[test]
+    fn separate_family_roles_keep_the_full_identity_and_leave_the_short_owner_unresolved() {
+        let mut fixture = Fixture::default();
+        fixture.push("Père : Monsieur ", "Abel Varmont", ".\n", "person_name");
+        fixture.push("Fils : M. ", "Abel Varmont", ".\n", "person_name");
+        fixture.push("Père : M. ", "Varmont", ".\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 2);
+        assert!(report.entities.iter().all(|row| {
+            row.identity.as_ref().is_some_and(|identity| {
+                identity.canonical == "abel varmont" && identity.form == super::Form::Full
+            })
+        }));
+        assert_eq!(report.identifier_reviews().len(), 1);
+        assert!(report.family_attribution_proofs().is_empty());
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn identical_family_headings_do_not_reuse_the_owner_in_the_next_frame() {
+        let mut fixture = Fixture::default();
+        fixture.push(
+            "Foyer : A\r\nPère : Monsieur ",
+            "Abel Varmont",
+            ".\r\n",
+            "person_name",
+        );
+        fixture.push("Père : M. ", "Varmont", ".\r\n", "last_name");
+        fixture.push("Foyer : A\r\nPère : M. ", "Varmont", ".\r\n", "last_name");
+        fixture.push("Relation : B\nPère : M. ", "Varmont", ".\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 2);
+        assert_eq!(report.identifier_reviews().len(), 2);
+        let proofs = report.family_attribution_proofs();
+        assert_eq!(proofs.len(), 1);
+        assert!(proofs[0].compatibility.role_corroborated);
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn immediately_possessed_family_role_is_unresolved_but_other_occurrences_stay_automatic() {
+        let mut fixture = Fixture::default();
+        fixture.push("Père : Monsieur ", "Abel Varmont", ".\n", "person_name");
+        fixture.push("Son fils, M. ", "Varmont", " téléphone.\n", "last_name");
+        fixture.push("M. ", "Varmont", " répond.\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 2);
+        let pending = report.identifier_reviews();
+        assert_eq!(pending.len(), 1);
+        assert!(fixture.text[..pending[0].span.start].ends_with("Son fils, M. "));
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn diagnostic_distinguishes_shared_frame_conflict_from_unknown_frame() {
+        let mut fixture = Fixture::default();
+        fixture.push(
+            "Foyer : A\nPère : Monsieur ",
+            "Abel Varmont",
+            ".\n",
+            "person_name",
+        );
+        fixture.push("Fils : M. ", "Varmont", ".\n", "last_name");
+        fixture.push("Foyer : B\nFils : M. ", "Varmont", ".\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 1);
+        assert_eq!(report.identifier_reviews().len(), 2);
+        let family = super::FamilyOwners::build(
+            &fixture.text,
+            &report,
+            &Default::default(),
+            &Default::default(),
+        );
+        for (index, item) in report.identifier_reviews().iter().enumerate() {
+            let (title, title_start, _) = super::short_or_full_title(&fixture.text, item.span);
+            let (proof, owner) = family.assess(&fixture.text, "Varmont", title, title_start);
+            assert!(owner.is_none());
+            assert_eq!(proof.compatible, 1, "role never excludes an owner");
+            assert_eq!(proof.family_role_conflict, index == 0);
+            assert_eq!(proof.family_role_indeterminate, index == 1);
+            assert!(!proof.nominal_component_conflict);
+        }
         assert_round_trip(&fixture, &mut session, report);
     }
 

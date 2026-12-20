@@ -153,6 +153,8 @@ fn veto_key(value: &str) -> &'static str {
         "BoundaryOrProtection" => "boundary_or_protection",
         "OverlappingReview" => "overlapping_review",
         "CompetingDecision" => "competing_decision",
+        "UnresolvedFamilyRole" => "unresolved_family_role",
+        "ConflictingFamilyRole" => "conflicting_family_role",
         "CompetingSurnameOwners" => "competing_surname_owners",
         "ConflictingCivilTitles" => "conflicting_civil_titles",
         "ExplicitCoordination" => "explicit_coordination",
@@ -187,7 +189,10 @@ fn family_compatibility(
         "explicit_civil_title": proof.explicit_civil_title,
         "explicit_family_role": proof.explicit_family_role,
         "role_corroborated": proof.role_corroborated,
-        "role_conflict": proof.role_conflict,
+        "family_role_indeterminate": proof.family_role_indeterminate,
+        "family_role_conflict": proof.family_role_conflict,
+        "nominal_component_conflict": proof.nominal_component_conflict,
+        "role_conflict": proof.nominal_component_conflict,
         "anchor_conflict": proof.anchor_conflict,
     })
 }
@@ -564,19 +569,26 @@ mod tests {
     }
     #[test]
     fn documentary_compatibility_exports_only_fixed_counts_and_flags() {
+        assert_eq!(veto_key("UnresolvedFamilyRole"), "unresolved_family_role");
+        assert_eq!(veto_key("ConflictingFamilyRole"), "conflicting_family_role");
         let proof = family_compatibility(
             anonym_core::txt::nemo_exact_group_research::FamilyCompatibility {
                 compatible: 2,
                 indeterminate: 1,
-                role_conflict: true,
+                nominal_component_conflict: true,
+                family_role_indeterminate: true,
+                family_role_conflict: false,
                 ..Default::default()
             },
         );
         assert_eq!(proof["compatible_candidates"], 2);
         assert_eq!(proof["indeterminate_candidates"], 1);
         assert_eq!(proof["role_conflict"], true);
+        assert_eq!(proof["family_role_indeterminate"], true);
+        assert_eq!(proof["family_role_conflict"], false);
+        assert_eq!(proof["nominal_component_conflict"], true);
         let fields = proof.as_object().unwrap();
-        assert_eq!(fields.len(), 9);
+        assert_eq!(fields.len(), 12);
         assert!(
             fields
                 .values()

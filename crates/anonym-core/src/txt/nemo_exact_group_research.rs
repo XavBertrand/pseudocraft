@@ -25,6 +25,8 @@ pub enum ExactPersonGroupVeto {
     BoundaryOrProtection,
     OverlappingReview,
     CompetingDecision,
+    UnresolvedFamilyRole,
+    ConflictingFamilyRole,
     CompetingSurnameOwners,
     ConflictingCivilTitles,
     ExplicitCoordination,
@@ -219,6 +221,13 @@ pub fn exact_person_groups_in_prepared_review(
         } else {
             None
         };
+        if family_compatibility.is_some_and(|proof| proof.family_role_conflict) {
+            vetoes.push(ConflictingFamilyRole);
+        } else if family_compatibility.is_some_and(|proof| proof.family_role_indeterminate) {
+            // This member needs targeted review, not rejection of every
+            // independently usable occurrence with that spelling and title.
+            vetoes.push(UnresolvedFamilyRole);
+        }
         let spelling = if matches!(role, Role::TitledSurname(_)) {
             surname_key(spelling)
         } else {
@@ -300,7 +309,7 @@ pub fn exact_person_groups_in_prepared_review(
                     .filter_map(|m| m.family_compatibility)
                     .any(|proof| {
                         proof.anchor_conflict
-                            || proof.role_conflict
+                            || proof.nominal_component_conflict
                             || proof.compatible > 1
                             || (proof.indeterminate != 0
                                 && proof.compatible + proof.incompatible + proof.indeterminate > 1)
@@ -900,6 +909,26 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn unresolved_family_role_is_local_to_the_proposal_member() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "M. Varmont dépose un document.\nMonsieur Varmont téléphone.\nSon fils, M. Varmont parle.";
+        let report = repeated_replay(source, &[("Varmont", "last_name")], &session);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let short = groups.iter().find(|g| g.titled_surname).unwrap();
+        assert!(short.vetoes.is_empty());
+        assert_eq!(short.members.len(), 3);
+        assert!(
+            short.members[..2]
+                .iter()
+                .all(|member| member.vetoes.is_empty())
+        );
+        assert_eq!(
+            short.members[2].vetoes,
+            [ExactPersonGroupVeto::UnresolvedFamilyRole]
+        );
+    }
+
     #[test]
     fn typed_wrapped_civil_titles_are_groupable_but_not_across_paragraph_or_indent() {
         let session = TxtSession::with_seed([42; 32]);
