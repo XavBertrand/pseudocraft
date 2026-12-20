@@ -1,8 +1,14 @@
 //! Headless C11 CPU detector and unchanged post-detector S2 policy.
 //! This feature has no LLM dependency and can be verified independently.
 use crate::{
-    c11_trace::{C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, NominalCollector, NominalWindow},
-    inference::direct::initialize_pinned_runtime,
+    c11_trace::{
+        C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, NominalCollector, NominalProjectionCensus,
+        NominalWindow,
+    },
+    inference::{
+        direct::initialize_pinned_runtime,
+        nominal_evidence::{NominalEvidence, NominalHypothesis, NominalRole},
+    },
 };
 use nemo_gliner2_qualification::{
     c11_boundary::BoundaryRuntime,
@@ -26,13 +32,15 @@ pub(crate) enum C11Failure {
     OrtExecution,
 }
 
+type C11Result = (NativeResult, NominalEvidence, Option<C11NominalLedger>);
+
 pub(crate) fn analyze(
     source: &str,
     graph_dir: &Path,
     ort_library: &Path,
     cancel: &AtomicBool,
     mut progress: impl FnMut(NemoProgress),
-) -> Result<(NativeResult, Option<C11NominalLedger>), C11Failure> {
+) -> Result<C11Result, C11Failure> {
     let check = || {
         if cancel.load(Ordering::Acquire) {
             Err(C11Failure::Cancelled)
@@ -126,7 +134,7 @@ pub(crate) fn analyze(
         }
     }
     check()?;
-    let result = finalize_observed(source, &raw, total, &nominal)?;
+    let result = finalize_observed(source, &raw, total, Some(&nominal))?;
     check()?;
     Ok(result)
 }
@@ -135,8 +143,23 @@ fn finalize_observed(
     source: &str,
     raw: &EntityMap,
     windows: usize,
-    nominal: &NominalCollector,
-) -> Result<(NativeResult, Option<C11NominalLedger>), C11Failure> {
+    nominal: Option<&NominalCollector>,
+) -> Result<C11Result, C11Failure> {
+    // The full geometry-deduplicated input is available here, before either
+    // projection or the optional diagnostic ledger. Do not recover it from
+    // the capped audit rows or from the already deduplicated S2 output.
+    let functional = NominalEvidence::from_source(
+        source,
+        raw.values().filter_map(|row| {
+            Some(NominalHypothesis {
+                start: row.utf8[0],
+                end: row.utf8[1],
+                role: NominalRole::parse(&row.label)?,
+                score: row.score,
+            })
+        }),
+    )
+    .ok_or(C11Failure::CandidateContract)?;
     let ledger = Cell::new(None);
     let result = native::finalize_configured_cpu(source, raw, windows, &|source, evidence| {
         let mut events = Vec::new();
@@ -145,6 +168,9 @@ fn finalize_observed(
             source,
             evidence,
             &mut |event| {
+                if nominal.is_none() {
+                    return;
+                }
                 if events.len() < C11_PROJECTION_EVENT_LIMIT {
                     events.push(event);
                 } else {
@@ -153,14 +179,20 @@ fn finalize_observed(
             },
         )
         .map_err(|_| "S2 source geometry")?;
-        let mut current = nominal.finish(&projected);
-        current.reconstruction_events = events;
-        current.reconstruction_events_truncated = truncated;
-        ledger.set(Some(current));
+        if let Some(nominal) = nominal {
+            let mut current = nominal.finish(&projected);
+            current.projection_census = Some(NominalProjectionCensus::from_projection(
+                &functional,
+                &projected,
+            ));
+            current.reconstruction_events = events;
+            current.reconstruction_events_truncated = truncated;
+            ledger.set(Some(current));
+        }
         Ok(projected)
     })
     .map_err(|_| C11Failure::CandidateContract)?;
-    Ok((result, ledger.into_inner()))
+    Ok((result, functional, ledger.into_inner()))
 }
 
 #[cfg(test)]
@@ -193,9 +225,10 @@ mod tests {
             (1, candidate("Terval", "last_name", 0.93)),
             (0, candidate("Terval", "last_name", 0.84)),
         ];
-        let run = |reverse| {
+        let run = |reverse, limit| {
             let mut raw = EntityMap::new();
             let mut nominal = NominalCollector::new(2);
+            nominal.test_row_limit(limit);
             for i in 0..items.len() {
                 let (idx, item) = &items[if reverse { items.len() - 1 - i } else { i }];
                 nominal.observe(
@@ -212,7 +245,21 @@ mod tests {
                     raw.insert(key, item.clone());
                 }
             }
-            let (with_trace, ledger) = finalize_observed(source, &raw, 2, &nominal).unwrap();
+            let (with_trace, functional, ledger) =
+                finalize_observed(source, &raw, 2, Some(&nominal)).unwrap();
+            let (without_trace, without_diagnostic_pool, no_ledger) =
+                finalize_observed(source, &raw, 2, None).unwrap();
+            assert!(no_ledger.is_none());
+            assert!(functional == without_diagnostic_pool);
+            assert_eq!(functional.observations().len(), 4);
+            let name = candidate("Éloane Terval", "person", 0.90);
+            assert_eq!(functional.roles_at(name.utf8[0], name.utf8[1]).len(), 2);
+            let surname = candidate("Terval", "last_name", 0.93);
+            assert_eq!(
+                functional.roles_at(surname.utf8[0], surname.utf8[1])[0].score,
+                0.93
+            );
+            assert_eq!(with_trace.evidence, without_trace.evidence);
             let baseline = native::finalize_configured_cpu(source, &raw, 2, &|source, evidence| {
                 crate::txt::experimental_s2::project_c11_native_evidence(source, evidence)
                     .map_err(|_| "S2 source geometry".into())
@@ -225,9 +272,18 @@ mod tests {
             );
             ledger.unwrap()
         };
-        let ledger = run(false);
-        assert_eq!(ledger, run(true));
+        let ledger = run(false, 20);
+        assert_eq!(ledger, run(true, 20));
+        let truncated = run(false, 1);
+        assert!(truncated.row_limit_reached);
+        assert_eq!(truncated.hypotheses.len(), 1);
+        assert_eq!(ledger.projection_census, truncated.projection_census);
         assert_eq!(ledger.hypotheses.len(), 4);
+        let census = ledger.projection_census.as_ref().unwrap();
+        assert_eq!(census.unique_native_hypotheses, 4);
+        assert_eq!(census.same_range_person_alias, 2);
+        assert_eq!(census.absorbed_component_in_full_range, 2);
+
         let wire = serde_json::to_value(&ledger).unwrap();
         assert_eq!(
             wire["reconstruction_events"],

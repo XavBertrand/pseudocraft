@@ -281,7 +281,14 @@ pub(super) fn detect_with_history(
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
+        let functional_nominal = model.take_c11_functional_nominal();
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
+            if report.nemo_llm_enabled() == Some(false)
+                && functional_nominal.is_available()
+                && functional_nominal.checked_for_source(text)
+            {
+                report.c11_functional_nominal = functional_nominal.into();
+            }
             super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
             if let Some(history) = history {
                 suggest_nemo_history(text, &protected, history, &mut report);
@@ -601,6 +608,7 @@ pub(super) fn detect_with_history(
         nemo_profile: None,
         nemo_llm_enabled: None,
         nemo_product_observations: Default::default(),
+        c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
         nemo_native_evidence: Default::default(),
         entities,
@@ -2458,6 +2466,78 @@ fn alias_context(text: &str, start: usize, end: usize, form: Form, in_list: bool
                 && (in_list
                     || ((surname_context(text, start) || spelled_medical_title(text, start))
                         && no_name_continuation()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod c11_nominal_carrier_tests {
+    use crate::inference::{
+        EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
+        NemoProfile,
+        nominal_evidence::{NominalEvidence, NominalHypothesis, NominalRole},
+    };
+    struct Injected {
+        profile: NemoProfile,
+        llm_enabled: bool,
+        pool: NominalEvidence,
+    }
+    impl InferenceEngine for Injected {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            unreachable!()
+        }
+        fn final_nemo_entities(&mut self, _: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: self.profile,
+                llm_enabled: self.llm_enabled,
+                evidence: Default::default(),
+                entities: vec![NemoEntity {
+                    start: 5,
+                    end: 15,
+                    label: "person_name".into(),
+                    source: "fallback".into(),
+                    score: Some(0.9),
+                }],
+            }))
+        }
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            std::mem::take(&mut self.pool)
+        }
+    }
+
+    #[test]
+    fn c11_nominal_pool_attaches_only_for_current_no_llm_s2_source() {
+        let source = "Mme. Lion Aubry répond.";
+        let observation = NominalHypothesis {
+            start: 5,
+            end: 9,
+            role: NominalRole::FirstName,
+            score: 0.9,
+        };
+        for (pool_source, profile, llm_enabled, expected) in [
+            (source, NemoProfile::ExperimentalS2, false, true),
+            (
+                "Mme. Lise Aubry répond.",
+                NemoProfile::ExperimentalS2,
+                false,
+                false,
+            ),
+            (source, NemoProfile::ExperimentalS2, true, false),
+            (source, NemoProfile::LegalFr, false, false),
+        ] {
+            let mut inference = Injected {
+                profile,
+                llm_enabled,
+                pool: NominalEvidence::from_source(pool_source, [observation]).unwrap(),
+            };
+            let report = super::detect(source.as_bytes(), &mut inference).unwrap();
+            assert_eq!(report.c11_functional_nominal().is_available(), expected);
+            if expected {
+                assert_eq!(
+                    report.c11_functional_nominal().roles_at(5, 9),
+                    &[observation]
+                );
+            }
         }
     }
 }

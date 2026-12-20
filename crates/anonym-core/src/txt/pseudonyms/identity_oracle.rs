@@ -95,6 +95,7 @@ impl TxtSession {
             nemo_profile: None,
             nemo_llm_enabled: None,
             nemo_product_observations: Default::default(),
+            c11_functional_nominal: Default::default(),
             family_attribution_proofs: Default::default(),
             nemo_native_evidence: Default::default(),
             entities,

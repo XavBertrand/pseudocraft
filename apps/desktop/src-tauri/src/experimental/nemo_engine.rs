@@ -70,6 +70,8 @@ pub(super) fn inspect(
             use_c11: preferences.uses_c11(),
             #[cfg(feature = "s2-portable")]
             c11_review_evidence: &c11_review_evidence,
+            #[cfg(feature = "s2-portable")]
+            c11_functional_nominal: Default::default(),
             llm,
             detection_device: state.nemo_detection_device(),
             cancel: job.cancellation(),
@@ -146,6 +148,8 @@ struct Engine<'a, F> {
     use_c11: bool,
     #[cfg(feature = "s2-portable")]
     c11_review_evidence: &'a Cell<Option<anonym_core::c11_trace::C11NominalLedger>>,
+    #[cfg(feature = "s2-portable")]
+    c11_functional_nominal: anonym_core::inference::nominal_evidence::NominalEvidence,
     llm: Option<NemoLlmProfile>,
     detection_device: anonym_core::inference::device::DevicePreference,
     cancel: &'a AtomicBool,
@@ -168,6 +172,10 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             diagnostic.set(Some(Diagnostic::runtime(reason, last_progress.get())));
         };
         #[cfg(feature = "s2-portable")]
+        {
+            self.c11_functional_nominal = Default::default();
+        }
+        #[cfg(feature = "s2-portable")]
         if self.profile == NemoProfile::ExperimentalS2 {
             if self.use_c11 {
                 let result = nemo_runtime::analyze_c11_s2_cpu(
@@ -180,6 +188,7 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
                 .map(|mut analysis| {
                     self.c11_review_evidence
                         .set(analysis.take_c11_nominal_hypotheses());
+                    self.c11_functional_nominal = analysis.take_c11_functional_nominal();
                     analysis
                 });
                 return finish_native_analysis(self.profile, result);
@@ -228,6 +237,13 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
             )
         };
         finish_native_analysis(self.profile, result)
+    }
+
+    #[cfg(feature = "s2-portable")]
+    fn take_c11_functional_nominal(
+        &mut self,
+    ) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.c11_functional_nominal)
     }
 
     fn report_nemo_product_failure(

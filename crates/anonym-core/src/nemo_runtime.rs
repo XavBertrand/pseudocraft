@@ -202,6 +202,8 @@ pub struct NemoAnalysis {
     pub native_evidence: crate::inference::nemo_evidence::NemoEvidence,
     #[cfg(feature = "nemo-c11")]
     c11_nominal_hypotheses: Option<crate::c11_trace::C11NominalLedger>,
+    #[cfg(feature = "nemo-c11")]
+    c11_functional_nominal: crate::inference::nominal_evidence::NominalEvidence,
     /// Independently checked UTF-8 view. No classification or remapping here.
     pub entities: Vec<NemoEntity>,
     pub windows_examined: usize,
@@ -223,6 +225,13 @@ impl NemoAnalysis {
     /// Transfer the ephemeral ledger without cloning or persisting it.
     pub fn take_c11_nominal_hypotheses(&mut self) -> Option<crate::c11_trace::C11NominalLedger> {
         self.c11_nominal_hypotheses.take()
+    }
+
+    /// Transfer the independent functional run's source-checked evidence.
+    pub fn take_c11_functional_nominal(
+        &mut self,
+    ) -> crate::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.c11_functional_nominal)
     }
 
     /// Explicit local-only JSON encoding; never logs or persists automatically.
@@ -697,7 +706,7 @@ pub fn analyze_c11_s2_cpu(
     mut failure: impl FnMut(NemoFailureContext),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     use crate::nemo_c11::{self, C11Failure};
-    let (result, c11_nominal_hypotheses) = nemo_c11::analyze(
+    let (result, c11_functional_nominal, c11_nominal_hypotheses) = nemo_c11::analyze(
         source,
         &models.graph_dir,
         &models.ort_library,
@@ -751,6 +760,7 @@ pub fn analyze_c11_s2_cpu(
     Ok(NemoAnalysis {
         native_evidence,
         c11_nominal_hypotheses,
+        c11_functional_nominal,
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,
@@ -943,6 +953,8 @@ fn analyze_with_completion(
         native_evidence,
         #[cfg(feature = "nemo-c11")]
         c11_nominal_hypotheses: None,
+        #[cfg(feature = "nemo-c11")]
+        c11_functional_nominal: Default::default(),
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,

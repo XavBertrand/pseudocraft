@@ -1,4 +1,5 @@
 //! Bounded, surface-free C11 nominal hypotheses; not a protection decision.
+use crate::inference::nominal_evidence::{NominalEvidence, NominalRole};
 pub use crate::txt::experimental_s2::{C11ProjectionEvent, C11ProjectionReason};
 use nemo_gliner2_qualification::infer::{Entity, EntityMap};
 use serde::Serialize;
@@ -69,6 +70,94 @@ pub struct C11NominalHypothesis {
     pub projection: NominalProjection,
 }
 
+/// Exclusive, geometry-based census from the full coalesced pool, not the
+/// capped diagnostic rows. It classifies evidence, not truth or product gains.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct NominalProjectionCensus {
+    pub unique_native_hypotheses: usize,
+    pub exact_native_role: usize,
+    pub same_range_person_alias: usize,
+    pub same_range_alternative_role: usize,
+    pub absorbed_component_in_full_range: usize,
+    pub other_nominal_boundary_overlap: usize,
+    pub no_nominal_projection_overlap: usize,
+}
+
+impl NominalProjectionCensus {
+    pub(crate) fn from_projection(native: &NominalEvidence, projected: &EntityMap) -> Self {
+        let potential: Vec<_> = projected
+            .values()
+            .filter(|row| {
+                matches!(
+                    row.label.as_str(),
+                    "person_name" | "first_name" | "last_name" | "middle_name"
+                )
+            })
+            .collect();
+        let ends: Vec<_> = potential
+            .iter()
+            .scan(0, |max, row| {
+                *max = (*max).max(row.utf8[1]);
+                Some(*max)
+            })
+            .collect();
+        let mut census = Self {
+            unique_native_hypotheses: native.observations().len(),
+            ..Self::default()
+        };
+        for hypothesis in native.observations() {
+            let from = ends.partition_point(|end| *end <= hypothesis.start);
+            let to = potential.partition_point(|row| row.utf8[0] < hypothesis.end);
+            let exact = [hypothesis.start, hypothesis.end];
+            let mut overlap = false;
+            let mut absorbed_component = false;
+            let mut same_range_alternative = false;
+            let mut same_role = false;
+            let mut person_alias = false;
+            for row in &potential[from..to] {
+                if row.utf8[1] <= hypothesis.start {
+                    continue;
+                }
+                overlap = true;
+                if row.utf8 == exact {
+                    if NominalRole::parse(&row.label) == Some(hypothesis.role) {
+                        same_role = true;
+                    } else if row.label == "person_name"
+                        && matches!(hypothesis.role, NominalRole::Person | NominalRole::FullName)
+                    {
+                        person_alias = true;
+                    } else {
+                        same_range_alternative = true;
+                    }
+                } else if row.label == "person_name"
+                    && row.utf8[0] <= hypothesis.start
+                    && hypothesis.end <= row.utf8[1]
+                    && matches!(
+                        hypothesis.role,
+                        NominalRole::FirstName | NominalRole::LastName | NominalRole::MiddleName
+                    )
+                {
+                    absorbed_component = true;
+                }
+            }
+            if same_role {
+                census.exact_native_role += 1;
+            } else if person_alias {
+                census.same_range_person_alias += 1;
+            } else if same_range_alternative {
+                census.same_range_alternative_role += 1;
+            } else if absorbed_component {
+                census.absorbed_component_in_full_range += 1;
+            } else if overlap {
+                census.other_nominal_boundary_overlap += 1;
+            } else {
+                census.no_nominal_projection_overlap += 1;
+            }
+        }
+        census
+    }
+}
+
 /// Opt-in local serialization only. Even offsets and scores may be sensitive.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct C11NominalLedger {
@@ -79,6 +168,9 @@ pub struct C11NominalLedger {
     pub duplicate_observations_in_retained_rows: usize,
     pub row_limit_reached: bool,
     pub hypotheses: Vec<C11NominalHypothesis>,
+    /// Optional because an older/standalone capped collector cannot recover it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection_census: Option<NominalProjectionCensus>,
     pub(crate) reconstruction_events: Vec<C11ProjectionEvent>,
     pub(crate) reconstruction_events_truncated: bool,
 }
@@ -120,6 +212,11 @@ impl NominalCollector {
             invalid: 0,
             truncated: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_row_limit(&mut self, limit: usize) {
+        self.row_limit = limit;
     }
 
     pub(crate) fn observe(&mut self, source: &str, window: NominalWindow, item: &Entity) {
@@ -213,6 +310,7 @@ impl NominalCollector {
             duplicate_observations_in_retained_rows: duplicates,
             row_limit_reached: self.truncated,
             hypotheses,
+            projection_census: None,
         }
     }
 }

@@ -17,13 +17,13 @@ mod nemo_adapter;
 pub mod nemo_exact_group_research;
 mod nemo_identity;
 pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
-mod nominal_context;
 #[cfg(feature = "identity-diagnostics")]
 mod nominal_summary;
 #[cfg(feature = "identity-diagnostics")]
 pub use nominal_summary::NominalSummary;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_organization_group_research;
+mod nominal_context;
 pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
 pub mod observations;
 mod protected;
@@ -199,6 +199,8 @@ pub struct DetectionReport {
     #[serde(skip)]
     nemo_product_observations: std::sync::Arc<[NemoProductObservation]>,
     #[serde(skip)]
+    c11_functional_nominal: std::sync::Arc<crate::inference::nominal_evidence::NominalEvidence>,
+    #[serde(skip)]
     family_attribution_proofs: std::sync::Arc<[FamilyAttributionProof]>,
     #[serde(skip)]
     nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
@@ -250,6 +252,10 @@ impl DetectionReport {
     /// Memory-only geometry; not retained by historical review snapshots.
     pub fn family_attribution_proofs(&self) -> &[FamilyAttributionProof] {
         &self.family_attribution_proofs
+    }
+
+    pub fn c11_functional_nominal(&self) -> &crate::inference::nominal_evidence::NominalEvidence {
+        &self.c11_functional_nominal
     }
 
     pub fn nemo_product_observations(&self) -> &[NemoProductObservation] {

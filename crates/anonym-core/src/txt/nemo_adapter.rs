@@ -1281,6 +1281,7 @@ pub(super) fn integrate(
         nemo_profile: Some(output.profile),
         nemo_llm_enabled: Some(output.llm_enabled),
         nemo_product_observations: product_observations.into(),
+        c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
         nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,

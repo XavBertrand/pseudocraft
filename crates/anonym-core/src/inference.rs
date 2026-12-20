@@ -6,6 +6,7 @@ pub mod device;
 #[cfg(feature = "native")]
 pub mod direct;
 pub mod nemo_evidence;
+pub mod nominal_evidence;
 #[cfg(feature = "native")]
 pub mod ort_session;
 
@@ -109,6 +110,12 @@ pub trait InferenceEngine {
     /// return a result after checking full coverage; failure is not M8 fallback.
     fn final_nemo_entities(&mut self, _text: &str) -> Result<Option<NemoOutput>, InferenceError> {
         Ok(None)
+    }
+
+    /// One-shot, source-bound C11 observations from the preceding successful
+    /// final_nemo_entities call. Does not confer detection or identity authority.
+    fn take_c11_functional_nominal(&mut self) -> nominal_evidence::NominalEvidence {
+        nominal_evidence::NominalEvidence::default()
     }
 
     /// Optional local diagnosis only; never alters product admission.
