@@ -42,12 +42,19 @@ struct Replay<'a> {
     legacy: Option<Vec<EntitySpan>>,
     source: &'a str,
     rereads: usize,
+    nominal: crate::inference::nominal_evidence::NominalEvidence,
 }
 
 impl InferenceEngine for Replay<'_> {
     fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
         assert!(text == self.source);
         Ok(self.nemo.take())
+    }
+
+    fn take_c11_functional_nominal(
+        &mut self,
+    ) -> crate::inference::nominal_evidence::NominalEvidence {
+        std::mem::take(&mut self.nominal)
     }
 
     fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
@@ -589,7 +596,7 @@ fn paired_synthdoc_familial_c11_benchmark() {
                 row,
             );
         }
-        let (native, _) = finalize_observed(&f.source, &f.raw, 1, &collector)
+        let (native, functional, _) = finalize_observed(&f.source, &f.raw, 1, Some(&collector))
             .expect("fixture has valid native evidence");
         let offsets = crate::nemo_projection::source_offsets(&f.source);
         let projected =
@@ -622,6 +629,11 @@ fn paired_synthdoc_familial_c11_benchmark() {
                 legacy: None,
                 source: &f.source,
                 rereads: 0,
+                nominal: if stage == "native_before_projection" {
+                    functional.clone()
+                } else {
+                    Default::default()
+                },
             };
             let t = std::time::Instant::now();
             let outcome = measure(&f.source, model, &f.gold);
@@ -633,6 +645,15 @@ fn paired_synthdoc_familial_c11_benchmark() {
                 !outcome["sensitive"].is_null(),
                 "pipeline did not produce a review plan: {outcome}"
             );
+            assert_eq!(
+                outcome["automatic_owner_pairs"]["false_merge"], 0,
+                "{outcome}"
+            );
+            assert_eq!(outcome["must_abstain_violations"], 0, "{outcome}");
+            assert_eq!(outcome["automatic_preserve_violations"], 0, "{outcome}");
+            assert_eq!(outcome["export"]["unprotected_critical"], 0, "{outcome}");
+            assert_eq!(outcome["export"]["preservation_violations"], 0, "{outcome}");
+            assert_eq!(outcome["export"]["restored_exact"], true, "{outcome}");
         }
     }
 }
