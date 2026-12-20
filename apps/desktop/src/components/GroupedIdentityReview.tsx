@@ -26,6 +26,8 @@ const messages: Record<string, [string, string]> = {
   BoundaryOrProtection: ["Bornes ou protection concurrente", "Boundary or competing protection"],
   OverlappingReview: ["Plages de revue superposées", "Overlapping review spans"],
   CompetingDecision: ["Décision d’identité concurrente", "Competing identity decision"],
+  UnresolvedFamilyRole: ["Relation familiale non résolue", "Unresolved family relation"],
+  ConflictingFamilyRole: ["Rôles familiaux incompatibles dans ce contexte", "Conflicting family roles in this context"],
   ConflictingCivilTitles: ["Civilités contradictoires", "Conflicting honorifics"],
   ExplicitCoordination: ["Coordination explicite de mentions", "Explicit mention coordination"],
   CompetingSurnameOwners: ["Plusieurs noms complets portent ce patronyme", "Multiple full names share this surname"],

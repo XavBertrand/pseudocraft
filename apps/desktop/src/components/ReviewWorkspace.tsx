@@ -1200,7 +1200,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && remaining > 0 ? "review-count-pending" : "review-decided"}>
-              {effort ? tr(`Décisions potentielles : ${effort.potential}`, `Potential decisions: ${effort.potential}`)
+              {effort ? tr(`Décisions restantes (estimation prudente) : ${effort.conservative}`, `Remaining decisions (conservative estimate): ${effort.conservative}`)
                 : copy.remaining(approved ? 0 : remaining)}
             </span>
             {effort && <>
@@ -1211,12 +1211,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               <span>{tr(`Propositions à sélectionner : ${effort.explicit} · concurrentes : ${effort.contested}`,
                 `Proposals requiring selection: ${effort.explicit} · overlapping: ${effort.contested}`)}</span>
               <span>{tr(`Mentions proposées (sans doublon) : ${effort.proposed}`, `Distinct proposed mentions: ${effort.proposed}`)}</span>
-              <span>{tr(`Décisions individuelles : ${effort.individual}`, `Individual decisions: ${effort.individual}`)}</span>
+              <span>{tr(`Mentions en attente de décision : ${effort.pending}`, `Mentions awaiting a decision: ${effort.pending}`)}</span>
+              <span>{tr(`Mentions isolées (hors proposition) : ${effort.isolated}`, `Isolated mentions (outside proposals): ${effort.isolated}`)}</span>
+              <span>{tr(`Décisions (borne basse si les groupes sont acceptés) : ${effort.minimum}`,
+                `Decisions (lower bound if groups are accepted): ${effort.minimum}`)}</span>
               <span>{tr(`Mentions protégées dans l’aperçu sans attribution : ${protectedWithoutOwner}`,
                 `Protected mentions in preview without assignment: ${protectedWithoutOwner}`)}</span>
               <span>{tr(`Vérifications Rust en attente : ${waitingForChecks}`, `Pending Rust checks: ${waitingForChecks}`)}</span>
-              <span>{tr("Estimation avant lecture, sélection et correction ; ne valide pas l’export.",
-                "Estimate before reading, selection, and correction; does not authorize export.")}</span>
+              <span>{tr("La borne basse suppose des sélections compatibles ; elle peut être inatteignable si des groupes se concurrencent. Les sélections, lectures et corrections ne sont pas des gestes mesurés.",
+                "The lower bound assumes compatible selections and may be unattainable when proposals overlap. Selection, reading and corrections are not measured gestures.")}</span>
             </>}
             {!approved && <span>{tr(
               `${excludedCount} ${excludedCount === 1 ? "écartée" : "écartées"}`,

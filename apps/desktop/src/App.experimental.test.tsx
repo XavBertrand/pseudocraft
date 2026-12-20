@@ -2277,9 +2277,9 @@ describe("Rust-proposed identity groups in the production review map", () => {
   it("uses the current case token, links only selected members in one update, and undoes both", async () => {
     const { service, map } = await setup();
     expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions hors proposition/)).toBeTruthy();
-    expect(screen.getByText("Décisions potentielles : 1")).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 1")).toBeTruthy();
     expect(screen.getByText("Mentions détectées dans le plan : 3")).toBeTruthy();
-    expect(screen.getByText("Décisions individuelles : 0")).toBeTruthy();
+    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
     fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
     const proposal = within(map.getByRole("article"));
     expect(proposal.getAllByRole("blockquote")).toHaveLength(3);
@@ -2297,11 +2297,11 @@ describe("Rust-proposed identity groups in the production review map", () => {
     }));
     expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans.slice(0, 2), false, [], "Agnès Martin");
     expect(map.getByRole("button", { name: /À décider \(1\)/ })).toBeTruthy();
-    expect(screen.getByText("Décisions individuelles : 1")).toBeTruthy();
+    expect(screen.getByText("Mentions isolées (hors proposition) : 1")).toBeTruthy();
     expect(service.exportFile).not.toHaveBeenCalled();
     fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
     expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
-    expect(screen.getByText("Décisions individuelles : 0")).toBeTruthy();
+    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
     await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].mapping).toBeUndefined());
   });
 
@@ -2309,15 +2309,17 @@ describe("Rust-proposed identity groups in the production review map", () => {
     const group = groupedDraft.groupedReview![0];
     const { service, map } = await setup({ ...groupedDraft, groupedReview: [{
       ...group, explicitSelection: true,
-      members: group.members.map((member, index) => index === 2 ? { ...member, vetoes: ["CompetingDecision"] } : member),
+      members: group.members.map((member, index) => index === 2 ? { ...member, vetoes: ["UnresolvedFamilyRole"] } : member),
     }] });
     fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
     const proposal = within(map.getByRole("article"));
     const members = proposal.getAllByRole<HTMLInputElement>("checkbox");
     expect(screen.getByText("Propositions à sélectionner : 1 · concurrentes : 0")).toBeTruthy();
-    expect(screen.getByText("Décisions potentielles : 3")).toBeTruthy();
+    expect(screen.getByText("Décisions (borne basse si les groupes sont acceptés) : 2")).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
     expect(members.every(member => !member.checked)).toBe(true);
     expect(members[2].disabled).toBe(true);
+    expect(proposal.getByText("Relation familiale non résolue")).toBeTruthy();
     expect(service.suggestGroupAlias).not.toHaveBeenCalled();
 
     fireEvent.click(members[0]); fireEvent.click(members[1]);
@@ -2340,8 +2342,8 @@ describe("Rust-proposed identity groups in the production review map", () => {
     ] });
     expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions hors proposition/)).toBeTruthy();
     expect(screen.getByText("Mentions proposées (sans doublon) : 3")).toBeTruthy();
-    expect(screen.getByText("Décisions potentielles : 3")).toBeTruthy();
-    expect(screen.getByText("Décisions individuelles : 3")).toBeTruthy();
+    expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
+    expect(screen.getByText("Mentions isolées (hors proposition) : 0")).toBeTruthy();
     const card = map.getAllByRole("article").find(item => item.getAttribute("data-identity-group") === "10")!;
     expect(card).toBeTruthy();
     fireEvent.click(within(card).getByRole("button", { name: /^Groupe à vérifier/ }));
