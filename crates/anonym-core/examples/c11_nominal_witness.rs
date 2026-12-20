@@ -1,7 +1,11 @@
 //! Synthetic comparison of the Rust routing of identical injected observations.
 //! The minimum action count is an oracle over valid whole proposals, not a UI measure.
 #[cfg(feature = "identity-diagnostics")]
+#[path = "c11_nominal_witness/family_oracle.rs"]
+mod family_oracle;
+#[cfg(feature = "identity-diagnostics")]
 mod witness {
+    use super::family_oracle;
     use anonym_core::{
         inference::{
             EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput,
@@ -18,7 +22,7 @@ mod witness {
         time::Instant,
     };
 
-    struct Inject(Option<NemoOutput>);
+    pub(super) struct Inject(pub(super) Option<NemoOutput>);
     impl InferenceEngine for Inject {
         fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
             panic!("this witness must not infer");
@@ -29,16 +33,16 @@ mod witness {
     }
 
     #[derive(Default)]
-    struct Case {
-        text: String,
-        rows: Vec<NemoEntity>,
+    pub(super) struct Case {
+        pub(super) text: String,
+        pub(super) rows: Vec<NemoEntity>,
         owners: Vec<(ByteSpan, usize)>,
         other_sensitive: Vec<ByteSpan>,
-        keep: Vec<ByteSpan>,
+        pub(super) keep: Vec<ByteSpan>,
     }
 
     impl Case {
-        fn line(&mut self, line: &str, observations: &[(&str, &str, Option<usize>)]) {
+        pub(super) fn line(&mut self, line: &str, observations: &[(&str, &str, Option<usize>)]) {
             let origin = self.text.len();
             self.text.push_str(line);
             self.text.push_str("\r\n");
@@ -372,6 +376,12 @@ mod witness {
     }
 
     pub fn run() {
+        let args: Vec<_> = std::env::args().skip(1).collect();
+        if args == ["--family-oracle"] || args == ["--family-oracle", "--report-baseline"] {
+            family_oracle::run(args.len() == 2);
+            return;
+        }
+        assert!(args.is_empty(), "unknown witness option");
         let mut warm = Case::default();
         warm.titled("Mme", "Valmont", 1);
         warm.measure("");
