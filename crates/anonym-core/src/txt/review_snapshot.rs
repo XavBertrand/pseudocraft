@@ -22,6 +22,7 @@ fn is_false(value: &bool) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum ReviewEvidenceAvailability {
     Complete,
+    RetainedSubset,
     Unavailable,
     OmittedRowLimit,
     OmittedSnapshotLimit,
@@ -242,6 +243,23 @@ impl ReviewBasis {
         previous: &Self,
         body: &str,
     ) -> Result<Self, TxtError> {
+        // Only rebind evidence restored from this exact, authenticated review.
+        // Draft text excludes the optional UTF-8 BOM, while source_digest
+        // protects the complete original bytes.
+        if report.source_digest != previous.source_digest
+            || report.historical_occurrence_scope != Some(previous.occurrence_scope)
+        {
+            return Err(TxtError::StaleReport);
+        }
+        let plain_digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
+        if plain_digest != previous.source_digest {
+            let mut original = Sha256::new();
+            original.update(b"\xef\xbb\xbf");
+            original.update(body.as_bytes());
+            if <[u8; 32]>::from(original.finalize()) != previous.source_digest {
+                return Err(TxtError::StaleReport);
+            }
+        }
         let mut current = Self::capture(report)?;
         current.functional_review_evidence = previous.checked_functional(body);
         current.functional_nominal_evidence = previous.checked_nominal(body);
@@ -502,6 +520,17 @@ mod tests {
         let reopened = saved.restore(input.as_bytes(), &report, &report).unwrap();
         assert_eq!(reopened.nemo_product_observations().len(), 1);
         assert_eq!(reopened.c11_functional_nominal().observations().len(), 1);
+        let other_body = input.replacen("Éloïse", "Éloïze", 1);
+        assert!(matches!(
+            ReviewBasis::recapture_reopened(&reopened, &saved, &other_body),
+            Err(TxtError::StaleReport)
+        ));
+        let mut other_scope = saved.clone();
+        other_scope.occurrence_scope[0] ^= 1;
+        assert!(matches!(
+            ReviewBasis::recapture_reopened(&reopened, &other_scope, input),
+            Err(TxtError::StaleReport)
+        ));
         let recaptured = ReviewBasis::recapture_reopened(&reopened, &saved, input).unwrap();
         assert_eq!(
             recaptured.persisted_functional_availability(),

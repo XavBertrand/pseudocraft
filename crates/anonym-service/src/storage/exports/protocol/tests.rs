@@ -1749,10 +1749,46 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
         txt::{ReviewBasis, ReviewDecision, ReviewEvidenceAvailability,
         nemo_exact_group_research::exact_person_groups_in_prepared_review},
     };
+    const TEXT: &str =
+        "\u{feff}Éloïse Brumelle signe. Éloïse Brumelle répond. Éloïse Brumelle confirme.\r\n";
+    const CHILD: &str = "PSEUDOCRAFT_S2_STORAGE_TEST_DIR";
+    const RESTART_TEST: &str =
+        "storage::exports::protocol::tests::s2_restart_restores_product_evidence_and_group_proposals_without_inference";
+
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let directory = PathBuf::from(directory);
+        let (case, revision, export): (String, String, String) =
+            serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
+        let store = open(&directory.join(DB));
+        let (mut draft, saved, _) = store.reopen_review(&case, &revision, &export).unwrap();
+        assert_eq!(saved.persisted_functional_availability(), ReviewEvidenceAvailability::Complete);
+        assert_eq!(saved.persisted_functional_nominal_availability(), ReviewEvidenceAvailability::Complete);
+        assert_eq!(draft.report().nemo_product_observations().len(), 3);
+        assert_eq!(draft.report().c11_functional_nominal().observations().len(), 3);
+        let rebound = ReviewBasis::recapture_reopened(draft.report(), &saved, draft.text()).unwrap();
+        assert_eq!(rebound.persisted_functional_nominal_availability(), ReviewEvidenceAvailability::Complete);
+        let plan = store.prepare_reopened_review(&case, &revision, &mut draft).unwrap();
+        assert_eq!(plan.pending.len(), 3);
+        let output = fs::read_to_string(directory.join("short-names.anon.txt")).unwrap();
+        let restored = store.revision(&case, &revision).unwrap().dictionary.restore(&output);
+        assert_eq!(restored.plain_text.as_bytes(), TEXT.as_bytes());
+        fs::write(directory.join("restart-verified"), b"verified").unwrap();
+        return;
+    }
+
     struct Replay;
     impl InferenceEngine for Replay {
         fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
             panic!("S2 fixture must not call a model")
+        }
+        fn take_c11_functional_nominal(&mut self) -> anonym_core::inference::nominal_evidence::NominalEvidence {
+            let text = TEXT.strip_prefix('\u{feff}').unwrap();
+            let rows: Vec<_> = text.match_indices("Éloïse Brumelle").map(|(start, name)| {
+                serde_json::json!({"start": start, "end": start + name.len(), "role": "full_name", "score": 0.9})
+            }).collect();
+            let seal: [u8; 32] = Sha256::digest(text).into();
+            // The same strict serde type as a persisted fixture: no model.
+            serde_json::from_value(serde_json::json!({"source_sha256": seal, "rows": rows})).unwrap()
         }
         fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
             Ok(Some(NemoOutput {
@@ -1771,7 +1807,7 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
     let database = root.path().join(DB);
     let source = root.path().join("short-names.txt");
     let output = root.path().join("short-names.anon.txt");
-    let text = "\u{feff}Éloïse Brumelle signe. Éloïse Brumelle répond. Éloïse Brumelle confirme.\r\n";
+    let text = TEXT;
     fs::write(&source, text).unwrap();
     let mut store = open(&database);
     let case = store.create_case("Revue fictive").unwrap();
@@ -1833,6 +1869,24 @@ fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() 
 
     let restored = store.revision(&case.id, &record.revision_id).unwrap().dictionary.restore(&preview.text);
     assert_eq!(restored.plain_text.as_bytes(), text.as_bytes());
+    fs::write(
+        root.path().join("fixture-ids.json"),
+        serde_json::to_vec(&(&case.id, &record.revision_id, &record.id)).unwrap(),
+    ).unwrap();
+    drop(store);
+    assert!(!root.path().join("restart-verified").exists());
+
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture"])
+        .env(CHILD, root.path())
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "S2 restart process failed: {} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+    assert_eq!(fs::read(root.path().join("restart-verified")).unwrap(), b"verified");
 }
 
 #[test]
