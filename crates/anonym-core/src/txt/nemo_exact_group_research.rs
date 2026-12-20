@@ -10,8 +10,9 @@ use super::{
         surname_particle,
     },
     nemo_identity::FamilyOwners,
+    nominal_context::{title_before, title_prefix},
     protected::ProtectedRanges,
-    pseudonyms::{GivenNameGender, explicit_person_gender},
+    pseudonyms::GivenNameGender,
     surface::{canonical, restoration_boundary},
 };
 use crate::inference::NemoProfile;
@@ -97,7 +98,7 @@ pub fn exact_person_groups_in_prepared_review(
                 // never a certificate of identity for the trimmed range.
                 NemoDisposition::CivilTitleReview if label == "person_name" => {
                     let value = raw.slice(text).ok()?;
-                    let prefix = person_title_end(value)?;
+                    let prefix = title_prefix(value)?.name_start;
                     let span = ByteSpan {
                         start: raw.start + prefix,
                         end: raw.end,
@@ -153,9 +154,9 @@ pub fn exact_person_groups_in_prepared_review(
             continue;
         };
         let label = native.get(&span).copied();
-        let title = (with_local_title(text, span).start != span.start)
-            .then(|| explicit_person_gender(text, span.start, spelling))
-            .flatten();
+        let title = title_before(text, span.start)
+            .filter(|title| !title.wrapped || label == Some("last_name"))
+            .and_then(|title| title.gender);
         let role = if let Some(title) = title
             && matches!(label, Some("last_name" | "person_name"))
             && bounded_surname_shape(spelling, label == Some("last_name"))
@@ -395,24 +396,10 @@ fn surname_key(spelling: &str) -> String {
 }
 
 fn with_local_title(text: &str, span: ByteSpan) -> ByteSpan {
-    let Some(prefix) = text.get(..span.start) else {
-        return span;
-    };
-    let trimmed = prefix.trim_end_matches([' ', '\u{a0}', '\u{202f}']);
-    if trimmed.len() == prefix.len() {
-        return span;
-    }
-    let token = trimmed
-        .rsplit(|c: char| !c.is_alphabetic() && c != '.')
-        .next()
-        .unwrap_or("");
-    let start = trimmed.len() - token.len();
-    let possible_title = &prefix[start..];
-    if person_title_end(possible_title) == Some(possible_title.len()) {
-        ByteSpan { start, ..span }
-    } else {
-        span
-    }
+    title_before(text, span.start).map_or(span, |title| ByteSpan {
+        start: title.span[0],
+        ..span
+    })
 }
 
 fn coordinated_mentions(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
@@ -912,5 +899,17 @@ mod tests {
                 assert!(proof.explicit_family_role && proof.role_corroborated);
             }
         }
+    }
+    #[test]
+    fn typed_wrapped_civil_titles_are_groupable_but_not_across_paragraph_or_indent() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "Mme Varmont.\r\nMme\nVarmont.\r\nMadame\r\nVarmont.\nMme\n\nVarmont.\nMadame\n    Varmont.";
+        let report = repeated_replay(source, &[("Varmont", "last_name")], &session);
+        assert_eq!(report.identifier_reviews().len(), 5);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let short = groups.iter().find(|g| g.titled_surname).unwrap();
+        assert!(short.vetoes.is_empty());
+        assert_eq!(short.members.len(), 3);
+        assert!(short.explicit_selection);
     }
 }

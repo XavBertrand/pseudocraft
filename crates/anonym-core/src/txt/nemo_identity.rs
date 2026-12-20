@@ -9,14 +9,14 @@ use super::{
         AliasLists, name_component, person_name, person_owners, person_spelling, remove_accents,
         surname_particle,
     },
+    nominal_context::{horizontal, title_before, title_prefix},
     protected::ProtectedRanges,
-    pseudonyms::{Dictionary, GivenNameGender, explicit_person_gender, generator_accepts},
+    pseudonyms::{Dictionary, GivenNameGender, generator_accepts},
     surface::{canonical, name_hyphen, restoration_boundary},
 };
-use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
 use unicode_normalization_alignments::char::is_combining_mark;
 
@@ -30,33 +30,26 @@ struct Name {
 }
 
 fn name(text: &str, item: &Detection) -> Option<Name> {
-    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:m\.|mr\.?|monsieur|mme\.?|madame|mlle\.?|mademoiselle)\p{Zs}+")
-            .unwrap()
-    });
     let original = item.span;
     let raw = original.slice(text).ok()?;
     let mut detection = item.clone();
-    if let Some(prefix) = PREFIX.find(raw) {
-        detection.span.start += prefix.end();
+    if let Some(prefix) = title_prefix(raw).filter(|title| !title.wrapped && title.gender.is_some())
+    {
+        detection.span.start += prefix.name_start;
     }
     let surface = detection.span.slice(text).ok()?;
     if surface.trim() != surface {
         return None;
     }
     let parts = person_name(surface)?;
-    let before = &text[..detection.span.start];
-    let trimmed = before.trim_end_matches(|c: char| c.is_whitespace() && !c.is_control());
-    let token = trimmed
-        .rsplit(|c: char| !c.is_alphabetic() && c != '.')
-        .next()?;
-    let title = (trimmed.len() < before.len())
-        .then(|| explicit_person_gender(text, detection.span.start, surface))
-        .flatten();
-    let title_start = title.map_or(detection.span.start, |_| trimmed.len() - token.len());
+    let geometry = title_before(text, detection.span.start);
+    let civil = geometry.filter(|title| !title.wrapped);
+    let title = civil.and_then(|title| title.gender);
+    let title_start = civil.map_or(detection.span.start, |title| title.span[0]);
     // Restrict automatic anchors to a given name and a complete surname.
     // Initials, prose, middle names and vertically separated tokens are not anchors.
     let eligible = parts.middle.is_empty()
+        && geometry.is_none_or(|title| !title.wrapped)
         && bounded_surname(parts.surname)
         && surface
             .chars()
@@ -82,10 +75,6 @@ fn name(text: &str, item: &Detection) -> Option<Name> {
         eligible,
         outside_anchor: false,
     })
-}
-
-fn horizontal(ch: char) -> bool {
-    matches!(ch, ' ' | '\u{a0}' | '\u{202f}')
 }
 
 pub(super) fn documentary_distinctness_gap(gap: &str) -> bool {
@@ -152,22 +141,10 @@ fn adjacent_distinct(text: &str, left: &Name, right: &Name) -> bool {
         .is_some_and(documentary_distinctness_gap)
 }
 
-fn short_or_full_title(text: &str, span: ByteSpan) -> (Option<GivenNameGender>, usize) {
-    let title = explicit_person_gender(text, span.start, &text[span.start..span.end]);
-    let before =
-        text[..span.start].trim_end_matches(|c: char| c.is_whitespace() && !c.is_control());
-    let prefix = before
-        .rsplit(|c: char| !c.is_alphabetic() && c != '.')
-        .next()
-        .unwrap_or("");
-    (
-        title,
-        if title.is_some() {
-            before.len() - prefix.len()
-        } else {
-            span.start
-        },
-    )
+fn short_or_full_title(text: &str, span: ByteSpan) -> (Option<GivenNameGender>, usize, bool) {
+    title_before(text, span.start).map_or((None, span.start, false), |title| {
+        (title.gender, title.span[0], title.wrapped)
+    })
 }
 
 /// Surface-free, local compatibility result for one candidate occurrence.
@@ -377,7 +354,7 @@ pub(super) fn assign_established_people(
             match row.disposition {
                 NemoDisposition::ReviewRequired => Some((raw, (true, raw, row.raw.label.as_str()))),
                 NemoDisposition::CivilTitleReview => {
-                    let prefix = super::identity::person_title_end(raw.slice(text).ok()?)?;
+                    let prefix = title_prefix(raw.slice(text).ok()?)?.name_start;
                     let exact_name = ByteSpan {
                         start: raw.start + prefix,
                         end: raw.end,
@@ -678,7 +655,7 @@ pub(super) fn assign_established_people(
         let Some((_, _, label)) = rows.get(&item.span) else {
             continue;
         };
-        let (title, title_start) = short_or_full_title(text, item.span);
+        let (title, title_start, wrapped) = short_or_full_title(text, item.span);
         let form = match *label {
             "first_name" if name_component(surface) => Form::Given,
             "last_name" if bounded_surname(surface) => Form::Surname,
@@ -688,7 +665,7 @@ pub(super) fn assign_established_people(
         short
             .entry((form, component_key(surface)))
             .or_default()
-            .push((item, surface, title, title_start));
+            .push((item, surface, title, title_start, wrapped));
     }
     for ((form, spelling), members) in short {
         if components.has_opposite_role(form, &spelling) {
@@ -697,7 +674,12 @@ pub(super) fn assign_established_people(
         let legacy_owner = components.unique_owner(form, &spelling);
         let written_titles: BTreeSet<_> = members.iter().filter_map(|row| row.2).collect();
         let mut candidates = BTreeMap::<&str, Vec<_>>::new();
-        for (item, surface, title, title_start) in &members {
+        for (item, surface, title, title_start, wrapped) in &members {
+            // A wrapped title is only a possible association for review,
+            // even if this surname occurs elsewhere with a confirmed owner.
+            if *wrapped {
+                continue;
+            }
             let owner = if form == Form::Surname
                 && title.is_some()
                 && !historical_surname_competition.contains(&spelling)
@@ -745,7 +727,7 @@ pub(super) fn assign_established_people(
         spans.extend(
             members
                 .iter()
-                .map(|(item, _, _, start)| (*start, item.span.end)),
+                .map(|(item, _, _, start, _)| (*start, item.span.end)),
         );
         spans.sort_unstable();
         if spans.windows(2).any(|pair| {
@@ -1108,5 +1090,18 @@ mod tests {
         let (_, report) = fixture.inspect();
         assert_eq!(count_automatic(&report), 3);
         assert_eq!(report.identifier_reviews().len(), 2);
+    }
+    #[test]
+    fn separate_line_title_does_not_authorize_automatic_short_link() {
+        let mut fixture = Fixture::default();
+        fixture.push("Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+        fixture.push("Monsieur ", "Varmont", " confirme.\r\n", "last_name");
+        for prefix in ["Mme\n", "Monsieur\r\n", "M.\n"] {
+            fixture.push(prefix, "Varmont", " répond.\r\n", "last_name");
+        }
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 2);
+        assert_eq!(report.identifier_reviews().len(), 3);
+        assert_round_trip(&fixture, &mut session, report);
     }
 }
