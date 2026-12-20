@@ -343,3 +343,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "nemo-replay", feature = "identity-diagnostics"))]
+#[path = "nemo_c11_synthetic_bench.rs"]
+mod synthetic_bench;
