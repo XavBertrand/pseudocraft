@@ -168,9 +168,25 @@ pub fn exact_person_groups_in_prepared_review(
             .filter(|title| !title.wrapped || label == Some("last_name"))
             .and_then(|title| title.gender);
         let role_evidence = label.and_then(|label| nominal.component_role(text, span, label));
+        // A title alone does not turn an explicitly tagged given name into
+        // a surname when no full documentary anchor supports that reading.
+        let corroborated_relabel = label == Some("first_name")
+            && role_evidence == Some(Form::Surname)
+            && title.is_some_and(|gender| {
+                let proof = family
+                    .assess(
+                        text,
+                        spelling,
+                        Some(gender),
+                        with_local_title(text, span).start,
+                    )
+                    .0;
+                proof.incompatible == 0
+                    && !proof.anchor_conflict
+                    && proof.compatible + proof.indeterminate > 0
+            });
         let role = if let Some(title) = title
-            && (matches!(label, Some("last_name" | "person_name"))
-                || label == Some("first_name") && role_evidence == Some(Form::Surname))
+            && (matches!(label, Some("last_name" | "person_name")) || corroborated_relabel)
             && bounded_surname_shape(spelling, label == Some("last_name"))
         {
             Role::TitledSurname(title)
@@ -192,8 +208,7 @@ pub fn exact_person_groups_in_prepared_review(
                 Role::Full => label == Some("person_name"),
                 Role::Given => role_evidence == Some(Form::Given),
                 Role::TitledSurname(_) => {
-                    matches!(label, Some("last_name" | "person_name"))
-                        || label == Some("first_name") && role_evidence == Some(Form::Surname)
+                    matches!(label, Some("last_name" | "person_name")) || corroborated_relabel
                 }
             }
         {
@@ -991,6 +1006,18 @@ mod tests {
         let short = groups.iter().find(|group| group.titled_surname).unwrap();
         assert_eq!(short.members.len(), 2);
         assert!(short.vetoes.is_empty());
+    }
+
+    #[test]
+    fn title_plus_weak_given_label_alone_never_implies_surname_group() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "Mme Camille signe. Madame Camille notifie.";
+        let report = repeated_replay(source, &[("Camille", "first_name")], &session);
+        assert!(
+            inspect_exact_person_groups(&session, source.as_bytes(), &report)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
