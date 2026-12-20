@@ -40,12 +40,18 @@ pub struct Window {
 }
 
 pub fn windows(docs: &[String]) -> Vec<Window> {
+    windows_with_width(docs, 128)
+}
+
+pub fn windows_with_width(docs: &[String], width: usize) -> Vec<Window> {
+    let width = width.clamp(4, 128);
+    let stride = width * 3 / 4;
     let mut result = Vec::new();
     for (document, text) in docs.iter().enumerate() {
         let words: Vec<_> = WORDS.find_iter(text).collect();
         let byte_to_char = offsets(text);
-        for first in (0..words.len()).step_by(96) {
-            let last = (first + 128).min(words.len());
+        for first in (0..words.len()).step_by(stride) {
+            let last = (first + width).min(words.len());
             let start = words[first].start();
             let end = words[last - 1].end();
             result.push(Window {

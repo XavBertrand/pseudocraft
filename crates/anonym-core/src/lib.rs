@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod inference;
+#[cfg(feature = "nemo-c11")]
+mod nemo_c11;
 #[cfg(any(feature = "nemo-runtime", feature = "nemo-replay"))]
 mod nemo_projection;
 #[cfg(feature = "nemo-replay")]

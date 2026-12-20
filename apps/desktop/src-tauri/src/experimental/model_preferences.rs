@@ -34,6 +34,18 @@ pub(super) enum NemoLlm {
     Qwen34bInstruct2507,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum NemoDetector {
+    #[default]
+    N0,
+    C11,
+}
+
+fn is_n0(model: &NemoDetector) -> bool {
+    *model == NemoDetector::N0
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ModelPreferences {
@@ -51,6 +63,8 @@ pub(super) struct ModelPreferences {
     pub detection_engine: DetectionEngine,
     #[serde(default)]
     pub nemo_profile: NemoProfile,
+    #[serde(default, skip_serializing_if = "is_n0")]
+    pub nemo_detector: NemoDetector,
     #[serde(default)]
     pub nemo_llm: NemoLlm,
     #[serde(default = "enabled", skip_serializing_if = "is_enabled")]
@@ -85,6 +99,7 @@ impl Default for ModelPreferences {
             nemo_profile: NemoProfile::Reference,
             #[cfg(feature = "s2-portable")]
             nemo_profile: NemoProfile::ExperimentalS2,
+            nemo_detector: NemoDetector::N0,
             nemo_llm: NemoLlm::Qwen2515b,
             nemo_llm_enabled: true,
             nemo_prompt_profile: NemoPromptProfile::Reference,
@@ -104,12 +119,20 @@ impl ModelPreferences {
         if self.nemo_profile == NemoProfile::Reference {
             self.nemo_profile = NemoProfile::ExperimentalS2;
         }
+        if self.nemo_profile != NemoProfile::ExperimentalS2 {
+            self.nemo_detector = NemoDetector::N0;
+        }
         self
     }
 
     #[cfg(not(feature = "s2-portable"))]
-    pub(super) fn for_distribution(self) -> Self {
+    pub(super) fn for_distribution(mut self) -> Self {
+        self.nemo_detector = NemoDetector::N0;
         self
+    }
+
+    pub(super) fn uses_c11(self) -> bool {
+        self.nemo_detector == NemoDetector::C11
     }
 
     const SETTINGS: &str = if cfg!(feature = "s2-portable") {

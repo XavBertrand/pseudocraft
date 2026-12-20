@@ -64,6 +64,8 @@ pub(super) fn inspect(
             state,
             models,
             profile,
+            #[cfg(feature = "s2-portable")]
+            use_c11: preferences.uses_c11(),
             llm,
             detection_device: state.nemo_detection_device(),
             cancel: job.cancellation(),
@@ -128,6 +130,8 @@ struct Engine<'a, F> {
     state: &'a State,
     models: NemoModelPaths,
     profile: NemoProfile,
+    #[cfg(feature = "s2-portable")]
+    use_c11: bool,
     llm: Option<NemoLlmProfile>,
     detection_device: anonym_core::inference::device::DevicePreference,
     cancel: &'a AtomicBool,
@@ -151,6 +155,18 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
         };
         #[cfg(feature = "s2-portable")]
         if self.profile == NemoProfile::ExperimentalS2 {
+            if self.use_c11 {
+                return finish_native_analysis(
+                    self.profile,
+                    nemo_runtime::analyze_c11_s2_cpu(
+                        source,
+                        &self.models,
+                        self.cancel,
+                        &mut self.progress,
+                        failure,
+                    ),
+                );
+            }
             return finish_native_analysis(
                 self.profile,
                 nemo_runtime::analyze_s2_cpu(

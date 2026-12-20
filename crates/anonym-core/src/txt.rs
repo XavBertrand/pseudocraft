@@ -5,19 +5,19 @@ pub mod contextual;
 mod critical_fields;
 mod date;
 mod detection;
-#[cfg(feature = "nemo-live-s2")]
+#[cfg(any(feature = "nemo-live-s2", feature = "nemo-c11"))]
 pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
-#[cfg(feature = "identity-diagnostics")]
-pub mod nemo_exact_group_research;
-#[cfg(feature = "identity-diagnostics")]
-pub mod nemo_organization_group_research;
 mod name_recovery;
 mod nemo_adapter;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_exact_group_research;
 mod nemo_identity;
+#[cfg(feature = "identity-diagnostics")]
+pub mod nemo_organization_group_research;
 pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
 pub mod observations;
 mod protected;

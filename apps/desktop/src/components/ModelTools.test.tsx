@@ -205,3 +205,28 @@ it("keeps each wrapped download label associated with its own checkbox", async (
     provision_tables: true,
   }));
 });
+
+it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const props = { disabled: false, onDownload: vi.fn(), onImport: vi.fn(), onPreferences };
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "experimental_s2", nemo_llm_enabled: false,
+      s2_portable: true,
+    },
+  };
+  const { rerender } = render(<ModelTools {...props} model={model} />);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("n0");
+  fireEvent.change(detector, { target: { value: "c11" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_detector: "c11", nemo_profile: "experimental_s2", automatic_downloads: false,
+  })));
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_detector: "c11" } }} />);
+  expect(screen.getByText(/Aucun repli automatique sur N0/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Importer le pack local GLiNER2" })).toBeNull();
+  rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_profile: "legal_fr" } }} />);
+  expect(screen.queryByLabelText("Modèle de détection")).toBeNull();
+});

@@ -322,7 +322,7 @@ pub(super) async fn import_model_pack(
                 .contextual_model
                 .lock()
                 .expect("contextual model mutex");
-            if model.preferences.needs_nemo_model() {
+            if model.preferences.needs_nemo_model() && !model.preferences.uses_c11() {
                 model.nemo_cache = Some(path);
                 model.nemo_status = ModelStatus::Ready;
             }
@@ -496,7 +496,9 @@ impl State {
         let mut unload_assistance = false;
         if let Some(preferences) = preferences {
             let preferences = preferences.for_distribution();
-            clear_device = model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
+            let detector_changed = model.preferences.nemo_detector != preferences.nemo_detector;
+            clear_device = detector_changed
+                || model.preferences.nemo_llm_enabled != preferences.nemo_llm_enabled
                 || model.preferences.detection_engine != preferences.detection_engine
                 || model.preferences.nemo_llm != preferences.nemo_llm;
             if import.is_some()
@@ -505,6 +507,9 @@ impl State {
                 return Err(Error::Busy);
             }
             preferences.write()?;
+            if detector_changed {
+                model.nemo_cache = None;
+            }
             #[cfg(feature = "local-llm")]
             {
                 unload_assistance = preferences.needs_nemo_model() && !preferences.needs_nemo_llm();
@@ -616,7 +621,7 @@ fn refresh_qwen3(state: &State, generation: u64) {
 }
 
 fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(), Error> {
-    {
+    let use_c11 = {
         let model = state
             .contextual_model
             .lock()
@@ -627,27 +632,32 @@ fn refresh_nemo(state: &State, generation: u64, allow_network: bool) -> Result<(
         if model.nemo_cache.is_some() {
             return Ok(());
         }
-    }
-    let result = model_cache::gliner2(
-        || {
-            let model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            allow_network
-                && model.generation == generation
-                && model_registry::automatic(ModelKind::Gliner2, model.preferences)
-        },
-        |received, total| {
-            let mut model = state
-                .contextual_model
-                .lock()
-                .expect("contextual model mutex");
-            if model.generation == generation {
-                model.nemo_status = ModelStatus::Downloading { received, total };
-            }
-        },
-    );
+        model.preferences.uses_c11()
+    };
+    let result = if use_c11 {
+        model_cache::gliner25_c11()
+    } else {
+        model_cache::gliner2(
+            || {
+                let model = state
+                    .contextual_model
+                    .lock()
+                    .expect("contextual model mutex");
+                allow_network
+                    && model.generation == generation
+                    && model_registry::automatic(ModelKind::Gliner2, model.preferences)
+            },
+            |received, total| {
+                let mut model = state
+                    .contextual_model
+                    .lock()
+                    .expect("contextual model mutex");
+                if model.generation == generation {
+                    model.nemo_status = ModelStatus::Downloading { received, total };
+                }
+            },
+        )
+    };
     let mut model = state
         .contextual_model
         .lock()

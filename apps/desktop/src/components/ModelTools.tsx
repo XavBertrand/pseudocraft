@@ -65,6 +65,8 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
   const contextual = model.contextual;
   const portableS2 = contextual?.s2_portable === true;
   const nemoSelected = contextual?.detection_engine === "nemo";
+  const c11Selected = portableS2 && contextual?.nemo_profile === "experimental_s2"
+    && contextual.nemo_detector === "c11";
   const nemoLlmEnabled = contextual?.nemo_llm_enabled !== false;
   const qwen3Selected = nemoSelected && nemoLlmEnabled && contextual?.nemo_llm === "qwen_3_4b_instruct_2507";
   async function changePreferences(patch: Partial<ModelPreferences>) {
@@ -79,6 +81,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         ...(contextual.provision_tables !== undefined && { provision_tables: contextual.provision_tables }),
         ...(contextual.inference_device !== undefined && { inference_device: contextual.inference_device }),
         ...(contextual.detection_engine !== undefined && { detection_engine: contextual.detection_engine }),
+        ...(contextual.nemo_detector !== undefined && { nemo_detector: contextual.nemo_detector }),
         ...(contextual.nemo_profile !== undefined && { nemo_profile: contextual.nemo_profile }),
         ...(contextual.nemo_llm_enabled !== undefined && { nemo_llm_enabled: contextual.nemo_llm_enabled }),
         ...(contextual.nemo_llm !== undefined && { nemo_llm: contextual.nemo_llm }),
@@ -127,6 +130,16 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             </>}
           </select>
         </label>
+        {portableS2 && contextual.nemo_profile === "experimental_s2" && <>
+          <label>Modèle de détection
+            <select value={contextual.nemo_detector ?? "n0"} onChange={(event) =>
+              void changePreferences({ nemo_detector: event.currentTarget.value === "c11" ? "c11" : "n0" })}>
+              <option value="n0">GLiNER2 N0 (par défaut)</option>
+              <option value="c11">GLiNER2.5 C11 (expérimental)</option>
+            </select>
+          </label>
+          {c11Selected && <p>Pack C11 vérifié requis dans <code>.pseudocraft/models/gliner25-c11/v1</code>. Aucun repli automatique sur N0.</p>}
+        </>}
         {!portableS2 && <label className="settings-checkbox"><input type="checkbox" checked={nemoLlmEnabled}
           onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />
           <span>Activer la validation et la recherche complémentaire avec Qwen</span>
@@ -158,17 +171,17 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           </select>
         </label>}
         </>}
-        {!nemoLlmEnabled && <p>NeMo sans Qwen : détection GLiNER2 et règles locales. Les propositions non validées restent à examiner.</p>}
+        {!nemoLlmEnabled && <p>NeMo sans Qwen : détection {c11Selected ? "GLiNER2.5 C11" : "GLiNER2"} et règles locales. Les propositions non validées restent à examiner.</p>}
         <p>Réglage appliqué aux prochaines analyses. L’analyse peut être annulée ; l’export est bloqué si elle est incomplète.</p>
       </>}
     </fieldset>}
-    {model.nemo && <div aria-label="GLiNER2 pour NeMo">
-      <h3>GLiNER2 pour NeMo</h3>
+    {model.nemo && <div aria-label={c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}>
+      <h3>{c11Selected ? "GLiNER2.5 C11 pour NeMo" : "GLiNER2 pour NeMo"}</h3>
       {nemoSelected && usedDevice(model.nemo_inference_device)}
       <p role="status">{model.nemo.state === "ready" ? "Installé" : model.nemo.state === "loading" || model.nemo.state === "downloading" ? "Préparation locale…" : "Non installé ou à vérifier"}</p>
       {model.nemo.state === "downloading" && <progress aria-label="Téléchargement de GLiNER2" max={model.nemo.total} value={model.nemo.received} />}
-      <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
-        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>
+      {!c11Selected && <button type="button" className="button" disabled={disabled || saving || model.nemo.state === "loading" || model.nemo.state === "downloading"}
+        onClick={() => onImport("gliner2")}>Importer le pack local GLiNER2</button>}
     </div>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>

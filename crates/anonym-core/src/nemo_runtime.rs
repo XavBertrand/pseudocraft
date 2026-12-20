@@ -663,6 +663,81 @@ pub fn analyze_truncated_augmentation_witness(
     )
 }
 
+/// Experimental alternate detector, with the same S2 post-detector policy.
+/// Only call after a locally qualified C11 pack has passed integrity checks.
+#[cfg(feature = "nemo-live-s2")]
+pub fn analyze_c11_s2_cpu(
+    source: &str,
+    models: &NemoModelPaths,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(NemoProgress),
+    mut failure: impl FnMut(NemoFailureContext),
+) -> Result<NemoAnalysis, NemoRuntimeError> {
+    use crate::nemo_c11::{self, C11Failure};
+    let result = nemo_c11::analyze(
+        source,
+        &models.graph_dir,
+        &models.ort_library,
+        cancel,
+        &mut progress,
+    )
+    .map_err(|error| {
+        let (reason, public) = match error {
+            C11Failure::Cancelled => return NemoRuntimeError::Cancelled,
+            C11Failure::InvalidInput => (
+                NemoFailureContext::InvalidProfileOrInput,
+                NemoRuntimeError::InvalidInput,
+            ),
+            C11Failure::OrtInitialization => (
+                NemoFailureContext::OrtInitialization,
+                NemoRuntimeError::ModelUnavailable,
+            ),
+            C11Failure::ModelUnavailable => (
+                NemoFailureContext::OrtExecution,
+                NemoRuntimeError::ModelUnavailable,
+            ),
+            C11Failure::CandidateContract => (
+                NemoFailureContext::CandidateContract,
+                NemoRuntimeError::InvalidOutput,
+            ),
+            C11Failure::OrtExecution => (
+                NemoFailureContext::OrtExecution,
+                NemoRuntimeError::InvalidOutput,
+            ),
+        };
+        failure(reason);
+        public
+    })?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(NemoRuntimeError::Cancelled);
+    }
+    let offsets = source_offsets(source);
+    let entities = map_offsets(source, &offsets, &result.final_entities).inspect_err(|_| {
+        failure(NemoFailureContext::FinalEntityContract);
+    })?;
+    let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
+    ort_session::report_nemo_detection(Some(InferenceBackend::Cpu), None);
+    progress(NemoProgress {
+        stage: NemoStage::Complete,
+        completed: 1,
+        total: Some(1),
+        backend: None,
+        retries: 0,
+        retry_reason: None,
+    });
+    Ok(NemoAnalysis {
+        native_evidence,
+        raw_final_entities: result.final_entities,
+        evidence: result.evidence,
+        entities,
+        windows_examined: result.windows_examined,
+        llm_enabled: false,
+        validation_calls: 0,
+        augmentation_calls: 0,
+        grounding_rejections: result.grounding_rejections,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn analyze_with_completion(
     source: &str,
