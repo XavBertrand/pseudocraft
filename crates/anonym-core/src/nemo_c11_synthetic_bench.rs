@@ -73,6 +73,48 @@ impl InferenceEngine for Replay<'_> {
     }
 }
 
+// Estimate group decisions without counting an occurrence twice or giving
+// overlapping/explicit-selection proposals free confirmations.
+fn rust_group_effort(
+    pending: usize,
+    scopes: &[(bool, BTreeSet<ByteSpan>)],
+) -> (usize, usize, usize) {
+    let mut membership = BTreeMap::<ByteSpan, Vec<usize>>::new();
+    for (index, (_, spans)) in scopes.iter().enumerate() {
+        for span in spans {
+            membership.entry(*span).or_default().push(index);
+        }
+    }
+    let uncovered = pending.saturating_sub(membership.len());
+    let mut lower = uncovered;
+    let mut remaining: BTreeSet<_> = (0..scopes.len()).collect();
+    while let Some(index) = remaining.pop_first() {
+        let mut batch = vec![index];
+        let mut covered = BTreeSet::new();
+        let mut largest = 0;
+        while let Some(index) = batch.pop() {
+            largest = largest.max(scopes[index].1.len());
+            for span in &scopes[index].1 {
+                if covered.insert(*span) {
+                    batch.extend(
+                        membership[span]
+                            .iter()
+                            .filter_map(|&i| remaining.remove(&i).then_some(i)),
+                    );
+                }
+            }
+        }
+        lower += covered.len().div_ceil(largest);
+    }
+    let mut conservative = pending;
+    for (_, spans) in scopes.iter().filter(|(explicit, spans)| {
+        !explicit && spans.iter().all(|span| membership[span].len() == 1)
+    }) {
+        conservative = conservative.saturating_sub(spans.len() - 1);
+    }
+    (uncovered, lower, conservative)
+}
+
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -222,9 +264,21 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
     let mut group_members = BTreeSet::new();
     let mut eligible = BTreeSet::new();
     let mut vetoes = BTreeMap::<String, usize>::new();
+    let mut accepted_scopes = Vec::new();
     for group in groups.iter().flatten() {
         for veto in &group.vetoes {
             *vetoes.entry(format!("group:{veto:?}")).or_default() += 1;
+        }
+        if group.vetoes.is_empty() {
+            let reaches: BTreeSet<_> = group
+                .members
+                .iter()
+                .filter(|member| member.vetoes.is_empty())
+                .map(|member| member.span)
+                .collect();
+            if reaches.len() >= 2 {
+                accepted_scopes.push((group.explicit_selection, reaches));
+            }
         }
         for member in &group.members {
             group_members.insert(member.span);
@@ -267,6 +321,8 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
                 .any(|(d, p)| p.pseudonym.is_some() && overlaps(g.span(), d.span()))
         })
         .count();
+    let (outside_rust_group, rust_lower_bound, rust_conservative) =
+        rust_group_effort(pending.len(), &accepted_scopes);
     let mut metrics = json!({
         "must_abstain_violations":must_abstain,
         "automatic_preserve_violations":gold.iter().filter(|g|g.status=="preserve").filter(|g|report.entities.iter().zip(&plan.proposed).any(|(d,p)|p.pseudonym.is_some() && overlaps(g.span(),d.span()))).count(),
@@ -284,6 +340,11 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
         "saved_owner_options":plan.pending.iter().flat_map(|p| &p.candidates)
             .filter(|candidate|candidate.saved && candidate.compatible).count(),
         "automatic_substitutions":plan.proposed.iter().filter(|p|p.pseudonym.is_some()).count(),
+        "outside_any_rust_proposal":pending.len().saturating_sub(group_members.len()),
+        "supported_rust_group_scopes":accepted_scopes.len(),
+        "outside_eligible_rust_group_scope":outside_rust_group,
+        "rust_only_lower_bound":rust_lower_bound,
+        "rust_only_conservative":rust_conservative,
         "automatic_owner_pairs":pairs(&known,&automatic), "export":null,
     });
     if mixed > 0 {
@@ -295,6 +356,12 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
         metrics["blocked"] = json!(format!("resolve:{error:?}"));
         return metrics;
     }
+    let neutral_masks = report
+        .entities
+        .iter()
+        .filter(|item| report.is_prepared_neutral_mask(item.span()))
+        .count();
+    let guard_additions = report.guard_additions().1;
     let result = match session.rewrite(bytes, report) {
         Ok(result) => result,
         Err(error) => {
@@ -329,6 +396,8 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
         .collect();
     metrics["export"] = json!({
         "restored_exact":reopened.restore(output).plain_text.as_bytes() == bytes,
+        "neutral_masks_before_rewrite":neutral_masks,
+        "guard_additions_after_decisions":guard_additions,
         "protected":sensitive.iter().filter(|g|covered(g.span(),&written)).count(),
         "unprotected_critical":sensitive.iter().filter(|g|g.critical && !covered(g.span(),&written)).count(),
         "preservation_violations":gold.iter().filter(|g|g.status == "preserve" &&
