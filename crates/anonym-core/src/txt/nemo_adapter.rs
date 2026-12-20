@@ -519,6 +519,101 @@ pub(super) fn certified_judicial_role(text: &str, span: ByteSpan) -> bool {
     )
 }
 
+// Institutional language licensed by both its grammatical frame and a
+// complete role or institutional complement. At most one short layout break
+// in the proof; never treat tabular/paragraph adjacency as a sentence.
+fn institutional_prose_fragment(text: &str, span: ByteSpan) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    const G: &str = r"(?:[\x20\u{a0}\u{202f}]{1,3}|\r?\n[\x20\u{a0}\u{202f}]{0,2})";
+    static JUDICIAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+        r"(?i)\b(?:par{G}(?:jugement|ordonnance|arrêt){G})?(?:le|la|du|au){G}(?P<role>juge{G}(?:des{G}enfants|aux{G}affaires{G}familiales))(?:,{G}aux{G}termes{G}de\b|{G}près{G}(?:le|la|du){G}(?P<institution>tribunal|cour)\b|{G}(?:relevait|statuait){G}que\b|{G}de\b)"
+    )).expect("fixed institutional expression")
+    });
+    static COURT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+        r"(?i)\b(?:devant|près|auprès{G}de|greffe{G}de){G}(?:le|la|du){G}(?P<role>tribunal|cour){G}(?:judiciaire|administrati[fv]e?|d['’]appel|de{G}cassation)\b"
+    )).expect("fixed court expression")
+    });
+    static CLERK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(
+        r"(?i)\b(?:assisté[e]?{G}du|avec{G}le){G}(?P<role>greffier|greffière){G}(?:du|de{G}la){G}(?:tribunal|cour)\b"
+    )).expect("fixed clerk expression")
+    });
+    let Some(left) = text.get(..span.start) else {
+        return false;
+    };
+    let Some(right) = text.get(span.end..) else {
+        return false;
+    };
+    let start = left.char_indices().rev().nth(128).map_or(0, |(i, _)| i);
+    let end = span.end
+        + right
+            .char_indices()
+            .nth(128)
+            .map_or(right.len(), |(i, _)| i);
+    let window = &text[start..end];
+    [&*JUDICIAL, &*COURT, &*CLERK].iter().any(|grammar| {
+        grammar.captures_iter(window).any(|caps| {
+            let Some(proof) = caps.get(0) else {
+                return false;
+            };
+            let Some(role) = ["role", "institution"]
+                .into_iter()
+                .filter_map(|name| caps.name(name))
+                .find(|range| {
+                    start + range.start() <= span.start && span.end <= start + range.end()
+                })
+            else {
+                return false;
+            };
+            let proof_start = start + proof.start();
+            let role_start = start + role.start();
+            let role_end = start + role.end();
+            if span.start < role_start
+                || role_end < span.end
+                || proof.as_str().matches('\n').count() > 1
+            {
+                return false;
+            }
+            let prefix = text[..proof_start].trim_end();
+            let prior = prefix.rsplit(['\r', '\n']).next().unwrap_or("");
+            if ["nom :", "nom:", "identité :", "identité:"]
+                .iter()
+                .any(|field| prior.to_lowercase().ends_with(field))
+            {
+                return false;
+            }
+            if let Some(token) = prior.split_whitespace().next_back() {
+                let buffer = format!("{token} ");
+                if person_title_end(&buffer) == Some(buffer.len()) {
+                    return false;
+                }
+            }
+            // "de" alone is not a predicate; only the document-introduction
+            // frame licenses it as a following complement to this institution.
+            let following = &window[role.end()..proof.end()];
+            let norm = |s: &str| {
+                s.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            };
+            if norm(following) == "de" {
+                let frame = norm(&window[proof.start()..role.start()]);
+                if !["par jugement ", "par ordonnance ", "par arrêt "]
+                    .iter()
+                    .any(|v| frame.starts_with(v))
+                {
+                    return false;
+                }
+            }
+            true
+        })
+    })
+}
+
 // These are grammatical proofs for *this occurrence*, not words to
 // blacklist. Only the exact nominal fallback is eligible; an independently
 // protected range, an identifier, or a mixed range cannot be released here.
@@ -555,6 +650,9 @@ pub(super) fn contextual_prose_fragment(text: &str, span: ByteSpan) -> bool {
     let local = &text[local_start..span.end + right];
     let start = span.start - local_start;
     let end = span.end - local_start;
+    if institutional_prose_fragment(text, span) {
+        return true;
+    }
     if ROLE_FRAGMENT.captures_iter(local).any(|caps| {
         caps.name("role").is_some_and(|role| {
             role.start() <= start
@@ -599,6 +697,24 @@ pub(super) fn contextual_prose_fragment(text: &str, span: ByteSpan) -> bool {
             | "greffière" => next == "de" || next == "du" || tail.starts_with([',', ';', '.']),
             _ => false,
         };
+    }
+    // A determiner preceding a lowercase role with an independent lexical
+    // proof, within a grammatical clause. Do not treat Le in Le Juge as one.
+    if matches!(value, "le" | "la" | "les")
+        && matches!(prev, "saisir" | "consulter" | "interroger" | "entendre")
+        && !next.is_empty()
+    {
+        let start = span.end + after.len() - tail.len();
+        if generic_role_surface(
+            text,
+            ByteSpan {
+                start,
+                end: start + next.len(),
+            },
+            Category::Person,
+        ) {
+            return true;
+        }
     }
     if prev == "que"
         && matches!(
@@ -1366,6 +1482,103 @@ mod tests {
         assert!(!output.contains("Léonie Familiales"));
         assert!(!output.contains("Familiales a confirmé"));
         assert_eq!(result.restore(output).plain_text.as_bytes(), input);
+    }
+
+    #[test]
+    fn s2_institutional_roles_accept_only_contextual_layout_breaks() {
+        for (text, value, preserve) in [
+            (
+                "le Juge aux affaires\nfamiliales, aux termes de laquelle",
+                "familiales",
+                true,
+            ),
+            (
+                "le Juge\r\naux Affaires Familiales près le Tribunal judiciaire",
+                "Affaires",
+                true,
+            ),
+            (
+                "le Juge\naux Affaires Familiales près le Tribunal judiciaire",
+                "Tribunal",
+                true,
+            ),
+            (
+                "Le juge aux affaires familiales relevait que la demande était liée.",
+                "juge aux affaires familiales",
+                true,
+            ),
+            (
+                "Par jugement du Juge aux affaires familiales de Montfaucon",
+                "Juge",
+                true,
+            ),
+            ("Elle a comparu devant la Cour d’appel.", "Cour", true),
+            (
+                "Elle est assistée du Greffier du tribunal.",
+                "Greffier",
+                true,
+            ),
+            ("Mme Lucie Greffier statue.", "Greffier", false),
+            ("Monsieur Le Juge répond.", "Le Juge", false),
+            ("Madame Cour répond.", "Cour", false),
+            (
+                "Monsieur\nLe Juge aux affaires familiales relevait que…",
+                "Juge",
+                false,
+            ),
+            (
+                "Nom : Le Juge aux affaires familiales relevait que…",
+                "Juge",
+                false,
+            ),
+            ("Il peut saisir le juge.", "le", true),
+            ("Il peut consulter Le Juge.", "Le", false),
+            (
+                "le Juge aux affaires\n\nfamiliales, aux termes de laquelle",
+                "familiales",
+                false,
+            ),
+            (
+                "le Juge\taux Affaires Familiales près le Tribunal",
+                "Familiales",
+                false,
+            ),
+            (
+                "M. Le Juge aux affaires familiales relevait que…",
+                "Juge",
+                false,
+            ),
+            (
+                "Le Juge aux affaires familiales de Terval signe.",
+                "Juge",
+                false,
+            ),
+            (
+                "devant la Cour d’appel, Mme Léonie Cour a répondu.",
+                "Léonie Cour",
+                false,
+            ),
+        ] {
+            let mut observed = entity(text, value, "person_name");
+            observed.source = "fallback".to_owned();
+            let report = TxtSession::with_seed([42; 32])
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![observed],
+                    })),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations()[0].disposition
+                    == NemoDisposition::PreservedGenericNominalRole,
+                preserve,
+                "{value}: {text}"
+            );
+        }
     }
 
     #[test]
