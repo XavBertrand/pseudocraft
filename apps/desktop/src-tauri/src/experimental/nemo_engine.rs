@@ -57,6 +57,8 @@ pub(super) fn inspect(
             ort_library: runtime_path(&binary_assets()?),
             qwen,
         };
+        #[cfg(feature = "s2-portable")]
+        let c11_review_evidence = Cell::new(None);
         let last_progress = Cell::new(None);
         let diagnostic = Cell::new(None);
         let draft = inspect(&mut Engine {
@@ -66,6 +68,8 @@ pub(super) fn inspect(
             profile,
             #[cfg(feature = "s2-portable")]
             use_c11: preferences.uses_c11(),
+            #[cfg(feature = "s2-portable")]
+            c11_review_evidence: &c11_review_evidence,
             llm,
             detection_device: state.nemo_detection_device(),
             cancel: job.cancellation(),
@@ -102,6 +106,14 @@ pub(super) fn inspect(
         if state.model_generation() != generation {
             return Err(Error::NemoAnalysisIncomplete);
         }
+        #[cfg(feature = "s2-portable")]
+        let draft = {
+            let mut draft = draft;
+            if let Some(evidence) = c11_review_evidence.into_inner() {
+                draft.set_c11_review_evidence(evidence);
+            }
+            draft
+        };
         Ok(draft)
     } else {
         match state.status() {
@@ -132,6 +144,8 @@ struct Engine<'a, F> {
     profile: NemoProfile,
     #[cfg(feature = "s2-portable")]
     use_c11: bool,
+    #[cfg(feature = "s2-portable")]
+    c11_review_evidence: &'a Cell<Option<anonym_core::c11_trace::C11NominalLedger>>,
     llm: Option<NemoLlmProfile>,
     detection_device: anonym_core::inference::device::DevicePreference,
     cancel: &'a AtomicBool,
@@ -156,16 +170,19 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
         #[cfg(feature = "s2-portable")]
         if self.profile == NemoProfile::ExperimentalS2 {
             if self.use_c11 {
-                return finish_native_analysis(
-                    self.profile,
-                    nemo_runtime::analyze_c11_s2_cpu(
-                        source,
-                        &self.models,
-                        self.cancel,
-                        &mut self.progress,
-                        failure,
-                    ),
-                );
+                let result = nemo_runtime::analyze_c11_s2_cpu(
+                    source,
+                    &self.models,
+                    self.cancel,
+                    &mut self.progress,
+                    failure,
+                )
+                .map(|mut analysis| {
+                    self.c11_review_evidence
+                        .set(analysis.take_c11_nominal_hypotheses());
+                    analysis
+                });
+                return finish_native_analysis(self.profile, result);
             }
             return finish_native_analysis(
                 self.profile,

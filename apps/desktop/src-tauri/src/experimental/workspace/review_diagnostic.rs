@@ -46,10 +46,53 @@ fn disposition_key(disposition: NemoDisposition) -> &'static str {
     }
 }
 
+#[cfg(feature = "s2-portable")]
+#[derive(Serialize)]
+struct C11Summary {
+    windows: usize,
+    nominal_observations_before_projection: usize,
+    invalid_observations: usize,
+    retained_rows: usize,
+    duplicate_observations_in_retained_rows: usize,
+    retention_limit_reached: bool,
+    rows_by_label_and_projection:
+        BTreeMap<anonym_core::c11_trace::NominalLabel, BTreeMap<&'static str, usize>>,
+}
+
+#[cfg(feature = "s2-portable")]
+fn c11_counts(ledger: &anonym_core::c11_trace::C11NominalLedger) -> C11Summary {
+    use anonym_core::c11_trace::NominalProjection::*;
+    let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
+    for row in &ledger.hypotheses {
+        let outcome = match row.projection {
+            SameLabelAndSpan => "same_label_and_span",
+            PersonNameAtSameSpan => "person_name_at_same_span",
+            NoExactNominalProjection => "no_exact_nominal_projection",
+        };
+        *counts
+            .entry(row.label)
+            .or_default()
+            .entry(outcome)
+            .or_default() += 1;
+    }
+    C11Summary {
+        windows: ledger.window_count,
+        nominal_observations_before_projection: ledger.observations,
+        invalid_observations: ledger.invalid_observations,
+        retained_rows: ledger.hypotheses.len(),
+        duplicate_observations_in_retained_rows: ledger.duplicate_observations_in_retained_rows,
+        retention_limit_reached: ledger.row_limit_reached,
+        rows_by_label_and_projection: counts,
+    }
+}
+
 #[derive(Serialize)]
 struct Summary<'a> {
     schema: u8,
     scope: &'static str,
+    #[cfg(feature = "s2-portable")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    c11_before_s2: Option<C11Summary>,
     final_product_observations_by_label_and_disposition:
         BTreeMap<&'a str, BTreeMap<&'static str, usize>>,
     rust_initial_review_rows: usize,
@@ -84,6 +127,8 @@ fn summary<'a>(
     Summary {
         schema: 1,
         scope: "rust_initial_review_before_user_edits",
+        #[cfg(feature = "s2-portable")]
+        c11_before_s2: None,
         final_product_observations_by_label_and_disposition: counts,
         rust_initial_review_rows: report.identifier_reviews().len(),
         rust_initial_automatic_rows: report.entities.len(),
@@ -115,7 +160,13 @@ impl Workspace {
         let groups = grouped_review(&operation.draft, &operation.plan)?;
         let queries =
             serde_json::from_str::<Vec<String>>(QUERY_LABELS).map_err(|_| Error::Integrity)?;
-        serde_json::to_vec_pretty(&summary(report, &queries, &groups)).map_err(|_| Error::Integrity)
+        let result = summary(report, &queries, &groups);
+        #[cfg(feature = "s2-portable")]
+        let result = Summary {
+            c11_before_s2: operation.draft.c11_review_evidence().map(c11_counts),
+            ..result
+        };
+        serde_json::to_vec_pretty(&result).map_err(|_| Error::Integrity)
     }
 }
 

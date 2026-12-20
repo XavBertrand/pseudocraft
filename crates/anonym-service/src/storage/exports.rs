@@ -169,11 +169,24 @@ pub struct TxtDraft {
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
     preview_digest: Option<[u8; 32]>,
+    // Ephemeral: never included in an export or a stored review.
+    #[cfg(feature = "c11-review-evidence")]
+    c11_review_evidence: Option<Arc<anonym_core::c11_trace::C11NominalLedger>>,
     #[cfg(any(windows, all(test, target_os = "linux")))]
     review_snapshot: Option<Arc<review_snapshot::ReviewSnapshot>>,
 }
 
 impl TxtDraft {
+    #[cfg(feature = "c11-review-evidence")]
+    pub fn set_c11_review_evidence(&mut self, evidence: anonym_core::c11_trace::C11NominalLedger) {
+        self.c11_review_evidence = Some(Arc::new(evidence));
+    }
+
+    #[cfg(feature = "c11-review-evidence")]
+    pub fn c11_review_evidence(&self) -> Option<&anonym_core::c11_trace::C11NominalLedger> {
+        self.c11_review_evidence.as_deref()
+    }
+
     #[cfg(not(any(windows, all(test, target_os = "linux"))))]
     pub fn record_review(
         &mut self,
@@ -590,6 +603,8 @@ impl TxtInspection {
             input: Arc::new(bytes),
             report,
             preview_digest: None,
+            #[cfg(feature = "c11-review-evidence")]
+            c11_review_evidence: None,
             #[cfg(any(windows, all(test, target_os = "linux")))]
             review_snapshot: None,
         })

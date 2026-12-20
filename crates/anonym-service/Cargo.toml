@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [features]
 s2-storage = []
+c11-review-evidence = ["anonym-core/nemo-c11"]
 pdf-compat-research = ["ocr-preview"]
 native-test-support = []
 neural-replay = ["anonym-core/nemo-replay"]

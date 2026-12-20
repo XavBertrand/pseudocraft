@@ -348,6 +348,8 @@ impl Store {
             )),
             report,
             preview_digest: None,
+            #[cfg(feature = "c11-review-evidence")]
+            c11_review_evidence: None,
             review_snapshot: None,
         };
         Ok((

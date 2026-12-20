@@ -220,6 +220,11 @@ impl NemoAnalysis {
         self.c11_nominal_hypotheses.as_ref()
     }
 
+    /// Transfer the ephemeral ledger without cloning or persisting it.
+    pub fn take_c11_nominal_hypotheses(&mut self) -> Option<crate::c11_trace::C11NominalLedger> {
+        self.c11_nominal_hypotheses.take()
+    }
+
     /// Explicit local-only JSON encoding; never logs or persists automatically.
     /// Contains geometry and scores and should be treated as confidential.
     pub fn encode_local_c11_nominal_diagnostic(&self) -> serde_json::Result<Option<Vec<u8>>> {
