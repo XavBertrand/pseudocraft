@@ -24,6 +24,8 @@ KIT = {
 }
 BUCKETS = (64, 128, 256)
 BASE8 = "person organization_name email phone_number address date_of_birth iban employee_id".split()
+ENCODER_QV = r"encoder\..*\.(?:query|value|query_proj|value_proj|q_proj|v_proj)"
+C11_PEFT_SUFFIXES = {"query_proj", "value_proj"}
 
 
 def require(ok, message):
@@ -46,6 +48,42 @@ def write(path, value):
 
 def pin(path, digest, what):
     require(path.is_file() and not path.is_symlink() and sha(path) == digest, what)
+
+
+def lora_targets(cfg):
+    for field, expected in (("peft_type", "LORA"), ("r", 4), ("lora_alpha", 8), ("bias", "none")):
+        require(type(cfg.get(field)) is type(expected) and cfg[field] == expected, f"C11 : {field} non conforme")
+    require(not cfg.get("modules_to_save"), "C11 : modules_to_save non autorisé")
+    modules = cfg.get("target_modules")
+    require(isinstance(modules, list) and modules and all(isinstance(m, str) for m in modules)
+            and len(set(modules)) == len(modules), "C11 : liste target_modules invalide")
+    targets = set(modules)
+    require(targets == C11_PEFT_SUFFIXES or all(re.fullmatch(ENCODER_QV, m) for m in targets),
+            "C11 : target_modules hors projections Q/V attendues")
+    return targets
+
+
+def validate_lora_keys(targets, keys):
+    # PEFT may save only unique suffixes. The actual tensor names still carry
+    # the complete module paths and must prove that no head was adapted.
+    prefix = "base_model.model."
+    by_module = {}
+    for key in keys:
+        module, separator, side = key.removeprefix(prefix).rpartition(".lora_")
+        require(key.startswith(prefix) and separator and side in {"A.weight", "B.weight"}
+                and re.fullmatch(ENCODER_QV, module), "C11 : tenseur LoRA hors encodeur Q/V")
+        by_module.setdefault(module, set()).add(side)
+    require(by_module and all(sides == {"A.weight", "B.weight"} for sides in by_module.values()),
+            "C11 : paire de tenseurs LoRA A/B manquante")
+    if targets == C11_PEFT_SUFFIXES:
+        by_parent = {}
+        for module in by_module:
+            parent, suffix = module.rsplit(".", 1)
+            by_parent.setdefault(parent, set()).add(suffix)
+        require(all(suffixes == targets for suffixes in by_parent.values()),
+                "C11 : paire de projections query_proj/value_proj manquante ou inattendue")
+    else:
+        require(set(by_module) == targets, "C11 : cibles PEFT et tenseurs LoRA divergents")
 
 
 def source_adapter(run):
@@ -73,13 +111,10 @@ def source_adapter(run):
     for name, info in record["files"].items():
         pin(adapter / name, info["sha256"], "fichier C11 non conforme")
         require((adapter / name).stat().st_size == info["bytes"], "taille C11 non conforme")
-    cfg = read(adapter / "adapter_config.json")
-    modules = cfg.get("target_modules")
-    pattern = r"encoder\..*\.(?:query|value|query_proj|value_proj|q_proj|v_proj)"
-    require(cfg.get("peft_type") == "LORA" and cfg.get("r") == 4 and cfg.get("lora_alpha") == 8
-            and cfg.get("bias") == "none" and not cfg.get("modules_to_save")
-            and isinstance(modules, list) and modules
-            and all(isinstance(m, str) and re.fullmatch(pattern, m) for m in modules), "contrat LoRA C11 invalide")
+    targets = lora_targets(read(adapter / "adapter_config.json"))
+    from safetensors import safe_open
+    with safe_open(str(adapter / "adapter_model.safetensors"), framework="pt", device="cpu") as weights:
+        validate_lora_keys(targets, weights.keys())
     return adapter, manifest, step
 
 
