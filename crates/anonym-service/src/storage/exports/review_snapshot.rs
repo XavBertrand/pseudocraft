@@ -402,6 +402,40 @@ mod tests {
     };
 
     #[test]
+    fn oversized_native_ledger_does_not_displace_functional_product_rows() {
+        struct NoModel;
+        impl InferenceEngine for NoModel {
+            fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+                Ok(vec![])
+            }
+        }
+        let session = TxtSession::new().unwrap();
+        let report = session
+            .detect(b"Contact: test@example.invalid", &mut NoModel)
+            .unwrap();
+        let basis = ReviewBasis::capture(&report).unwrap();
+        let mut wire = serde_json::to_value(&basis).unwrap();
+        wire["nemo_native_evidence"] =
+            serde_json::json!({"availability":"complete","observations":[]});
+        wire["functional_review_evidence"] = serde_json::json!({
+            "availability":"complete","data":{"product":[],"family_attributions":[]}
+        });
+        let basis: ReviewBasis = serde_json::from_value(wire).unwrap();
+        let protected = seal_with_evidence_fallback(&basis, |candidate| {
+            let value = serde_json::to_value(candidate).unwrap();
+            Ok((value["nemo_native_evidence"]["availability"] == "omitted")
+                .then(|| serde_json::to_vec(&value).unwrap()))
+        })
+        .unwrap()
+        .unwrap();
+        let retained: ReviewBasis = serde_json::from_slice(&protected).unwrap();
+        assert_eq!(
+            retained.persisted_functional_availability(),
+            anonym_core::txt::ReviewEvidenceAvailability::Complete,
+        );
+    }
+
+    #[test]
     fn optional_ledger_and_even_omission_marker_never_displace_a_valid_snapshot() {
         struct NoModel;
         impl InferenceEngine for NoModel {

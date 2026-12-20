@@ -1542,6 +1542,14 @@ mod tests {
             .map(|id| id.canonical.as_str())
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(short_owners, ["abel varmont"].into_iter().collect());
+        // The actual automatic proof (not merely the protection itself)
+        // survives the protected snapshot DTO. No detector runs on restore.
+        let basis = super::super::ReviewBasis::capture(&report).unwrap();
+        let sealed_shape = serde_json::to_vec(&basis).unwrap();
+        let basis: super::super::ReviewBasis = serde_json::from_slice(&sealed_shape).unwrap();
+        let reopened = basis.restore(fixture.text.as_bytes(), &session, &session).unwrap();
+        assert_eq!(reopened.family_attribution_proofs(), report.family_attribution_proofs());
+
         assert_round_trip(&fixture, &mut session, report);
     }
 
