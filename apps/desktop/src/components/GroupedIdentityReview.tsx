@@ -4,16 +4,15 @@ import type { GroupedReview, ManualSpan, SuggestedReviewAlias } from "../types/w
 
 type Range = Pick<ManualSpan, "start" | "end">;
 type Visible = { before: string; mention: string; after: string };
-type Props = {
-  groups: GroupedReview[];
+export type InlineProposalActions = {
   disabled: boolean;
   canUse(span: Range): boolean;
   context(span: Range): Visible;
   focus(span: Range): void;
   prepare(group: number, spans: Range[], detached: boolean, expectedAlias?: string): Promise<SuggestedReviewAlias>;
-  undo?(): void;
   english: boolean;
 };
+type Props = InlineProposalActions & { groups: GroupedReview[]; undo?(): void };
 
 const key = (span: Range) => span.start + ":" + span.end;
 const messages: Record<string, [string, string]> = {
@@ -48,8 +47,13 @@ export function GroupedIdentityReview(props: Props) {
   </section>;
 }
 
-function Candidate({ group, disabled, canUse, context, focus, prepare, english, open, onToggle }:
-  Props & { group: GroupedReview; open: boolean; onToggle(): void }) {
+export function InlineIdentityProposal(props: InlineProposalActions & { group: GroupedReview }) {
+  const [open, setOpen] = useState(false);
+  return <Candidate {...props} open={open} onToggle={() => setOpen(current => !current)} inline />;
+}
+
+function Candidate({ group, disabled, canUse, context, focus, prepare, english, open, onToggle, inline }:
+  InlineProposalActions & { group: GroupedReview; open: boolean; onToggle(): void; inline?: boolean }) {
   const [excluded, setExcluded] = useState<string[]>([]);
   const [included, setIncluded] = useState<string[]>([]);
   const [alias, setAlias] = useState<{ scope: string; value: SuggestedReviewAlias }>();
@@ -103,15 +107,15 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
     void act(kept, false);
   });
 
-  return <article className="review-card" data-identity-group={group.id}>
+  return <article className={inline ? "identity-inline-proposal" : "review-card"} data-identity-group={group.id}>
     <button type="button" className="button" data-group-toggle disabled={disabled || pending}
       aria-expanded={open} onClick={onToggle}>
-      {Array.from(variants)[0]} · {group.members.length} {tr("occurrences", "occurrences")} · {variants.size} {tr("graphies", "spellings")}
+      {inline ? tr("Groupe à vérifier", "Review proposal") : Array.from(variants)[0]} · {group.members.length} {tr("occurrences", "occurrences")} · {variants.size} {tr("graphies", "spellings")}
     </button>
     <p>{eligible ? tr("Identité plausible, à confirmer", "Plausible identity, confirmation required")
       : tr("Identité ambiguë : traiter les occurrences séparément", "Ambiguous identity: review occurrences separately")}</p>
-    {group.explicitSelection && <p>{tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
-    {group.vetoes.length > 0 && <p role="status">{reasons(group.vetoes)}</p>}
+    {group.explicitSelection && (open || !inline) && <p>{tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
+    {group.vetoes.length > 0 && (open || !inline) && <p role="status">{reasons(group.vetoes)}</p>}
     {open && <>
       <p data-group-count={group.members.length}>{possible.length} {tr("encore en attente", "still pending")} · {kept.length} {tr("sélectionnées", "selected")}</p>
       <ol data-group-context-scroll tabIndex={0}

@@ -837,7 +837,9 @@ impl Workspace {
         expected_alias: Option<&str>,
     ) -> Result<anonym_core::txt::SuggestedReviewAlias, Error> {
         let operation = self.operation(selection, token)?;
-        if operation.approved.is_some() {
+        if operation.approved.is_some()
+            || self.store()?.case(&selection.case_id)?.active_revision != operation.revision_id
+        {
             return Err(Error::ReviewExpired);
         }
         let groups = grouped_review(&operation.draft, &operation.plan)?;

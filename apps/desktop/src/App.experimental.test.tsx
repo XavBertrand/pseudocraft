@@ -2246,3 +2246,96 @@ describe("NeMo desktop entry", () => {
     expect(service.approve).not.toHaveBeenCalled();
   });
 });
+
+describe("Rust-proposed identity groups in the production review map", () => {
+  const name = "Édith Verna";
+  const sample = ["a signé", "a confirmé", "a répondu"].map(action => name + " " + action + ".").join("\r\n");
+  const spans = Array.from(sample.matchAll(/Édith Verna/g), result => {
+    const start = new TextEncoder().encode(sample.slice(0, result.index)).length;
+    return { start, end: start + new TextEncoder().encode(name).length };
+  });
+  const groupedDraft: CaseReview = {
+    ...draft, token: "group-review-token", detectionEngine: "nemo", text: sample, entities: [],
+    identifierReviews: spans.map(span => ({ ...span, category: "person", reason: "ambiguous_identity", candidates: [] })),
+    groupedReview: [{ id: 8, kind: "person", vetoes: [], members: spans.map(span => ({ span, vetoes: [] })) }],
+  };
+
+  async function setup(current = groupedDraft) {
+    const service = backend();
+    vi.mocked(service.pickDocument).mockResolvedValue(reviewResult(current));
+    service.prepareReview = vi.fn(async (_selection, _token, edits: ReviewEdits) => ({
+      prepared: { stamp: "fictive-preparation", replacements: (edits.mapping ?? []).map(edit =>
+        ({ ...edit.span, category: "person" as const, replacement: "Agnès Martin" })) },
+    }));
+    service.suggestGroupAlias = vi.fn(async () => ({ alias: "Agnès Martin", rendered: "Agnès Martin" }));
+    await openFirst(service);
+    fireEvent.click(button(/Glisser un fichier TXT/));
+    await screen.findByRole("main", { name: "Vérifier le document" });
+    return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
+  }
+
+  it("uses the current case token, links only selected members in one update, and undoes both", async () => {
+    const { service, map } = await setup();
+    expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions individuelles/)).toBeTruthy();
+    fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
+    const proposal = within(map.getByRole("article"));
+    expect(proposal.getAllByRole("blockquote")).toHaveLength(3);
+    await proposal.findByText("Agnès Martin");
+    expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans, false, [], undefined);
+    expect(service.approve).not.toHaveBeenCalled();
+    fireEvent.click(proposal.getAllByRole("checkbox")[2]);
+    await proposal.findByText("Agnès Martin");
+    fireEvent.click(proposal.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    const target = { kind: "replacement", anchor: spans[0], generation: 1, alias: "Agnès Martin" };
+    await waitFor(() => expect(service.prepareReview).toHaveBeenLastCalledWith(selection, groupedDraft.token, {
+      excluded: [], added: [],
+      mapping: spans.slice(0, 2).map(span => ({ span, target })),
+      decisions: [{ action: "separate" }, { action: "separate" }, { action: "automatic" }],
+    }));
+    expect(service.suggestGroupAlias).toHaveBeenLastCalledWith(selection, groupedDraft.token, 8, spans.slice(0, 2), false, [], "Agnès Martin");
+    expect(map.getByRole("button", { name: /À décider \(1\)/ })).toBeTruthy();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    fireEvent.click(map.getByRole("button", { name: "Annuler l’action" }));
+    expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].mapping).toBeUndefined());
+  });
+
+  it("starts explicit selection empty, excludes a vetoed member and applies nothing when Rust rejects confirmation", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({ ...groupedDraft, groupedReview: [{
+      ...group, explicitSelection: true,
+      members: group.members.map((member, index) => index === 2 ? { ...member, vetoes: ["CompetingDecision"] } : member),
+    }] });
+    fireEvent.click(map.getByRole("button", { name: /^Groupe à vérifier/ }));
+    const proposal = within(map.getByRole("article"));
+    const members = proposal.getAllByRole<HTMLInputElement>("checkbox");
+    expect(members.every(member => !member.checked)).toBe(true);
+    expect(members[2].disabled).toBe(true);
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+
+    fireEvent.click(members[0]); fireEvent.click(members[1]);
+    fireEvent.click(proposal.getByRole("button", { name: "Voir le pseudonyme proposé" }));
+    await proposal.findByText("Agnès Martin");
+    vi.mocked(service.suggestGroupAlias!).mockRejectedValueOnce("review_expired");
+    fireEvent.click(proposal.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+    await proposal.findByRole("alert");
+    expect(map.getByRole("button", { name: /À décider \(3\)/ })).toBeTruthy();
+    expect(service.exportFile).not.toHaveBeenCalled();
+    expect(vi.mocked(service.prepareReview!).mock.calls.every(([, , edit]) => !edit.mapping?.length)).toBe(true);
+  });
+
+  it("reports competing proposal mentions once and never proposes a globally-vetoed group", async () => {
+    const group = groupedDraft.groupedReview![0];
+    const { service, map } = await setup({ ...groupedDraft, groupedReview: [
+      group,
+      { ...group, id: 9, members: group.members.slice(1) },
+      { ...group, id: 10, vetoes: ["ExplicitCoordination"] },
+    ] });
+    expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions individuelles/)).toBeTruthy();
+    const card = map.getAllByRole("article").find(item => item.getAttribute("data-identity-group") === "10")!;
+    expect(card).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: /^Groupe à vérifier/ }));
+    expect(within(card).getAllByRole<HTMLInputElement>("checkbox").every(control => control.disabled)).toBe(true);
+    expect(service.suggestGroupAlias).not.toHaveBeenCalled();
+  });
+});

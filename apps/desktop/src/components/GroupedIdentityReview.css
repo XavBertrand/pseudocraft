@@ -1,3 +1,6 @@
+.identity-field-replacement .identity-inline-proposal { width: 100%; min-width: 0; padding: .2rem 0; }
+.identity-inline-proposal button { white-space: normal; }
+.identity-inline-proposal [data-group-context-scroll] { max-height: min(20rem, 38vh); }
 [data-grouped-review] { display: grid; gap: .55rem; margin-block-end: 1rem; }
 [data-identity-group] { display: grid; gap: .35rem; padding: .6rem .8rem; }
 [data-identity-group] p { margin: .2rem 0; }

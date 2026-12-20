@@ -2053,3 +2053,109 @@ fn seed_native_historical_restore_probe() {
         "source": original, "exports": exports, "scenario": scenario
     })).unwrap()).unwrap();
 }
+
+#[test]
+fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
+    use anonym_core::inference::{NemoEntity, NemoOutput, NemoProfile};
+
+    const NAME: &str = "Édith Verna";
+    const SOURCE: &str = "Édith Verna signe.\r\nÉdith Verna confirme.\r\nÉdith Verna répond.\r\n";
+    struct GroupFixture;
+
+    impl InferenceEngine for GroupFixture {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            Err(InferenceError::InvalidInput)
+        }
+
+        fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: text
+                    .match_indices(NAME)
+                    .map(|(start, name)| NemoEntity {
+                        start,
+                        end: start + name.len(),
+                        label: "person_name".into(),
+                        source: "fallback".into(),
+                        score: Some(0.9),
+                    })
+                    .collect(),
+            }))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("cases.sqlite3");
+    let source = root.path().join("group-source.txt");
+    fs::write(&source, SOURCE).unwrap();
+    let mut workspace = open(&database);
+    let case = workspace.create("Dossier fictif").unwrap();
+    let scope = &case.selection;
+    let review = import_document(&mut workspace, scope, &source, &mut GroupFixture).unwrap();
+    assert_eq!(review.identifier_reviews.len(), 3);
+    let proposal = &review.grouped_review[0];
+    assert!(proposal.vetoes.is_empty());
+    assert_eq!(proposal.members.len(), 3);
+    let spans: Vec<_> = proposal.members.iter().map(|member| member.span).collect();
+    let preview = workspace
+        .suggest_group_alias(scope, &review.token, proposal.id, &spans[..2], false, &[], None)
+        .unwrap();
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope, &review.token, proposal.id, &spans[1..], false, &[], Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope, "stale-token", proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    let confirmed = workspace
+        .suggest_group_alias(
+            scope, &review.token, proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+        )
+        .unwrap();
+    assert_eq!(confirmed.alias, preview.alias);
+    assert_eq!(confirmed.rendered, preview.rendered);
+    assert!(matches!(
+        workspace.suggest_group_alias(
+            scope, &review.token, proposal.id, &spans[..2], false, &[], Some(&preview.alias)
+        ),
+        Err(Error::ReviewExpired)
+    ));
+    assert_eq!(workspace.snapshot(scope).unwrap().mapping_count, 0);
+    assert_eq!(workspace.review(scope, Some(&review.token)).unwrap().unwrap().identifier_reviews.len(), 3);
+
+    // Mirror one front-end group confirmation, then decide separately about
+    // the third member. The unselected span gets no target from that group.
+    let target = MappingTarget::Replacement {
+        anchor: spans[0],
+        generation: 1,
+        alias: Some(confirmed.alias),
+    };
+    let edits = ReviewEdits {
+        decisions: vec![ReviewDecision::Separate; 3],
+        mapping: spans[..2]
+            .iter()
+            .map(|span| MappingEdit { span: *span, target: target.clone() })
+            .collect(),
+        ..ReviewEdits::default()
+    };
+    let approved = workspace.approve(scope, &review.token, edits).unwrap();
+    assert_eq!(approved.substitutions, 3);
+    assert!(!approved.text.contains(NAME));
+    assert_eq!(approved.text.matches(&confirmed.rendered).count(), 2);
+
+    let operation = workspace.export(scope, &review.token, root.path(), "group-output.txt").unwrap();
+    let revision_id = operation.details.unwrap().revision_id;
+    drop(workspace);
+    let mut workspace = open(&database);
+    let reopened_case = workspace.open(Some(scope.case_id.clone())).unwrap().unwrap();
+    let output = fs::read_to_string(root.path().join("group-output.txt")).unwrap();
+    let restore = RestoreTarget { revision_id, operation_id: Some(operation.id) };
+    assert_eq!(workspace.restore(&reopened_case.selection, &restore, &output).unwrap().plain_text.as_bytes(), SOURCE.as_bytes());
+}

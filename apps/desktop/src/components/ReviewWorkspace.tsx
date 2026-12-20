@@ -197,7 +197,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, onSuggestGroupAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -221,6 +221,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   validatorEnabled?: boolean;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onSaveDiagnostic?(): Promise<boolean>;
+  onSuggestGroupAlias?(groupId: number, spans: Range[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -338,6 +339,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
       }) };
   }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural]);
+  // The token is validated by Rust; this scope also detects edits made locally
+  // while a proposal was awaiting its asynchronous reply.
+  const proposalScope = useRef<{ token: string; edits: ReviewEdits; open: boolean } | null>(null);
+  useLayoutEffect(() => {
+    proposalScope.current = { token: draft.token, edits, open: !approved && !workBusy };
+    return () => { proposalScope.current = null; };
+  }, [draft.token, edits, approved, workBusy]);
   const [preparation, setPreparation] = useState<{
     edits: ReviewEdits; result?: ReviewPreparation; error?: unknown;
   }>();
@@ -566,6 +574,56 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setDecisions(next);
     setIndex(undefined);
   }
+  const groupRows = new Map(mapRows.filter(row => row.status === "pending" && row.decision
+    && row.canLink && !row.unassigned && !row.target && !structural.replaced.has(row.key)
+    && !structural.types.has(row.key)).map(row => [row.key, row]));
+  function canUseGroupSpan(span: Range) { return groupRows.has(spanKey(span)); }
+  function groupContext(span: Range) {
+    const start = offsets.units[span.start], end = offsets.units[span.end];
+    if (start === undefined || end === undefined || end <= start
+      || offsets.bytes[start] !== span.start + 1 || offsets.bytes[end] !== span.end + 1) {
+      return { before: "", mention: "", after: "" };
+    }
+    return {
+      before: draft.text.slice(Math.max(0, start - 100), start), mention: draft.text.slice(start, end),
+      after: draft.text.slice(end, end + 100),
+    };
+  }
+  async function suggestGroup(groupId: number, spans: Range[], detached: boolean, expectedAlias?: string) {
+    const scope = proposalScope.current;
+    const group = draft.groupedReview?.find(group => group.id === groupId);
+    const rows = spans.map(span => groupRows.get(spanKey(span)));
+    if (!onSuggestGroupAlias || busy || suggestActive.current || !scope?.open || scope.edits !== edits
+      || !group || group.vetoes.length !== 0 || (detached && group.explicitSelection)
+      || spans.length < (detached ? 1 : 2) || (detached && spans.length === group.members.length)
+      || new Set(spans.map(spanKey)).size !== spans.length
+      || !rows.every((row): row is MapRow => Boolean(row && row.category === group.kind))
+      || spans.some(span => !group.members.some(member => spanKey(member.span) === spanKey(span) && !member.vetoes.length))) {
+      throw "invalid_review";
+    }
+    const aliases = [...new Set([...mapAliases.values()].flatMap(item =>
+      item.target.kind === "replacement" && item.target.alias ? [item.label, item.target.alias] : [item.label]))];
+    suggestActive.current = true;
+    setSuggesting(true);
+    try {
+      const proposed = await onSuggestGroupAlias(groupId, spans, detached, aliases, expectedAlias);
+      if (proposalScope.current !== scope) throw "review_expired";
+      if (!proposed.alias.trim() || !proposed.rendered.trim()
+        || (expectedAlias !== undefined && expectedAlias !== proposed.alias)) throw "integrity";
+      if (expectedAlias !== undefined) {
+        const target = { kind: "replacement" as const, anchor: spans[0], generation: 1, alias: proposed.alias };
+        setAliasSpellings(current => ({ ...current, [aliasKey(target)]: proposed.rendered }));
+        // One undo snapshot and one shared target. No decision is recorded for
+        // a removed or vetoed occurrence, nor on alias preparation alone.
+        updateLinks(rows, target);
+      }
+      return proposed;
+    } finally {
+      suggestActive.current = false;
+      setSuggesting(false);
+    }
+  }
+
   async function generatedTarget(span: Range, category: ManualSpan["category"], generation = 1): Promise<MappingTarget> {
     const changedCategory = occurrences.some(item => spanKey(item) === spanKey(span)
       && decisions[item.index]?.action === "reclassify_identity");
@@ -1320,6 +1378,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           </section>
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
             <IdentityMap rows={mapRows} aliases={[...mapAliases.values()]} text={draft.text}
+              proposals={onSuggestGroupAlias && draft.groupedReview ? {
+                groups: draft.groupedReview, canUse: canUseGroupSpan, context: groupContext,
+                focus: span => refocusSource(spanKey(span)), prepare: suggestGroup,
+              } : undefined}
               disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}
               onUndo={() => {
                 const state = past.at(-1);
