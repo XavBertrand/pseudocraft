@@ -15,7 +15,7 @@ const NAME_EVIDENCE: [&str; 6] = [
     "company_name",
 ];
 
-fn admission_threshold(label: &str) -> f32 {
+pub(crate) fn admission_threshold(label: &str) -> f32 {
     if matches!(label, "person" | "full_name") {
         0.15
     } else {

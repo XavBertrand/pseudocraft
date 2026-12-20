@@ -70,14 +70,43 @@ pub struct C11NominalHypothesis {
     pub projection: NominalProjection,
 }
 
-/// Exclusive, geometry-based census from the full coalesced pool, not the
-/// capped diagnostic rows. It classifies evidence, not truth or product gains.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NominalWindowCardinality {
+    pub emitted_nominal_rows_before_cross_window_coalescing: usize,
+    pub invalid_nominal_rows: usize,
+    /// Unavailable if invalid rows prevent reconciliation. Counts repeated
+    /// spans with the same label, not evidence votes or semantic duplicates.
+    pub repeated_exact_role_range_across_windows: Option<usize>,
+}
+
+/// Geometry-based census across named pipeline stages, not semantic truth or
+/// a count of observations admitted by the resolver. The candidate input is
+/// the decoded, same-role coalesced C11 map. It does not contain model logits,
+/// invalid/query-abstained pairs or candidates below the native extraction
+/// policy. The destination is either S2 projection output (pre-vendor) or
+/// validated native final entities (post-vendor, pre-product adapter).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct NominalProjectionCensus {
     pub unique_native_hypotheses: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_window_cardinality: Option<NominalWindowCardinality>,
+    pub native_distinct_ranges: usize,
+    pub native_hypotheses_by_role: BTreeMap<NominalRole, usize>,
+    /// Native person + full_name on one exact range. This is a label-geometry
+    /// alias count, not independent votes and not an identity claim.
+    pub native_exact_person_full_name_alias_pairs: usize,
+    /// Descriptive flag only; other projection/review clauses can retain these
+    /// rows. Not an exclusive outcome or a count of candidates rejected.
+    pub native_below_strict_s2_score_gate: usize,
+    pub destination_nominal_rows: usize,
+    pub destination_distinct_role_ranges: usize,
+    pub destination_distinct_nominal_ranges: usize,
+    /// These six fields partition unique_native_hypotheses exactly.
     pub exact_native_role: usize,
     pub same_range_person_alias: usize,
     pub same_range_alternative_role: usize,
+    /// Historical wire key: means *geometrically contained under person_name*,
+    /// not proof of correct absorption or even that the parent is a full name.
     pub absorbed_component_in_full_range: usize,
     pub other_nominal_boundary_overlap: usize,
     pub no_nominal_projection_overlap: usize,
@@ -85,53 +114,101 @@ pub struct NominalProjectionCensus {
 
 impl NominalProjectionCensus {
     pub(crate) fn from_projection(native: &NominalEvidence, projected: &EntityMap) -> Self {
-        let potential: Vec<_> = projected
-            .values()
-            .filter(|row| {
-                matches!(
-                    row.label.as_str(),
-                    "person_name" | "first_name" | "last_name" | "middle_name"
-                )
-            })
+        Self::from_destination(
+            native,
+            projected.values().map(|row| (row.utf8, row.label.as_str())),
+        )
+    }
+
+    /// The caller validates final scalar-to-byte geometry on the exact source
+    /// and supplies the strict vendor final rows, never a post-adapter report.
+    #[cfg(any(feature = "nemo-runtime", test))]
+    pub(crate) fn from_vendor_final<'a>(
+        native: &NominalEvidence,
+        final_rows: impl IntoIterator<Item = ([usize; 2], &'a str)>,
+    ) -> Self {
+        Self::from_destination(native, final_rows)
+    }
+
+    fn from_destination<'a>(
+        native: &NominalEvidence,
+        destination: impl IntoIterator<Item = ([usize; 2], &'a str)>,
+    ) -> Self {
+        let mut potential: Vec<_> = destination
+            .into_iter()
+            .filter(|(_, label)| *label == "person_name" || NominalRole::parse(label).is_some())
             .collect();
+        let destination_nominal_rows = potential.len();
+        potential.sort_unstable();
+        potential.dedup();
         let ends: Vec<_> = potential
             .iter()
-            .scan(0, |max, row| {
-                *max = (*max).max(row.utf8[1]);
+            .scan(0, |max, (span, _)| {
+                *max = (*max).max(span[1]);
                 Some(*max)
             })
             .collect();
+
         let mut census = Self {
             unique_native_hypotheses: native.observations().len(),
+            destination_nominal_rows,
+            destination_distinct_role_ranges: potential.len(),
+            destination_distinct_nominal_ranges: potential
+                .iter()
+                .enumerate()
+                .filter(|(index, (span, _))| *index == 0 || potential[index - 1].0 != *span)
+                .count(),
             ..Self::default()
         };
+        let mut prior = None;
+        let mut native_person_at_span = false;
         for hypothesis in native.observations() {
-            let from = ends.partition_point(|end| *end <= hypothesis.start);
-            let to = potential.partition_point(|row| row.utf8[0] < hypothesis.end);
             let exact = [hypothesis.start, hypothesis.end];
+            if prior != Some(exact) {
+                prior = Some(exact);
+                native_person_at_span = false;
+                census.native_distinct_ranges += 1;
+            }
+            if hypothesis.role == NominalRole::Person {
+                native_person_at_span = true;
+            } else if hypothesis.role == NominalRole::FullName && native_person_at_span {
+                census.native_exact_person_full_name_alias_pairs += 1;
+            }
+            *census
+                .native_hypotheses_by_role
+                .entry(hypothesis.role)
+                .or_default() += 1;
+            if hypothesis.score
+                < crate::txt::experimental_s2::admission_threshold(hypothesis.role.native_label())
+            {
+                census.native_below_strict_s2_score_gate += 1;
+            }
+
+            let from = ends.partition_point(|end| *end <= hypothesis.start);
+            let to = potential.partition_point(|(span, _)| span[0] < hypothesis.end);
             let mut overlap = false;
             let mut absorbed_component = false;
             let mut same_range_alternative = false;
             let mut same_role = false;
             let mut person_alias = false;
-            for row in &potential[from..to] {
-                if row.utf8[1] <= hypothesis.start {
+            for &(span, label) in &potential[from..to] {
+                if span[1] <= hypothesis.start {
                     continue;
                 }
                 overlap = true;
-                if row.utf8 == exact {
-                    if NominalRole::parse(&row.label) == Some(hypothesis.role) {
+                if span == exact {
+                    if NominalRole::parse(label) == Some(hypothesis.role) {
                         same_role = true;
-                    } else if row.label == "person_name"
+                    } else if matches!(label, "person" | "full_name" | "person_name")
                         && matches!(hypothesis.role, NominalRole::Person | NominalRole::FullName)
                     {
                         person_alias = true;
                     } else {
                         same_range_alternative = true;
                     }
-                } else if row.label == "person_name"
-                    && row.utf8[0] <= hypothesis.start
-                    && hypothesis.end <= row.utf8[1]
+                } else if label == "person_name"
+                    && span[0] <= hypothesis.start
+                    && hypothesis.end <= span[1]
                     && matches!(
                         hypothesis.role,
                         NominalRole::FirstName | NominalRole::LastName | NominalRole::MiddleName
@@ -171,6 +248,10 @@ pub struct C11NominalLedger {
     /// Optional because an older/standalone capped collector cannot recover it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection_census: Option<NominalProjectionCensus>,
+    /// The same full decoded C11 denominator compared to the validated vendor
+    /// final rows. Absent where final-row validation was not run, never zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_projection_census: Option<NominalProjectionCensus>,
     pub(crate) reconstruction_events: Vec<C11ProjectionEvent>,
     pub(crate) reconstruction_events_truncated: bool,
 }
@@ -311,6 +392,7 @@ impl NominalCollector {
             row_limit_reached: self.truncated,
             hypotheses,
             projection_census: None,
+            final_projection_census: None,
         }
     }
 }
@@ -318,6 +400,115 @@ impl NominalCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncapped_stage_censuses_partition_decoded_candidates_without_asserting_truth() {
+        use crate::inference::{NemoEntity, nominal_evidence::NominalHypothesis};
+        use NominalRole::*;
+        let source = "Ada Ève Leroux parle à Éloi.";
+        let range = |text: &str| {
+            let start = source.find(text).unwrap();
+            [start, start + text.len()]
+        };
+        let hypothesis = |text, role, score| {
+            let [start, end] = range(text);
+            NominalHypothesis {
+                start,
+                end,
+                role,
+                score,
+            }
+        };
+        let native = NominalEvidence::from_source(
+            source,
+            [
+                hypothesis("Ada Ève Leroux", Person, 0.95),
+                hypothesis("Ada Ève Leroux", FullName, 0.81),
+                hypothesis("Ada Ève Leroux", FullName, 0.66), // duplicate, no vote
+                hypothesis("Ada", FirstName, 0.80),
+                hypothesis("Ève", MiddleName, 0.24), // below strict S2 threshold
+                hypothesis("Leroux", LastName, 0.77),
+                hypothesis("Leroux parle", Person, 0.92), // crosses nominal boundary
+                hypothesis("parle", LastName, 0.78),      // no nominal output overlap
+                hypothesis("Éloi", LastName, 0.79),       // exact role
+                hypothesis("Éloi", FirstName, 0.80),      // another role on the same bytes
+            ],
+        )
+        .unwrap();
+        let final_row = |text, label: &str| {
+            let [start, end] = range(text);
+            NemoEntity {
+                start,
+                end,
+                label: label.into(),
+                source: "fallback".into(),
+                score: Some(0.9),
+            }
+        };
+        let initial = [
+            final_row("Ada Ève Leroux", "person_name"),
+            final_row("Éloi", "last_name"),
+            final_row("parle", "sensitive_data"),
+        ];
+        let s2_projection = initial
+            .iter()
+            .map(|row| {
+                let utf8 = [row.start, row.end];
+                (
+                    (utf8, row.label.clone()),
+                    Entity {
+                        utf8,
+                        label: row.label.clone(),
+                        char: [
+                            source[..row.start].chars().count(),
+                            source[..row.end].chars().count(),
+                        ],
+                        score: 0.9,
+                    },
+                )
+            })
+            .collect();
+        let pre = NominalProjectionCensus::from_projection(&native, &s2_projection);
+        let post = NominalProjectionCensus::from_vendor_final(
+            &native,
+            initial[..1]
+                .iter()
+                .map(|row| ([row.start, row.end], row.label.as_str())),
+        );
+        let tally = |c: &NominalProjectionCensus| {
+            [
+                c.exact_native_role,
+                c.same_range_person_alias,
+                c.same_range_alternative_role,
+                c.absorbed_component_in_full_range,
+                c.other_nominal_boundary_overlap,
+                c.no_nominal_projection_overlap,
+            ]
+        };
+        assert_eq!(tally(&pre), [1, 2, 1, 3, 1, 1]);
+        assert_eq!(tally(&post), [0, 2, 0, 3, 1, 3]);
+        assert_eq!(pre.unique_native_hypotheses, 9);
+        assert_eq!(pre.native_distinct_ranges, 7);
+        assert_eq!(pre.native_hypotheses_by_role[&MiddleName], 1);
+        assert_eq!(pre.native_exact_person_full_name_alias_pairs, 1);
+        assert_eq!(pre.native_below_strict_s2_score_gate, 1);
+        assert_eq!(pre.destination_nominal_rows, 2);
+        assert_eq!(post.destination_nominal_rows, 1);
+        assert_eq!(
+            post.native_hypotheses_by_role,
+            pre.native_hypotheses_by_role
+        );
+        assert_eq!(post.unique_native_hypotheses, pre.unique_native_hypotheses);
+        assert_eq!(
+            tally(&pre).iter().sum::<usize>(),
+            pre.unique_native_hypotheses
+        );
+        assert_eq!(
+            tally(&post).iter().sum::<usize>(),
+            pre.unique_native_hypotheses
+        );
+        assert!(!serde_json::to_string(&post).unwrap().contains("Leroux"));
+    }
 
     #[test]
     fn bounded_ledger_keeps_earliest_keys_and_exact_retained_counts_in_either_order() {

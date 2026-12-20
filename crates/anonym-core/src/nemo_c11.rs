@@ -3,7 +3,7 @@
 use crate::{
     c11_trace::{
         C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, NominalCollector, NominalProjectionCensus,
-        NominalWindow,
+        NominalWindow, NominalWindowCardinality,
     },
     inference::{
         direct::initialize_pinned_runtime,
@@ -181,10 +181,19 @@ fn finalize_observed(
         .map_err(|_| "S2 source geometry")?;
         if let Some(nominal) = nominal {
             let mut current = nominal.finish(&projected);
-            current.projection_census = Some(NominalProjectionCensus::from_projection(
-                &functional,
-                &projected,
-            ));
+            let mut census = NominalProjectionCensus::from_projection(&functional, &projected);
+            census.native_window_cardinality = Some(NominalWindowCardinality {
+                emitted_nominal_rows_before_cross_window_coalescing: current.observations,
+                invalid_nominal_rows: current.invalid_observations,
+                repeated_exact_role_range_across_windows: if current.invalid_observations == 0 {
+                    current
+                        .observations
+                        .checked_sub(census.unique_native_hypotheses)
+                } else {
+                    None
+                },
+            });
+            current.projection_census = Some(census);
             current.reconstruction_events = events;
             current.reconstruction_events_truncated = truncated;
             ledger.set(Some(current));
@@ -281,6 +290,16 @@ mod tests {
         assert_eq!(ledger.hypotheses.len(), 4);
         let census = ledger.projection_census.as_ref().unwrap();
         assert_eq!(census.unique_native_hypotheses, 4);
+        let cardinality = census.native_window_cardinality.as_ref().unwrap();
+        assert_eq!(
+            cardinality.emitted_nominal_rows_before_cross_window_coalescing,
+            5
+        );
+        assert_eq!(
+            cardinality.repeated_exact_role_range_across_windows,
+            Some(1)
+        );
+        assert_eq!(cardinality.invalid_nominal_rows, 0);
         assert_eq!(census.same_range_person_alias, 2);
         assert_eq!(census.absorbed_component_in_full_range, 2);
 

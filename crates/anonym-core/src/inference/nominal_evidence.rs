@@ -15,6 +15,17 @@ pub enum NominalRole {
 
 impl NominalRole {
     #[cfg(feature = "nemo-c11")]
+    pub(crate) fn native_label(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::FullName => "full_name",
+            Self::FirstName => "first_name",
+            Self::LastName => "last_name",
+            Self::MiddleName => "middle_name",
+        }
+    }
+
+    #[cfg(feature = "nemo-c11")]
     pub(crate) fn parse(label: &str) -> Option<Self> {
         Some(match label {
             "person" => Self::Person,

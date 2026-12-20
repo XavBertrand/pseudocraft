@@ -706,7 +706,7 @@ pub fn analyze_c11_s2_cpu(
     mut failure: impl FnMut(NemoFailureContext),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     use crate::nemo_c11::{self, C11Failure};
-    let (result, c11_functional_nominal, c11_nominal_hypotheses) = nemo_c11::analyze(
+    let (result, c11_functional_nominal, mut c11_nominal_hypotheses) = nemo_c11::analyze(
         source,
         &models.graph_dir,
         &models.ort_library,
@@ -747,6 +747,19 @@ pub fn analyze_c11_s2_cpu(
     let entities = map_offsets(source, &offsets, &result.final_entities).inspect_err(|_| {
         failure(NemoFailureContext::FinalEntityContract);
     })?;
+    if let Some(ledger) = &mut c11_nominal_hypotheses {
+        let mut final_census = crate::c11_trace::NominalProjectionCensus::from_vendor_final(
+            &c11_functional_nominal,
+            entities
+                .iter()
+                .map(|row| ([row.start, row.end], row.label.as_str())),
+        );
+        final_census.native_window_cardinality = ledger
+            .projection_census
+            .as_ref()
+            .and_then(|census| census.native_window_cardinality.clone());
+        ledger.final_projection_census = Some(final_census);
+    }
     let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
     ort_session::report_nemo_detection(Some(InferenceBackend::Cpu), None);
     progress(NemoProgress {
