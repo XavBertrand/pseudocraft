@@ -16,6 +16,7 @@ mod nemo_adapter;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_exact_group_research;
 mod nemo_identity;
+mod nominal_context;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_organization_group_research;
 pub use nemo_adapter::{NemoDisposition, NemoProductObservation};

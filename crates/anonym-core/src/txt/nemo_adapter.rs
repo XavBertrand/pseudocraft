@@ -5,7 +5,7 @@ use super::{
     export_guard::name_hits,
     identity::{
         bounded_surname_shape, incompatible_full_names, name_component, person_name,
-        person_title_end, surname_particle,
+        surname_particle,
     },
     observations::ObservationRegistry,
     protected::ProtectedRanges,
@@ -261,10 +261,13 @@ fn titled_fallback_name(
     {
         return None;
     }
-    let start = person_title_end(surface)?;
-    if surface[..start].contains('\t') {
+    let title = super::nominal_context::title_prefix(surface)?;
+    if title.wrapped {
+        // This path holds one generic observation, no corroborating observation
+        // of a distinct surname. A wrap is not enough to clear the title.
         return None;
     }
+    let start = title.name_start;
     let value = &surface[start..];
     let candidate = ByteSpan {
         start: span.start + start,
@@ -587,7 +590,7 @@ fn institutional_prose_fragment(text: &str, span: ByteSpan) -> bool {
             }
             if let Some(token) = prior.split_whitespace().next_back() {
                 let buffer = format!("{token} ");
-                if person_title_end(&buffer) == Some(buffer.len()) {
+                if super::nominal_context::title_prefix(&buffer).is_some() {
                     return false;
                 }
             }
@@ -831,14 +834,16 @@ fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>)
     let (Ok(title), Ok(name)) = (span.slice(text), interval(next).slice(text)) else {
         return false;
     };
-    let gap = &text[span.end..next.start];
+    let Some(context) = super::nominal_context::title_before(text, next.start) else {
+        return false;
+    };
     matches!(
         title,
         "M." | "Mr" | "Mr." | "Mme" | "Mlle" | "Monsieur" | "Madame" | "Mademoiselle"
-    ) && restoration_boundary(text, span.start, span.end)
-        && gap
-            .chars()
-            .all(|c| matches!(c, ' ' | '\u{00a0}' | '\u{202f}'))
+    ) && context.span == [span.start, span.end]
+        && context.clearable
+        && (!context.wrapped || next.label == "last_name")
+        && restoration_boundary(text, span.start, span.end)
         && ((name.starts_with(char::is_uppercase)
             && !name.chars().any(char::is_control)
             && (name_component(name) || person_name(name).is_some()))

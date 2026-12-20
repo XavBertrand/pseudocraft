@@ -261,47 +261,10 @@ fn c11_surname(value: &str) -> bool {
         })
 }
 
-/// Return the title and name separator, never incorporating either into the
-/// reconstructed span. For a reflowed line only accept one unindented break,
-/// no blank line or tab cell.
 #[cfg(feature = "nemo-c11")]
 fn c11_title_before(source: &str, name_start: usize) -> Option<(usize, usize)> {
-    let before = source.get(..name_start)?;
-    let line = before.trim_end_matches(c11_horizontal);
-    let (body, separator) = if line.len() != before.len() {
-        (line, &before[line.len()..])
-    } else {
-        let body = line
-            .strip_suffix("\r\n")
-            .or_else(|| line.strip_suffix('\n'))?;
-        (body, &line[body.len()..])
-    };
-    if separator.is_empty() || body.ends_with(c11_horizontal) || body.ends_with(['\t', '\r', '\n'])
-    {
-        return None;
-    }
-    let title_start = body.rfind(char::is_whitespace).map_or(0, |i| {
-        i + body[i..]
-            .chars()
-            .next()
-            .expect("whitespace boundary")
-            .len_utf8()
-    });
-    let title = &body[title_start..];
-    // Long forms and a single initial could be an independent name on
-    // the preceding line. Across a break only accept unambiguous courtesy
-    // abbreviations; ordinary full forms still work on the same line.
-    if separator.contains('\n')
-        && !matches!(
-            title.to_ascii_lowercase().as_str(),
-            "mme" | "mme." | "mlle" | "mlle." | "dr" | "dr."
-        )
-    {
-        return None;
-    }
-    let probe = format!("{title} ");
-    (super::identity::person_title_end(&probe) == Some(probe.len()))
-        .then_some((title_start, body.len()))
+    let title = super::nominal_context::title_before(source, name_start)?;
+    title.clearable.then_some((title.span[0], title.span[1]))
 }
 
 #[cfg(feature = "nemo-c11")]
@@ -458,7 +421,7 @@ fn c11_finish_titles(
         let exact_native_full = ["person", "full_name"]
             .iter()
             .any(|label| admitted.contains_key(&(row.utf8, (*label).into())));
-        if let Some((title_start, title_end)) = c11_title_before(source, start)
+        if let Some(title) = super::nominal_context::title_before(source, start)
             && source.get(start..end).is_some_and(c11_surname)
             && restoration_boundary(source, start, end)
             && !output.iter().any(|(key, r)| {
@@ -474,7 +437,7 @@ fn c11_finish_titles(
             insert(output, row, "last_name");
             emit(C11ProjectionEvent {
                 reason: C11ProjectionReason::RetainedTitleAnchoredSurname,
-                source_utf8: vec![[title_start, title_end], row.utf8],
+                source_utf8: vec![title.span, row.utf8],
                 result_utf8: vec![row.utf8],
             });
         }
@@ -571,6 +534,94 @@ pub(crate) fn project_c11_native_evidence_traced(
     Ok(output)
 }
 
+// A clipped suffix immediately adjacent to an apostrophe may be part of a name.
+#[cfg(feature = "nemo-c11")]
+fn crosses_apostrophized_name(source: &str, start: usize, end: usize) -> bool {
+    let joined = |left: Option<char>, right: Option<char>| {
+        left.is_some_and(super::surface::word) && right.is_some_and(super::surface::word)
+    };
+    (source[..start]
+        .strip_suffix(['\'', '’'])
+        .is_some_and(|left| joined(left.chars().next_back(), source[start..].chars().next())))
+        || (source[end..]
+            .strip_prefix(['\'', '’'])
+            .is_some_and(|right| joined(source[..end].chars().next_back(), right.chars().next())))
+}
+
+/// Justify only clipped punctuation or a clipped grammatical elision after
+/// an independently protected nominal span. The following text is read, never
+/// modified or assumed nonsensitive. A new line, uppercase continuation or
+/// a competing independently admitted observation causes abstention.
+#[cfg(feature = "nemo-c11")]
+fn trailing_nominal_prose(clipped: &str, continuation: &str) -> bool {
+    if clipped.is_empty() || clipped.chars().any(char::is_control) {
+        return false;
+    }
+    let fragment = clipped.trim_matches(c11_horizontal);
+    if !fragment.is_empty()
+        && fragment
+            .chars()
+            .all(|c| matches!(c, ',' | ';' | ':' | '?' | '!' | '.'))
+    {
+        // Do not turn a clipped period inside an abbreviation into evidence.
+        return !continuation.starts_with(|c: char| c.is_alphanumeric());
+    }
+    // Require a true separator before and no separator inside the elision.
+    if !clipped.starts_with(c11_horizontal) || clipped.ends_with(c11_horizontal) {
+        return false;
+    }
+    let Some(apostrophe_tail) = continuation.strip_prefix(['\'', '’']) else {
+        return false;
+    };
+    if !apostrophe_tail.starts_with(char::is_lowercase) {
+        return false;
+    }
+    let mut words = apostrophe_tail
+        .split(c11_horizontal)
+        .filter(|s| !s.is_empty())
+        .map(|w| w.trim_end_matches([',', ';', ':', '.', '!', '?']));
+    let Some(next) = words
+        .next()
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_alphabetic() && c.is_lowercase()))
+    else {
+        return false;
+    };
+    let auxiliary = matches!(
+        next,
+        "a" | "ai"
+            | "as"
+            | "ont"
+            | "avait"
+            | "avais"
+            | "avaient"
+            | "est"
+            | "étais"
+            | "était"
+            | "étaient"
+            | "suis"
+            | "sera"
+            | "serait"
+            | "soit"
+            | "eut"
+    );
+    match fragment {
+        // The postverbal negative particle corroborates n' independently of
+        // the lexical root, including unfamiliar forms and modal verbs.
+        "n" => words.next().is_some_and(|marker| {
+            matches!(
+                marker,
+                "pas" | "plus" | "jamais" | "guère" | "point" | "rien" | "aucun" | "aucune" | "ni"
+            )
+        }),
+        "qu" => matches!(next, "il" | "ils" | "elle" | "elles" | "on" | "eux" | "en"),
+        "c" | "j" | "s" => auxiliary,
+        // A lexical continuation can be a lower-case apostrophized surname.
+        // Only a closed grammatical pronoun supplies positive evidence here.
+        "l" | "d" => matches!(next, "eux" | "elle" | "elles" | "en"),
+        _ => false,
+    }
+}
+
 #[cfg(feature = "nemo-c11")]
 fn c11_name_partition(
     source: &str,
@@ -578,8 +629,6 @@ fn c11_name_partition(
     index: &C11SpanIndex<'_>,
     outer: &Entity,
 ) -> Option<Vec<[usize; 2]>> {
-    use super::identity::person_title_end;
-
     let [start, end] = outer.utf8;
     if start >= end || source.get(start..end).is_none() {
         return None;
@@ -591,7 +640,8 @@ fn c11_name_partition(
             .strip_prefix("le ")
             .or_else(|| gap.strip_prefix("la "))
             .unwrap_or(gap);
-        !token.contains(['\t', '\r', '\n']) && person_title_end(token) == Some(token.len())
+        super::nominal_context::title_prefix(token)
+            .is_some_and(|title| !title.wrapped && title.name_start == token.len())
     };
     let plain_name = |row: &Entity| {
         let [left, right] = row.utf8;
@@ -604,6 +654,7 @@ fn c11_name_partition(
             "last_name" => c11_title_before(source, left).is_some() && c11_surname(value),
             _ => false,
         }) && restoration_boundary(source, left, right)
+            && !crosses_apostrophized_name(source, left, right)
     };
 
     let inside: BTreeSet<_> = candidates
@@ -735,7 +786,9 @@ fn c11_name_partition(
     };
     if (spans.len() == 1 && prefix.chars().all(h) && suffix.chars().all(h))
         || (!prefix.chars().all(h) && !title_only(prefix))
-        || (!suffix.chars().all(h) && !grammar(suffix).is_some_and(|value| predicate(&value)))
+        || (!suffix.chars().all(h)
+            && !grammar(suffix).is_some_and(|value| predicate(&value))
+            && !trailing_nominal_prose(suffix, &source[end..]))
         || spans
             .windows(2)
             .any(|p| p[0][1] >= p[1][0] || !known_join(&source[p[0][1]..p[1][0]]))
@@ -857,6 +910,76 @@ mod tests {
                 ((char, (*label).into()), entity)
             })
             .collect()
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_repairs_a_cut_inside_a_french_clitic_not_the_rest_of_the_sentence() {
+        for (source, outer, inner) in [
+            (
+                "Mr Merval n’obtiendra pas ses réponses.",
+                "Mr Merval n",
+                "Merval",
+            ),
+            (
+                "M. Sylvan n'appliquera jamais cette mesure.",
+                "M. Sylvan n",
+                "Sylvan",
+            ),
+            ("Mme Corval n’a plus répondu.", "Mme Corval n", "Corval"),
+            ("M. Harnel qu’il a rencontré.", "M. Harnel qu", "Harnel"),
+            ("Mme Bertan s’était présentée.", "Mme Bertan s", "Bertan"),
+            ("Mme Derval, a parlé.", "Mme Derval,", "Derval"),
+        ] {
+            let input = c11_native(source, &[(outer, "person", 0.9), (inner, "last_name", 0.8)]);
+            let actual = project_c11_native_evidence(source, &input).unwrap();
+            assert!(
+                actual.values().any(|r| r.utf8
+                    == [
+                        source.find(inner).unwrap(),
+                        source.find(inner).unwrap() + inner.len()
+                    ]),
+                "{source}"
+            );
+            assert!(
+                actual
+                    .values()
+                    .all(|r| r.utf8[1] <= source.find(inner).unwrap() + inner.len()),
+                "{source}"
+            );
+        }
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_does_not_trim_apostrophized_names_or_unproven_clitics() {
+        for (source, outer, rival) in [
+            (
+                "Mme Anne d'Artagnan a paru.",
+                "Mme Anne d'Artagnan",
+                "Artagnan",
+            ),
+            ("Mme Anne D’Armont a paru.", "Mme Anne D’Armont", "Armont"),
+            (
+                "Mme Anne O'Connor est arrivée.",
+                "Mme Anne O'Connor",
+                "Connor",
+            ),
+            (
+                "Mme Anne L'Hermitte est arrivée.",
+                "Mme Anne L'Hermitte",
+                "Hermitte",
+            ),
+            ("Mme Derval d'artois a signé.", "Mme Derval d", "Derval"),
+            ("Mme Derval n’impasse commune.", "Mme Derval n", "Derval"),
+        ] {
+            let input = c11_native(source, &[(outer, "person", 0.9), (rival, "last_name", 0.8)]);
+            let actual = project_c11_native_evidence(source, &input).unwrap();
+            assert!(
+                actual.values().any(|r| r.utf8 == [0, outer.len()]),
+                "{source}: {actual:?}"
+            );
+        }
     }
 
     #[cfg(feature = "nemo-c11")]
@@ -1131,6 +1254,60 @@ mod tests {
                 .map(|e| e.utf8)
                 .collect::<Vec<_>>(),
             [[0, source.len() - 1]],
+        );
+    }
+
+    #[cfg(all(feature = "nemo-c11", feature = "nemo-replay"))]
+    #[test]
+    fn c11_replay_exports_whole_clitic_after_a_clipped_name_and_restores() {
+        use crate::inference::NemoProfile;
+        use crate::nemo_replay::{ProductPhase, replay};
+        use crate::txt::{ReviewDecision, TxtSession};
+
+        let source = "Mr Derval n’obtiendra pas les réponses à ses questions.\r\n";
+        let native = c11_native(
+            source,
+            &[
+                ("Mr Derval n", "person", 0.99),
+                ("Derval", "last_name", 0.83),
+            ],
+        );
+        let projected = project_c11_native_evidence(source, &native).unwrap();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let result = replay(
+            source.as_bytes(),
+            &projected,
+            &session,
+            &[],
+            NemoProfile::ExperimentalS2,
+        )
+        .unwrap();
+        let ProductPhase::Ready { mut report, review } = result.product else {
+            panic!("expected an exact surname in review");
+        };
+        assert_eq!(review.pending.len(), 1);
+        assert!(
+            session
+                .rewrite(source.as_bytes(), (*report).clone())
+                .is_err()
+        );
+        let original = (*report).clone();
+        report
+            .resolve_export_review(
+                source.as_bytes(),
+                &review,
+                &[ReviewDecision::Automatic],
+                &original,
+            )
+            .unwrap();
+        let output = session.rewrite(source.as_bytes(), *report).unwrap();
+        let masked = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(!masked.contains("Derval"));
+        assert!(masked.starts_with("Mr "));
+        assert!(masked.ends_with(" n’obtiendra pas les réponses à ses questions.\r\n"));
+        assert_eq!(
+            output.restore(masked).plain_text.as_bytes(),
+            source.as_bytes()
         );
     }
 
