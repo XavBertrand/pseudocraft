@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "nemo-c11")]
+pub mod c11_trace;
 pub mod inference;
 #[cfg(feature = "nemo-c11")]
 mod nemo_c11;

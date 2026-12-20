@@ -200,6 +200,8 @@ pub struct NemoAnalysis {
     /// diagnostics. May include private data; do not persist or send.
     pub evidence: serde_json::Value,
     pub native_evidence: crate::inference::nemo_evidence::NemoEvidence,
+    #[cfg(feature = "nemo-c11")]
+    c11_nominal_hypotheses: Option<crate::c11_trace::C11NominalLedger>,
     /// Independently checked UTF-8 view. No classification or remapping here.
     pub entities: Vec<NemoEntity>,
     pub windows_examined: usize,
@@ -209,6 +211,22 @@ pub struct NemoAnalysis {
     /// Unanchored items rejected by the last NeMo repair attempt are not
     /// valid spans and are never silently turned into masks.
     pub grounding_rejections: usize,
+}
+
+#[cfg(feature = "nemo-c11")]
+impl NemoAnalysis {
+    /// Original nominal C11 alternatives, not exportable substitutions.
+    pub fn c11_nominal_hypotheses(&self) -> Option<&crate::c11_trace::C11NominalLedger> {
+        self.c11_nominal_hypotheses.as_ref()
+    }
+
+    /// Explicit local-only JSON encoding; never logs or persists automatically.
+    /// Contains geometry and scores and should be treated as confidential.
+    pub fn encode_local_c11_nominal_diagnostic(&self) -> serde_json::Result<Option<Vec<u8>>> {
+        self.c11_nominal_hypotheses()
+            .map(serde_json::to_vec)
+            .transpose()
+    }
 }
 
 /// Run on a blocking worker, with the exact source revision retained by the
@@ -674,7 +692,7 @@ pub fn analyze_c11_s2_cpu(
     mut failure: impl FnMut(NemoFailureContext),
 ) -> Result<NemoAnalysis, NemoRuntimeError> {
     use crate::nemo_c11::{self, C11Failure};
-    let result = nemo_c11::analyze(
+    let (result, c11_nominal_hypotheses) = nemo_c11::analyze(
         source,
         &models.graph_dir,
         &models.ort_library,
@@ -727,6 +745,7 @@ pub fn analyze_c11_s2_cpu(
     });
     Ok(NemoAnalysis {
         native_evidence,
+        c11_nominal_hypotheses,
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,
@@ -917,6 +936,8 @@ fn analyze_with_completion(
     let native_evidence = project(source, &offsets, &result.evidence, &result.final_entities);
     Ok(NemoAnalysis {
         native_evidence,
+        #[cfg(feature = "nemo-c11")]
+        c11_nominal_hypotheses: None,
         raw_final_entities: result.final_entities,
         evidence: result.evidence,
         entities,
