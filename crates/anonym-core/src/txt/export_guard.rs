@@ -313,6 +313,30 @@ impl DetectionReport {
         let mut added_end = 0;
         let role_proof = self.nemo_profile() == Some(crate::inference::NemoProfile::ExperimentalS2)
             && self.nemo_llm_enabled() == Some(false);
+        // A lexical residual hit is weaker than an exact, recomputed
+        // grammatical preservation at that occurrence. Only exempt identical
+        // ranges already certified by S2; never waive independent/required
+        // masking or a mixed/partial protection.
+        let certified_prose: BTreeSet<_> = if role_proof {
+            known
+                .nemo_product_observations()
+                .iter()
+                .filter_map(|row| {
+                    let span = ByteSpan {
+                        start: row.raw.start,
+                        end: row.raw.end,
+                    };
+                    (row.disposition == super::NemoDisposition::PreservedGenericNominalRole
+                        && row.mapped_category == Some(Category::Person)
+                        && row.raw.label == "person_name"
+                        && row.raw.source == "fallback"
+                        && super::nemo_adapter::contextual_prose_fragment(text, span))
+                    .then_some(span)
+                })
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         for (span, representative_anchor) in name_hits_with_role_proof(text, &anchors, role_proof)?
         {
             // Search literal source ranges only. A hit crossing a replacement
@@ -330,6 +354,13 @@ impl DetectionReport {
                     )
                     .next_back()
                     .is_some_and(|&s| s.start <= span.start && span.end <= s.end)
+            {
+                continue;
+            }
+            if certified_prose.contains(&span)
+                && !required
+                    .iter()
+                    .any(|r| r.start < span.end && span.start < r.end)
             {
                 continue;
             }

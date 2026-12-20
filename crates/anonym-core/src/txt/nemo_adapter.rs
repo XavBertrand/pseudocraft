@@ -522,7 +522,7 @@ pub(super) fn certified_judicial_role(text: &str, span: ByteSpan) -> bool {
 // These are grammatical proofs for *this occurrence*, not words to
 // blacklist. Only the exact nominal fallback is eligible; an independently
 // protected range, an identifier, or a mixed range cannot be released here.
-fn contextual_prose_fragment(text: &str, span: ByteSpan) -> bool {
+pub(super) fn contextual_prose_fragment(text: &str, span: ByteSpan) -> bool {
     use regex::Regex;
     use std::sync::LazyLock;
     static ROLE_FRAGMENT: LazyLock<Regex> = LazyLock::new(|| {
@@ -1330,6 +1330,42 @@ mod tests {
                 "{value} — {text}"
             );
         }
+    }
+
+    #[test]
+    fn s2_grammar_at_export_preserves_only_the_certified_occurrence() {
+        let text = concat!(
+            "Le Juge aux Affaires Familiales statue. ",
+            "Madame Léonie Familiales indique le dépôt. Familiales a confirmé."
+        );
+        let input = text.as_bytes();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let mut report = session
+            .detect(
+                input,
+                &mut s2_fallback(text, &["Familiales", "Léonie Familiales"]),
+            )
+            .unwrap();
+        let plan = session.prepare_review(input, &mut report).unwrap();
+        assert_eq!(
+            report.nemo_product_observations()[0].disposition,
+            NemoDisposition::PreservedGenericNominalRole
+        );
+        let known = report.clone();
+        report
+            .resolve_export_review(
+                input,
+                &plan,
+                &vec![ReviewDecision::Automatic; plan.pending.len()],
+                &known,
+            )
+            .unwrap();
+        let result = session.rewrite(input, report).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert!(output.starts_with("Le Juge aux Affaires Familiales statue."));
+        assert!(!output.contains("Léonie Familiales"));
+        assert!(!output.contains("Familiales a confirmé"));
+        assert_eq!(result.restore(output).plain_text.as_bytes(), input);
     }
 
     #[test]
