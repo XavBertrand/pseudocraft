@@ -15,9 +15,10 @@ use super::{
     surface::{canonical, name_hyphen, restoration_boundary},
 };
 use crate::inference::nominal_evidence::{NominalEvidence, NominalRole};
+use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 use unicode_normalization_alignments::char::is_combining_mark;
 
@@ -704,6 +705,8 @@ pub(super) struct DocumentNominalEvidence<'a> {
     owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
     documented_roles: BTreeSet<(Form, String)>,
     uncertain_document_roles: BTreeSet<(Form, String)>,
+    declared_given: BTreeMap<String, BTreeSet<(String, time::Date)>>,
+    declared_surnames: BTreeSet<String>,
 }
 
 impl<'a> DocumentNominalEvidence<'a> {
@@ -727,6 +730,7 @@ impl<'a> DocumentNominalEvidence<'a> {
             native: native.is_available().then_some(native),
             ..Self::default()
         };
+        evidence.note_birth_declarations(text);
         for item in report.identifier_reviews.iter().chain(&report.entities) {
             if item.category != Category::Person {
                 continue;
@@ -755,6 +759,69 @@ impl<'a> DocumentNominalEvidence<'a> {
             }
         }
         evidence
+    }
+
+    // A list entry containing an explicitly written birth date provides an
+    // ordering of nominal components independent of the model's label on
+    // later short references. It supplies a review hypothesis only.
+    fn note_birth_declarations(&mut self, text: &str) {
+        let Some(native) = self.native else { return };
+        static ENTRY: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(concat!(
+                r"(?m)^[\p{Zs}\t]*[-•][\p{Zs}\t]+(?P<name>[^\r\n]{3,100}?)[\p{Zs}]+née?[\p{Zs}]+le[\p{Zs}]+(?P<birth>",
+                super::date::date_value_pattern!(), r")(?:[\p{Zs}]+à[\p{Zs}]|[,;.\r\n]|$)"
+            )).unwrap()
+        });
+        for captures in ENTRY.captures_iter(text) {
+            let Some(name) = captures.name("name") else { continue };
+            let Some(date) = captures.name("birth").and_then(|m| super::date::ParsedDate::parse(m.as_str())) else { continue };
+            let surface = name.as_str();
+            let normalized = surface.replace(',', " ");
+            let Some(parts) = person_name(&normalized) else { continue };
+            let given = parts.given;
+            let surname = parts.surname;
+            if !given.starts_with(char::is_uppercase)
+                || !bounded_surname(surname)
+                || !normalized.split_whitespace().all(|word| {
+                    surname_particle(word) || (word.starts_with(char::is_uppercase) && name_component(word))
+                })
+                || !surface.starts_with(given) || !surface.ends_with(surname)
+            {
+                continue;
+            }
+            let given_end = name.start() + given.len();
+            let surname_start = name.end() - surname.len();
+            let nominal = |start, end| native.roles_at(start, end).iter().any(|row| {
+                matches!(row.role, NominalRole::Person | NominalRole::FullName | NominalRole::FirstName | NominalRole::LastName)
+            });
+            if !nominal(surname_start, name.end())
+                || !(nominal(name.start(), given_end) || nominal(name.start(), name.end()))
+            {
+                continue;
+            }
+            self.declared_given.entry(component_key(given)).or_default()
+                .insert((component_key(surname), date.date));
+            self.declared_surnames.insert(component_key(surname));
+        }
+    }
+
+    /// An exact short reference compatible with a unique written birth
+    /// declaration can be offered for collective review despite weak role
+    /// conflicts elsewhere. A local title, an explicit opposite field or a
+    /// real competing surname keeps the occurrence outside this proposal.
+    pub(super) fn declared_given_for_review(&self, text: &str, span: ByteSpan) -> bool {
+        let Ok(surface) = span.slice(text) else { return false };
+        let spelling = component_key(surface);
+        let (title, start, wrapped) = short_or_full_title(text, span);
+        title.is_none() && !wrapped
+            && surface.starts_with(char::is_uppercase) && name_component(surface)
+            && structured_component_form(text, start) != Some(Form::Surname)
+            && self.declared_given.get(&spelling).is_some_and(|holders| holders.len() == 1)
+            && !self.declared_surnames.contains(&spelling)
+            && self.established_component_owners(Form::Surname, surface).next().is_none()
+            && self.native.is_some_and(|native| native.roles_at(span.start, span.end).iter().any(|row| {
+                matches!(row.role, NominalRole::Person | NominalRole::FullName | NominalRole::FirstName)
+            }))
     }
 
     fn note_document_role(&mut self, form: Form, surface: &str) {
@@ -2463,6 +2530,45 @@ mod tests {
         assert!(plan.pending.iter().all(|p| p.span != proposals[0][0].span || p.candidates[0].compatible));
         eprintln!("C11_ITER synthetic=given pending={} automatic={} before_groups=0 after_groups={} selected={} confirmations=2",
             plan.pending.len(), count_automatic(&report), proposals.len(), proposals[0].len());
+    }
+
+    #[test]
+    fn birth_list_role_is_review_only_and_scoped_to_compatible_short_references() {
+        use super::{ByteSpan, DocumentNominalEvidence};
+        use crate::txt::nemo_exact_group_research::exact_person_groups_in_prepared_review;
+        let mut fixture = Fixture::default();
+        fixture.push("- ", "Claire", ", Jeanne ", "person_name");
+        fixture.push("", "Varmont", " née le 12 janvier 2007 à Lyon.\r\n", "last_name");
+        fixture.push("", "Varmont Claire", ".\r\n", "person_name");
+        for _ in 0..3 {
+            fixture.push("Le dossier de ", "Claire", " est arrivé.\r\n", "person_name");
+        }
+        fixture.push("Mme ", "Claire", " témoigne.\r\n", "person_name");
+        fixture.push("Nom de famille : ", "Claire", "\r\n", "last_name");
+        let (session, mut report) = inspect_with_c11_pool(&fixture);
+        let plan = session.prepare_review(fixture.text.as_bytes(), &mut report).unwrap();
+        let evidence = DocumentNominalEvidence::from_report(&fixture.text, &report);
+        let span = |i: usize| ByteSpan { start: fixture.rows[i].start, end: fixture.rows[i].end };
+        for i in 3..6 {
+            assert!(evidence.declared_given_for_review(&fixture.text, span(i)));
+        }
+        for i in 6..8 {
+            assert!(!evidence.declared_given_for_review(&fixture.text, span(i)));
+        }
+        let groups = exact_person_groups_in_prepared_review(&fixture.text, &report, &plan).unwrap();
+        assert!(groups.iter().any(|group| group.vetoes.is_empty()
+            && group.explicit_selection
+            && (3..6).all(|i| group.members.iter().any(|member| member.span == span(i) && member.vetoes.is_empty()))));
+        assert!((3..6).all(|i| plan.pending.iter().any(|row| row.span == span(i))));
+
+        // A second written declaration of a different holder with the same
+        // given name invalidates the collective role hypothesis.
+        let short = span(3);
+        fixture.push("- ", "Claire", " ", "first_name");
+        fixture.push("", "Morval", " née le 8 mars 2009 à Lille.\r\n", "last_name");
+        let (_, report) = inspect_with_c11_pool(&fixture);
+        let evidence = DocumentNominalEvidence::from_report(&fixture.text, &report);
+        assert!(!evidence.declared_given_for_review(&fixture.text, short));
     }
 
     #[test]

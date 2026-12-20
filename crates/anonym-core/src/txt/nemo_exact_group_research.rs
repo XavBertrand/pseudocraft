@@ -177,6 +177,7 @@ fn exact_person_groups_internal(
     enum Role {
         Full,
         Given,
+        DeclaredGiven,
         TitledSurname(GivenNameGender),
     }
     let mut groups = BTreeMap::<(String, Role), Vec<ExactPersonGroupMember>>::new();
@@ -225,6 +226,10 @@ fn exact_person_groups_internal(
             && bounded_surname_shape(spelling, label == Some("last_name"))
         {
             Role::TitledSurname(title)
+        } else if label.is_some_and(|label| matches!(label, "person_name" | "first_name" | "last_name"))
+            && nominal.declared_given_for_review(text, span)
+        {
+            Role::DeclaredGiven
         } else if role_evidence == Some(Form::Given)
             && spelling.starts_with(char::is_uppercase)
             && spelling.chars().count() >= 2
@@ -252,6 +257,7 @@ fn exact_person_groups_internal(
             || !match role {
                 Role::Full => label == Some("person_name"),
                 Role::Given => role_evidence == Some(Form::Given),
+                Role::DeclaredGiven => nominal.declared_given_for_review(text, span),
                 Role::TitledSurname(_) => {
                     matches!(label, Some("last_name" | "person_name")) || corroborated_relabel
                 }
@@ -297,7 +303,7 @@ fn exact_person_groups_internal(
         if family_compatibility.is_some_and(|proof| proof.family_role_conflict) {
             vetoes.push(ConflictingFamilyRole);
         } else if family_compatibility.is_some_and(|proof| proof.family_role_indeterminate)
-            || (role == Role::Given && unresolved_given_family_context(text, span))
+            || (matches!(role, Role::Given | Role::DeclaredGiven) && unresolved_given_family_context(text, span))
         {
             // This member needs targeted review, not rejection of every
             // independently usable occurrence with that spelling and title.
