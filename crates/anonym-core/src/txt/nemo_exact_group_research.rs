@@ -1485,6 +1485,63 @@ pub fn draft_identity_groups(
             });
         }
     }
+    // A user-created short identity can also anchor the exact, locally
+    // compatible given-name occurrences from a written birth declaration.
+    // This uses the same explicit-selection eligibility as the initial plan.
+    // Other manual choices challenge the anchor; derived links never supply
+    // new evidence and are recomputed by validate_draft_identity_links.
+    let nominal = DocumentNominalEvidence::from_report(text, report);
+    for group in exact_person_groups_in_prepared_review(text, report, plan)? {
+        if !group.explicit_selection || group.titled_surname || !group.vetoes.is_empty() {
+            continue;
+        }
+        let members: Vec<_> = group
+            .members
+            .iter()
+            .filter(|member| {
+                member.vetoes.is_empty() && nominal.declared_given_for_review(text, member.span)
+            })
+            .map(|member| member.span)
+            .collect();
+        let mut anchors = members.iter().filter_map(|span| {
+            let target = by_span.get(span)?;
+            let index = plan.pending.binary_search_by_key(span, |row| row.span).ok()?;
+            (!unavailable.contains(span) && matches!(decisions[index], ReviewDecision::Separate)
+                && matches!(target, MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } if anchor == span))
+                .then_some((*span, *target))
+        });
+        let Some((anchor, target)) = anchors.next() else {
+            continue;
+        };
+        if anchors.next().is_some() {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        let mut contradictory = false;
+        for span in members {
+            if span == anchor || unavailable.contains(&span) {
+                continue;
+            }
+            let index = plan
+                .pending
+                .binary_search_by_key(&span, |row| row.span)
+                .map_err(|_| TxtError::StaleReport)?;
+            if by_span.contains_key(&span) || !matches!(decisions[index], ReviewDecision::Automatic)
+            {
+                contradictory = true;
+                break;
+            }
+            if span.slice(text)? == anchor.slice(text)? {
+                candidates.push(span);
+            }
+        }
+        if !contradictory && !candidates.is_empty() {
+            groups.push(DraftIdentityGroup {
+                target: target.clone(),
+                members: candidates,
+            });
+        }
+    }
     Ok(groups)
 }
 

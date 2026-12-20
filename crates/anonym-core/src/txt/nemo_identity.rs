@@ -2774,6 +2774,68 @@ mod tests {
             })));
         assert!((3..6).all(|i| plan.pending.iter().any(|row| row.span == span(i))));
 
+        use crate::txt::nemo_exact_group_research::{
+            draft_identity_groups, validate_draft_identity_links,
+        };
+        use crate::txt::{MappingEdit, MappingTarget, ReviewDecision};
+        let anchor = span(3);
+        let index = plan
+            .pending
+            .iter()
+            .position(|row| row.span == anchor)
+            .unwrap();
+        let mut decisions = vec![ReviewDecision::Automatic; plan.pending.len()];
+        decisions[index] = ReviewDecision::Separate;
+        let target = MappingTarget::New { anchor };
+        let manual = vec![MappingEdit {
+            span: anchor,
+            target: target.clone(),
+        }];
+        let groups = draft_identity_groups(
+            &fixture.text,
+            &report,
+            &plan,
+            &decisions,
+            &manual,
+            &Default::default(),
+        )
+        .unwrap();
+        let group = groups.iter().find(|group| group.target == target).unwrap();
+        assert!(group.members.contains(&span(4)) && group.members.contains(&span(5)));
+        let edit = MappingEdit {
+            span: span(4),
+            target,
+        };
+        decisions[plan
+            .pending
+            .iter()
+            .position(|row| row.span == span(4))
+            .unwrap()] = ReviewDecision::Separate;
+        assert!(
+            validate_draft_identity_links(
+                &fixture.text,
+                &report,
+                &plan,
+                &decisions,
+                &manual,
+                std::slice::from_ref(&edit),
+                &Default::default()
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_draft_identity_links(
+                &fixture.text,
+                &report,
+                &plan,
+                &decisions,
+                &[],
+                &[edit],
+                &Default::default()
+            )
+            .is_err()
+        );
+
         // A second written declaration of a different holder with the same
         // given name invalidates the collective role hypothesis.
         let short = span(3);
