@@ -518,6 +518,130 @@ pub(super) fn certified_judicial_role(text: &str, span: ByteSpan) -> bool {
     )
 }
 
+// These are grammatical proofs for *this occurrence*, not words to
+// blacklist. Only the exact nominal fallback is eligible; an independently
+// protected range, an identifier, or a mixed range cannot be released here.
+fn contextual_prose_fragment(text: &str, span: ByteSpan) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static ROLE_FRAGMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"(?i)\b(?:le|la|au|du)[ \u{a0}\u{202f}]+(?P<role>juge[ \u{a0}\u{202f}]+(?:des[ \u{a0}\u{202f}]+enfants|aux[ \u{a0}\u{202f}]+affaires[ \u{a0}\u{202f}]+familiales))[ \u{a0}\u{202f}]+(?:ordonne|statue|prononce)\b"
+    ).expect("constant judicial grammar")
+    });
+    static FRAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\ben[ \u{a0}\u{202f}]+qualité[ \u{a0}\u{202f}]+de[ \u{a0}\u{202f}]+$")
+            .expect("constant role frame")
+    });
+    static HEADING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+        r"^[ \u{a0}\u{202f}]+(?:[A-Z][.-][ \u{a0}\u{202f}]*)?[0-9]+(?:[.-][0-9]+)*[ \u{a0}\u{202f}]*[:—]"
+    ).expect("constant document heading")
+    });
+    let Ok(value) = span.slice(text) else {
+        return false;
+    };
+    if value.trim() != value || !restoration_boundary(text, span.start, span.end) {
+        return false;
+    }
+    let h = |c: char| matches!(c, ' ' | '\u{00a0}' | '\u{202f}');
+    let before = text[..span.start].rsplit(['\r', '\n']).next().unwrap_or("");
+    let after = text[span.end..].split(['\r', '\n']).next().unwrap_or("");
+    // Bound the context on Unicode scalar boundaries and never cross lines.
+    let left = before.char_indices().rev().nth(64).map_or(0, |(i, _)| i);
+    let right = after.char_indices().nth(64).map_or(after.len(), |(i, _)| i);
+    let local_start = span.start - (before.len() - left);
+    let local = &text[local_start..span.end + right];
+    let start = span.start - local_start;
+    let end = span.end - local_start;
+    if ROLE_FRAGMENT.captures_iter(local).any(|caps| {
+        caps.name("role").is_some_and(|role| {
+            role.start() <= start
+                && end <= role.end()
+                && (role.start() != start || end != role.end())
+        })
+    }) {
+        return true;
+    }
+    if matches!(value, "Article" | "article" | "Art." | "art.")
+        && before.chars().all(h)
+        && HEADING.is_match(after)
+    {
+        return true;
+    }
+    let tail = after.trim_start_matches(h);
+    let head = before.trim_end_matches(h);
+    if head.len() == before.len() || tail.len() == after.len() {
+        return false;
+    }
+    let prev = head
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or("");
+    let next = tail
+        .split(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or("");
+    let lower = value
+        .chars()
+        .all(|c| c.is_lowercase() || h(c) || matches!(c, '-' | '\'' | '’'));
+    if !lower {
+        return false;
+    }
+    if FRAME.is_match(&before[left..]) {
+        return match value {
+            "père" | "mère" | "parent" | "tuteur" | "tutrice" => next == "de",
+            "représentant légal"
+            | "représentante légale"
+            | "mandataire"
+            | "greffier"
+            | "greffière" => next == "de" || next == "du" || tail.starts_with([',', ';', '.']),
+            _ => false,
+        };
+    }
+    if prev == "que"
+        && matches!(
+            value,
+            "il" | "elle" | "ils" | "elles" | "on" | "nous" | "vous"
+        )
+        && matches!(
+            next,
+            "a" | "ont"
+                | "avons"
+                | "avez"
+                | "est"
+                | "sont"
+                | "sommes"
+                | "êtes"
+                | "avait"
+                | "avaient"
+                | "sera"
+                | "seront"
+                | "ne"
+        )
+    {
+        return true;
+    }
+    // A lower-case preposition or clitic only in a syntactic frame; never
+    // trim a particle from a name, address, or a conflicting observation.
+    matches!(
+        (prev, value, next),
+        (
+            "vient" | "venait" | "viennent",
+            "de",
+            "signer" | "répondre" | "déposer" | "produire"
+        ) | (
+            "transmis" | "adressé" | "envoyé",
+            "à" | "par",
+            "la" | "le" | "les"
+        ) | (
+            "confirme" | "rappelle" | "indique" | "précise",
+            "que",
+            "le" | "la" | "les" | "cela"
+        )
+    )
+}
+
 // Reuse the exact existing role proof for every member; no one noun
 // can clear a mixed range. Document headings never cover the reference value.
 fn contextual_nominal_surface(text: &str, span: ByteSpan, category: Category) -> bool {
@@ -806,7 +930,8 @@ pub(super) fn integrate(
                 && (generic_role_surface(text, span, category)
                     || (category == Category::Person
                         && raw.label == "person_name"
-                        && certified_judicial_role(text, span))
+                        && (certified_judicial_role(text, span)
+                            || contextual_prose_fragment(text, span)))
                     || (matches!(
                         raw.label.as_str(),
                         "person_name" | "organization_name" | "company_name"
@@ -1083,6 +1208,121 @@ mod tests {
                     == NemoDisposition::PreservedGenericNominalRole,
                 expected,
                 "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn s2_prose_fragments_need_a_complete_contextual_proof() {
+        for (text, value, label, preserve) in [
+            (
+                "Le Juge aux Affaires Familiales statue.",
+                "Familiales",
+                "person_name",
+                true,
+            ),
+            (
+                "Mme Lucie Familiales statue.",
+                "Familiales",
+                "person_name",
+                false,
+            ),
+            (
+                "Le Juge aux Affaires Familiales statue.",
+                "Juge",
+                "person_name",
+                true,
+            ),
+            ("Mme Lucie Le Juge statue.", "Le Juge", "person_name", false),
+            (
+                "Il y siège en qualité de mère de Léo.",
+                "mère",
+                "person_name",
+                true,
+            ),
+            (
+                "Lucie Mère signe en qualité de témoin.",
+                "Mère",
+                "person_name",
+                false,
+            ),
+            (
+                "Elle précise que nous avons déposé une pièce.",
+                "nous",
+                "person_name",
+                true,
+            ),
+            (
+                "Elle précise que nous sommes suivis.",
+                "nous",
+                "person_name",
+                true,
+            ),
+            (
+                "Elle précise que vous êtes venu.",
+                "vous",
+                "person_name",
+                true,
+            ),
+            (
+                "Le dossier mentionne M. Vous.",
+                "Vous",
+                "person_name",
+                false,
+            ),
+            ("Elle vient de signer.", "de", "person_name", true),
+            (
+                "Mme de La Tour vient de signer.",
+                "de La Tour",
+                "person_name",
+                false,
+            ),
+            (
+                "Le colis a été transmis par la poste.",
+                "par",
+                "person_name",
+                true,
+            ),
+            (
+                "Le colis a été transmis par la poste.",
+                "par",
+                "employee_id",
+                false,
+            ),
+            (
+                "Article 3-2 : modalités de dépôt.",
+                "Article",
+                "person_name",
+                true,
+            ),
+            ("Nom : Éloane Article.", "Article", "person_name", false),
+            (
+                "Article 3-2 : modalités de dépôt.",
+                "Article 3-2",
+                "person_name",
+                false,
+            ),
+        ] {
+            let text = format!("{text} Courriel : preuve@example.invalid.");
+            let mut observed = entity(&text, value, label);
+            observed.source = "fallback".to_owned();
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![observed],
+                    })),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations()[0].disposition
+                    == NemoDisposition::PreservedGenericNominalRole,
+                preserve,
+                "{value} — {text}"
             );
         }
     }
