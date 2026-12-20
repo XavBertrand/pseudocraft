@@ -2060,6 +2060,49 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
 
     const NAME: &str = "Édith Verna";
     const SOURCE: &str = "Édith Verna signe.\r\nÉdith Verna confirme.\r\nÉdith Verna répond.\r\n";
+    const CHILD: &str = "PSEUDOCRAFT_NATIVE_S2_RESTART_TEST_DIR";
+    const RESTART_TEST: &str = "experimental::workspace::tests::exact_group_confirmation_uses_scoped_members_and_restores_after_reopening";
+
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let directory = PathBuf::from(directory);
+        let (case_id, revision_id, operation_id): (String, String, String) =
+            serde_json::from_slice(&fs::read(directory.join("fixture-ids.json")).unwrap()).unwrap();
+        let mut workspace = open(&directory.join("cases.sqlite3"));
+        let case = workspace.open(Some(case_id)).unwrap().unwrap();
+        let selection = &case.selection;
+        let output = fs::read(directory.join("group-output.txt")).unwrap();
+        let restored = workspace.restore(
+            selection,
+            &RestoreTarget { revision_id, operation_id: Some(operation_id.clone()) },
+            std::str::from_utf8(&output).unwrap(),
+        ).unwrap();
+        assert_eq!(restored.plain_text.as_bytes(), SOURCE.as_bytes());
+        let reopened = workspace.reopen_mappings(selection, &operation_id).unwrap();
+        let wire = |advanced| workspace.review_diagnostic(selection, &reopened.token, advanced).unwrap();
+        let aggregate: serde_json::Value = serde_json::from_slice(&wire(false)).unwrap();
+        assert_eq!(aggregate["evidence_status"]["review_origin"], "reopened");
+        assert_eq!(aggregate["evidence_status"]["product_and_automatic_family_proofs"], "complete");
+        assert_eq!(aggregate["rust_initial_review_rows"], 3);
+        assert!(aggregate.get("geometry").is_none());
+        let detail = wire(true);
+        let text = std::str::from_utf8(&detail).unwrap();
+        for secret in [NAME, "group-source.txt", reopened.token.as_str(), operation_id.as_str()] {
+            assert!(!text.contains(secret));
+        }
+        let trace: serde_json::Value = serde_json::from_slice(&detail).unwrap();
+        assert_eq!(trace["evidence_status"]["review_origin"], "reopened");
+        assert_eq!(trace["product_rows_total"], 3);
+        assert_eq!(trace["initial_pending_total"], 3);
+        assert_eq!(trace["proposal_groups"][0]["members_total"], 3);
+        assert!(trace["proposal_groups"][0]["members"].as_array().unwrap().iter().all(|member| {
+            !member["vetoes"].as_array().unwrap().iter().any(|veto| veto == "non_exact_native_range")
+        }));
+        // A historical export does not authorize or certify a new preview.
+        assert!(trace["approved_preview"].is_null());
+        fs::write(directory.join("native-restart-verified"), b"verified").unwrap();
+        return;
+    }
+
     struct GroupFixture;
 
     impl InferenceEngine for GroupFixture {
@@ -2156,7 +2199,23 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
             .collect(),
         ..ReviewEdits::default()
     };
-    let approved = workspace.approve(scope, &review.token, edits).unwrap();
+    let Approval::Prepared { prepared } = workspace
+        .approve_review(scope, &review.token, edits.clone(), true, None).unwrap()
+    else { panic!("preparation must be non-authorizing"); };
+    assert_eq!(prepared.replacements.len(), 3);
+    let planned: serde_json::Value = serde_json::from_slice(
+        &workspace.review_diagnostic(scope, &review.token, true).unwrap(),
+    ).unwrap();
+    assert!(planned["approved_preview"].is_null());
+    assert_eq!(planned["product_rows"], initial["product_rows"]);
+    assert!(matches!(
+        workspace.export(scope, &review.token, root.path(), "unapproved.txt"),
+        Err(Error::ReviewPending)
+    ));
+    assert!(!root.path().join("unapproved.txt").exists());
+    let Approval::Approved(approved) = workspace
+        .approve_review(scope, &review.token, edits, false, Some(&prepared.stamp)).unwrap()
+    else { panic!("unchanged prepared preview must approve"); };
     assert_eq!(approved.substitutions, 3);
     assert!(!approved.text.contains(NAME));
     assert_eq!(approved.text.matches(&confirmed.rendered).count(), 2);
@@ -2178,10 +2237,26 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
 
     let operation = workspace.export(scope, &review.token, root.path(), "group-output.txt").unwrap();
     let revision_id = operation.details.unwrap().revision_id;
+    assert_eq!(fs::read(root.path().join("group-output.txt")).unwrap(), approved.text.as_bytes());
+    assert!(workspace.review_diagnostic(scope, &review.token, false).is_err());
+    fs::write(
+        root.path().join("fixture-ids.json"),
+        serde_json::to_vec(&(&scope.case_id, &revision_id, &operation.id)).unwrap(),
+    ).unwrap();
     drop(workspace);
-    let mut workspace = open(&database);
-    let reopened_case = workspace.open(Some(scope.case_id.clone())).unwrap().unwrap();
-    let output = fs::read_to_string(root.path().join("group-output.txt")).unwrap();
-    let restore = RestoreTarget { revision_id, operation_id: Some(operation.id) };
-    assert_eq!(workspace.restore(&reopened_case.selection, &restore, &output).unwrap().plain_text.as_bytes(), SOURCE.as_bytes());
+
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", RESTART_TEST, "--nocapture"])
+        .env(CHILD, root.path())
+        .output().unwrap();
+    assert!(
+        result.status.success(),
+        "new process did not complete the DPAPI witness: {} {}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr),
+    );
+    assert_eq!(
+        fs::read(root.path().join("native-restart-verified")).unwrap(),
+        b"verified",
+    );
 }

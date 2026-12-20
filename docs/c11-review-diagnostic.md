@@ -94,9 +94,11 @@ preuve autonome d'identité.
   `cd apps/desktop && npm ci && npm test && npm run build`.
 - Windows, avec les prérequis Tauri de la branche :
   `cargo test --locked -p anonymapp --features s2-portable exact_group_confirmation_uses_scoped_members_and_restores_after_reopening`.
-  Le témoin injecte des observations fictives ; pas de modèle, pas de
-  document de client. Refaire en WebView2 réel avant une qualification
-  produit : 1366×768 et 1920×1080, retrait, annulation, tentative
+  Ce témoin natif couvre préparation non autorisante, validation, export,
+  puis réouverture des diagnostics et restauration dans un nouveau
+  processus avec DPAPI. Il injecte des observations fictives ; pas de
+  modèle ni de document de client. Il ne conduit pas l’interface WebView2.
+  Refaire en WebView2 réel avant une qualification produit : 1366×768 et 1920×1080, retrait, annulation, tentative
   périmée, export, redémarrage et restauration octet par octet.
 
 Pour l'essai apparié local, conserver séparément : occurrences de revue,
@@ -121,7 +123,9 @@ nominales fonctionnelles C11, sous les limites du format. La trace C11 avant
 projection (fenêtres, registre détaillé et événements de reconstruction)
 reste en mémoire par choix de stockage. Lorsqu’elle a existé et que le
 marqueur tient dans le coffre, sa réouverture est indiquée comme
-`omitted_on_reopen`. Un ancien coffre dépourvu de marqueur indique
+`omitted_on_reopen`. En mémoire, `retained_subset` indique que des lignes
+ou événements ont dépassé le plafond diagnostique, indépendamment de la
+disponibilité du registre fonctionnel. Un ancien coffre dépourvu de marqueur indique
 `unavailable`. Les plafonds de lignes ou d’octets sont distingués lorsque
 leurs marqueurs ont pu être conservés. Une population produit inconnue
 n’est pas représentée par zéro.

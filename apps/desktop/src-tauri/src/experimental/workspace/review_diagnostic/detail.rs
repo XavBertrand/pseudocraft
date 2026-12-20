@@ -282,6 +282,7 @@ fn c11_rows(operation: &ReviewOperation, spans: &mut Spans) -> Option<Value> {
             "reconstruction_events": event_rows,
             "reconstruction_event_limit_reached": truncated,
             "uncapped_projection_census": ledger.projection_census,
+            "uncapped_vendor_final_census": ledger.final_projection_census,
             "windows": ledger.window_count,
             "native_observations": ledger.observations,
             "invalid_observations": ledger.invalid_observations,
@@ -310,7 +311,8 @@ pub(super) fn detail(
                 "native_source": native_source(&r.raw.source),
                 "score": r.raw.score,
                 "category": r.mapped_category,
-                "disposition": disposition_key(r.disposition)
+                "disposition": disposition_key(r.disposition),
+                "semantic_meaning": r.semantic_meaning(operation.draft.text())
             })
         })
         .collect();

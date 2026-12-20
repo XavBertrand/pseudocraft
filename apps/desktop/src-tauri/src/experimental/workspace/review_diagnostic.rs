@@ -60,6 +60,7 @@ struct C11Summary {
     duplicate_observations_in_retained_rows: usize,
     retention_limit_reached: bool,
     uncapped_projection_census: Option<anonym_core::c11_trace::NominalProjectionCensus>,
+    uncapped_vendor_final_census: Option<anonym_core::c11_trace::NominalProjectionCensus>,
     rows_by_label_and_projection:
         BTreeMap<anonym_core::c11_trace::NominalLabel, BTreeMap<&'static str, usize>>,
 }
@@ -88,6 +89,7 @@ fn c11_counts(ledger: &anonym_core::c11_trace::C11NominalLedger) -> C11Summary {
         duplicate_observations_in_retained_rows: ledger.duplicate_observations_in_retained_rows,
         retention_limit_reached: ledger.row_limit_reached,
         uncapped_projection_census: ledger.projection_census.clone(),
+        uncapped_vendor_final_census: ledger.final_projection_census.clone(),
         rows_by_label_and_projection: counts,
     }
 }
@@ -100,6 +102,19 @@ struct EvidenceStatus {
     post_projection_native: ReviewEvidenceAvailability,
     c11_functional_nominal: ReviewEvidenceAvailability,
     product_and_automatic_family_proofs: ReviewEvidenceAvailability,
+}
+
+#[cfg(feature = "s2-portable")]
+fn c11_diagnostic_availability(
+    ledger_status: Option<(bool, bool)>,
+    persisted: ReviewEvidenceAvailability,
+) -> ReviewEvidenceAvailability {
+    use ReviewEvidenceAvailability::*;
+    match ledger_status {
+        Some((false, false)) => Complete,
+        Some(_) => RetainedSubset,
+        None => persisted,
+    }
 }
 
 fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
@@ -121,11 +136,13 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
     };
     let c11 = operation.basis.persisted_c11_diagnostic_availability();
     #[cfg(feature = "s2-portable")]
-    let c11 = if operation.draft.c11_review_evidence().is_some() {
-        Complete
-    } else {
-        c11
-    };
+    let c11 = c11_diagnostic_availability(
+        operation
+            .draft
+            .c11_review_evidence()
+            .map(|ledger| (ledger.row_limit_reached, ledger.reconstruction_events().1)),
+        c11,
+    );
     let native = match report.nemo_native_evidence() {
         NemoEvidence::Unavailable => Unavailable,
         NemoEvidence::Complete { .. } => Complete,
@@ -159,6 +176,7 @@ struct Summary<'a> {
     nominal_workload: anonym_core::txt::NominalSummary,
     review_counts: aggregate::ReviewCounts<'a>,
     preview_guard_additions_count: Option<usize>,
+    product_semantic_meanings: Option<BTreeMap<anonym_core::txt::NemoObservationMeaning, usize>>,
     evidence_status: EvidenceStatus,
     #[cfg(feature = "s2-portable")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -182,7 +200,11 @@ fn summary<'a>(
     evidence_status: EvidenceStatus,
 ) -> Summary<'a> {
     let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
+    let mut meanings = BTreeMap::new();
     for row in report.nemo_product_observations() {
+        if let Some(meaning) = row.semantic_meaning(source) {
+            *meanings.entry(meaning).or_default() += 1;
+        }
         *counts
             .entry(label_key(&row.raw.label, queries))
             .or_default()
@@ -202,12 +224,15 @@ fn summary<'a>(
         schema: 2,
         evidence_status,
         scope: "rust_initial_review_before_user_edits",
-        aggregation_revision: 2,
+        aggregation_revision: 3,
         engine_package_version: env!("CARGO_PKG_VERSION"),
-        identity_engine_revision: "c11_documentary_v1",
+        identity_engine_revision: "c11_documentary_v2",
         nominal_workload: report.nominal_summary(source),
         review_counts: aggregate::counts(report, plan, queries, groups),
         preview_guard_additions_count,
+        product_semantic_meanings: (evidence_status.product_and_automatic_family_proofs
+            == ReviewEvidenceAvailability::Complete)
+            .then_some(meanings),
         #[cfg(feature = "s2-portable")]
         c11_before_s2: None,
         final_product_observations_by_label_and_disposition: (evidence_status
@@ -304,6 +329,27 @@ pub(in crate::experimental) fn write_new(path: &Path, bytes: &[u8]) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "s2-portable")]
+    #[test]
+    fn bounded_c11_trace_is_a_retained_subset_not_complete_or_missing() {
+        use ReviewEvidenceAvailability::*;
+        for limits in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                c11_diagnostic_availability(Some(limits), Unavailable),
+                RetainedSubset
+            );
+        }
+        assert_eq!(
+            c11_diagnostic_availability(Some((false, false)), Unavailable),
+            Complete
+        );
+        assert_eq!(
+            c11_diagnostic_availability(None, OmittedOnReopen),
+            OmittedOnReopen
+        );
+        assert_eq!(c11_diagnostic_availability(None, Unavailable), Unavailable);
+    }
+
     #[test]
     fn only_fixed_labels_and_dispositions_enter_the_summary() {
         let queries: Vec<String> = serde_json::from_str(QUERY_LABELS).unwrap();
