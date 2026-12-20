@@ -335,6 +335,13 @@ fn unresolved_local_family_role(text: &str, phrase_start: usize) -> bool {
     )
 }
 
+/// A shared given name cannot identify the holder of a written family role.
+/// The surname path has scoped anchor proof; the given-name path does not.
+pub(super) fn unresolved_given_family_context(text: &str, span: ByteSpan) -> bool {
+    let (_, phrase_start, _) = short_or_full_title(text, span);
+    local_family_role(text, phrase_start).is_some()
+}
+
 // Only standalone explicit headings open a family frame. Heading byte
 // offsets (not their labels) distinguish repeated sections with the same title.
 fn written_family_frames(text: &str) -> Vec<usize> {
@@ -1092,6 +1099,11 @@ pub(super) fn assign_established_people(
         if structured_component_form(text, title_start).is_some_and(|written| written != form) {
             continue;
         }
+        // A unique given-name anchor is not proof of the holder of an
+        // explicitly written or unresolved family role at this occurrence.
+        if form == Form::Given && unresolved_given_family_context(text, item.span) {
+            continue;
+        }
         // Keep the existing safety criterion for a bare surname. Repairing a
         // weak role changes a review hypothesis; without a local written title
         // it must not newly activate a non-surname-labelled single token.
@@ -1825,6 +1837,101 @@ mod tests {
             assert!(!proof.nominal_component_conflict);
         }
         assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn short_given_name_cannot_borrow_a_parent_owner_through_a_family_role() {
+        for before in ["Fils : ", "Son fils : ", "Son fils (", "Fils :\r\n- "] {
+            for label in ["person_name", "first_name", "last_name"] {
+                let mut fixture = Fixture::default();
+                fixture.push("Père : Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+                let suffix = if before.ends_with('(') {
+                    ") téléphone.\r\n"
+                } else {
+                    " téléphone.\r\n"
+                };
+                for _ in 0..2 {
+                    fixture.push(before, "Abel", suffix, label);
+                }
+                fixture.push("", "Abel", " répond à son avocat.\r\n", "person_name");
+                let span = |i: usize| super::ByteSpan {
+                    start: fixture.rows[i].start,
+                    end: fixture.rows[i].end,
+                };
+                let ambiguous = [span(1), span(2)];
+                let ordinary = span(3);
+                let (mut session, mut report) = fixture.inspect();
+                assert_eq!(count_automatic(&report), 2, "{before:?}, {label}");
+                assert_eq!(
+                    report
+                        .identifier_reviews()
+                        .iter()
+                        .map(|row| row.span)
+                        .collect::<Vec<_>>(),
+                    ambiguous,
+                    "{before:?}, {label}",
+                );
+                let plan = session
+                    .prepare_review(fixture.text.as_bytes(), &mut report)
+                    .unwrap();
+                assert_eq!(plan.pending.len(), 2);
+                for (row, span) in plan.pending.iter().zip(ambiguous) {
+                    assert_eq!(row.span, span);
+                    assert!(row.candidates.is_empty(), "{before:?}, {label}");
+                }
+                use super::super::nemo_exact_group_research::{
+                    ExactPersonGroupVeto, exact_person_groups_in_prepared_review,
+                };
+                let groups =
+                    exact_person_groups_in_prepared_review(&fixture.text, &report, &plan).unwrap();
+                for span in ambiguous {
+                    assert!(
+                        groups
+                            .iter()
+                            .any(
+                                |group| group.members.iter().any(|member| member.span == span
+                                    && member
+                                        .vetoes
+                                        .contains(&ExactPersonGroupVeto::UnresolvedFamilyRole))
+                            ),
+                        "{before:?}, {label}"
+                    );
+                }
+                let original = report.clone();
+                assert!(matches!(
+                    session.rewrite(fixture.text.as_bytes(), original.clone()),
+                    Err(crate::txt::TxtError::ReviewRequired),
+                ));
+                report
+                    .resolve_export_review(
+                        fixture.text.as_bytes(),
+                        &plan,
+                        &[ReviewDecision::Mask; 2],
+                        &original,
+                    )
+                    .unwrap();
+                let result = session.rewrite(fixture.text.as_bytes(), report).unwrap();
+                let exported = std::str::from_utf8(&result.bytes).unwrap();
+                let replacement = |span| {
+                    result
+                        .replacement_spans()
+                        .iter()
+                        .find(|row| row.source == span)
+                        .unwrap()
+                        .output
+                        .slice(exported)
+                        .unwrap()
+                };
+                for span in ambiguous {
+                    assert_ne!(replacement(span), "Abel");
+                    assert_ne!(replacement(span), replacement(ordinary));
+                }
+                assert_eq!(
+                    result.restore(exported).plain_text.as_bytes(),
+                    fixture.text.as_bytes()
+                );
+            }
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::{
         bounded_surname_shape, incompatible_full_names, person_name, person_title_end,
         surname_particle,
     },
-    nemo_identity::{DocumentNominalEvidence, FamilyOwners},
+    nemo_identity::{DocumentNominalEvidence, FamilyOwners, unresolved_given_family_context},
     nominal_context::{title_before, title_prefix},
     protected::ProtectedRanges,
     pseudonyms::GivenNameGender,
@@ -251,7 +251,9 @@ pub fn exact_person_groups_in_prepared_review(
         };
         if family_compatibility.is_some_and(|proof| proof.family_role_conflict) {
             vetoes.push(ConflictingFamilyRole);
-        } else if family_compatibility.is_some_and(|proof| proof.family_role_indeterminate) {
+        } else if family_compatibility.is_some_and(|proof| proof.family_role_indeterminate)
+            || (role == Role::Given && unresolved_given_family_context(text, span))
+        {
             // This member needs targeted review, not rejection of every
             // independently usable occurrence with that spelling and title.
             vetoes.push(UnresolvedFamilyRole);

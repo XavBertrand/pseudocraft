@@ -1,7 +1,7 @@
 # C11 : contre-vérification de la consolidation documentaire
 
-Périmètre audité : \`aef5af5a783106c5a48ab6d14c995ba630dc6744\` sur
-\`research/pr57-gliner25-c11-local\`, contre la demande de consolidation
+Périmètre audité : `aef5af5a783106c5a48ab6d14c995ba630dc6744` sur
+`research/pr57-gliner25-c11-local`, contre la demande de consolidation
 documentaire et son audit postérieur. Le résultat précédent n’était pas
 une conformité complète. Cette passe vérifie les écarts par chemin de
 code et sépare corrections, preuves synthétiques et qualification restante.
@@ -14,7 +14,7 @@ code et sépare corrections, preuves synthétiques et qualification restante.
 | Écart entre groupes Rust et actions UI | Le terme « isolée » mélangeait les mentions jamais proposées et celles proposées mais inaccessibles. L'aperçu validé n'a plus de carte éditable. | Le JSON distingue couvertes, proposées indisponibles et jamais proposées ; total unique réconcilié et motifs cumulables séparés. En aperçu validé, la charge de l'éditeur n'est pas annoncée comme mesurée. | Les anciens agrégats ne permettent pas de reconstituer les motifs individuels. Une proposition UI n'est ni une autorisation Rust ni un geste mesuré. |
 | Persistance et restauration | Le stockage avait été étendu, mais le redémarrage n'était pas exercé dans un véritable second processus pour les preuves fonctionnelles C11, et le rapprochement du périmètre pouvait être plus strict. Une trace retenue seulement en partie ne devait pas être déclarée complète. | Liaison supplémentaire au texte et au périmètre restauré, tests préparation/validation/export et redémarrage réel du service dans un second processus Linux avec protecteur de test. Corps exact restauré, BOM et CRLF compris ; ancien coffre sans preuve reste inconnu. Témoin natif Windows enrichi avec DPAPI et phase approuvée/réouverte distincte. | Témoin Windows non exécuté dans cette passe. Un dictionnaire courant différent peut légitimement changer les propositions. La trace C11 locale brute n'est pas reconstruite par inférence. |
 | Sensibilité des faux positifs | Dates de naissance, âges et durées étaient pour l'essentiel neutres sans sous-qualification ; un second prénom explicitement documenté restait générique. Certaines références datées de correspondance restaient en revue faute de preuve positive. | Signification et politique séparées. La route nominale des prénoms intermédiaires explicitement documentés reste en revue. Préservation des références datées uniquement pour champ documentaire entier, à bornes certaines, sans protection concurrente. Les dates de naissance, âges, durées, courriels valides ou obfusqués et plages mixtes restent protégés. Catégories contrôlées dans l'agrégat, jamais le texte. | Les dates ou rôles en texte libre sans preuve structurée restent indéterminés ; on n'en déduit pas la publication. |
-| Benchmark et ablation | Premier tableau : R2/R3 et R4/R5 groupés, et attribution surtout mesurée par paires. L'overlay historique n'était pas livré pour un rejeu exact. | Mesure par occurrence et qualité des options contre des ancres indépendantes, sans modifier le corpus/oracle précédent. Rejeu historique à overlays scellés. R4 isolé ; contre-factuel de l'activation des monomots \`person_name\` sans civilité. | Le contre-factuel ne sépare pas toutes les interactions R2/R3 ; résultats expérimentaux sur trois récits, pas un effet prospectif ni un résultat sur le dossier pilote. |
+| Benchmark et ablation | Premier tableau : R2/R3 et R4/R5 groupés, et attribution surtout mesurée par paires. L'overlay historique n'était pas livré pour un rejeu exact. | Mesure par occurrence et qualité des options contre des ancres indépendantes, sans modifier le corpus/oracle précédent. Rejeu historique à overlays scellés. R4 isolé ; contre-factuel de l'activation des monomots `person_name` sans civilité. | Le contre-factuel ne sépare pas toutes les interactions R2/R3 ; résultats expérimentaux sur trois récits, pas un effet prospectif ni un résultat sur le dossier pilote. |
 
 ## Analyse des contributions
 
@@ -25,7 +25,7 @@ code et sépare corrections, preuves synthétiques et qualification restante.
   des deux parcours. La borne prudente reste 363 / 366 ; aucun gain de
   gestes n'est revendiqué à partir de cette seule mesure.
 - Au sein de R23, retirer uniquement le nouveau trajet des monomots
-  \`person_name\` sans civilité donne 417 / 424 lignes et 27 / 48
+  `person_name` sans civilité donne 417 / 424 lignes et 27 / 48
   substitutions automatiques ; le réactiver donne 364 / 367 et 80 / 105
   sur le même corpus. C'est l'effet marginal de ce trajet dans la variante
   testée, pas une séparation générale des rôles et des monomots.
@@ -36,16 +36,16 @@ code et sépare corrections, preuves synthétiques et qualification restante.
 
 ## Reproduction et réserves
 
-\`\`\`bash
-cargo test --locked -p anonym-core --features nemo-c11,nemo-replay,identity-diagnostics \\
-  --lib --example c11_nominal_witness --test final_export_guard \\
-  --test pr57_group_confirmation --test s2_automatic_pseudonyms \\
+```bash
+cargo test --locked -p anonym-core --features nemo-c11,nemo-replay,identity-diagnostics \
+  --lib --example c11_nominal_witness --test final_export_guard \
+  --test pr57_group_confirmation --test s2_automatic_pseudonyms \
   --test repeated_mentions --test iban_malformed_field
 cargo test --locked -p anonym-service --features s2-storage --lib
 cargo check --locked -p anonym-core --features nemo-live-s2,nemo-replay,identity-diagnostics
 python3 benchmarks/synthdoc-c11/run-ablation.py --out /tmp/ablation-c11 --cell R0 --cell R4 --cell R2approx
 (cd apps/desktop && npm ci && npm test && npm run build)
-\`\`\`
+```
 
 Le rejeu historique est prévu sur Linux/WSL avec les dépendances Cargo
 déjà disponibles. La mesure par occurrence et les nouveaux tests vérifient
@@ -84,5 +84,43 @@ Sur le code intégré : 214 tests Rust moteur et intégration ciblée
 réussis (1 ignoré historique), 60 tests du service sur Linux réussis
 (6 ignorés historiques), 135 tests frontend réussis, build TypeScript/Vite
 et cohérence des 38 commandes Tauri vérifiés. Le noyau de la route
-\`nemo-live-s2\` compile sans charger de modèle. Le run Windows précédent
+`nemo-live-s2` compile sans charger de modèle. Le run Windows précédent
 n'a pas atteint l'interface et ne valide pas cette passe.
+
+## Dernier contre-contrôle : prénom court dans un rôle familial
+
+Référence de cette vérification : `8d0f77be7327e2bbabf59b2a7e50c20c2a54174a`.
+
+**Hypothèse réfutée.** Le veto familial protégeait les patronymes seuls,
+mais pas un **prénom** isolé. Dans le témoin fictif « Père : Monsieur
+Abel Varmont » / « Fils : Abel », le moteur liait aussi le second « Abel »
+au père. Le fait de disposer d’un seul prénom connu ne prouve pas que le
+titulaire du rôle familial soit cette personne.
+
+- L’occurrence reste en revue si un rôle familial reconnu localement
+  n’est pas résolu pour ce prénom. Une occurrence indépendante ne perd
+  pas son attribution. La correction ne change pas les preuves
+  utilisées par le trajet des patronymes.
+- La proposition de groupe porte le veto existant par membre. Un alias
+  présent dans le dictionnaire, y compris un alias préparé pour une
+  autre occurrence dans le même texte, ne réintroduit pas le lien
+  comme candidat de prénom dans ce contexte.
+- Le test a échoué avant correction. Après correction, il vérifie
+  quatre mises en forme et trois labels neuronaux injectés : les
+  occurrences ambiguës ne sont ni attribuées ni regroupables ; les
+  occurrences certaines conservent leurs substitutions, l’export
+  incomplet reste bloqué et l’export après protection explicite distincte
+  permet la restauration octet pour octet.
+- Les six résultats du benchmark apparié existant sont identiques à ceux
+  de la référence vérifiée, hors mesure du temps. Le test ajouté exerce
+  un risque distinct qui n’était pas exposé par ces six résultats.
+
+**Validité des conclusions.** Le bruit de labels et la persistance des
+preuves ont été vérifiés avec des entrées injectées ; ce n’est ni une
+mesure d’inférence ni une preuve de généralisation. La source des anciens
+écarts du pilote n’est pas attribuable occurrence par occurrence à partir
+de ses anciens compteurs. Seul un nouveau diagnostic agrégé produit en
+local sur une analyse fraîche permet de mesurer les décisions restantes du
+dossier réel. L’objectif inférieur à 100 / 50 / 20 et la qualification
+Windows WebView2/DPAPI restent non démontrés. Les contrôles du corpus,
+seuils, poids, requêtes S2 et oracles historiques n’ont pas été modifiés.

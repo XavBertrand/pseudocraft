@@ -8,7 +8,7 @@ use crate::txt::{
     DetectionSource, IdentityCandidate, NemoDisposition, PendingReview, ReviewPlan, ReviewProposal,
     ReviewReason,
     identity::{following_legal_form, person_name, preceding_legal_form},
-    nemo_identity::{DocumentNominalEvidence, FamilyOwners},
+    nemo_identity::{DocumentNominalEvidence, FamilyOwners, unresolved_given_family_context},
     nominal_context::title_before,
     protected::ProtectedRanges,
     review::{IdentityChoice, identity_category},
@@ -314,6 +314,17 @@ impl TxtSession {
                             continue;
                         };
                         protection_candidate_count += 1;
+                        // An automatic occurrence elsewhere may have staged
+                        // this given-name alias. It does not resolve a
+                        // written family role at the current occurrence.
+                        if documentary_roles.is_some()
+                            && item.source == DetectionSource::Nemo
+                            && item.category == Category::Person
+                            && form == Form::Given
+                            && unresolved_given_family_context(text, item.span)
+                        {
+                            continue;
+                        }
                         let location = (item.span, item.category);
                         if report.homonym_reviews.contains(&item.span) {
                             continue;
