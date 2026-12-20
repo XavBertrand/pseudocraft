@@ -279,6 +279,7 @@ impl FamilyOwners {
             frames: written_family_frames(text),
             ..Self::default()
         };
+        let name_rows = product_name_rows(text, report);
         for candidate in report.identifier_reviews.iter().chain(&report.entities) {
             if candidate.category != Category::Person || typed_surnames.contains(&candidate.span) {
                 continue;
@@ -288,6 +289,10 @@ impl FamilyOwners {
                 .identity
                 .as_ref()
                 .is_some_and(|id| id.form != Form::Full)
+                || (item.identity.is_none()
+                    && name_rows
+                        .get(&candidate.span)
+                        .is_some_and(|(_, _, label)| *label != "person_name"))
             {
                 continue;
             }
@@ -468,13 +473,10 @@ impl FamilyOwners {
     }
 }
 
-pub(super) fn assign_established_people(
-    text: &str,
-    protected: &ProtectedRanges,
-    history: Option<&Dictionary>,
-    report: &mut DetectionReport,
-) {
-    let rows: BTreeMap<_, _> = report
+type ProductNameRows<'a> = BTreeMap<ByteSpan, (bool, ByteSpan, &'a str)>;
+
+fn product_name_rows<'a>(text: &str, report: &'a DetectionReport) -> ProductNameRows<'a> {
+    report
         .nemo_product_observations
         .iter()
         .filter(|row| {
@@ -501,7 +503,169 @@ pub(super) fn assign_established_people(
                 _ => None,
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Full-name roles, identity owners and weak local predictions are deliberately
+/// separate. Duplicate labels cannot turn a hypothesis into documentary proof.
+#[derive(Default)]
+pub(super) struct DocumentNominalEvidence {
+    owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
+    uncertain_document_roles: BTreeSet<(Form, String)>,
+}
+
+impl DocumentNominalEvidence {
+    pub(super) fn from_report(text: &str, report: &DetectionReport) -> Self {
+        Self::with_assignments(
+            text,
+            report,
+            &BTreeMap::new(),
+            &product_name_rows(text, report),
+        )
+    }
+
+    fn with_assignments(
+        text: &str,
+        report: &DetectionReport,
+        assigned: &BTreeMap<ByteSpan, Detection>,
+        rows: &ProductNameRows<'_>,
+    ) -> Self {
+        let mut evidence = Self::default();
+        for item in report.identifier_reviews.iter().chain(&report.entities) {
+            if item.category != Category::Person {
+                continue;
+            }
+            let identity = assigned
+                .get(&item.span)
+                .unwrap_or(item)
+                .identity
+                .as_ref()
+                .filter(|id| id.form == Form::Full);
+            // A component label cannot turn a two-token surface into an anchor.
+            // A validated, still-pending full-name row contributes documentary
+            // role and may be a competitor, but it does not supply an owner.
+            if identity.is_none()
+                && !rows
+                    .get(&item.span)
+                    .is_some_and(|(_, _, label)| *label == "person_name")
+            {
+                continue;
+            }
+            let Some(name) = name(text, item) else {
+                continue;
+            };
+            if let Ok(surface) = name.detection.span.slice(text) {
+                evidence.note_full_name(surface, identity.map(|id| id.canonical.as_str()));
+            }
+        }
+        evidence
+    }
+
+    fn note_document_role(&mut self, form: Form, surface: &str) {
+        self.uncertain_document_roles
+            .insert((form, component_key(surface)));
+    }
+
+    fn note_full_name(&mut self, surface: &str, owner: Option<&str>) {
+        if let Some(parts) = person_name(surface) {
+            if !parts.given.starts_with(char::is_uppercase) || !bounded_surname(parts.surname) {
+                return;
+            }
+            for (form, component) in [(Form::Given, parts.given), (Form::Surname, parts.surname)] {
+                self.owners
+                    .entry((form, component_key(component)))
+                    .or_default()
+                    .insert(owner.map(str::to_owned));
+            }
+            // A genuine middle component is not a safely substitutable given
+            // or surname slot in the reversible mapping.
+            for middle in parts.middle.split_whitespace() {
+                self.note_document_role(Form::Given, middle);
+                self.note_document_role(Form::Surname, middle);
+            }
+        }
+    }
+
+    fn has_role(&self, form: Form, spelling: &str) -> bool {
+        let key = (form, spelling.to_owned());
+        self.owners.contains_key(&key) || self.uncertain_document_roles.contains(&key)
+    }
+
+    pub(super) fn has_strong_conflict(&self, surface: &str) -> bool {
+        let spelling = component_key(surface);
+        self.has_role(Form::Given, &spelling) && self.has_role(Form::Surname, &spelling)
+    }
+
+    pub(super) fn established_component_owners(
+        &self,
+        form: Form,
+        surface: &str,
+    ) -> impl Iterator<Item = &str> {
+        self.owners
+            .get(&(form, component_key(surface)))
+            .into_iter()
+            .flatten()
+            .filter_map(Option::as_deref)
+    }
+
+    fn unique_owner(&self, form: Form, spelling: &str) -> Option<&str> {
+        self.owners
+            .get(&(form, spelling.to_owned()))
+            .filter(|owners| owners.len() == 1)?
+            .first()?
+            .as_deref()
+    }
+
+    /// The weak local label is only the fallback for a review hypothesis.
+    /// Automatic attribution separately requires a unique established owner,
+    /// compatible local context, unchanged protection and reversible geometry.
+    pub(super) fn component_role(
+        &self,
+        text: &str,
+        span: ByteSpan,
+        model_label: &str,
+    ) -> Option<Form> {
+        if !matches!(model_label, "person_name" | "first_name" | "last_name") {
+            return None;
+        }
+        let surface = span.slice(text).ok()?;
+        let given_shape = surface.starts_with(char::is_uppercase) && name_component(surface);
+        let surname_shape = bounded_surname(surface);
+        let spelling = component_key(surface);
+        if self.has_strong_conflict(surface) {
+            return None;
+        }
+        let (title, _, _) = short_or_full_title(text, span);
+        if title.is_some() {
+            if self.has_role(Form::Given, &spelling) || !surname_shape {
+                return None;
+            }
+            return (model_label == "last_name"
+                || person_name(surface).is_none()
+                || self.has_role(Form::Surname, &spelling))
+            .then_some(Form::Surname);
+        }
+        if given_shape && self.has_role(Form::Given, &spelling) {
+            return Some(Form::Given);
+        }
+        if surname_shape && self.has_role(Form::Surname, &spelling) {
+            return Some(Form::Surname);
+        }
+        match model_label {
+            "first_name" if given_shape => Some(Form::Given),
+            "last_name" if surname_shape => Some(Form::Surname),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn assign_established_people(
+    text: &str,
+    protected: &ProtectedRanges,
+    history: Option<&Dictionary>,
+    report: &mut DetectionReport,
+) {
+    let rows = product_name_rows(text, report);
     let mut upper_end = 0;
     let mut isolated = BTreeSet::new();
     // The adapter leaves these sorted. A span involved in another pending
@@ -665,76 +829,7 @@ pub(super) fn assign_established_people(
     if assigned.is_empty() {
         return;
     }
-    // Build the component index from *all* complete names, including those
-    // left in review: an unresolved competitor must not disappear merely
-    // because it could not be assigned. Historical owners only veto; the
-    // positive anchor always comes from this document.
-    #[derive(Default)]
-    struct Components {
-        owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
-        other_roles: BTreeSet<(Form, String)>,
-    }
-    impl Components {
-        fn note_role(&mut self, form: Form, surface: &str) {
-            self.other_roles.insert((form, component_key(surface)));
-        }
-
-        fn name(&mut self, surface: &str, owner: Option<&str>) {
-            if let Some(parts) = person_name(surface) {
-                for (form, component) in
-                    [(Form::Given, parts.given), (Form::Surname, parts.surname)]
-                {
-                    self.owners
-                        .entry((form, component_key(component)))
-                        .or_default()
-                        .insert(owner.map(str::to_owned));
-                }
-                for middle in parts.middle.split_whitespace() {
-                    self.note_role(Form::Given, middle);
-                    self.note_role(Form::Surname, middle);
-                }
-            }
-        }
-
-        fn has_opposite_role(&self, form: Form, spelling: &str) -> bool {
-            let opposite = match form {
-                Form::Given => Form::Surname,
-                Form::Surname => Form::Given,
-                _ => return true,
-            };
-            let key = (opposite, spelling.to_owned());
-            self.other_roles.contains(&key) || self.owners.contains_key(&key)
-        }
-
-        fn unique_owner(&self, form: Form, spelling: &str) -> Option<&str> {
-            if self.has_opposite_role(form, spelling) {
-                return None;
-            }
-            self.owners
-                .get(&(form, spelling.to_owned()))
-                .filter(|owners| owners.len() == 1)?
-                .first()?
-                .as_deref()
-        }
-    }
-
-    let mut components = Components::default();
-    for item in report
-        .identifier_reviews
-        .iter()
-        .chain(&report.entities)
-        .filter(|item| item.category == Category::Person)
-    {
-        if let Some(name) = name(text, item) {
-            components.name(
-                name.detection.span.slice(text).expect("validated name"),
-                assigned
-                    .get(&item.span)
-                    .and_then(|item| item.identity.as_ref())
-                    .map(|identity| identity.canonical.as_str()),
-            );
-        }
-    }
+    let mut components = DocumentNominalEvidence::with_assignments(text, report, &assigned, &rows);
     let mut historical_surname_competition = BTreeSet::new();
     let typed_surnames = rows
         .iter()
@@ -747,7 +842,7 @@ pub(super) fn assign_established_people(
             if let Some(parts) = person_name(surface) {
                 historical_surname_competition.insert(component_key(parts.surname));
             }
-            components.name(surface, None);
+            components.note_full_name(surface, None);
         }
         for (_, surface, owner, form) in history
             .identity_surfaces()
@@ -761,27 +856,15 @@ pub(super) fn assign_established_people(
                             historical_surname_competition.insert(surname);
                         }
                     }
-                    components.name(surface, Some(owner));
+                    components.note_full_name(surface, Some(owner));
                 }
-                Some(form @ (Form::Given | Form::Surname)) => components.note_role(form, surface),
+                Some(form @ (Form::Given | Form::Surname)) => {
+                    components.note_document_role(form, surface)
+                }
                 _ => {}
             }
         }
     }
-    for (span, (_, _, label)) in &rows {
-        let form = match *label {
-            "first_name" => Form::Given,
-            "last_name" => Form::Surname,
-            _ => continue,
-        };
-        if let Ok(surface) = span.slice(text) {
-            components.note_role(form, surface);
-        }
-    }
-    // Only product observations can corroborate or veto a component role.
-    // The optional native/diagnostic traces may be capped or omitted and
-    // must not change a functional decision.
-
     let mut short = BTreeMap::<_, Vec<_>>::new();
     for item in report
         .identifier_reviews
@@ -793,11 +876,8 @@ pub(super) fn assign_established_people(
             continue;
         };
         let (title, title_start, wrapped) = short_or_full_title(text, item.span);
-        let form = match *label {
-            "first_name" if name_component(surface) => Form::Given,
-            "last_name" if bounded_surname(surface) => Form::Surname,
-            "person_name" if title.is_some() && bounded_surname(surface) => Form::Surname,
-            _ => continue,
+        let Some(form) = components.component_role(text, item.span, label) else {
+            continue;
         };
         short
             .entry((form, component_key(surface)))
@@ -806,9 +886,6 @@ pub(super) fn assign_established_people(
     }
     let mut family_attribution_proofs = Vec::new();
     for ((form, spelling), members) in short {
-        if components.has_opposite_role(form, &spelling) {
-            continue;
-        }
         let legacy_owner = components.unique_owner(form, &spelling);
         let written_titles: BTreeSet<_> = members.iter().filter_map(|row| row.2).collect();
         let mut candidates = BTreeMap::<&str, Vec<_>>::new();
@@ -1042,6 +1119,72 @@ mod tests {
             .iter()
             .filter(|item| item.category() == Category::Person)
             .count()
+    }
+
+    #[test]
+    fn one_established_given_name_survives_three_noisy_labels_across_109_occurrences() {
+        let mut fixture = Fixture::default();
+        fixture.push("Mme ", "Alice Varmont", ".\r\n", "person_name");
+        for (label, count) in [("person_name", 70), ("last_name", 24), ("first_name", 15)] {
+            for _ in 0..count {
+                fixture.push("", "Alice", " témoigne.\r\n", label);
+            }
+        }
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 110);
+        assert!(report.identifier_reviews().is_empty());
+        let index = super::DocumentNominalEvidence::from_report(&fixture.text, &report);
+        assert_eq!(
+            index
+                .established_component_owners(super::Form::Given, "Alice")
+                .collect::<Vec<_>>(),
+            ["alice varmont"]
+        );
+        assert!(report.entities[1..].iter().all(|row| {
+            row.identity.as_ref().is_some_and(|identity| {
+                identity.form == super::Form::Given && identity.canonical == "alice varmont"
+            })
+        }));
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn titled_person_name_and_mislabeled_first_name_share_documented_surname_not_given_name() {
+        let mut fixture = Fixture::default();
+        fixture.push("Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+        fixture.push("Mme ", "Léonie Varmont", ".\r\n", "person_name");
+        for (label, count) in [("person_name", 55), ("last_name", 47), ("first_name", 4)] {
+            for i in 0..count {
+                fixture.push(
+                    ["Monsieur ", "M.\u{202f}", "Mr "][i % 3],
+                    "Varmont",
+                    " répond.\r\n",
+                    label,
+                );
+            }
+        }
+        fixture.push("", "Varmont", " attend.\r\n", "person_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 108);
+        assert_eq!(report.identifier_reviews().len(), 1);
+        assert_eq!(report.family_attribution_proofs().len(), 106);
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn no_number_of_noisy_mononyms_creates_documentary_ownership() {
+        let mut fixture = Fixture::default();
+        for index in 0..109 {
+            fixture.push(
+                "",
+                "Alice",
+                " témoigne.\n",
+                ["person_name", "first_name", "last_name"][index % 3],
+            );
+        }
+        let (_session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 0);
+        assert_eq!(report.identifier_reviews().len(), 109);
     }
 
     #[test]
