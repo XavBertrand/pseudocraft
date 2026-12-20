@@ -714,6 +714,34 @@ async fn deanonymize_text(
 }
 
 #[tauri::command]
+async fn save_txt_review_diagnostic(
+    app: AppHandle,
+    window: Window,
+    selection: Selection,
+    token: String,
+) -> Result<bool, Error> {
+    let handle = app.clone();
+    exclusive(app, move |state| {
+        let bytes = state.workspace()?.review_diagnostic(&selection, &token)?;
+        let Some(file) = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Enregistrer le diagnostic local / Save local diagnostic")
+            .set_file_name("pseudocraft-diagnostic-revue.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|_| Error::InvalidSelection)?;
+        workspace::review_diagnostic::write_new(&path, &bytes)?;
+        Ok(true)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn export_txt(
     app: AppHandle,
     window: Window,
@@ -977,6 +1005,7 @@ pub fn run() {
             llm_assistance::cancel_txt_assistance,
             resume_txt_review,
             cancel_txt_review,
+            save_txt_review_diagnostic,
             export_txt,
             verify_case_export,
             set_experimental_export_history_hidden,

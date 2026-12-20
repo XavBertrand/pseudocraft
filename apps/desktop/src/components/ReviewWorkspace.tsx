@@ -197,7 +197,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSuggestAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -220,6 +220,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   augmentationEnabled?: boolean;
   validatorEnabled?: boolean;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
+  onSaveDiagnostic?(): Promise<boolean>;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -235,6 +236,17 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const busy = workBusy || suggesting;
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
+  const [diagnosticState, setDiagnosticState] = useState<"saving" | "saved" | "failed">();
+  async function saveDiagnostic() {
+    if (!onSaveDiagnostic || diagnosticState === "saving") return;
+    setDiagnosticState("saving");
+    try {
+      setDiagnosticState(await onSaveDiagnostic() ? "saved" : undefined);
+    } catch {
+      setDiagnosticState("failed");
+    }
+  }
+
   const augmentation = useReviewAssistance(assistance, assistanceSelection, draft.token, "augmentation",
     !approved && Boolean(augmentationEnabled), true);
   const localAdvice = useReviewAssistance(assistance, assistanceSelection, draft.token, "validator",
@@ -1158,6 +1170,17 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         </div>
       </div>
     </div>}
+
+    {!approved && onSaveDiagnostic && <details className="review-frame review-meta">
+      <summary>{tr("Diagnostic local de la revue", "Local review diagnostic")}</summary>
+      <p>{tr("Compteurs du plan initial uniquement, sans texte ni correspondances.",
+        "Initial-plan counts only, without source text or mappings.")}</p>
+      <button className="button" type="button" disabled={busy || diagnosticState === "saving"}
+        onClick={() => void saveDiagnostic()}>{tr("Enregistrer le diagnostic JSON", "Save JSON diagnostic")}</button>
+      {diagnosticState === "saved" && <p role="status">{tr("Diagnostic enregistré.", "Diagnostic saved.")}</p>}
+      {diagnosticState === "failed" && <p role="alert">{tr("Le diagnostic n’a pas été enregistré. Choisissez un nouveau fichier JSON local.",
+        "The diagnostic was not saved. Choose a new local JSON file.")}</p>}
+    </details>}
 
     {!approved && augmentationEnabled && <details className="review-frame review-meta review-augmentation"
       data-state={!assistance ? "failed" : augmentation.status}

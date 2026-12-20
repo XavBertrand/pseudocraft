@@ -159,6 +159,7 @@ export async function connectBackend(): Promise<BackendConnection> {
           resumeReview: (selection, token) => invoke("resume_txt_review", { selection, token }),
           cancel: (selection, token) => invoke("cancel_txt_review", { selection, token }),
           onDrop: (handler) => listen<CaseDropEvent>("document-file-dropped", ({ payload }) => handler(payload)),
+          saveReviewDiagnostic: (selection, token) => invoke("save_txt_review_diagnostic", { selection, token }),
           exportFile: (selection, token, filename) => invoke("export_txt", { selection, token, filename }),
           verify: (selection, operationId) => invoke("verify_case_export", { selection, operationId }),
           reveal: (selection, operationId) => invoke("reveal_in_folder", { selection, operationId }),

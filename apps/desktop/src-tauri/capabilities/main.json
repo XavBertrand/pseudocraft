@@ -32,6 +32,7 @@
     "allow-suggest-group-alias",
     "allow-resume-txt-review",
     "allow-cancel-txt-review",
+    "allow-save-txt-review-diagnostic",
     "allow-export-txt",
     "allow-initialize-cases",
     "allow-create-case",

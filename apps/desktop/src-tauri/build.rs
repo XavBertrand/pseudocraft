@@ -28,6 +28,7 @@ fn main() {
             "suggest_group_alias",
             "resume_txt_review",
             "cancel_txt_review",
+            "save_txt_review_diagnostic",
             "export_txt",
             "initialize_cases",
             "create_case",

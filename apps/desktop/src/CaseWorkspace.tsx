@@ -697,6 +697,8 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
+    onSaveDiagnostic={backend.saveReviewDiagnostic && draft.nemoProfile === "experimental_s2" && draft.nemoLlmEnabled === false
+      ? () => backend.saveReviewDiagnostic!(draft.selection, draft.token) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>

@@ -1,5 +1,6 @@
 use super::Error;
 mod canonical_labels;
+pub(super) mod review_diagnostic;
 use anonym_core::{
     DeanonymizeResult,
     txt::{
