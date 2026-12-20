@@ -1,6 +1,6 @@
 use super::{
     ByteSpan, Category, Detection, DetectionReport, TxtError, decode,
-    identity::{person_name, surname_particle},
+    identity::{person_name, person_title_end, surname_particle},
     observations::{Admission, Evidence},
     protected::ProtectedRanges,
     review::{ReviewDecision, ReviewPlan, identity_category},
@@ -68,11 +68,37 @@ fn overlaps(items: &[Detection], span: ByteSpan) -> bool {
 
 fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, TxtError> {
     let mut keys = BTreeMap::<String, bool>::new();
-    for item in known
-        .iter()
-        .filter(|item| item.category() == Category::Person)
-    {
-        let surface = item.span().slice(text)?;
+    let people = || {
+        known
+            .iter()
+            .filter(|item| item.category() == Category::Person)
+    };
+    let bare_name_starts: BTreeSet<_> = people()
+        .filter_map(|item| {
+            let span = item.span();
+            let value = span.slice(text).ok()?;
+            (value.starts_with(char::is_uppercase)
+                && person_title_end(value).is_none()
+                && person_name(value).is_some()
+                && restoration_boundary(text, span.start, span.end))
+            .then_some(span.start)
+        })
+        .collect();
+    for item in people() {
+        let span = item.span();
+        let surface = span.slice(text)?;
+        // A standalone spelling is ambiguous unless the exact civil prefix
+        // ends at an independently known complete name after horizontal space.
+        // This only affects propagation; the original observation stays intact.
+        let after = &text[span.end..];
+        let tail = after.trim_start_matches([' ', '\u{00a0}', '\u{202f}']);
+        let name_start = span.end + after.len() - tail.len();
+        if name_start > span.end
+            && bare_name_starts.contains(&name_start)
+            && person_title_end(&text[span.start..name_start]) == Some(name_start - span.start)
+        {
+            continue;
+        }
         let mut add = |value: &str, full: bool| {
             if !value.contains(['\n', '\r', '\t'])
                 && value.chars().filter(|c| c.is_alphabetic()).count() >= 3
@@ -88,12 +114,19 @@ fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, 
                 *keys.entry(key(value)).or_default() |= full;
             }
         };
-        if let Some(parts) = person_name(surface) {
-            add(surface, true);
+        let nominal = person_title_end(surface).map_or(surface, |end| &surface[end..]);
+        // Keep the historical whole-range search, including case-insensitive
+        // coverage of a title plus surname. Only the name contributes keys
+        // that may match on their own.
+        if nominal != surface {
+            add(surface, person_name(surface).is_some());
+        }
+        if let Some(parts) = person_name(nominal) {
+            add(nominal, true);
             add(parts.given, false);
             add(parts.surname, false);
         } else {
-            add(surface, false);
+            add(nominal, false);
         }
     }
     Ok(keys)
@@ -280,5 +313,69 @@ impl DetectionReport {
             return Err(TxtError::UnmaskedSensitive);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(source: &str, surface: &str) -> ByteSpan {
+        let start = source.find(surface).unwrap();
+        ByteSpan {
+            start,
+            end: start + surface.len(),
+        }
+    }
+
+    #[test]
+    fn nominal_title_is_not_an_independent_residual_key() {
+        let source = "Monsieur Léon Brissot salue Madame Léonie Galvin. Madame reste. Léonie signe. Galvin approuve. léonie galvin écrit.";
+        let known = [
+            Detection::manual(span(source, "Monsieur"), Category::Person),
+            Detection::manual(span(source, "Léon Brissot"), Category::Person),
+            Detection::manual(span(source, "Madame Léonie Galvin"), Category::Person),
+        ];
+        let keys = name_keys(source, &known).unwrap();
+        assert!(!keys.contains_key("monsieur"));
+        assert!(!keys.contains_key("madame"));
+        for expected in ["madame léonie galvin", "léonie galvin", "léonie", "galvin"] {
+            assert!(keys.contains_key(&key(expected)));
+        }
+        let hits = name_hits(source, &known).unwrap();
+        assert!(
+            hits.iter()
+                .all(|hit| { !matches!(hit.slice(source).unwrap(), "Monsieur" | "Madame") })
+        );
+        assert!(hits.contains(&span(source, "léonie galvin")));
+        for wanted in ["Léonie signe", "Galvin approuve"] {
+            let at = source.find(wanted).unwrap();
+            assert!(hits.iter().any(|hit| hit.start == at));
+        }
+    }
+
+    #[test]
+    fn ambiguous_standalone_title_spelling_retains_residual_coverage() {
+        let source = "Madame répond. Madame signe.";
+        let known = [Detection::manual(span(source, "Madame"), Category::Person)];
+        let hits = name_hits(source, &known).unwrap();
+        assert!(
+            hits.iter()
+                .any(|hit| hit.start == source.rfind("Madame").unwrap())
+        );
+    }
+
+    #[test]
+    fn genuine_title_spelling_in_a_surname_still_has_residual_coverage() {
+        let source = "Noémie Madame répond. Madame signe.";
+        let known = [Detection::manual(
+            span(source, "Noémie Madame"),
+            Category::Person,
+        )];
+        let hits = name_hits(source, &known).unwrap();
+        assert!(
+            hits.iter()
+                .any(|hit| hit.start == source.rfind("Madame").unwrap())
+        );
     }
 }
