@@ -462,6 +462,62 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
         )
 }
 
+// A complete judicial function, with a definite article and a following
+// predicate, is a role, even in title case. Neither a fragment ("Juge",
+// "Familiales") nor an actual full name is enough for this proof.
+pub(super) fn certified_judicial_role(text: &str, span: ByteSpan) -> bool {
+    let Ok(value) = span.slice(text) else {
+        return false;
+    };
+    let horizontal = |ch| matches!(ch, ' ' | '\u{00a0}' | '\u{202f}');
+    if !restoration_boundary(text, span.start, span.end)
+        || value.trim() != value
+        || !value.chars().all(|ch| ch.is_alphabetic() || horizontal(ch))
+    {
+        return false;
+    }
+    let lower = value.to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let predicate = text[span.end..].trim_start_matches(horizontal);
+    let Some(verb) = predicate.split(|ch: char| !ch.is_alphabetic()).next() else {
+        return false;
+    };
+    if predicate.len() == text[span.end..].len()
+        || !matches!(
+            verb,
+            "a" | "est"
+                | "rend"
+                | "ordonne"
+                | "constate"
+                | "rappelle"
+                | "entend"
+                | "estime"
+                | "décide"
+        )
+    {
+        return false;
+    }
+    let definite = |word| matches!(word, "le" | "la" | "au" | "du");
+    let role = if words.first().is_some_and(|word| definite(*word)) {
+        &words[1..]
+    } else {
+        let before = &text[..span.start];
+        let trimmed = before.trim_end_matches(horizontal);
+        let article = trimmed
+            .rsplit(|ch: char| !ch.is_alphabetic())
+            .next()
+            .unwrap_or("");
+        if trimmed.len() == before.len() || !definite(article.to_lowercase().as_str()) {
+            return false;
+        }
+        &words[..]
+    };
+    matches!(
+        role,
+        ["juge", "aux", "affaires", "familiales"] | ["juge", "des", "enfants"]
+    )
+}
+
 // Reuse the exact existing role proof for every member; no one noun
 // can clear a mixed range. Document headings never cover the reference value.
 fn contextual_nominal_surface(text: &str, span: ByteSpan, category: Category) -> bool {
@@ -748,6 +804,9 @@ pub(super) fn integrate(
                 && !output.llm_enabled
                 && raw.source == "fallback"
                 && (generic_role_surface(text, span, category)
+                    || (category == Category::Person
+                        && raw.label == "person_name"
+                        && certified_judicial_role(text, span))
                     || (matches!(
                         raw.label.as_str(),
                         "person_name" | "organization_name" | "company_name"
@@ -960,6 +1019,72 @@ mod tests {
                 })
                 .collect(),
         }))
+    }
+
+    #[test]
+    fn s2_certifies_complete_judicial_roles_but_not_names_or_fragments() {
+        for (text, value, expected) in [
+            (
+                "Le Juge aux Affaires Familiales statue.",
+                "Juge aux Affaires Familiales",
+                false,
+            ),
+            (
+                "Le Juge aux Affaires Familiales rend son avis.",
+                "Juge aux Affaires Familiales",
+                true,
+            ),
+            (
+                "La Juge des Enfants a répondu.",
+                "La Juge des Enfants",
+                true,
+            ),
+            (
+                "La Juge des Enfants Éloane Terval répond.",
+                "Juge des Enfants",
+                false,
+            ),
+            ("Mme Lucie Le Juge rend son avis.", "Le Juge", false),
+            (
+                "Le Juge aux Affaires Familiales rend son avis.",
+                "Familiales",
+                false,
+            ),
+            (
+                "Le Juge aux Affaires Familiales rend son avis.",
+                "Juge aux Affaires",
+                false,
+            ),
+            ("Juge des Enfants rend son avis.", "Juge des Enfants", false),
+        ] {
+            let at = text.find(value).unwrap();
+            let span = ByteSpan {
+                start: at,
+                end: at + value.len(),
+            };
+            assert_eq!(certified_judicial_role(text, span), expected, "{text}");
+            let mut observed = entity(text, value, "person_name");
+            observed.source = "fallback".to_owned();
+            let entities = vec![observed];
+            let session = TxtSession::with_seed([42; 32]);
+            let report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities,
+                    })),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations()[0].disposition
+                    == NemoDisposition::PreservedGenericNominalRole,
+                expected,
+                "{text}"
+            );
+        }
     }
 
     #[test]

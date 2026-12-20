@@ -66,7 +66,11 @@ fn overlaps(items: &[Detection], span: ByteSpan) -> bool {
         .is_some_and(|item| item.span().start < span.end)
 }
 
-fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, TxtError> {
+fn name_keys(
+    text: &str,
+    known: &[Detection],
+    contextual_role_proof: bool,
+) -> Result<BTreeMap<String, bool>, TxtError> {
     let mut keys = BTreeMap::<String, bool>::new();
     let people = || {
         known
@@ -114,6 +118,15 @@ fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, 
                 *keys.entry(key(value)).or_default() |= full;
             }
         };
+        if contextual_role_proof
+            && item.source() == super::DetectionSource::Nemo
+            && super::nemo_adapter::certified_judicial_role(text, span)
+        {
+            // Keep the entire required range and its residual key. A proven
+            // role's first and last words do not identify people by themselves.
+            add(surface, true);
+            continue;
+        }
         let nominal = person_title_end(surface).map_or(surface, |end| &surface[end..]);
         // Keep the historical whole-range search, including case-insensitive
         // coverage of a title plus surname. Only the name contributes keys
@@ -133,7 +146,15 @@ fn name_keys(text: &str, known: &[Detection]) -> Result<BTreeMap<String, bool>, 
 }
 
 pub(super) fn name_hits(text: &str, known: &[Detection]) -> Result<Vec<ByteSpan>, TxtError> {
-    let keys = name_keys(text, known)?;
+    name_hits_with_role_proof(text, known, false)
+}
+
+fn name_hits_with_role_proof(
+    text: &str,
+    known: &[Detection],
+    contextual_role_proof: bool,
+) -> Result<Vec<ByteSpan>, TxtError> {
+    let keys = name_keys(text, known, contextual_role_proof)?;
     if keys.is_empty() {
         return Ok(Vec::new());
     }
@@ -267,7 +288,9 @@ impl DetectionReport {
         staged.guard_context_conflicts.clear();
         let mut additions = Vec::new();
         let mut added_end = 0;
-        for span in name_hits(text, &anchors)? {
+        let role_proof = self.nemo_profile() == Some(crate::inference::NemoProfile::ExperimentalS2)
+            && self.nemo_llm_enabled() == Some(false);
+        for span in name_hits_with_role_proof(text, &anchors, role_proof)? {
             // Search literal source ranges only. A hit crossing a replacement
             // boundary is not a literal residual. Its wholly retained name
             // components are still checked as independent matches.
@@ -336,7 +359,7 @@ mod tests {
             Detection::manual(span(source, "Léon Brissot"), Category::Person),
             Detection::manual(span(source, "Madame Léonie Galvin"), Category::Person),
         ];
-        let keys = name_keys(source, &known).unwrap();
+        let keys = name_keys(source, &known, false).unwrap();
         assert!(!keys.contains_key("monsieur"));
         assert!(!keys.contains_key("madame"));
         for expected in ["madame léonie galvin", "léonie galvin", "léonie", "galvin"] {
@@ -363,6 +386,20 @@ mod tests {
             hits.iter()
                 .any(|hit| hit.start == source.rfind("Madame").unwrap())
         );
+    }
+
+    #[test]
+    fn certified_role_keeps_full_key_but_cannot_seed_isolated_words() {
+        let source = "Le Juge aux Affaires Familiales rend son avis. Familiales a écrit. Juge aux Affaires Familiales a répondu.";
+        let mut known = Detection::manual(
+            span(source, "Juge aux Affaires Familiales"),
+            Category::Person,
+        );
+        known.source = super::super::DetectionSource::Nemo;
+        let keys = name_keys(source, &[known], true).unwrap();
+        assert!(keys.contains_key("juge aux affaires familiales"));
+        assert!(!keys.contains_key("juge"));
+        assert!(!keys.contains_key("familiales"));
     }
 
     #[test]
