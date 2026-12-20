@@ -101,7 +101,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
           <option value="auto">Automatique</option><option value="cpu">CPU uniquement</option><option value="cuda">CUDA (repli CPU si indisponible)</option>
         </select>
       </label>
-      <p>Les changements de périphérique s’appliquent après redémarrage.</p>
+      <p>Redémarrez l’application pour changer de périphérique.</p>
       {model.accelerator_probe?.state === "available" && <p>Pilote CUDA détecté. Cela ne confirme pas son utilisation par les modèles.</p>}
       {model.accelerator_probe?.state === "unavailable" && <p>Accélération CUDA indisponible sur ce démarrage.</p>}
     </fieldset>}
@@ -127,11 +127,11 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             </>}
           </select>
         </label>
-        {!portableS2 && <label><input type="checkbox" checked={nemoLlmEnabled}
+        {!portableS2 && <label className="settings-checkbox"><input type="checkbox" checked={nemoLlmEnabled}
           onChange={event => void changePreferences({ nemo_llm_enabled: event.currentTarget.checked })} />
-          Activer la validation et la recherche complémentaire avec Qwen
+          <span>Activer la validation et la recherche complémentaire avec Qwen</span>
         </label>}
-        {portableS2 && <p>Essais locaux. Confidentialité après export non qualifiée. Vérifiez le document pseudonymisé avant toute transmission.</p>}
+        {portableS2 && <p className="settings-caution">Essai local : confidentialité après export non qualifiée. Vérifiez le document pseudonymisé avant de le transmettre.</p>}
         {!portableS2 && nemoLlmEnabled && <>
         <label>Modèle de langue NeMo
           <select value={contextual.nemo_llm ?? "qwen_2_5_1_5b"} onChange={(event) =>
@@ -159,7 +159,7 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
         </label>}
         </>}
         {!nemoLlmEnabled && <p>NeMo sans Qwen : détection GLiNER2 et règles locales. Les propositions non validées restent à examiner.</p>}
-        <p>Ce réglage vaut pour les prochains documents. L’analyse peut être annulée. Une analyse incomplète ne peut pas être exportée.</p>
+        <p>Réglage appliqué aux prochaines analyses. L’analyse peut être annulée ; l’export est bloqué si elle est incomplète.</p>
       </>}
     </fieldset>}
     {model.nemo && <div aria-label="GLiNER2 pour NeMo">
@@ -172,29 +172,29 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
     </div>}
     {contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Téléchargements de modèles">
       <legend>Téléchargements de modèles</legend>
-      <label><input type="checkbox" checked={contextual.automatic_downloads}
+      <label className="settings-checkbox"><input type="checkbox" checked={contextual.automatic_downloads}
         onChange={event => void changePreferences({ automatic_downloads: event.currentTarget.checked })} />
-        Autoriser les téléchargements automatiques de modèles
+        <span>Autoriser les téléchargements automatiques de modèles</span>
       </label>
-      <label><input type="checkbox" checked={contextual.provision_orientation ?? false}
+      <label className="settings-checkbox"><input type="checkbox" checked={contextual.provision_orientation ?? false}
         onChange={event => void changePreferences({ provision_orientation: event.currentTarget.checked })} />
-        Préparer automatiquement l’orientation des pages numérisées
+        <span>Préparer automatiquement l’orientation des pages numérisées</span>
       </label>
-      <label><input type="checkbox" checked={contextual.provision_tables ?? false}
+      <label className="settings-checkbox"><input type="checkbox" checked={contextual.provision_tables ?? false}
         onChange={event => void changePreferences({ provision_tables: event.currentTarget.checked })} />
-        Préparer automatiquement l’aide à la lecture des tableaux
+        <span>Préparer automatiquement l’aide à la lecture des tableaux</span>
       </label>
     </fieldset>}
     {(!nemoSelected || nemoLlmEnabled) && contextual && onPreferences && <fieldset disabled={disabled || saving} aria-label="Assistance contextuelle">
       <legend>{nemoSelected ? "Assistance contextuelle de M8" : "Assistance contextuelle facultative"}</legend>
-      <label><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
+      <label className="settings-checkbox"><input type="checkbox" disabled={contextual.runtime_available === false} checked={contextual.contextual_enabled}
         onChange={event => void changePreferences({ contextual_enabled: event.currentTarget.checked })} />
-        Activer l’assistance contextuelle locale
+        <span>Activer l’assistance contextuelle locale</span>
       </label>
-      <label><input type="checkbox" disabled={contextual.runtime_available === false}
+      <label className="settings-checkbox"><input type="checkbox" disabled={contextual.runtime_available === false}
         checked={contextual.augmentation_enabled ?? false}
         onChange={event => void changePreferences({ augmentation_enabled: event.currentTarget.checked })} />
-        Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)
+        <span>Rechercher aussi des mentions manquées à l’import (facultatif, plus lent)</span>
       </label>
       <p role="status">{contextual.runtime_available === false ? "Assistance non disponible dans cette version ou sur ce processeur."
         : (!nemoSelected || qwen3Selected) && !contextual.contextual_enabled && !contextual.augmentation_enabled ? "Désactivée"

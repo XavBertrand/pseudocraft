@@ -171,3 +171,37 @@ it("shows only CPU in a CPU-only build without rewriting an older CUDA request",
   rerender(tools({ ...model, cuda_compiled: true }));
   expect((screen.getByLabelText("Périphérique demandé") as HTMLSelectElement).value).toBe("cuda");
 });
+
+it("keeps each wrapped download label associated with its own checkbox", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  render(<ModelTools
+    model={{
+      state: "ready",
+      ocr: { state: "ready" },
+      contextual: {
+        cache: { state: "idle" },
+        contextual_enabled: false,
+        automatic_downloads: false,
+        provision_orientation: false,
+        provision_tables: false,
+      },
+    }}
+    disabled={false}
+    onDownload={vi.fn()}
+    onImport={vi.fn()}
+    onPreferences={onPreferences}
+  />);
+  const downloads = within(screen.getByRole("group", { name: "Téléchargements de modèles" }));
+  const label = "Préparer automatiquement l’aide à la lecture des tableaux";
+  const checkbox = downloads.getByRole<HTMLInputElement>("checkbox", { name: label });
+  const caption = downloads.getByText(label);
+  expect(checkbox.labels?.[0]?.contains(caption)).toBe(true);
+  fireEvent.click(caption);
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith({
+    contextual_enabled: false,
+    augmentation_enabled: false,
+    automatic_downloads: false,
+    provision_orientation: false,
+    provision_tables: true,
+  }));
+});
