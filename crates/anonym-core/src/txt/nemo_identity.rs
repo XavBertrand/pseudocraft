@@ -239,6 +239,21 @@ fn has_implicit_family_reference(line: &str) -> bool {
     matches!(possessor.as_str(), "son" | "sa" | "leur")
 }
 
+// A role-like suffix without an explicit field separator, e.g. after
+// another field on the same line, is a warning rather than a proof.
+fn has_unscoped_family_heading(line: &str) -> bool {
+    line.trim_end_matches(horizontal)
+        .strip_suffix(':')
+        .and_then(|phrase| {
+            phrase
+                .trim_end_matches(horizontal)
+                .rsplit(horizontal)
+                .next()
+        })
+        .and_then(FamilyField::parse)
+        .is_some()
+}
+
 fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole> {
     let prefix = &text[..phrase_start];
     let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(160));
@@ -249,7 +264,8 @@ fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole>
         None => {
             // We cannot identify a standalone heading from a truncated line,
             // but an immediate bounded possessive remains a local warning.
-            return has_implicit_family_reference(recent).then_some(LocalFamilyRole::Unresolved);
+            return (has_implicit_family_reference(recent) || has_unscoped_family_heading(recent))
+                .then_some(LocalFamilyRole::Unresolved);
         }
     };
     if has_implicit_family_reference(line) {
@@ -257,6 +273,9 @@ fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole>
     }
     if let Some(role) = family_heading(line) {
         return Some(LocalFamilyRole::Written(role));
+    }
+    if has_unscoped_family_heading(line) {
+        return Some(LocalFamilyRole::Unresolved);
     }
     if line.trim_matches(horizontal).is_empty() {
         let previous = previous
@@ -269,7 +288,8 @@ fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole>
         // as a structural heading. A wrapped title is never positive proof.
         if (start == 0 || !before.is_empty())
             && (family_heading(previous_line).is_some()
-                || has_implicit_family_reference(previous_line))
+                || has_implicit_family_reference(previous_line)
+                || has_unscoped_family_heading(previous_line))
         {
             return Some(LocalFamilyRole::Unresolved);
         }
@@ -374,15 +394,16 @@ impl FamilyOwners {
             let Some(parts) = person_name(surface) else {
                 continue;
             };
-            if !parts.given.starts_with(char::is_uppercase) || !bounded_surname(parts.surname) {
-                continue;
-            }
             let owner = item
                 .identity
                 .as_ref()
                 .map(|id| id.canonical.clone())
                 .unwrap_or_else(|| canonical(surface));
-            index.given_names.insert(component_key(parts.given));
+            if item.identity.is_some()
+                || (parts.given.starts_with(char::is_uppercase) && bounded_surname(parts.surname))
+            {
+                index.given_names.insert(component_key(parts.given));
+            }
             let frame = index.frame_at(name.title_start);
             let slot = index
                 .surnames
@@ -581,6 +602,7 @@ fn product_name_rows<'a>(text: &str, report: &'a DetectionReport) -> ProductName
 pub(super) struct DocumentNominalEvidence<'a> {
     native: Option<&'a NominalEvidence>,
     owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
+    documented_roles: BTreeSet<(Form, String)>,
     uncertain_document_roles: BTreeSet<(Form, String)>,
 }
 
@@ -642,27 +664,34 @@ impl<'a> DocumentNominalEvidence<'a> {
 
     fn note_full_name(&mut self, surface: &str, owner: Option<&str>) {
         if let Some(parts) = person_name(surface) {
-            if !parts.given.starts_with(char::is_uppercase) || !bounded_surname(parts.surname) {
-                return;
-            }
+            // An unqualified full-name row (e.g. weak casing) has no
+            // authority, but it can still be a credible competing holder.
+            let structural_role = owner.is_some()
+                || (parts.given.starts_with(char::is_uppercase) && bounded_surname(parts.surname));
             for (form, component) in [(Form::Given, parts.given), (Form::Surname, parts.surname)] {
+                let key = (form, component_key(component));
+                if structural_role {
+                    self.documented_roles.insert(key.clone());
+                }
                 self.owners
-                    .entry((form, component_key(component)))
+                    .entry(key)
                     .or_default()
                     .insert(owner.map(str::to_owned));
             }
             // A genuine middle component is not a safely substitutable given
             // or surname slot in the reversible mapping.
-            for middle in parts.middle.split_whitespace() {
-                self.note_document_role(Form::Given, middle);
-                self.note_document_role(Form::Surname, middle);
+            if structural_role {
+                for middle in parts.middle.split_whitespace() {
+                    self.note_document_role(Form::Given, middle);
+                    self.note_document_role(Form::Surname, middle);
+                }
             }
         }
     }
 
     fn has_role(&self, form: Form, spelling: &str) -> bool {
         let key = (form, spelling.to_owned());
-        self.owners.contains_key(&key) || self.uncertain_document_roles.contains(&key)
+        self.documented_roles.contains(&key) || self.uncertain_document_roles.contains(&key)
     }
 
     pub(super) fn has_strong_conflict(&self, surface: &str) -> bool {
@@ -966,6 +995,12 @@ pub(super) fn assign_established_people(
         let Some(form) = components.component_role(text, item.span, label) else {
             continue;
         };
+        // Keep the existing safety criterion for a bare surname. Repairing a
+        // weak role changes a review hypothesis; without a local written title
+        // it must not newly activate a non-surname-labelled single token.
+        if form == Form::Surname && title.is_none() && *label != "last_name" {
+            continue;
+        }
         short
             .entry((form, component_key(surface)))
             .or_default()
@@ -1256,6 +1291,24 @@ mod tests {
         assert_eq!(report.identifier_reviews().len(), 1);
         assert_eq!(report.family_attribution_proofs().len(), 106);
         assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn lower_case_full_name_is_preserved_as_a_possible_competing_holder() {
+        for female_holder in [false, true] {
+            let mut fixture = Fixture::default();
+            fixture.push("M. ", "Abel Varmont", ".\n", "person_name");
+            fixture.push("M. ", "hugo Varmont", ".\n", "person_name");
+            if female_holder {
+                fixture.push("Mme ", "Léonie Varmont", ".\n", "person_name");
+            }
+            fixture.push("M. ", "Varmont", " téléphone.\n", "last_name");
+            let (mut session, report) = fixture.inspect();
+            assert_eq!(count_automatic(&report), 1 + usize::from(female_holder));
+            assert_eq!(report.identifier_reviews().len(), 2);
+            assert!(report.family_attribution_proofs().is_empty());
+            assert_round_trip(&fixture, &mut session, report);
+        }
     }
 
     #[test]
@@ -1683,6 +1736,7 @@ mod tests {
             "Fils :\r\nM. ",
             "Son fils :\r\nM. ",
             "Père : premier intervenant; Fils : M. ",
+            "Père : premier intervenant Fils : M. ",
             "Frère : M. ",
         ] {
             let mut fixture = Fixture::default();

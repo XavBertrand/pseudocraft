@@ -1,6 +1,11 @@
 //! Geometry-free nominal workload counts. Source spellings are temporary
 //! grouping keys and never occur in the serializable result.
-use super::{ByteSpan, Category, DetectionReport, detection::Form, nominal_context, surface};
+use super::{
+    ByteSpan, Category, DetectionReport,
+    detection::Form,
+    nemo_identity::{DocumentNominalEvidence, FamilyOwners},
+    nominal_context, surface,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +19,15 @@ pub struct NominalSummary {
     pub pending_person_rows_with_title: usize,
     pub established_full_name_anchors: usize,
     pub established_full_name_owners: usize,
+    /// Cumulative evidence indicators, not attributed causes of every decision.
+    pub pending_role_indicators: Option<RoleIndicators>,
+}
+
+#[derive(Default, Serialize)]
+pub struct RoleIndicators {
+    strong_nominal_component_conflict: usize,
+    explicit_family_role_conflict: usize,
+    indeterminate_explicit_family_role: usize,
 }
 
 impl DetectionReport {
@@ -95,6 +109,39 @@ impl DetectionReport {
                 owners.insert(&id.canonical);
             }
         }
+        let pending_role_indicators = (!product.is_empty()).then(|| {
+            let documentary = DocumentNominalEvidence::from_report(source, self);
+            let typed_surnames = product
+                .iter()
+                .filter(|row| row.raw.label == "last_name")
+                .map(|row| ByteSpan {
+                    start: row.raw.start,
+                    end: row.raw.end,
+                })
+                .collect();
+            let family = FamilyOwners::build(source, self, &BTreeMap::new(), &typed_surnames);
+            let mut found = RoleIndicators::default();
+            for (&span, spelling) in &surface_by_span {
+                found.strong_nominal_component_conflict +=
+                    usize::from(documentary.has_strong_conflict(spelling));
+                let local = nominal_context::title_before(source, span.start);
+                let included = span
+                    .slice(source)
+                    .ok()
+                    .and_then(nominal_context::title_prefix);
+                if let Some((gender, title_start)) = local
+                    .map(|title| (title.gender, title.span[0]))
+                    .or_else(|| included.map(|title| (title.gender, span.start + title.span[0])))
+                {
+                    let evidence = family.assess(source, spelling, gender, title_start).0;
+                    found.explicit_family_role_conflict +=
+                        usize::from(evidence.family_role_conflict);
+                    found.indeterminate_explicit_family_role +=
+                        usize::from(evidence.family_role_indeterminate);
+                }
+            }
+            found
+        });
         NominalSummary {
             pending_person_rows: pending.len(),
             distinct_pending_person_spelling_count: count_spelling,
@@ -105,6 +152,7 @@ impl DetectionReport {
             pending_person_rows_with_title: titled,
             established_full_name_anchors: anchors.len(),
             established_full_name_owners: owners.len(),
+            pending_role_indicators,
         }
     }
 }
