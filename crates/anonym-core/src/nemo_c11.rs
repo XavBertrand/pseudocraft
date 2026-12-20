@@ -36,6 +36,7 @@ pub(crate) const C11_OBSERVATION_FLOOR: f32 = 0.20;
 
 type C11Result = (NativeResult, NominalEvidence, Option<C11NominalLedger>);
 
+#[cfg(any(test, feature = "nemo-runtime"))]
 pub(crate) fn analyze(
     source: &str,
     graph_dir: &Path,

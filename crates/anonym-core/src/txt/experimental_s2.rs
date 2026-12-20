@@ -6,6 +6,7 @@ use nemo_gliner2_qualification::infer::{Entity, EntityMap};
 pub(crate) struct SourceGeometry;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(feature = "nemo-runtime")]
 const NAME_EVIDENCE: [&str; 6] = [
     "person",
     "full_name",
@@ -25,6 +26,7 @@ pub(crate) fn admission_threshold(label: &str) -> f32 {
 
 /// Weak evidence is read only for the existing name labels. It never becomes
 /// an ordinary detection without passing the unchanged admission threshold.
+#[cfg(feature = "nemo-runtime")]
 pub(crate) fn review_evidence_thresholds() -> BTreeMap<String, f32> {
     NAME_EVIDENCE
         .into_iter()
@@ -219,6 +221,7 @@ fn compound(source: &str, span: [usize; 2], evidence: &EntityMap) -> bool {
 
 /// Native GLiNER2 indexes its map in Unicode scalar positions. The S2
 /// geometry rules use UTF-8 byte positions to index the original source.
+#[cfg(any(test, feature = "nemo-runtime"))]
 pub(crate) fn project_native_evidence(
     source: &str,
     native: &EntityMap,

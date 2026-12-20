@@ -2716,11 +2716,11 @@ mod tests {
                 .iter()
                 .all(|i| plan.pending[*i].candidates.len() == 1)
         );
-        for row in 5..=6 {
+        for row in &fixture.rows[5..=6] {
             assert!(
                 plan.pending
                     .iter()
-                    .find(|p| p.span.start == fixture.rows[row].start)
+                    .find(|p| p.span.start == row.start)
                     .unwrap()
                     .candidates
                     .is_empty()
