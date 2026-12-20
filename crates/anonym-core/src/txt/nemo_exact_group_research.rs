@@ -5,11 +5,12 @@ use super::{
     ByteSpan, Category, DetectionReport, DetectionSource, MappingEdit, MappingTarget,
     NemoDisposition, ProcessingResult, ReviewDecision, ReviewPlan, ReviewReason, TxtError,
     TxtSession, decode,
+    detection::Form,
     identity::{
         bounded_surname_shape, incompatible_full_names, person_name, person_title_end,
         surname_particle,
     },
-    nemo_identity::FamilyOwners,
+    nemo_identity::{DocumentNominalEvidence, FamilyOwners},
     nominal_context::{title_before, title_prefix},
     protected::ProtectedRanges,
     pseudonyms::GivenNameGender,
@@ -120,6 +121,13 @@ pub fn exact_person_groups_in_prepared_review(
         return Err(TxtError::StaleReport);
     }
     let contradictions = incompatible_full_names(text, pending);
+    let nominal = DocumentNominalEvidence::from_report(text, report);
+    let conflicting_reviews: BTreeSet<_> = plan
+        .pending
+        .iter()
+        .filter(|row| matches!(row.reason, ReviewReason::IdentityConflict))
+        .map(|row| row.span)
+        .collect();
     let active_names: BTreeSet<_> = report
         .entities
         .iter()
@@ -159,12 +167,14 @@ pub fn exact_person_groups_in_prepared_review(
         let title = title_before(text, span.start)
             .filter(|title| !title.wrapped || label == Some("last_name"))
             .and_then(|title| title.gender);
+        let role_evidence = label.and_then(|label| nominal.component_role(text, span, label));
         let role = if let Some(title) = title
-            && matches!(label, Some("last_name" | "person_name"))
+            && (matches!(label, Some("last_name" | "person_name"))
+                || label == Some("first_name") && role_evidence == Some(Form::Surname))
             && bounded_surname_shape(spelling, label == Some("last_name"))
         {
             Role::TitledSurname(title)
-        } else if label == Some("first_name")
+        } else if role_evidence == Some(Form::Given)
             && spelling.starts_with(char::is_uppercase)
             && spelling.chars().count() >= 2
             && spelling.chars().all(char::is_alphabetic)
@@ -180,8 +190,11 @@ pub fn exact_person_groups_in_prepared_review(
         if item.source != DetectionSource::Nemo
             || !match role {
                 Role::Full => label == Some("person_name"),
-                Role::Given => label == Some("first_name"),
-                Role::TitledSurname(_) => matches!(label, Some("last_name" | "person_name")),
+                Role::Given => role_evidence == Some(Form::Given),
+                Role::TitledSurname(_) => {
+                    matches!(label, Some("last_name" | "person_name"))
+                        || label == Some("first_name") && role_evidence == Some(Form::Surname)
+                }
             }
         {
             vetoes.push(NonExactNativeRange);
@@ -272,7 +285,7 @@ pub fn exact_person_groups_in_prepared_review(
             }
             if members.iter().any(|member| {
                 report.homonym_reviews.contains(&member.span)
-                    || (role == Role::Full && member.vetoes.contains(&CompetingDecision))
+                    || (role == Role::Full && conflicting_reviews.contains(&member.span))
             }) {
                 vetoes.push(CompetingDecision);
             }
@@ -926,6 +939,120 @@ mod tests {
         assert_eq!(
             short.members[2].vetoes,
             [ExactPersonGroupVeto::UnresolvedFamilyRole]
+        );
+    }
+
+    #[test]
+    fn pending_full_name_supports_mislabeled_titled_components_for_confirmation_only() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "Élodie Varmont intervient. Mme Varmont signe. Madame Varmont notifie.";
+        let mut map = EntityMap::new();
+        for (start, name, label) in [
+            (0, "Élodie Varmont", "person_name"),
+            (
+                source.find("Varmont signe").unwrap(),
+                "Varmont",
+                "first_name",
+            ),
+            (
+                source.find("Varmont notifie").unwrap(),
+                "Varmont",
+                "first_name",
+            ),
+        ] {
+            let utf8 = [start, start + name.len()];
+            let char = utf8.map(|i| source[..i].chars().count());
+            let entity = Entity {
+                label: label.to_owned(),
+                utf8,
+                char,
+                score: 0.81,
+            };
+            map.insert((char, label.to_owned()), entity);
+        }
+        let ProductPhase::Ready {
+            report: candidate,
+            review,
+        } = replay(
+            source.as_bytes(),
+            &map,
+            &session,
+            &[],
+            NemoProfile::ExperimentalS2,
+        )
+        .unwrap()
+        .product
+        else {
+            panic!("needs review")
+        };
+        assert_eq!(review.pending.len(), 3);
+        assert_eq!(candidate.entities.len(), 0);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &candidate).unwrap();
+        let short = groups.iter().find(|group| group.titled_surname).unwrap();
+        assert_eq!(short.members.len(), 2);
+        assert!(short.vetoes.is_empty());
+    }
+
+    #[test]
+    fn wrapped_exact_surname_has_a_usable_advisory_link_without_automatic_promotion() {
+        let mut session = TxtSession::with_seed([42; 32]);
+        let source = "Mme Élodie Varmont confirme.
+Madame
+Varmont signe.";
+        let mut map = EntityMap::new();
+        for (start, name, label) in [
+            (
+                source.find("Élodie Varmont").unwrap(),
+                "Élodie Varmont",
+                "person_name",
+            ),
+            (source.rfind("Varmont").unwrap(), "Varmont", "last_name"),
+        ] {
+            let utf8 = [start, start + name.len()];
+            let char = utf8.map(|i| source[..i].chars().count());
+            let entity = Entity {
+                label: label.to_owned(),
+                utf8,
+                char,
+                score: 0.81,
+            };
+            map.insert((char, label.to_owned()), entity);
+        }
+        let ProductPhase::Ready { report, review } = replay(
+            source.as_bytes(),
+            &map,
+            &session,
+            &[],
+            NemoProfile::ExperimentalS2,
+        )
+        .unwrap()
+        .product
+        else {
+            panic!("needs review")
+        };
+        assert_eq!(review.pending.len(), 1);
+        assert_eq!(report.entities.len(), 1);
+        assert_eq!(review.pending[0].candidates.len(), 1);
+        assert!(review.pending[0].candidates[0].compatible);
+        assert!(
+            session
+                .rewrite(source.as_bytes(), (*report).clone())
+                .is_err()
+        );
+        let mut staged = (*report).clone();
+        staged
+            .resolve_export_review(
+                source.as_bytes(),
+                &review,
+                &[ReviewDecision::Link { candidate: 0 }],
+                &report,
+            )
+            .unwrap();
+        let result = session.rewrite(source.as_bytes(), staged).unwrap();
+        let output = std::str::from_utf8(&result.bytes).unwrap();
+        assert_eq!(
+            result.restore(output).plain_text.as_bytes(),
+            source.as_bytes()
         );
     }
 

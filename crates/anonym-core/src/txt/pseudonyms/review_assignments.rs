@@ -5,8 +5,11 @@ use super::{
     separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
-    IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
-    identity::{following_legal_form, preceding_legal_form},
+    DetectionSource, IdentityCandidate, NemoDisposition, PendingReview, ReviewPlan, ReviewProposal,
+    ReviewReason,
+    identity::{following_legal_form, person_name, preceding_legal_form},
+    nemo_identity::{DocumentNominalEvidence, FamilyOwners},
+    nominal_context::title_before,
     protected::ProtectedRanges,
     review::{IdentityChoice, identity_category},
     rules,
@@ -158,6 +161,56 @@ impl TxtSession {
                     );
             }
         }
+        let documentary_roles = (report.nemo_profile
+            == Some(crate::inference::NemoProfile::ExperimentalS2)
+            && report.nemo_llm_enabled == Some(false))
+        .then(|| DocumentNominalEvidence::from_report(text, report));
+        let product_roles: BTreeMap<_, _> = report
+            .nemo_product_observations
+            .iter()
+            .filter(|row| {
+                row.disposition == NemoDisposition::ReviewRequired
+                    && row.mapped_category == Some(Category::Person)
+                    && matches!(
+                        row.raw.label.as_str(),
+                        "person_name" | "first_name" | "last_name"
+                    )
+            })
+            .map(|row| ((row.raw.start, row.raw.end), row.raw.label.as_str()))
+            .collect();
+        let typed_surnames = product_roles
+            .iter()
+            .filter(|(_, l)| **l == "last_name")
+            .map(|(&(start, end), _)| crate::txt::ByteSpan { start, end })
+            .collect();
+        let family = FamilyOwners::build(text, report, &BTreeMap::new(), &typed_surnames);
+        let protected = ProtectedRanges::find(text);
+        let mut historical_roles: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        if documentary_roles.is_some() {
+            for (category, value, owner, form) in prior.identity_surfaces() {
+                if category != Category::Person {
+                    continue;
+                }
+                let historic = match form {
+                    Some(Form::Full) => {
+                        let Some(parts) = person_name(value) else {
+                            continue;
+                        };
+                        [
+                            (Some(Form::Given), parts.given),
+                            (Some(Form::Surname), parts.surname),
+                        ]
+                    }
+                    _ => [(form, value), (form, value)],
+                };
+                for (form, component) in historic {
+                    historical_roles
+                        .entry((form, canonical(component)))
+                        .or_default()
+                        .insert(owner);
+                }
+            }
+        }
         let pending = report
             .identifier_reviews
             .iter()
@@ -200,6 +253,56 @@ impl TxtSession {
                         {
                             claims.insert(owner.clone(), *form);
                         }
+                    }
+                    // Advisory only. Never promote a pending mention. This owner
+                    // must already have a collision-checked, usable staged base.
+                    let documentary_claim = documentary_roles.as_ref().and_then(|document| {
+                        if item.source != DetectionSource::Nemo
+                            || item.category != Category::Person
+                            || item.identity.is_some()
+                            || !claims.is_empty()
+                            || report.homonym_reviews.contains(&item.span)
+                            || report.guard_context_conflicts.iter()
+                                .any(|guard| guard.start < item.span.end && item.span.start < guard.end)
+                            || !complete_person_surface(text, item.span, surface)
+                            || protected.overlaps(item.span)
+                        {
+                            return None;
+                        }
+                        let label = product_roles.get(&(item.span.start, item.span.end))?;
+                        let form = document.component_role(text, item.span, label)?;
+                        if document.has_strong_conflict(surface) {
+                            return None;
+                        }
+                        let mut owners = document.established_component_owners(form, surface);
+                        let owner = owners.next()?;
+                        if owners.next().is_some() {
+                            return None;
+                        }
+                        if form == Form::Surname {
+                            let title = title_before(text, item.span.start);
+                            let (proof, _) = family.assess(text, surface,
+                                title.and_then(|title| title.gender),
+                                title.map_or(item.span.start, |title| title.span[0]));
+                            if proof.incompatible != 0 || proof.anchor_conflict
+                                || proof.family_role_conflict || proof.family_role_indeterminate {
+                                return None;
+                            }
+                        }
+                        let identity = Identity { canonical: owner.to_owned(), form };
+                        // A different confirmed historical owner of the same
+                        // component is evidence of ambiguity, not a free alias.
+                        let key = canonical(surface);
+                        if [Some(form), None].into_iter().any(|form| {
+                            historical_roles.get(&(form, key.clone()))
+                                .is_some_and(|peers| peers.iter().any(|peer| *peer != owner))
+                        }) || staged.identity_conflict(item.category, surface, &identity) {
+                            return None;
+                        }
+                        Some(identity)
+                    });
+                    if let Some(identity) = documentary_claim {
+                        claims.insert(identity.canonical, identity.form);
                     }
                     for (owner, form) in claims {
                         let owner_key = (item.category, owner.clone());
