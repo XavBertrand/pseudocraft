@@ -189,6 +189,7 @@ impl ReviewBasis {
             nemo_profile: self.nemo_profile,
             nemo_llm_enabled: self.nemo_llm_enabled,
             nemo_product_observations: Default::default(),
+            family_attribution_proofs: Default::default(),
             nemo_native_evidence: if self.nemo_native_evidence.checked_for_source(body) {
                 self.nemo_native_evidence.clone()
             } else {

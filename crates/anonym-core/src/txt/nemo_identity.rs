@@ -162,6 +162,14 @@ pub struct FamilyCompatibility {
     pub anchor_conflict: bool,
 }
 
+/// A positive edge actually used for a shared-surname automatic assignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FamilyAttributionProof {
+    pub span: ByteSpan,
+    pub anchor: ByteSpan,
+    pub compatibility: FamilyCompatibility,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 enum FamilyField {
     Father,
@@ -195,6 +203,7 @@ struct FamilyAnchor {
     titles: BTreeSet<GivenNameGender>,
     fields: BTreeSet<FamilyField>,
     established: bool,
+    proof_span: Option<ByteSpan>,
     contradicted: bool,
 }
 
@@ -254,6 +263,13 @@ impl FamilyOwners {
             slot.titles.extend(name.title);
             slot.fields.extend(family_field(text, name.title_start));
             slot.established |= item.identity.is_some();
+            if name.title.is_some() && item.identity.is_some() {
+                let proof = name.detection.span;
+                slot.proof_span = Some(
+                    slot.proof_span
+                        .map_or(proof, |existing| proof.min(existing)),
+                );
+            }
             slot.contradicted |= report.homonym_reviews.contains(&candidate.span);
         }
         for same_surname in index.surnames.values_mut() {
@@ -273,6 +289,10 @@ impl FamilyOwners {
         self.surnames
             .get(surname)
             .is_some_and(|owners| owners.contains_key(owner))
+    }
+
+    fn proof_anchor(&self, surname: &str, owner: &str) -> Option<ByteSpan> {
+        self.surnames.get(surname)?.get(owner)?.proof_span
     }
 
     pub(super) fn known_surname(&self, spelling: &str) -> bool {
@@ -667,6 +687,7 @@ pub(super) fn assign_established_people(
             .or_default()
             .push((item, surface, title, title_start, wrapped));
     }
+    let mut family_attribution_proofs = Vec::new();
     for ((form, spelling), members) in short {
         if components.has_opposite_role(form, &spelling) {
             continue;
@@ -680,18 +701,18 @@ pub(super) fn assign_established_people(
             if *wrapped {
                 continue;
             }
-            let owner = if form == Form::Surname
+            let (owner, used_compatibility) = if form == Form::Surname
                 && title.is_some()
                 && !historical_surname_competition.contains(&spelling)
             {
                 let (proof, compatible) = family.assess(text, surface, *title, *title_start);
                 if proof.compatible + proof.incompatible + proof.indeterminate > 1 {
-                    compatible
+                    (compatible, Some(proof))
                 } else {
-                    legacy_owner
+                    (legacy_owner, None)
                 }
             } else {
-                legacy_owner
+                (legacy_owner, None)
             };
             let Some(owner) = owner else {
                 continue;
@@ -707,7 +728,23 @@ pub(super) fn assign_established_people(
             {
                 continue;
             }
-            candidates.entry(owner).or_default().push((*item, *surface));
+            let edge = match used_compatibility {
+                Some(compatibility) => {
+                    let Some(anchor) = family.proof_anchor(&spelling, owner) else {
+                        continue;
+                    };
+                    Some(FamilyAttributionProof {
+                        span: item.span,
+                        anchor,
+                        compatibility,
+                    })
+                }
+                None => None,
+            };
+            candidates
+                .entry(owner)
+                .or_default()
+                .push((*item, *surface, edge));
         }
         // The reversible dictionary keys a component by its surface. Do not
         // choose one of several established holders by score or frequency;
@@ -736,8 +773,8 @@ pub(super) fn assign_established_people(
         }) {
             continue;
         }
-        let mut exact = BTreeMap::<&str, Vec<&Detection>>::new();
-        for (item, surface) in rows {
+        let mut exact = BTreeMap::<&str, Vec<(&Detection, Option<FamilyAttributionProof>)>>::new();
+        for (item, surface, edge) in rows {
             if (form == Form::Given && !surface.starts_with(char::is_uppercase))
                 || surface.chars().filter(|ch| ch.is_alphabetic()).count() < 2
                 || item.source != DetectionSource::Nemo
@@ -751,7 +788,7 @@ pub(super) fn assign_established_people(
             {
                 continue;
             }
-            exact.entry(surface).or_default().push(item);
+            exact.entry(surface).or_default().push((item, edge));
         }
         let Some((_, eligible)) = exact
             .into_iter()
@@ -759,7 +796,8 @@ pub(super) fn assign_established_people(
         else {
             continue;
         };
-        for item in eligible {
+        for (item, edge) in eligible {
+            family_attribution_proofs.extend(edge);
             let mut item = item.clone();
             item.identity = Some(identity.clone());
             assigned.insert(item.span, item);
@@ -792,6 +830,8 @@ pub(super) fn assign_established_people(
         }
         true
     });
+    family_attribution_proofs.sort_by_key(|row| row.span);
+    report.family_attribution_proofs = family_attribution_proofs.into();
     report.entities.sort_by_key(Detection::span);
 }
 
@@ -1041,6 +1081,21 @@ mod tests {
         let (mut session, report) = fixture.inspect();
         assert_eq!(count_automatic(&report), 103);
         assert_eq!(report.identifier_reviews().len(), 5);
+        let proofs = report.family_attribution_proofs();
+        assert_eq!(proofs.len(), 100);
+        for proof in proofs {
+            assert_eq!(proof.anchor.slice(&fixture.text).unwrap(), "Abel Varmont");
+            assert_eq!(proof.span.slice(&fixture.text).unwrap(), "Varmont");
+            let evidence = proof.compatibility;
+            assert_eq!(
+                (
+                    evidence.compatible,
+                    evidence.incompatible,
+                    evidence.indeterminate
+                ),
+                (1, 2, 0)
+            );
+        }
         let short_owners = report
             .entities
             .iter()
