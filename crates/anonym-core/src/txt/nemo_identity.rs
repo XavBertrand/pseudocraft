@@ -14,6 +14,7 @@ use super::{
     pseudonyms::{Dictionary, GivenNameGender, generator_accepts},
     surface::{canonical, name_hyphen, restoration_boundary},
 };
+use crate::inference::nominal_evidence::{NominalEvidence, NominalRole};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -577,13 +578,14 @@ fn product_name_rows<'a>(text: &str, report: &'a DetectionReport) -> ProductName
 /// Full-name roles, identity owners and weak local predictions are deliberately
 /// separate. Duplicate labels cannot turn a hypothesis into documentary proof.
 #[derive(Default)]
-pub(super) struct DocumentNominalEvidence {
+pub(super) struct DocumentNominalEvidence<'a> {
+    native: Option<&'a NominalEvidence>,
     owners: BTreeMap<(Form, String), BTreeSet<Option<String>>>,
     uncertain_document_roles: BTreeSet<(Form, String)>,
 }
 
-impl DocumentNominalEvidence {
-    pub(super) fn from_report(text: &str, report: &DetectionReport) -> Self {
+impl<'a> DocumentNominalEvidence<'a> {
+    pub(super) fn from_report(text: &str, report: &'a DetectionReport) -> Self {
         Self::with_assignments(
             text,
             report,
@@ -594,11 +596,15 @@ impl DocumentNominalEvidence {
 
     fn with_assignments(
         text: &str,
-        report: &DetectionReport,
+        report: &'a DetectionReport,
         assigned: &BTreeMap<ByteSpan, Detection>,
         rows: &ProductNameRows<'_>,
     ) -> Self {
-        let mut evidence = Self::default();
+        let native = report.c11_functional_nominal();
+        let mut evidence = Self {
+            native: native.is_available().then_some(native),
+            ..Self::default()
+        };
         for item in report.identifier_reviews.iter().chain(&report.entities) {
             if item.category != Category::Person {
                 continue;
@@ -722,6 +728,19 @@ impl DocumentNominalEvidence {
         match model_label {
             "first_name" if given_shape => Some(Form::Given),
             "last_name" if surname_shape => Some(Form::Surname),
+            "person_name" => {
+                let hints = self.native?.roles_at(span.start, span.end);
+                let given = hints.iter().any(|row| row.role == NominalRole::FirstName);
+                let surname = hints.iter().any(|row| row.role == NominalRole::LastName);
+                let middle = hints.iter().any(|row| row.role == NominalRole::MiddleName);
+                // Only an exact, unopposed role hint supplies a possible
+                // interpretation for review, never a new documentary owner.
+                match (given, surname, middle) {
+                    (true, false, false) if given_shape => Some(Form::Given),
+                    (false, true, false) if surname_shape => Some(Form::Surname),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -1253,6 +1272,84 @@ mod tests {
         let (_session, report) = fixture.inspect();
         assert_eq!(count_automatic(&report), 0);
         assert_eq!(report.identifier_reviews().len(), 109);
+    }
+
+    #[test]
+    fn exact_uncapped_pool_supports_local_review_without_inventing_an_owner() {
+        use crate::inference::nominal_evidence::{NominalEvidence, NominalHypothesis, NominalRole};
+        struct NativeReplay(Replay, NominalEvidence);
+        impl InferenceEngine for NativeReplay {
+            fn infer(
+                &mut self,
+                input: InferenceInput<'_>,
+            ) -> Result<Vec<EntitySpan>, InferenceError> {
+                self.0.infer(input)
+            }
+            fn final_nemo_entities(
+                &mut self,
+                text: &str,
+            ) -> Result<Option<NemoOutput>, InferenceError> {
+                self.0.final_nemo_entities(text)
+            }
+            fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+                std::mem::take(&mut self.1)
+            }
+        }
+
+        let mut fixture = Fixture::default();
+        fixture.push("", "Alice", " témoigne.\n", "person_name");
+        fixture.push("", "Claire", " répond.\n", "person_name");
+        let hypothesis = |index: usize, role| NominalHypothesis {
+            start: fixture.rows[index].start,
+            end: fixture.rows[index].end,
+            role,
+            score: 0.9,
+        };
+        let pool = NominalEvidence::from_source(
+            &fixture.text,
+            [
+                hypothesis(0, NominalRole::FirstName),
+                hypothesis(1, NominalRole::FirstName),
+                hypothesis(1, NominalRole::LastName),
+            ],
+        )
+        .unwrap();
+        let session = TxtSession::with_seed([42; 32]);
+        let make_output = || {
+            Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                entities: fixture.rows.clone(),
+                evidence: Default::default(),
+            }))
+        };
+        let original = session
+            .detect(fixture.text.as_bytes(), &mut make_output())
+            .unwrap();
+        let enriched = session
+            .detect(
+                fixture.text.as_bytes(),
+                &mut NativeReplay(make_output(), pool),
+            )
+            .unwrap();
+        let pending = enriched.identifier_reviews();
+        assert_eq!(count_automatic(&enriched), 0);
+        assert_eq!(pending.len(), original.identifier_reviews().len());
+        let index = super::DocumentNominalEvidence::from_report(&fixture.text, &enriched);
+        assert_eq!(
+            index.component_role(&fixture.text, pending[0].span, "person_name"),
+            Some(super::Form::Given)
+        );
+        assert_eq!(
+            index.component_role(&fixture.text, pending[1].span, "person_name"),
+            None
+        );
+        assert_eq!(
+            index
+                .established_component_owners(super::Form::Given, "Alice")
+                .count(),
+            0
+        );
     }
 
     #[test]
