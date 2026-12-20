@@ -1,10 +1,12 @@
 //! An explicitly requested, allowlisted pre-export review snapshot.
-//! Do not serialize Review, DetectionReport, a span, or any native evidence object.
+//! Do not serialize Review, DetectionReport, or native evidence objects.
+mod detail;
 use super::{Error, Selection, Workspace, grouped_review};
 use anonym_core::{
     inference::NemoProfile,
     txt::{DetectionReport, NemoDisposition},
 };
+pub(super) use detail::ApprovedDiagnostic;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -146,6 +148,7 @@ impl Workspace {
         &self,
         selection: &Selection,
         token: &str,
+        advanced: bool,
     ) -> Result<Vec<u8>, Error> {
         let operation = self.operation(selection, token)?;
         if self.store()?.case(&selection.case_id)?.active_revision != operation.revision_id {
@@ -160,6 +163,10 @@ impl Workspace {
         let groups = grouped_review(&operation.draft, &operation.plan)?;
         let queries =
             serde_json::from_str::<Vec<String>>(QUERY_LABELS).map_err(|_| Error::Integrity)?;
+        if advanced {
+            return serde_json::to_vec_pretty(&detail::detail(operation, &queries, &groups))
+                .map_err(|_| Error::Integrity);
+        }
         let result = summary(report, &queries, &groups);
         #[cfg(feature = "s2-portable")]
         let result = Summary {

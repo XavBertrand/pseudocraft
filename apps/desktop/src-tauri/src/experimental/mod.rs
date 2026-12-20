@@ -719,16 +719,24 @@ async fn save_txt_review_diagnostic(
     window: Window,
     selection: Selection,
     token: String,
+    advanced: Option<bool>,
 ) -> Result<bool, Error> {
     let handle = app.clone();
     exclusive(app, move |state| {
-        let bytes = state.workspace()?.review_diagnostic(&selection, &token)?;
+        let advanced = advanced.unwrap_or(false);
+        let bytes = state
+            .workspace()?
+            .review_diagnostic(&selection, &token, advanced)?;
         let Some(file) = handle
             .dialog()
             .file()
             .set_parent(&window)
             .set_title("Enregistrer le diagnostic local / Save local diagnostic")
-            .set_file_name("pseudocraft-diagnostic-revue.json")
+            .set_file_name(if advanced {
+                "pseudocraft-trace-revue-locale.json"
+            } else {
+                "pseudocraft-diagnostic-revue.json"
+            })
             .add_filter("JSON", &["json"])
             .blocking_save_file()
         else {

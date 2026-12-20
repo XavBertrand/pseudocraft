@@ -363,6 +363,8 @@ struct ReviewOperation {
     draft: TxtDraft,
     plan: ReviewPlan,
     approved: Option<TxtDraft>,
+    // Geometry-free choices for the currently approved preview only.
+    approved_diagnostic: Option<review_diagnostic::ApprovedDiagnostic>,
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
     basis: ReviewBasis,
@@ -618,6 +620,7 @@ impl Workspace {
             draft,
             plan,
             approved: None,
+            approved_diagnostic: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             basis,
@@ -748,6 +751,7 @@ impl Workspace {
             plan,
             basis,
             approved: None,
+            approved_diagnostic: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
             historical_edits: Some(historical_edits),
@@ -939,6 +943,7 @@ impl Workspace {
                 .ok_or(Error::ReviewExpired)?;
         }
         operation.approved = None;
+        operation.approved_diagnostic = None;
         Ok(())
     }
 
@@ -1098,6 +1103,12 @@ impl Workspace {
                 });
             }
         }
+        operation.approved_diagnostic = Some(review_diagnostic::ApprovedDiagnostic::new(
+            &saved.edits.decisions,
+            &saved.edits.mapping,
+            preview.substitutions,
+            automatic_masks,
+        ));
         operation.approved = Some(draft);
         Ok(Approval::Approved(Approved {
             token: token.to_owned(),

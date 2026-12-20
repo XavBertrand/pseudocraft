@@ -2095,6 +2095,17 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     let scope = &case.selection;
     let review = import_document(&mut workspace, scope, &source, &mut GroupFixture).unwrap();
     assert_eq!(review.identifier_reviews.len(), 3);
+    let summary: serde_json::Value = serde_json::from_slice(
+        &workspace.review_diagnostic(scope, &review.token, false).unwrap(),
+    ).unwrap();
+    assert_eq!(summary["rust_initial_review_rows"], 3);
+    assert!(summary.get("geometry").is_none());
+    let initial: serde_json::Value = serde_json::from_slice(
+        &workspace.review_diagnostic(scope, &review.token, true).unwrap(),
+    ).unwrap();
+    assert_eq!(initial["initial_pending_total"], 3);
+    assert!(initial["approved_preview"].is_null());
+    assert_eq!(initial["proposal_groups"][0]["members_total"], 3);
     let proposal = &review.grouped_review[0];
     assert!(proposal.vetoes.is_empty());
     assert_eq!(proposal.members.len(), 3);
@@ -2149,6 +2160,21 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
     assert_eq!(approved.substitutions, 3);
     assert!(!approved.text.contains(NAME));
     assert_eq!(approved.text.matches(&confirmed.rendered).count(), 2);
+
+    let trace = workspace.review_diagnostic(scope, &review.token, true).unwrap();
+    let wire = std::str::from_utf8(&trace).unwrap();
+    for secret in [NAME, &confirmed.rendered, "group-source.txt", &review.token] {
+        assert!(!wire.contains(secret));
+    }
+    let trace: serde_json::Value = serde_json::from_str(wire).unwrap();
+    let final_plan = &trace["approved_preview"];
+    assert_eq!(final_plan["stage"], "rust_approved_preview_not_published");
+    assert_eq!(final_plan["verified_preview_replacements_total"], 3);
+    assert_eq!(final_plan["final_plan_rows_total"], 3);
+    assert_eq!(final_plan["mapping_edits_total"], 2);
+    assert_eq!(final_plan["decisions_total"], 3);
+    assert_eq!(final_plan["guard_additions_total"], 0);
+    assert_eq!(trace["initial_pending"][0]["span_id"], initial["initial_pending"][0]["span_id"]);
 
     let operation = workspace.export(scope, &review.token, root.path(), "group-output.txt").unwrap();
     let revision_id = operation.details.unwrap().revision_id;

@@ -33,14 +33,35 @@ empreinte d'un mot. L'action est explicite et ne remplace jamais un fichier.
 Les compteurs sont des agrégats locaux ; vérifier leur pertinence avant
 tout partage.
 
+Pour auditer une occurrence, cocher **Inclure la trace détaillée locale**
+avant d’enregistrer. L’option est décochée par défaut à chaque nouvelle
+revue. Le fichier détaillé reste confidentiel et local, même en l’absence
+de textes, alias, chemins, identifiants de dossier ou de révision. Partager
+seulement les agrégats si nécessaire.
+
+La trace détaillée relie les stages par identifiants de géométrie propres
+à l’instantané, en octets UTF-8. Elle conserve les observations C11
+retenues par le registre avant S2, leurs fenêtres et leur relation exacte
+de projection, les lignes initiales, candidats et groupes, puis les choix
+et protections de l’aperçu validé lorsqu’il existe. Les ajouts du garde
+d’export ont une géométrie et une ancre représentative ; cette dernière
+atteste une clé de recherche, pas une attribution d’identité. Les
+recouvrements non exacts sont des relations géométriques, pas une preuve
+d’une reconstruction causale. Enregistrer de nouveau après validation
+de l’aperçu, **avant** de publier, pour inclure ces lignes. La trace ne
+prouve ni publication ni restauration. Les listes sont bornées et les
+totaux/indicateurs de limite permettent d’identifier la troncature,
+indépendamment des protections et de l’export réel.
+
 ## Ce que les compteurs ne disent pas
 
 Les 496 lignes de revue du pilote ont été rapportées à l'état initial et
 les 546 masques comptés dans un export sont une autre population. Sans
 trace appariée, on ne peut pas attribuer leur écart aux ajouts du garde
-d'export. Le JSON v1 est un instantané **avant les actions de revue** :
-il ne mesure ni les gestes, ni les ajouts de sécurité à l'export et
-ne constitue pas une réconciliation ligne par ligne. N0 ne possède pas
+d'export. Le JSON agrégé v1 est un instantané **avant les actions de revue** :
+il ne mesure ni les gestes, ni les ajouts de sécurité à l'export. Le mode
+détaillé peut comparer les protections avant publication, mais ne relève
+pas les gestes ni la causalité exacte de toutes les reconstructions. N0 ne possède pas
 le registre brut C11 : champ absent, pas zéro.
 
 La reconstruction C11 ne réduit une plage trop large que si des noms

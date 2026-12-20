@@ -220,7 +220,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   augmentationEnabled?: boolean;
   validatorEnabled?: boolean;
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
-  onSaveDiagnostic?(): Promise<boolean>;
+  onSaveDiagnostic?(advanced?: boolean): Promise<boolean>;
   onSuggestGroupAlias?(groupId: number, spans: Range[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   onBack(): void;
   onFilename(name: string): void;
@@ -238,11 +238,13 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [diagnosticState, setDiagnosticState] = useState<"saving" | "saved" | "failed">();
+  const [diagnosticAdvanced, setDiagnosticAdvanced] = useState(false);
   async function saveDiagnostic() {
     if (!onSaveDiagnostic || diagnosticState === "saving") return;
     setDiagnosticState("saving");
     try {
-      setDiagnosticState(await onSaveDiagnostic() ? "saved" : undefined);
+      const saved = await (diagnosticAdvanced ? onSaveDiagnostic(true) : onSaveDiagnostic());
+      setDiagnosticState(saved ? "saved" : undefined);
     } catch {
       setDiagnosticState("failed");
     }
@@ -1229,10 +1231,32 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       </div>
     </div>}
 
-    {!approved && onSaveDiagnostic && <details className="review-frame review-meta">
+    {onSaveDiagnostic && <details className="review-frame review-meta">
       <summary>{tr("Diagnostic local de la revue", "Local review diagnostic")}</summary>
       <p>{tr("Compteurs du plan initial uniquement, sans texte ni correspondances.",
         "Initial-plan counts only, without source text or mappings.")}</p>
+      <label>
+        <input type="checkbox" checked={diagnosticAdvanced} disabled={busy || diagnosticState === "saving"}
+          onChange={event => {
+            setDiagnosticAdvanced(event.currentTarget.checked);
+            setDiagnosticState(undefined);
+          }} />
+        {tr("Inclure la trace détaillée locale", "Include the detailed local trace")}
+      </label>
+      {diagnosticAdvanced && <>
+        <p>{tr(
+          "Trace confidentielle : positions et scores inclus, sans texte. Gardez cette trace sur cet appareil ; pour un partage, utilisez seulement le diagnostic agrégé.",
+          "Confidential trace: contains positions and scores, not source text. Keep this trace on this device; for sharing, use only the aggregate diagnostic.",
+        )}</p>
+        <p>{tr(
+          approved
+            ? "L’aperçu validé et les ajouts de sécurité sont inclus, pas la preuve de publication."
+            : "Après validation de l’aperçu, enregistrez la trace de nouveau pour comparer au plan final.",
+          approved
+            ? "Includes the approved preview and safety additions, not proof of publication."
+            : "Save the trace again after preview approval to compare with the final plan.",
+        )}</p>
+      </>}
       <button className="button" type="button" disabled={busy || diagnosticState === "saving"}
         onClick={() => void saveDiagnostic()}>{tr("Enregistrer le diagnostic JSON", "Save JSON diagnostic")}</button>
       {diagnosticState === "saved" && <p role="status">{tr("Diagnostic enregistré.", "Diagnostic saved.")}</p>}

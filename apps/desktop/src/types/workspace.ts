@@ -444,7 +444,7 @@ export interface CaseBackend {
   resumeReview(selection: CaseSelection, token: string): Promise<void>;
   cancel(selection: CaseSelection, token: string): Promise<void>;
   onDrop(handler: (event: CaseDropEvent) => void): Promise<() => void>;
-  saveReviewDiagnostic?(selection: CaseSelection, token: string): Promise<boolean>;
+  saveReviewDiagnostic?(selection: CaseSelection, token: string, advanced?: boolean): Promise<boolean>;
   exportFile(selection: CaseSelection, token: string, filename: string): Promise<DocumentRecord | null>;
   verify(selection: CaseSelection, operationId: string): Promise<void>;
   reveal(selection: CaseSelection, operationId: string): Promise<void>;
