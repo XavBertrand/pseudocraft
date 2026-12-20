@@ -219,6 +219,97 @@ fn emitted_owner(
         .then(|| format!("{category}:{owner}"))
 }
 
+// Full-name oracle anchors are independently annotated by the fixture, never
+// inferred from groups, pseudonyms, or their majority membership. Explicitly
+// ambiguous homonym keys are not used to credit an owner assignment.
+fn normalized_owner(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn oracle_keys<'a>(source: &str, gold: &'a [Gold]) -> BTreeMap<String, BTreeSet<&'a str>> {
+    let mut keys = BTreeMap::<String, BTreeSet<&str>>::new();
+    for g in gold {
+        let surface = &source[g.start..g.end];
+        if surface.split_whitespace().count() > 1 {
+            if let Some(id) = g.identity.as_deref() {
+                keys.entry(normalized_owner(surface))
+                    .or_default()
+                    .insert(id);
+            }
+        }
+    }
+    keys
+}
+
+fn owner_match(
+    keys: &BTreeMap<String, BTreeSet<&str>>,
+    expected: &str,
+    observed: &str,
+) -> &'static str {
+    match keys.get(&normalized_owner(observed)) {
+        Some(owners) if !owners.contains(expected) => "wrong_owner",
+        Some(owners) if owners.len() == 1 => "correct_owner",
+        _ => "owner_unverifiable",
+    }
+}
+
+fn occurrence_scores(
+    target: &[&Gold],
+    observed: impl IntoIterator<Item = Option<String>>,
+    keys: &BTreeMap<String, BTreeSet<&str>>,
+) -> BTreeMap<&'static str, usize> {
+    let mut counts = BTreeMap::from([
+        ("correct_owner", 0),
+        ("wrong_owner", 0),
+        ("owner_unverifiable", 0),
+        ("no_owner", 0),
+    ]);
+    let observed: Vec<_> = observed.into_iter().collect();
+    assert_eq!(target.len(), observed.len());
+    for (g, key) in target.iter().zip(&observed) {
+        let bucket = key.as_deref().map_or("no_owner", |owner| {
+            owner_match(
+                keys,
+                g.identity.as_deref().expect("known oracle identity"),
+                owner,
+            )
+        });
+        *counts.get_mut(bucket).unwrap() += 1;
+    }
+    counts
+}
+
+#[test]
+fn occurrence_attribution_oracle_never_credits_an_unresolved_homonym() {
+    let keys = BTreeMap::from([
+        ("élowen nérac".into(), BTreeSet::from(["owner-a"])),
+        (
+            "camille valérac".into(),
+            BTreeSet::from(["owner-b", "owner-c"]),
+        ),
+    ]);
+    assert_eq!(
+        owner_match(&keys, "owner-a", "ÉLOWEN  Nérac"),
+        "correct_owner"
+    );
+    assert_eq!(owner_match(&keys, "owner-b", "Élowen Nérac"), "wrong_owner");
+    assert_eq!(
+        owner_match(&keys, "owner-c", "Camille Valérac"),
+        "owner_unverifiable"
+    );
+    assert_eq!(
+        owner_match(&keys, "owner-a", "Camille Valérac"),
+        "wrong_owner"
+    );
+    assert_eq!(
+        owner_match(&keys, "owner-a", "Inconnu"),
+        "owner_unverifiable"
+    );
+}
+
 fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
     let bytes = source.as_bytes();
     let mut session = TxtSession::with_seed([42; 32]);
@@ -250,6 +341,26 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
                 .map(|(_, p)| p.group)
         })
         .collect();
+    let oracle = oracle_keys(source, gold);
+    let known_attributable: Vec<_> = known
+        .iter()
+        .copied()
+        .filter(|g| g.status == "sensitive")
+        .collect();
+    let automatic_occurrences = occurrence_scores(
+        &known_attributable,
+        known
+            .iter()
+            .zip(&automatic)
+            .filter(|(g, _)| g.status == "sensitive")
+            .map(|(_, group)| {
+                group
+                    .and_then(|id| plan.benchmark_identity_key(id))
+                    .filter(|(category, _)| *category == Category::Person)
+                    .map(|(_, owner)| owner.clone())
+            }),
+        &oracle,
+    );
     let pending = report.identifier_reviews();
     let mut ranges: Vec<_> = report
         .entities
@@ -321,6 +432,44 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
                 .any(|(d, p)| p.pseudonym.is_some() && overlaps(g.span(), d.span()))
         })
         .count();
+    let mut candidate_quality = BTreeMap::from([
+        ("known_pending_occurrences", 0),
+        ("known_with_correct_option", 0),
+        ("known_with_wrong_option", 0),
+        ("known_with_unverifiable_option", 0),
+        ("unknown_or_abstain_with_options", 0),
+    ]);
+    for (d, choices) in pending.iter().zip(&plan.pending) {
+        let Some(g) = sensitive.iter().find(|g| g.exact(d)) else {
+            continue;
+        };
+        let labels: BTreeSet<_> = choices
+            .candidates
+            .iter()
+            .filter(|c| c.compatible)
+            .map(|c| c.original.as_str())
+            .collect();
+        if let Some(id) = g.identity.as_deref().filter(|_| g.status == "sensitive") {
+            *candidate_quality
+                .get_mut("known_pending_occurrences")
+                .unwrap() += 1;
+            let kinds: BTreeSet<_> = labels
+                .iter()
+                .map(|label| owner_match(&oracle, id, label))
+                .collect();
+            for (bucket, key) in [
+                ("correct_owner", "known_with_correct_option"),
+                ("wrong_owner", "known_with_wrong_option"),
+                ("owner_unverifiable", "known_with_unverifiable_option"),
+            ] {
+                *candidate_quality.get_mut(key).unwrap() += usize::from(kinds.contains(bucket));
+            }
+        } else if !labels.is_empty() {
+            *candidate_quality
+                .get_mut("unknown_or_abstain_with_options")
+                .unwrap() += 1;
+        }
+    }
     let (outside_rust_group, rust_lower_bound, rust_conservative) =
         rust_group_effort(pending.len(), &accepted_scopes);
     let mut metrics = json!({
@@ -345,7 +494,7 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
         "outside_eligible_rust_group_scope":outside_rust_group,
         "rust_only_lower_bound":rust_lower_bound,
         "rust_only_conservative":rust_conservative,
-        "automatic_owner_pairs":pairs(&known,&automatic), "export":null,
+        "automatic_owner_pairs":pairs(&known,&automatic), "automatic_owner_occurrences":automatic_occurrences, "candidate_option_quality":candidate_quality, "export":null,
     });
     if mixed > 0 {
         metrics["blocked"] = json!("review:mixed_unresolved_ranges");
@@ -394,6 +543,20 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
             )
         })
         .collect();
+    let exported_occurrences = occurrence_scores(
+        &known_attributable,
+        known
+            .iter()
+            .zip(&owners)
+            .filter(|(g, _)| g.status == "sensitive")
+            .map(|(_, owner)| {
+                owner
+                    .as_deref()
+                    .and_then(|encoded| encoded.split_once(':'))
+                    .map(|(_, name)| name.to_owned())
+            }),
+        &oracle,
+    );
     metrics["export"] = json!({
         "restored_exact":reopened.restore(output).plain_text.as_bytes() == bytes,
         "neutral_masks_before_rewrite":neutral_masks,
@@ -402,7 +565,7 @@ fn measure(source: &str, mut model: Replay<'_>, gold: &[Gold]) -> Value {
         "unprotected_critical":sensitive.iter().filter(|g|g.critical && !covered(g.span(),&written)).count(),
         "preservation_violations":gold.iter().filter(|g|g.status == "preserve" &&
             written.iter().any(|&s|overlaps(s,g.span()))).count(),
-        "owner_pairs":pairs(&known,&owners),
+        "owner_pairs":pairs(&known,&owners), "owner_occurrences":exported_occurrences,
     });
     metrics
 }
