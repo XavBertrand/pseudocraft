@@ -586,6 +586,7 @@ impl FamilyOwners {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     pub(super) fn known_surname(&self, spelling: &str) -> bool {
         self.surnames.contains_key(&component_key(spelling))
     }
@@ -2197,6 +2198,8 @@ mod tests {
                     assert_eq!(row.span, span);
                     assert!(row.candidates.is_empty(), "{before:?}, {label}");
                 }
+                #[cfg(feature = "identity-diagnostics")]
+                {
                 use super::super::nemo_exact_group_research::{
                     ExactPersonGroupVeto, exact_person_groups_in_prepared_review,
                 };
@@ -2214,6 +2217,7 @@ mod tests {
                             ),
                         "{before:?}, {label}"
                     );
+                }
                 }
                 let original = report.clone();
                 assert!(matches!(
@@ -2538,6 +2542,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     #[test]
     fn v4_offers_a_confirmable_subset_without_assigning_the_unresolved_family_member() {
         use crate::txt::nemo_exact_group_research::{
@@ -2677,6 +2682,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     #[test]
     fn v4_confirmed_given_role_unlocks_a_second_review_round_and_undo_retracts_it() {
         use crate::txt::nemo_exact_group_research::existing_owner_groups;
@@ -2768,6 +2774,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     #[test]
     fn birth_list_role_is_review_only_and_scoped_to_compatible_short_references() {
         use super::{ByteSpan, DocumentNominalEvidence};
@@ -2915,6 +2922,7 @@ mod tests {
         assert!(!evidence.declared_given_for_review(&fixture.text, short));
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     #[test]
     fn vnext_newly_created_anchor_supplies_candidates_and_revocation_is_fail_closed() {
         use crate::txt::nemo_exact_group_research::{
@@ -3028,6 +3036,7 @@ mod tests {
         assert_eq!(exported.restore(rendering).plain_text.as_bytes(), source);
     }
 
+    #[cfg(feature = "identity-diagnostics")]
     #[test]
     fn vnext_documentary_homonyms_and_explicit_split_suspend_new_draft_candidates() {
         use crate::txt::nemo_exact_group_research::draft_identity_groups;
