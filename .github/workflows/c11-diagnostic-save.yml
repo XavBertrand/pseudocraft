@@ -1,0 +1,94 @@
+name: C11 · diagnostic save UI (native)
+on:
+  push:
+    branches: [ci/c11-diagnostic-save]
+    paths: [.github/workflows/c11-diagnostic-save.yml]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select product commit, excluding this disposable workflow commit
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          git checkout --detach HEAD~1
+          "Product commit: $(git rev-parse HEAD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Build exact S2 CPU portable
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (!$IsWindows -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable Windows host required' }
+          rustup toolchain install 1.95.0-x86_64-pc-windows-msvc --profile minimal
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          ./scripts/build-portable-windows.ps1 -Backend cpu -S2 -PythonExe (Get-Command python.exe).Source
+      - name: Stage signed matching driver and pinned public N0 model
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$env:RUNNER_TEMP) { throw 'Disposable Windows host required' }
+          $models = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.pseudocraft/models'
+          $caseDb = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PseudoCraft'
+          if ((Test-Path -LiteralPath $models) -or (Test-Path -LiteralPath $caseDb)) { throw 'Expected a fresh Windows account without PseudoCraft data' }
+          $root = Join-Path $env:RUNNER_TEMP 'pcdiag-targeted'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $runtime = Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter msedgewebview2.exe -Recurse -File |
+            Where-Object { $_.Directory.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [Version]$_.Directory.Name } -Descending | Select-Object -First 1
+          if (!$runtime) { throw 'Installed Evergreen WebView2 not found' }
+          $version = $runtime.Directory.Name
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$root/edge.zip" -TimeoutSec 60
+          Expand-Archive -LiteralPath "$root/edge.zip" -DestinationPath "$root/edge"
+          $driver = Join-Path $root 'edge/msedgedriver.exe'
+          $signature = Get-AuthenticodeSignature -LiteralPath $driver
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)' -or
+              (& $driver --version) -notmatch [regex]::Escape($version)) { throw 'EdgeDriver validation failed' }
+          $pin = Get-Content -Raw -LiteralPath 'tools/nemo-compatible/gliner2-native-pack.json' | ConvertFrom-Json
+          $r = $pin.release
+          if ($r.repository -cne 'XavBertrand/pseudocraft' -or $r.tag -cne 'models-gliner2-fp32-v1' -or
+              $r.file -cne 'gliner2-fp32-v1.zip' -or $pin.version -cne 'fp32-v1') { throw 'Expected pinned public N0 release' }
+          $modelZip = Join-Path $root $r.file
+          Invoke-WebRequest "https://github.com/$($r.repository)/releases/download/$($r.tag)/$($r.file)" -OutFile $modelZip -TimeoutSec 240
+          if ((Get-Item -LiteralPath $modelZip).Length -ne $r.bytes -or (Get-FileHash -LiteralPath $modelZip).Hash -ine $r.sha256) { throw 'N0 archive pin mismatch' }
+          Expand-Archive -LiteralPath $modelZip -DestinationPath "$root/model-pack"
+          $cache = Join-Path $models 'gliner2/fp32-v1'
+          $settings = Join-Path $models 'settings'
+          New-Item -Force -ItemType Directory -Path $cache,$settings | Out-Null
+          foreach ($entry in $pin.files) {
+            if ($entry.name -cnotin @('encoder.onnx', 'head.onnx', 'tokenizer.json')) { throw 'Unexpected public model file' }
+            $model = @(Get-ChildItem -LiteralPath "$root/model-pack" -File -Recurse | Where-Object Name -CEQ $entry.name)
+            if ($model.Count -ne 1 -or $model[0].Length -ne $entry.bytes -or
+                (Get-FileHash -LiteralPath $model[0].FullName).Hash -ine $entry.sha256) { throw 'N0 component pin mismatch' }
+            Copy-Item -LiteralPath $model[0].FullName -Destination $cache
+          }
+          '{"detection_engine":"nemo","nemo_profile":"experimental_s2","nemo_detector":"n0","nemo_llm_enabled":false,"contextual_enabled":false,"automatic_downloads":false}' |
+            Set-Content -LiteralPath (Join-Path $settings 'models.json') -Encoding utf8NoBOM
+          "Evergreen WebView2 $version; public N0 pins verified."
+      - name: Exercise only the native diagnostic save UX
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'pcdiag-targeted'
+          $work = Join-Path $root 'synthetic-only'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          Expand-Archive -LiteralPath 'target/PseudoCraft-Windows-x64-Portable-DEV.zip' -DestinationPath "$root/portable"
+          $app = @(Get-ChildItem -LiteralPath "$root/portable" -Filter 'PseudoCraft-TXT-EXPERIMENTAL.exe' -File -Recurse)
+          if ($app.Count -ne 1) { throw 'Expected one staged S2 executable' }
+          "Tested SHA: $(git rev-parse HEAD); EXE SHA-256: $((Get-FileHash $app[0].FullName).Hash)"
+          python -B scripts/windows-webview-e2e/diagnostic-save.py --application $app[0].FullName --driver "$root/edge/msedgedriver.exe" --work $work --confirm-isolated-account --detector n0
