@@ -1,7 +1,7 @@
 //! Headless C11 CPU detector and unchanged post-detector S2 policy.
 //! This feature has no LLM dependency and can be verified independently.
 use crate::{
-    c11_trace::{C11NominalLedger, NominalCollector, NominalWindow},
+    c11_trace::{C11_PROJECTION_EVENT_LIMIT, C11NominalLedger, NominalCollector, NominalWindow},
     inference::direct::initialize_pinned_runtime,
 };
 use nemo_gliner2_qualification::{
@@ -139,9 +139,24 @@ fn finalize_observed(
 ) -> Result<(NativeResult, Option<C11NominalLedger>), C11Failure> {
     let ledger = Cell::new(None);
     let result = native::finalize_configured_cpu(source, raw, windows, &|source, evidence| {
-        let projected = crate::txt::experimental_s2::project_c11_native_evidence(source, evidence)
-            .map_err(|_| "S2 source geometry")?;
-        ledger.set(Some(nominal.finish(&projected)));
+        let mut events = Vec::new();
+        let mut truncated = false;
+        let projected = crate::txt::experimental_s2::project_c11_native_evidence_traced(
+            source,
+            evidence,
+            &mut |event| {
+                if events.len() < C11_PROJECTION_EVENT_LIMIT {
+                    events.push(event);
+                } else {
+                    truncated = true;
+                }
+            },
+        )
+        .map_err(|_| "S2 source geometry")?;
+        let mut current = nominal.finish(&projected);
+        current.reconstruction_events = events;
+        current.reconstruction_events_truncated = truncated;
+        ledger.set(Some(current));
         Ok(projected)
     })
     .map_err(|_| C11Failure::CandidateContract)?;
@@ -172,7 +187,7 @@ mod tests {
             }
         };
         let items = [
-            (1, candidate("Éloane Terval", "person", 0.96)),
+            (1, candidate("Éloane Terval", "person", 0.90)),
             (1, candidate("Éloane Terval", "full_name", 0.83)),
             (0, candidate("Éloane", "first_name", 0.95)),
             (1, candidate("Terval", "last_name", 0.93)),
@@ -213,6 +228,17 @@ mod tests {
         let ledger = run(false);
         assert_eq!(ledger, run(true));
         assert_eq!(ledger.hypotheses.len(), 4);
+        let wire = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(
+            wire["reconstruction_events"],
+            serde_json::json!([{
+                "reason": "joined_typed_roles",
+                "source_utf8": [[4, 11], [12, 18]],
+                "result_utf8": [[4, 18]]
+            }])
+        );
+        assert_eq!(wire["reconstruction_events_truncated"], false);
+        assert!(!wire.to_string().contains("Terval"));
         let surname = ledger
             .hypotheses
             .iter()

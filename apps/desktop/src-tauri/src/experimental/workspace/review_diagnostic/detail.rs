@@ -225,7 +225,23 @@ fn c11_rows(operation: &ReviewOperation, spans: &mut Spans) -> Option<Value> {
                 })
             })
             .collect();
+        let (events, truncated) = ledger.reconstruction_events();
+        let event_rows: Vec<_> = events
+            .iter()
+            .map(|event| {
+                let ids = |ranges: &[[usize; 2]], spans: &mut Spans| {
+                    ranges
+                        .iter()
+                        .map(|&[start, end]| spans.id(ByteSpan { start, end }))
+                        .collect::<Vec<_>>()
+                };
+                json!({"reason": event.reason, "input_span_ids": ids(&event.source_utf8, spans),
+                "output_span_ids": ids(&event.result_utf8, spans)})
+            })
+            .collect();
         json!({
+            "reconstruction_events": event_rows,
+            "reconstruction_event_limit_reached": truncated,
             "windows": ledger.window_count,
             "native_observations": ledger.observations,
             "invalid_observations": ledger.invalid_observations,

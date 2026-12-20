@@ -1,9 +1,11 @@
 //! Bounded, surface-free C11 nominal hypotheses; not a protection decision.
+pub use crate::txt::experimental_s2::{C11ProjectionEvent, C11ProjectionReason};
 use nemo_gliner2_qualification::infer::{Entity, EntityMap};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub const C11_NOMINAL_ROW_LIMIT: usize = 8_192;
+pub(crate) const C11_PROJECTION_EVENT_LIMIT: usize = 1_024;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,6 +79,18 @@ pub struct C11NominalLedger {
     pub duplicate_observations_in_retained_rows: usize,
     pub row_limit_reached: bool,
     pub hypotheses: Vec<C11NominalHypothesis>,
+    pub(crate) reconstruction_events: Vec<C11ProjectionEvent>,
+    pub(crate) reconstruction_events_truncated: bool,
+}
+
+impl C11NominalLedger {
+    /// Bounded geometry and proof codes only; not for shared diagnostics.
+    pub fn reconstruction_events(&self) -> (&[C11ProjectionEvent], bool) {
+        (
+            &self.reconstruction_events,
+            self.reconstruction_events_truncated,
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -190,7 +204,9 @@ impl NominalCollector {
             })
             .collect();
         C11NominalLedger {
-            schema: 1,
+            schema: 2,
+            reconstruction_events: Vec::new(),
+            reconstruction_events_truncated: false,
             window_count: self.windows,
             observations: self.observations,
             invalid_observations: self.invalid,

@@ -357,12 +357,34 @@ impl<'a> C11SpanIndex<'a> {
     }
 }
 
+#[cfg(feature = "nemo-c11")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum C11ProjectionReason {
+    JoinedTypedRoles,
+    PartitionedOversizedName,
+    RetainedTitleAnchoredSurname,
+    ClearedDetachedTitle,
+}
+
+#[cfg(feature = "nemo-c11")]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct C11ProjectionEvent {
+    pub reason: C11ProjectionReason,
+    pub source_utf8: Vec<[usize; 2]>,
+    pub result_utf8: Vec<[usize; 2]>,
+}
+
 /// Combine independently admitted roles, not two capitalized neighbors.
 /// Preserve line separators (only a detached title can cross a line break),
 /// commas, coordination and uncertain overlaps. The derived confidence never
 /// exceeds either observed component. No new query/score cutoff is introduced.
 #[cfg(feature = "nemo-c11")]
-fn c11_recompose(source: &str, candidates: &EntityMap) -> Vec<Entity> {
+fn c11_recompose(
+    source: &str,
+    candidates: &EntityMap,
+    emit: &mut impl FnMut(C11ProjectionEvent),
+) -> Vec<Entity> {
     let mut result = Vec::new();
     let index = C11SpanIndex::new(candidates);
     for first in candidates.values().filter(|row| row.label == "first_name") {
@@ -398,11 +420,22 @@ fn c11_recompose(source: &str, candidates: &EntityMap) -> Vec<Entity> {
         }) {
             continue;
         }
+        let score = first.score.min(last.score);
+        if candidates
+            .get(&(full, "person".into()))
+            .is_none_or(|old| old.score < score)
+        {
+            emit(C11ProjectionEvent {
+                reason: C11ProjectionReason::JoinedTypedRoles,
+                source_utf8: vec![first.utf8, last.utf8],
+                result_utf8: vec![full],
+            });
+        }
         result.push(Entity {
             label: "person".into(),
             utf8: full,
             char: [first.char[0], last.char[1]],
-            score: first.score.min(last.score),
+            score,
         });
     }
     result
@@ -412,7 +445,12 @@ fn c11_recompose(source: &str, candidates: &EntityMap) -> Vec<Entity> {
 /// projector could not see the title. Remove an independently observed title
 /// only when a separate surviving Person span protects the following name.
 #[cfg(feature = "nemo-c11")]
-fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap) {
+fn c11_finish_titles(
+    source: &str,
+    admitted: &EntityMap,
+    output: &mut EntityMap,
+    emit: &mut impl FnMut(C11ProjectionEvent),
+) {
     let index = C11SpanIndex::new(admitted);
     for row in admitted.values().filter(|row| row.label == "last_name") {
         let [start, end] = row.utf8;
@@ -420,7 +458,7 @@ fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap)
         let exact_native_full = ["person", "full_name"]
             .iter()
             .any(|label| admitted.contains_key(&(row.utf8, (*label).into())));
-        if c11_title_before(source, start).is_some()
+        if let Some((title_start, title_end)) = c11_title_before(source, start)
             && source.get(start..end).is_some_and(c11_surname)
             && restoration_boundary(source, start, end)
             && !output.iter().any(|(key, r)| {
@@ -434,6 +472,11 @@ fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap)
             // last_name role when it is the only evidence at these bounds.
             output.remove(&generic_same_span);
             insert(output, row, "last_name");
+            emit(C11ProjectionEvent {
+                reason: C11ProjectionReason::RetainedTitleAnchoredSurname,
+                source_utf8: vec![[title_start, title_end], row.utf8],
+                result_utf8: vec![row.utf8],
+            });
         }
     }
     let clear_title: Vec<_> = output
@@ -455,12 +498,20 @@ fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap)
             }) {
                 return None;
             }
-            Some([start, end])
+            Some(([start, end], row.utf8))
         })
         .collect();
-    for span in clear_title {
+    for (span, retained) in clear_title {
+        let mut removed = false;
         for label in ["person_name", "first_name", "last_name"] {
-            output.remove(&(span, label.into()));
+            removed |= output.remove(&(span, label.into())).is_some();
+        }
+        if removed {
+            emit(C11ProjectionEvent {
+                reason: C11ProjectionReason::ClearedDetachedTitle,
+                source_utf8: vec![span],
+                result_utf8: vec![retained],
+            });
         }
     }
 }
@@ -469,16 +520,25 @@ fn c11_finish_titles(source: &str, admitted: &EntityMap, output: &mut EntityMap)
 /// independently admitted inner names. Only remove the oversized candidate
 /// if exact inner observations and a closed grammatical proof account for
 /// every byte. This does not invent an observation, an owner, or a new score.
-#[cfg(feature = "nemo-c11")]
+#[cfg(all(test, feature = "nemo-c11"))]
 pub(crate) fn project_c11_native_evidence(
     source: &str,
     native: &EntityMap,
+) -> Result<EntityMap, SourceGeometry> {
+    project_c11_native_evidence_traced(source, native, &mut |_| {})
+}
+
+#[cfg(feature = "nemo-c11")]
+pub(crate) fn project_c11_native_evidence_traced(
+    source: &str,
+    native: &EntityMap,
+    emit: &mut impl FnMut(C11ProjectionEvent),
 ) -> Result<EntityMap, SourceGeometry> {
     let mut evidence: EntityMap = native
         .values()
         .map(|entity| ((entity.utf8, entity.label.clone()), entity.clone()))
         .collect();
-    for row in c11_recompose(source, &admitted(&evidence)) {
+    for row in c11_recompose(source, &admitted(&evidence), emit) {
         insert(&mut evidence, &row, "person");
     }
     let ordinary = admitted(&evidence);
@@ -487,19 +547,27 @@ pub(crate) fn project_c11_native_evidence(
         .iter()
         .filter(|(_, row)| matches!(row.label.as_str(), "person" | "full_name"))
         .filter_map(|(key, row)| {
-            c11_name_partition(source, &ordinary, &index, row).then(|| key.clone())
+            c11_name_partition(source, &ordinary, &index, row).map(|spans| (key.0, spans))
         })
         .collect();
-    for key in overshoots {
+    let mut recorded = BTreeSet::new();
+    for (span, result_utf8) in overshoots {
+        if recorded.insert(span) {
+            emit(C11ProjectionEvent {
+                reason: C11ProjectionReason::PartitionedOversizedName,
+                source_utf8: vec![span],
+                result_utf8,
+            });
+        }
         // Remove the exact oversized span under both synonymous name labels,
         // including a weaker duplicate that could otherwise re-enter review.
         for label in ["person", "full_name"] {
-            evidence.remove(&(key.0, label.into()));
+            evidence.remove(&(span, label.into()));
         }
     }
     let ordinary = admitted(&evidence);
     let mut output = with_review_evidence(source, &ordinary, &evidence)?;
-    c11_finish_titles(source, &ordinary, &mut output);
+    c11_finish_titles(source, &ordinary, &mut output, emit);
     Ok(output)
 }
 
@@ -509,12 +577,12 @@ fn c11_name_partition(
     candidates: &EntityMap,
     index: &C11SpanIndex<'_>,
     outer: &Entity,
-) -> bool {
+) -> Option<Vec<[usize; 2]>> {
     use super::identity::person_title_end;
 
     let [start, end] = outer.utf8;
     if start >= end || source.get(start..end).is_none() {
-        return false;
+        return None;
     }
     let h = c11_horizontal;
     let title_only = |gap: &str| {
@@ -558,16 +626,16 @@ fn c11_name_partition(
                 continue;
             }
             if previous[1] > span[0] {
-                return false;
+                return None;
             }
         }
         spans.push(span);
         if spans.len() > 4 {
-            return false;
+            return None;
         }
     }
     if spans.is_empty() {
-        return false;
+        return None;
     }
     let prefix = &source[start..spans[0][0]];
     let suffix = &source[spans[spans.len() - 1][1]..end];
@@ -672,12 +740,12 @@ fn c11_name_partition(
             .windows(2)
             .any(|p| p[0][1] >= p[1][0] || !known_join(&source[p[0][1]..p[1][0]]))
     {
-        return false;
+        return None;
     }
 
     // Do not reinterpret a competing admitted observation in material that
     // would be removed. Independent, wholly preserved inner components stay.
-    !index.overlapping(outer.utf8).any(|row| {
+    (!index.overlapping(outer.utf8).any(|row| {
         let [left, right] = row.utf8;
         !(row.utf8 == outer.utf8 && matches!(row.label.as_str(), "person" | "full_name"))
             && !spans.iter().any(|span| includes(*span, row.utf8))
@@ -691,7 +759,8 @@ fn c11_name_partition(
                 && spans.iter().any(|span| {
                     c11_title_before(source, span[0]).is_some_and(|t| t == (left, right))
                 }))
-    })
+    }))
+    .then_some(spans)
 }
 
 /// A second route exclusively for named spans that the product already sends
@@ -871,7 +940,7 @@ mod tests {
                 },
             );
         }
-        c11_finish_titles(source, &input, &mut output);
+        c11_finish_titles(source, &input, &mut output, &mut |_| {});
         assert!(output.contains_key(&([0, "Madame".len()], "person_name".into())));
     }
 
