@@ -105,3 +105,29 @@ et noms scindés, masques résiduels réellement exportés, durée et
 restauration exacte. Le rapport d'un essai ne doit contenir que des totaux
 et des témoins fictifs. Sans vérification réelle, n'annoncer ni gain
 utilisateur, ni qualification M7 ou WebView2. Ne pas ouvrir VAL/TEST.
+
+## Réouverture d’une revue
+
+Les diagnostics distinguent `evidence_status.review_origin` (`initial` ou
+`reopened`) et la disponibilité de chaque étape. Une revue réouverte utilise
+le texte scellé d’origine, les preuves fonctionnelles conservées et le
+dictionnaire courant. Elle ne relance ni GLiNER ni l’OCR. Les propositions
+sont recalculées ; ce n’est pas un rejeu historique bit à bit de l’interface
+si le dictionnaire a évolué.
+
+Le coffre conserve, dans le même instantané protégé, les dispositions
+produit, les liens familiaux effectivement utilisés et les hypothèses
+nominales fonctionnelles C11, sous les limites du format. La trace C11 avant
+projection (fenêtres, registre détaillé et événements de reconstruction)
+reste en mémoire par choix de stockage. Lorsqu’elle a existé et que le
+marqueur tient dans le coffre, sa réouverture est indiquée comme
+`omitted_on_reopen`. Un ancien coffre dépourvu de marqueur indique
+`unavailable`. Les plafonds de lignes ou d’octets sont distingués lorsque
+leurs marqueurs ont pu être conservés. Une population produit inconnue
+n’est pas représentée par zéro.
+
+Le diagnostic avancé après validation représente l’aperçu Rust effectivement
+contrôlé ; ni une simple préparation ni la seule réouverture ne prouvent un
+export. L’export et la restauration restent vérifiés séparément. La présence
+d’une preuve dans le coffre ne dispense d’aucun contrôle de source, de
+confidentialité ou de restauration.
