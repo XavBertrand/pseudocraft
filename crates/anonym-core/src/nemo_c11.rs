@@ -139,7 +139,7 @@ fn finalize_observed(
 ) -> Result<(NativeResult, Option<C11NominalLedger>), C11Failure> {
     let ledger = Cell::new(None);
     let result = native::finalize_configured_cpu(source, raw, windows, &|source, evidence| {
-        let projected = crate::txt::experimental_s2::project_native_evidence(source, evidence)
+        let projected = crate::txt::experimental_s2::project_c11_native_evidence(source, evidence)
             .map_err(|_| "S2 source geometry")?;
         ledger.set(Some(nominal.finish(&projected)));
         Ok(projected)
@@ -199,7 +199,7 @@ mod tests {
             }
             let (with_trace, ledger) = finalize_observed(source, &raw, 2, &nominal).unwrap();
             let baseline = native::finalize_configured_cpu(source, &raw, 2, &|source, evidence| {
-                crate::txt::experimental_s2::project_native_evidence(source, evidence)
+                crate::txt::experimental_s2::project_c11_native_evidence(source, evidence)
                     .map_err(|_| "S2 source geometry".into())
             })
             .unwrap();

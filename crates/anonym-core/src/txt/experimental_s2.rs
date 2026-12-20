@@ -230,6 +230,179 @@ pub(crate) fn project_native_evidence(
     with_review_evidence(source, &admitted(&evidence), &evidence)
 }
 
+/// C11's shared boundary pool can present both an oversized PERSON and
+/// independently admitted inner names. Only remove the oversized candidate
+/// if exact inner observations and a closed grammatical proof account for
+/// every byte. This does not invent an observation, an owner, or a new score.
+#[cfg(feature = "nemo-c11")]
+pub(crate) fn project_c11_native_evidence(
+    source: &str,
+    native: &EntityMap,
+) -> Result<EntityMap, SourceGeometry> {
+    let mut evidence: EntityMap = native
+        .values()
+        .map(|entity| ((entity.utf8, entity.label.clone()), entity.clone()))
+        .collect();
+    let ordinary = admitted(&evidence);
+    let overshoots: Vec<_> = ordinary
+        .iter()
+        .filter(|(_, row)| matches!(row.label.as_str(), "person" | "full_name"))
+        .filter_map(|(key, row)| c11_name_partition(source, &ordinary, row).then(|| key.clone()))
+        .collect();
+    for key in overshoots {
+        // Remove the exact oversized span under both synonymous name labels,
+        // including a weaker duplicate that could otherwise re-enter review.
+        for label in ["person", "full_name"] {
+            evidence.remove(&(key.0, label.into()));
+        }
+    }
+    with_review_evidence(source, &admitted(&evidence), &evidence)
+}
+
+#[cfg(feature = "nemo-c11")]
+fn c11_name_partition(source: &str, candidates: &EntityMap, outer: &Entity) -> bool {
+    use super::identity::{person_name, person_title_end, surname_particle};
+
+    let [start, end] = outer.utf8;
+    if start >= end || source.get(start..end).is_none() {
+        return false;
+    }
+    let h = |ch| matches!(ch, ' ' | '\u{a0}' | '\u{202f}');
+    let title_only = |gap: &str| {
+        let gap = gap.trim_start_matches(h);
+        !gap.contains('\t') && person_title_end(gap) == Some(gap.len())
+    };
+    let plain_name = |span: [usize; 2]| {
+        let [left, right] = span;
+        let Some(value) = source.get(left..right) else {
+            return false;
+        };
+        !value.contains(['\t', '\r', '\n'])
+            && person_title_end(value).is_none()
+            && person_name(value).is_some_and(|parts| {
+                parts.middle.is_empty()
+                    && parts
+                        .surname
+                        .split_whitespace()
+                        .next_back()
+                        .is_some_and(|last| !surname_particle(last))
+            })
+            && value.split_whitespace().all(|word| {
+                surname_particle(word)
+                    || (word.starts_with(char::is_uppercase)
+                        && word.chars().filter(|ch| ch.is_alphabetic()).count() >= 2)
+            })
+            && restoration_boundary(source, left, right)
+    };
+
+    let inside: BTreeSet<_> = candidates
+        .range(([start, 0], String::new())..([end, 0], String::new()))
+        .filter_map(|(_, row)| {
+            let span = row.utf8;
+            (span != outer.utf8
+                && includes(outer.utf8, span)
+                && matches!(row.label.as_str(), "person" | "full_name")
+                && plain_name(span))
+            .then_some(span)
+        })
+        .collect();
+    if !(1..=2).contains(&inside.len()) {
+        return false;
+    }
+    let spans: Vec<_> = inside.into_iter().collect();
+    let prefix = &source[start..spans[0][0]];
+    let suffix = &source[spans[spans.len() - 1][1]..end];
+    let predicate = |value: &str| {
+        // No unconstrained lower-case wildcard: a surname, identifier,
+        // circumstance, or other unknown atom blocks the correction.
+        matches!(
+            value,
+            "signe"
+                | "signent"
+                | "a signé"
+                | "ont signé"
+                | "ne signe pas"
+                | "ne signent pas"
+                | "n'a pas signé"
+                | "n'ont pas signé"
+                | "répond"
+                | "a répondu"
+                | "ne répond pas"
+                | "n'a pas répondu"
+                | "confirme"
+                | "a confirmé"
+                | "ne confirme pas"
+                | "n'a pas confirmé"
+        )
+    };
+    let grammar = |gap: &str| {
+        if gap.chars().any(|ch| ch.is_control() || ch.is_uppercase()) {
+            return None;
+        }
+        Some(
+            canonical(gap)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    };
+    let known_join = |gap: &str| {
+        let known = |fragment: &str| {
+            grammar(fragment).is_some_and(|normalized| {
+                [
+                    "et",
+                    "ou",
+                    "mais",
+                    "contrairement à",
+                    "n'est pas",
+                    "n'est pas la même personne que",
+                ]
+                .contains(&normalized.as_str())
+                    || [
+                        " et",
+                        " ou",
+                        ", mais",
+                        " mais",
+                        ", contrairement à",
+                        " contrairement à",
+                    ]
+                    .iter()
+                    .any(|connector| normalized.strip_suffix(connector).is_some_and(predicate))
+            })
+        };
+        // Account for an explicit title of the second name, if present,
+        // while validating all remaining bytes as the same closed grammar.
+        known(gap)
+            || gap.char_indices().any(|(i, _)| {
+                i > 0 && gap[..i].ends_with(h) && title_only(&gap[i..]) && known(&gap[..i])
+            })
+    };
+    if (spans.len() == 1 && prefix.chars().all(h) && suffix.chars().all(h))
+        || (!prefix.chars().all(h) && !title_only(prefix))
+        || (!suffix.chars().all(h) && !grammar(suffix).is_some_and(|value| predicate(&value)))
+        || (spans.len() == 2
+            && (spans[0][1] >= spans[1][0] || !known_join(&source[spans[0][1]..spans[1][0]])))
+    {
+        return false;
+    }
+
+    // Do not reinterpret a competing admitted observation in material that
+    // would be removed. Independent, wholly preserved inner components stay.
+    !candidates.values().any(|row| {
+        let [left, right] = row.utf8;
+        left < end
+            && start < right
+            && !(row.utf8 == outer.utf8 && matches!(row.label.as_str(), "person" | "full_name"))
+            && !spans.iter().any(|span| includes(*span, row.utf8))
+            && !(includes(outer.utf8, row.utf8)
+                && matches!(row.label.as_str(), "person" | "full_name")
+                && spans.iter().any(|span| {
+                    let [a, b] = *span;
+                    b == right && left < a && source.get(left..a).is_some_and(title_only)
+                }))
+    })
+}
+
 /// A second route exclusively for named spans that the product already sends
 /// to review in no-Qwen mode. It uses actual model geometry, creates no owner,
 /// and leaves intersecting non-name candidates to the existing policy.
@@ -306,6 +479,178 @@ pub(crate) fn with_review_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "nemo-c11")]
+    fn c11_native(source: &str, observations: &[(&str, &str, f32)]) -> EntityMap {
+        observations
+            .iter()
+            .map(|(surface, label, score)| {
+                let start = source.find(surface).unwrap();
+                let utf8 = [start, start + surface.len()];
+                let char = utf8.map(|offset| source[..offset].chars().count());
+                let entity = Entity {
+                    label: (*label).into(),
+                    utf8,
+                    char,
+                    score: *score,
+                };
+                ((char, (*label).into()), entity)
+            })
+            .collect()
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_exact_inner_names_keep_titles_and_signed_negation_outside_replacement() {
+        let source = "Écho : Mme Élodie Varnel n’a pas signé, contrairement à M. Luc Méran.";
+        let oversized = "Mme Élodie Varnel n’a pas signé, contrairement à M. Luc Méran";
+        let native = c11_native(
+            source,
+            &[
+                (oversized, "person", 0.99),
+                (oversized, "full_name", 0.12),
+                ("Élodie Varnel", "full_name", 0.81),
+                ("Luc Méran", "person", 0.77),
+                ("Élodie", "first_name", 0.78),
+                ("Méran", "last_name", 0.76),
+            ],
+        );
+        assert!(
+            project_native_evidence(source, &native)
+                .unwrap()
+                .values()
+                .any(|row| row.utf8 == [source.find(oversized).unwrap(), source.len() - 1])
+        );
+        let result = project_c11_native_evidence(source, &native).unwrap();
+        let actual: Vec<_> = result
+            .values()
+            .map(|e| {
+                assert_eq!(
+                    e.char
+                        .map(|offset| source.char_indices().nth(offset).unwrap().0),
+                    e.utf8
+                );
+                (&source[e.utf8[0]..e.utf8[1]], e.label.as_str())
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("Élodie Varnel", "person_name"),
+                ("Luc Méran", "person_name")
+            ]
+        );
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_trim_is_conservative_for_temporal_mixed_unknown_and_weak_geometry() {
+        for (source, outer, inner, competitor) in [
+            (
+                "Mme Élodie Varnel a signé.",
+                "Mme Élodie Varnel a signé",
+                "Élodie Varnel",
+                None,
+            ),
+            (
+                "Mme Élodie Varnel 4 avril.",
+                "Mme Élodie Varnel 4 avril",
+                "Élodie Varnel",
+                Some(("4 avril", "date_of_birth", 0.91)),
+            ),
+            (
+                "Mme Élodie Varnel était malade.",
+                "Mme Élodie Varnel était malade",
+                "Élodie Varnel",
+                None,
+            ),
+            (
+                "Mme Élodie Varnel n’a pas signé.",
+                "Mme Élodie Varnel n’a pas signé",
+                "Élodie Varnel",
+                Some(("signé", "employee_id", 0.91)),
+            ),
+        ] {
+            let mut rows = vec![(outer, "person", 0.99), (inner, "full_name", 0.81)];
+            rows.extend(competitor);
+            let native = c11_native(source, &rows);
+            let result = project_c11_native_evidence(source, &native).unwrap();
+            let oversized = result
+                .values()
+                .any(|e| &source[e.utf8[0]..e.utf8[1]] == outer);
+            assert_eq!(oversized, source != "Mme Élodie Varnel a signé.");
+        }
+        let source = "Mme Élodie Varnel ne signe pas.";
+        let native = c11_native(
+            source,
+            &[
+                ("Mme Élodie Varnel ne signe pas", "person", 0.91),
+                ("Élodie Varnel", "full_name", 0.10),
+            ],
+        );
+        assert_eq!(
+            project_c11_native_evidence(source, &native)
+                .unwrap()
+                .values()
+                .map(|e| e.utf8)
+                .collect::<Vec<_>>(),
+            [[0, source.len() - 1]],
+        );
+    }
+
+    #[cfg(all(feature = "nemo-c11", feature = "nemo-replay"))]
+    #[test]
+    fn c11_replay_preserves_the_verb_and_restores_both_names_exactly() {
+        use crate::inference::NemoProfile;
+        use crate::nemo_replay::{ProductPhase, replay};
+        use crate::txt::{ReviewDecision, TxtSession};
+
+        let source = "Élodie Varnel n’a pas signé, contrairement à Luc Méran.\r\n";
+        let native = c11_native(
+            source,
+            &[
+                (source.trim_end().trim_end_matches('.'), "person", 0.99),
+                ("Élodie Varnel", "full_name", 0.81),
+                ("Luc Méran", "person", 0.77),
+            ],
+        );
+        let projected = project_c11_native_evidence(source, &native).unwrap();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let result = replay(
+            source.as_bytes(),
+            &projected,
+            &session,
+            &[],
+            NemoProfile::ExperimentalS2,
+        )
+        .unwrap();
+        let ProductPhase::Ready { mut report, review } = result.product else {
+            panic!("expected two safely bounded names in review");
+        };
+        assert_eq!(review.pending.len(), 2);
+        assert!(
+            session
+                .rewrite(source.as_bytes(), (*report).clone())
+                .is_err()
+        );
+        let original = (*report).clone();
+        report
+            .resolve_export_review(
+                source.as_bytes(),
+                &review,
+                &[ReviewDecision::Automatic; 2],
+                &original,
+            )
+            .unwrap();
+        let output = session.rewrite(source.as_bytes(), *report).unwrap();
+        let masked = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(!masked.contains("Élodie Varnel") && !masked.contains("Luc Méran"));
+        assert!(masked.contains(" n’a pas signé, contrairement à ") && masked.ends_with(".\r\n"));
+        assert_eq!(
+            output.restore(masked).plain_text.as_bytes(),
+            source.as_bytes()
+        );
+    }
 
     #[test]
     fn resolves_nested_evidence_and_checks_isolated_surnames() {
