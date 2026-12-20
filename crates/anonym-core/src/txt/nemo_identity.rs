@@ -116,18 +116,35 @@ fn bounded_surname(surface: &str) -> bool {
         })
 }
 
-fn structured_full_name_field(text: &str, title_start: usize) -> bool {
-    let line = text[..title_start]
-        .rsplit(['\r', '\n'])
-        .next()
-        .unwrap_or("");
-    let Some(field) = line.trim_end_matches(horizontal).strip_suffix(':') else {
-        return false;
+fn structured_field_before(text: &str, phrase_start: usize) -> Option<String> {
+    let prefix = text.get(..phrase_start)?;
+    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(96));
+    let recent = &prefix[start..];
+    let line = match recent.rsplit_once(['\r', '\n']) {
+        Some((_, line)) => line,
+        None if start == 0 => recent,
+        None => return None,
     };
-    matches!(
-        canonical(field.trim_matches(horizontal)).as_str(),
-        "nom complet" | "identité complète" | "prénom et nom"
-    )
+    let field = line.trim_end_matches(horizontal).strip_suffix(':')?;
+    // Only a named standalone field supplies positive role evidence.
+    Some(canonical(field.trim_matches(horizontal)))
+}
+
+fn structured_component_form(text: &str, phrase_start: usize) -> Option<Form> {
+    match structured_field_before(text, phrase_start)?.as_str() {
+        "prénom" => Some(Form::Given),
+        "nom de famille" | "patronyme" => Some(Form::Surname),
+        _ => None,
+    }
+}
+
+fn structured_full_name_field(text: &str, title_start: usize) -> bool {
+    structured_field_before(text, title_start).is_some_and(|field| {
+        matches!(
+            field.as_str(),
+            "nom complet" | "identité complète" | "prénom et nom"
+        )
+    })
 }
 
 fn component_key(surface: &str) -> String {
@@ -142,7 +159,10 @@ fn adjacent_distinct(text: &str, left: &Name, right: &Name) -> bool {
         .is_some_and(documentary_distinctness_gap)
 }
 
-fn short_or_full_title(text: &str, span: ByteSpan) -> (Option<GivenNameGender>, usize, bool) {
+pub(super) fn short_or_full_title(
+    text: &str,
+    span: ByteSpan,
+) -> (Option<GivenNameGender>, usize, bool) {
     title_before(text, span.start).map_or((None, span.start, false), |title| {
         (title.gender, title.span[0], title.wrapped)
     })
@@ -228,7 +248,9 @@ fn family_heading(line: &str) -> Option<FamilyField> {
 
 fn has_implicit_family_reference(line: &str) -> bool {
     let phrase = line.trim_end_matches(horizontal);
-    let phrase = phrase.strip_suffix([',', ':']).unwrap_or(phrase);
+    let phrase = phrase
+        .strip_suffix([',', ':', '(', '–', '—'])
+        .unwrap_or(phrase);
     let mut words = phrase.rsplit(horizontal).filter(|word| !word.is_empty());
     if words.next().and_then(FamilyField::parse).is_none() {
         return false;
@@ -277,7 +299,9 @@ fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole>
     if has_unscoped_family_heading(line) {
         return Some(LocalFamilyRole::Unresolved);
     }
-    if line.trim_matches(horizontal).is_empty() {
+    // A standalone layout bullet can continue the previous named
+    // role field, but still does not determine the referenced holder.
+    if matches!(line.trim_matches(horizontal), "" | "-" | "–" | "—" | "•") {
         let previous = previous
             .strip_suffix("\r\n")
             .or_else(|| previous.strip_suffix(['\r', '\n']))?;
@@ -450,6 +474,45 @@ impl FamilyOwners {
         self.surnames
             .get(surname)
             .is_some_and(|owners| owners.contains_key(owner))
+    }
+
+    /// Whether this *established* document owner can be offered for this short
+    /// surname. Another owner failing the test is not proved absent. This is
+    /// an explicit review suggestion check, not an automatic decision.
+    pub(super) fn candidate_owner_compatibility(
+        &self,
+        text: &str,
+        spelling: &str,
+        title: Option<GivenNameGender>,
+        title_start: usize,
+        owner: &str,
+    ) -> bool {
+        let Some(anchor) = self
+            .surnames
+            .get(&component_key(spelling))
+            .and_then(|owners| owners.get(owner))
+        else {
+            return false;
+        };
+        if !anchor.established
+            || anchor.contradicted
+            || anchor.titles.len() > 1
+            || title.is_some_and(|title| anchor.titles.first() != Some(&title))
+        {
+            return false;
+        }
+        match local_family_role(text, title_start) {
+            None => true,
+            Some(LocalFamilyRole::Unresolved) => false,
+            Some(LocalFamilyRole::Written(role)) => {
+                let frame = self.frame_at(title_start);
+                anchor
+                    .fields
+                    .get(&frame)
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains(&role))
+                    && anchor.role_proof_spans.contains_key(&(frame, role))
+            }
+        }
     }
 
     fn frame_at(&self, phrase_start: usize) -> FamilyFrame {
@@ -717,6 +780,35 @@ impl<'a> DocumentNominalEvidence<'a> {
             .filter(|owners| owners.len() == 1)?
             .first()?
             .as_deref()
+    }
+
+    /// A named local field can scope a candidate role even when the same
+    /// spelling is used in both roles elsewhere. Do not feed this override
+    /// into automatic attribution or create an owner from the field itself.
+    pub(super) fn component_role_for_review(
+        &self,
+        text: &str,
+        span: ByteSpan,
+        model_label: &str,
+    ) -> Option<Form> {
+        if matches!(model_label, "person_name" | "first_name" | "last_name") {
+            let surface = span.slice(text).ok()?;
+            let (title, title_start, wrapped) = short_or_full_title(text, span);
+            if !wrapped && let Some(form) = structured_component_form(text, title_start) {
+                return match form {
+                    Form::Given
+                        if title.is_none()
+                            && surface.starts_with(char::is_uppercase)
+                            && name_component(surface) =>
+                    {
+                        Some(form)
+                    }
+                    Form::Surname if bounded_surname(surface) => Some(form),
+                    _ => None,
+                };
+            }
+        }
+        self.component_role(text, span, model_label)
     }
 
     /// The weak local label is only the fallback for a review hypothesis.
@@ -995,6 +1087,11 @@ pub(super) fn assign_established_people(
         let Some(form) = components.component_role(text, item.span, label) else {
             continue;
         };
+        // A written role is a local veto, never an automatic grant. Its
+        // conflict says nothing about another occurrence of this spelling.
+        if structured_component_form(text, title_start).is_some_and(|written| written != form) {
+            continue;
+        }
         // Keep the existing safety criterion for a bare surname. Repairing a
         // weak role changes a review hypothesis; without a local written title
         // it must not newly activate a non-surname-labelled single token.
@@ -1600,8 +1697,13 @@ mod tests {
         let basis = super::super::ReviewBasis::capture(&report).unwrap();
         let sealed_shape = serde_json::to_vec(&basis).unwrap();
         let basis: super::super::ReviewBasis = serde_json::from_slice(&sealed_shape).unwrap();
-        let reopened = basis.restore(fixture.text.as_bytes(), &session, &session).unwrap();
-        assert_eq!(reopened.family_attribution_proofs(), report.family_attribution_proofs());
+        let reopened = basis
+            .restore(fixture.text.as_bytes(), &session, &session)
+            .unwrap();
+        assert_eq!(
+            reopened.family_attribution_proofs(),
+            report.family_attribution_proofs()
+        );
 
         assert_round_trip(&fixture, &mut session, report);
     }
@@ -1751,6 +1853,42 @@ mod tests {
     }
 
     #[test]
+    fn parenthetical_roles_and_wrapped_role_lists_do_not_borrow_legacy_owner() {
+        for (before, after) in [
+            ("Son fils (M. ", ") téléphone.\n"),
+            ("Son fils — M. ", " — téléphone.\n"),
+            ("Fils :\r\n  - M. ", " téléphone.\n"),
+            ("Fils :\n• Monsieur ", " téléphone.\n"),
+        ] {
+            let mut fixture = Fixture::default();
+            fixture.push("Père : Monsieur ", "Abel Varmont", ".\n", "person_name");
+            fixture.push(before, "Varmont", after, "last_name");
+            fixture.push("M. ", "Varmont", " confirme.\n", "person_name");
+            let (mut session, report) = fixture.inspect();
+            assert_eq!(count_automatic(&report), 2, "{before:?}");
+            assert_eq!(report.identifier_reviews().len(), 1, "{before:?}");
+            assert_round_trip(&fixture, &mut session, report);
+        }
+    }
+
+    #[test]
+    fn unrelated_parenthesis_or_list_does_not_invent_family_context() {
+        let mut fixture = Fixture::default();
+        fixture.push("Père : Monsieur ", "Abel Varmont", ".\n", "person_name");
+        fixture.push(
+            "Annexe : pour mémoire (M. ",
+            "Varmont",
+            ").\n",
+            "person_name",
+        );
+        fixture.push("Liste :\n- M. ", "Varmont", ".\n", "person_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 3);
+        assert!(report.identifier_reviews().is_empty());
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
     fn structured_sibling_role_can_corroborate_only_with_a_matching_local_anchor() {
         let mut fixture = Fixture::default();
         fixture.push("Frère : Monsieur ", "Abel Varmont", ".\n", "person_name");
@@ -1760,6 +1898,116 @@ mod tests {
         assert!(report.identifier_reviews().is_empty());
         assert_eq!(report.family_attribution_proofs().len(), 1);
         assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn candidate_family_owner_requires_the_specific_established_compatible_anchor() {
+        let mut fixture = Fixture::default();
+        fixture.push(
+            "Foyer : A\nPère : M. ",
+            "Abel Varmont",
+            ".\n",
+            "person_name",
+        );
+        fixture.push("Mère : Mme ", "Léonie Varmont", ".\n", "person_name");
+        fixture.push("Père : M. ", "Varmont", ".\n", "last_name");
+        fixture.push("Foyer : B\nPère : M. ", "Varmont", ".\n", "last_name");
+        fixture.push("", "Varmont", " téléphone.\n", "last_name");
+        let spans = fixture.rows[2..]
+            .iter()
+            .map(|row| super::ByteSpan {
+                start: row.start,
+                end: row.end,
+            })
+            .collect::<Vec<_>>();
+        let (_session, report) = fixture.inspect();
+        let family = super::FamilyOwners::build(
+            &fixture.text,
+            &report,
+            &Default::default(),
+            &Default::default(),
+        );
+        let eligible = |index: usize, owner| {
+            let (title, start, _) = super::short_or_full_title(&fixture.text, spans[index]);
+            family.candidate_owner_compatibility(&fixture.text, "Varmont", title, start, owner)
+        };
+        assert!(eligible(0, "abel varmont"));
+        assert!(!eligible(0, "léonie varmont"));
+        assert!(!eligible(1, "abel varmont"));
+        assert!(!eligible(1, "léonie varmont"));
+        assert!(eligible(2, "abel varmont"));
+        assert!(eligible(2, "léonie varmont"));
+        assert!(!eligible(2, "hugo varmont"));
+    }
+
+    #[test]
+    fn named_local_field_blocks_an_incompatible_automatic_role_only_at_that_occurrence() {
+        for (
+            disputed,
+            wrong_prefix,
+            wrong_label,
+            confirmed_prefix,
+            confirmed_label,
+            ordinary_prefix,
+        ) in [
+            (
+                "Alice",
+                "Nom de famille : ",
+                "first_name",
+                "Prénom : ",
+                "last_name",
+                "",
+            ),
+            (
+                "Varmont",
+                "Prénom : ",
+                "last_name",
+                "Nom de famille : Mme ",
+                "first_name",
+                "Mme ",
+            ),
+        ] {
+            let mut fixture = Fixture::default();
+            fixture.push("Mme ", "Alice Varmont", ".\n", "person_name");
+            fixture.push(wrong_prefix, disputed, ".\n", wrong_label);
+            fixture.push(confirmed_prefix, disputed, ".\n", confirmed_label);
+            fixture.push(ordinary_prefix, disputed, " téléphone.\n", "person_name");
+            let (mut session, report) = fixture.inspect();
+            assert_eq!(count_automatic(&report), 3);
+            assert_eq!(report.identifier_reviews().len(), 1);
+            assert!(
+                fixture.text[..report.identifier_reviews()[0].span.start].ends_with(wrong_prefix)
+            );
+            assert_round_trip(&fixture, &mut session, report);
+        }
+    }
+
+    #[test]
+    fn direct_named_fields_scope_local_choices_without_assigning_dual_role_spelling() {
+        let mut fixture = Fixture::default();
+        fixture.push("Mme ", "Claire Varmont", ".\n", "person_name");
+        fixture.push("Mme ", "Aline Claire", ".\n", "person_name");
+        fixture.push("Prénom : ", "Claire", ".\n", "last_name");
+        fixture.push("Nom de famille : M. ", "Claire", ".\n", "first_name");
+        fixture.push("", "Claire", " parle.\n", "person_name");
+        let (_session, report) = fixture.inspect();
+        let pending = report.identifier_reviews();
+        assert_eq!(count_automatic(&report), 2);
+        assert_eq!(pending.len(), 3);
+        let index = super::DocumentNominalEvidence::from_report(&fixture.text, &report);
+        assert!(index.has_strong_conflict("Claire"));
+        assert_eq!(
+            index.component_role_for_review(&fixture.text, pending[0].span, "last_name"),
+            Some(super::Form::Given)
+        );
+        assert_eq!(
+            index.component_role_for_review(&fixture.text, pending[1].span, "first_name"),
+            Some(super::Form::Surname)
+        );
+        assert_eq!(
+            index.component_role_for_review(&fixture.text, pending[2].span, "person_name"),
+            None
+        );
     }
 
     #[test]

@@ -77,6 +77,18 @@ pub struct ReviewPlan {
     pub(super) dictionary_digest: Option<[u8; 32]>,
 }
 
+#[cfg(all(
+    test,
+    feature = "nemo-c11",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+impl ReviewPlan {
+    pub(crate) fn benchmark_identity_key(&self, group: usize) -> Option<&(Category, String)> {
+        self.identities.get(&group)
+    }
+}
+
 /// Links are scoped to one prepared review. A new group is anchored to a
 /// retained occurrence; the application generates its pseudonym.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -196,14 +208,21 @@ impl DetectionReport {
                     continue;
                 }
                 ReviewDecision::Substitute if !name => None,
-                ReviewDecision::Link { candidate } if name => Some(IdentityChoice::Link(
-                    pending
-                        .candidates
-                        .get(candidate)
-                        .ok_or(TxtError::InvalidSpan)?
-                        .identity
-                        .clone(),
-                )),
+                ReviewDecision::Link { candidate }
+                    if name
+                        && plan.source_digest == self.source_digest
+                        && plan.dictionary_digest == self.dictionary_digest =>
+                {
+                    Some(IdentityChoice::Link(
+                        pending
+                            .candidates
+                            .get(candidate)
+                            .filter(|candidate| candidate.compatible)
+                            .ok_or(TxtError::InvalidSpan)?
+                            .identity
+                            .clone(),
+                    ))
+                }
                 ReviewDecision::Separate if name => Some(self.separate_choice(item.span)?),
                 ReviewDecision::Mask if name => Some(self.mask_choice(item.span)?),
                 ReviewDecision::MaskAmbiguousPerson
