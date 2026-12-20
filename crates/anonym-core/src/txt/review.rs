@@ -184,9 +184,14 @@ impl DetectionReport {
                 MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => anchor,
                 MappingTarget::Existing { .. } => continue,
             };
-            let Some((anchor_key, anchor_form)) = evidence.declared_name_for_review(text, anchor) else { continue };
-            let Some((member_key, member_form)) = evidence.declared_name_for_review(text, edit.span) else { continue };
-            if anchor_key != member_key { continue; }
+            let declared = match (evidence.declared_name_for_review(text, anchor),
+                                  evidence.declared_name_for_review(text, edit.span)) {
+                (Some((a, anchor_form)), Some((b, member_form))) if a == b => Some((anchor_form, member_form)),
+                _ => None,
+            };
+            let Some((anchor_form, member_form)) = declared.or_else(||
+                evidence.draft_full_component(text, anchor, edit.span).map(|form| (Form::Full, form))
+            ) else { continue };
             let owner = |span| self.review_choices.get(&span).map(IdentityChoice::owner_and_form).map(|(owner, _)| owner);
             let Some(anchor_owner) = owner(anchor) else { return Err(TxtError::StaleReport) };
             if owner(edit.span) != Some(anchor_owner) || masked_owner_id(anchor_owner).is_some() {

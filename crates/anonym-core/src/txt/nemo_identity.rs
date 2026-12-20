@@ -916,6 +916,49 @@ impl<'a> DocumentNominalEvidence<'a> {
             .then_some(((last, first), Form::Reversed))
     }
 
+    /// Review-only role proof for continuing a manually created full name.
+    /// The field/title establishes the local role, not the identity itself.
+    pub(super) fn draft_full_component(
+        &self, text: &str, anchor: ByteSpan, member: ByteSpan,
+    ) -> Option<Form> {
+        let native = self.native?;
+        let source = anchor.slice(text).ok()?;
+        let parts = person_name(source)?;
+        let value = member.slice(text).ok()?;
+        if !parts.middle.is_empty() || !bounded_surname(parts.surname)
+            || !parts.given.starts_with(char::is_uppercase)
+            || !native.roles_at(anchor.start, anchor.end).iter().any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
+            || self.has_possible_role_conflict(value)
+            || unresolved_given_family_context(text, anchor)
+            || unresolved_given_family_context(text, member)
+        {
+            return None;
+        }
+        let role = |role| native.roles_at(member.start, member.end).iter().any(|row| row.role == role);
+        let (title, title_start, wrapped) = short_or_full_title(text, member);
+        let tail = text.get(member.end..)?.split(['\r', '\n']).next()?;
+        let field = tail.trim_matches(horizontal).is_empty()
+            .then(|| structured_component_form(text, title_start)).flatten();
+        let same = |part| component_key(value) == component_key(part);
+        if wrapped { return None; }
+        if title.is_none() && same(parts.given) && role(NominalRole::FirstName)
+            && !role(NominalRole::LastName)
+            && (field == Some(Form::Given) || document_given_marker(text, member))
+        {
+            return Some(Form::Given);
+        }
+        let anchor_title = short_or_full_title(text, anchor).0;
+        if same(parts.surname) && role(NominalRole::LastName) && !role(NominalRole::FirstName)
+            && !(title.is_some() && anchor_title.is_some() && title != anchor_title)
+            && (field == Some(Form::Surname)
+                || (title.is_some() && title == anchor_title))
+            && !structured_component_form(text, title_start).is_some_and(|form| form != Form::Surname)
+        {
+            return Some(Form::Surname);
+        }
+        None
+    }
+
     fn note_document_role(&mut self, form: Form, surface: &str) {
         self.uncertain_document_roles
             .insert((form, component_key(surface)));

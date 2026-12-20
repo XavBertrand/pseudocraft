@@ -763,6 +763,79 @@ mod tests {
         );
     }
 
+    fn explicit_fixture(
+        input: &str,
+        annotations: &[(&str, &str)],
+    ) -> (TxtSession, DetectionReport, ReviewPlan, Vec<ByteSpan>) {
+        let session = TxtSession::with_seed([42; 32]);
+        let mut cursor = 0;
+        let mut spans = Vec::new();
+        let rows: Vec<_> = annotations.iter().map(|(value, label)| {
+            let start = cursor + input[cursor..].find(value).unwrap();
+            let end = start + value.len();
+            cursor = end;
+            spans.push(ByteSpan { start, end });
+            json!({"label":label,"utf8":[start,end],"chars":[input[..start].chars().count(),input[..end].chars().count()],"score":0.97})
+        }).collect();
+        let archive = serde_json::to_vec(&json!({
+            "schema":1,"contract":"c11-decoded-pre-s2-exact-v1",
+            "source_sha256":format!("{:x}",Sha256::digest(input.as_bytes())),
+            "window_count":1,"complete":true,"decoded_unique_rows":rows.len(),"rows":rows
+        })).unwrap();
+        let ProductPhase::Ready { report, review } =
+            replay_c11_before_s2(input.as_bytes(), &archive, &session, &[]).unwrap()
+        else { panic!("prepared replay expected"); };
+        (session, *report, *review, spans)
+    }
+
+    #[test]
+    fn creating_full_anchor_can_confirm_typed_components_in_one_action_and_restore() {
+        let input = "Éloane Morval déclare.\r\nPrénom : Éloane\r\nNom de famille : Morval\r\n";
+        let (mut session, report, plan, spans) = explicit_fixture(input, &[
+            ("Éloane Morval", "full_name"), ("Éloane", "first_name"), ("Morval", "last_name")
+        ]);
+        assert_eq!(plan.pending.len(), 3);
+        let actions = [
+            ScenarioAction::Create { anchor: spans[0] },
+            ScenarioAction::AttachDraft { anchor: spans[0], spans: spans[1..].to_vec() },
+        ];
+        let before = run(input.as_bytes(), &mut session, &report, &plan, Arm::Precedent, &actions).unwrap();
+        let after = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype, &actions).unwrap();
+        assert_eq!(after.steps[1].new_collective_proposals, 1);
+        assert_eq!(after.steps[2].newly_resolved_mentions, 2);
+        assert_eq!(after.steps[2].cumulative_decisions, 2);
+        assert_eq!(before.steps[2].cumulative_decisions, 3);
+        assert_eq!(after.same_output(&before), Some(true));
+        assert_eq!(after.restoration_exact_after_dictionary_reload, Some(true));
+        let applied = after.local_substitutions();
+        let full = applied.iter().find(|row| row.source == spans[0]).unwrap();
+        let given = applied.iter().find(|row| row.source == spans[1]).unwrap();
+        let surname = applied.iter().find(|row| row.source == spans[2]).unwrap();
+        assert_eq!(full.owner_digest, given.owner_digest);
+        assert_eq!(full.owner_digest, surname.owner_digest);
+        assert_eq!(full.emitted, format!("{} {}", given.emitted, surname.emitted));
+        let undo = [actions[0].clone(), actions[1].clone(), ScenarioAction::Undo, ScenarioAction::Undo, actions[1].clone()];
+        let rewind = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype, &undo).unwrap();
+        assert_eq!(rewind.steps[3].returned_to_review, 2);
+        assert_eq!(rewind.steps[5].status, "blocked");
+        assert_eq!(rewind.steps[5].unresolved_mentions, 3);
+    }
+
+    #[test]
+    fn competing_same_surname_is_withheld_without_withdrawing_independent_given_names() {
+        let input = "Éloane Morval déclare.\nAlma Morval conteste.\nPrénom : Éloane\nNom de famille : Morval\nPrénom : Éloane\n";
+        let (mut session, report, plan, spans) = explicit_fixture(input, &[
+            ("Éloane Morval", "full_name"), ("Alma Morval", "full_name"),
+            ("Éloane", "first_name"), ("Morval", "last_name"), ("Éloane", "first_name")
+        ]);
+        let outcome = run(input.as_bytes(), &mut session, &report, &plan, Arm::Prototype,
+            &[ScenarioAction::Create { anchor: spans[0] }]).unwrap();
+        let groups = outcome.steps[1].local_draft_proposals();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].members, vec![spans[2], spans[4]]);
+        assert!(!outcome.complete);
+    }
+
     #[test]
     fn dynamic_undo_and_stale_anchor_never_count_unfinished_export_as_restored() {
         let (mut session, report, plan, spans) = case();
