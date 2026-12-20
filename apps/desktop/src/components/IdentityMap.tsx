@@ -642,7 +642,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
       {actionableProposals.length} {actionableProposals.length === 1
         ? tr("groupe à vérifier", "proposal to review") : tr("groupes à vérifier", "proposals to review")} ·{" "}
       {proposalCandidates.size} {tr("mentions dans ces groupes", "mentions in those proposals")} ·{" "}
-      {remainingIndividual} {tr("mentions individuelles à décider", "individual mentions to decide")}
+      {remainingIndividual} {tr("mentions hors proposition", "mentions outside proposals")}
     </small>}
     <div className="identity-map-graph" ref={graph}>
     {[...grouped].map(([key, group]) => {

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, ShieldAlert } from "lucide-react";
 import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./reviewStrings";
+import { reviewEffort } from "./reviewEffort";
 import { ReviewSplit } from "./ReviewSplit";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
@@ -807,13 +808,26 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const previewButton = useRef<HTMLButtonElement>(null);
   const directButton = useRef<HTMLButtonElement>(null);
   const focusAfterUpdate = useRef<"decision" | "preview" | null>(null);
-  const unmapped = [...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged]
+  const unmappedSpans = [...added.filter(item => !structural.replaced.has(spanKey(item))), ...merged]
     .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category)
-      && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item))).length + unassigned.length;
+      && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item)));
+  const unmapped = unmappedSpans.length + unassigned.length;
   const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length === 0 && unresolved.length === 0);
   const waitingForChecks = onPrepare && !prepared
     ? occurrences.filter(item => decisions[item.index]).length : 0;
   const remaining = unresolved.length + unmapped + waitingForChecks;
+  const showEffort = !approved && (draft.nemoProfile === "experimental_s2"
+    || Boolean(onSuggestGroupAlias && draft.groupedReview?.length));
+  const effort = showEffort ? reviewEffort(onSuggestGroupAlias ? draft.groupedReview ?? [] : [],
+    [...unresolved, ...unmappedSpans, ...unassigned].map(spanKey),
+    (span, kind) => groupRows.get(spanKey(span))?.category === kind) : undefined;
+  const detectedCount = new Set([...draft.entities, ...pending].map(spanKey)).size;
+  const baseline = new Set(draft.entities.map(spanKey));
+  const automaticCount = new Set(mapRows.filter(row => row.status === "automatic"
+    && baseline.has(row.key) && row.exportState === "active").map(row => row.key)).size;
+  const protectedWithoutOwner = new Set(mapRows.filter(row => row.exportState === "active"
+    && !row.target && (row.category === "person" || row.category === "organization")
+    && emitted.has(row.key)).map(row => row.key)).size;
   const directDisabled = previewDisabled || Boolean(conflict) || unresolved.length > 0;
   const position = current ? occurrences.indexOf(current) : -1;
   useLayoutEffect(() => {
@@ -1186,8 +1200,24 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
             <span className={!approved && remaining > 0 ? "review-count-pending" : "review-decided"}>
-              {copy.remaining(approved ? 0 : remaining)}
+              {effort ? tr(`Décisions potentielles : ${effort.potential}`, `Potential decisions: ${effort.potential}`)
+                : copy.remaining(approved ? 0 : remaining)}
             </span>
+            {effort && <>
+              <span>{tr(`Mentions détectées dans le plan : ${detectedCount}`, `Detected mentions in plan: ${detectedCount}`)}</span>
+              <span>{tr(`Substitutions automatiques : ${automaticCount}`, `Automatic replacements: ${automaticCount}`)}</span>
+              <span>{tr(`Groupes confirmables ensemble : ${effort.collective} (${effort.covered} mentions)`,
+                `Collectively confirmable groups: ${effort.collective} (${effort.covered} mentions)`)}</span>
+              <span>{tr(`Propositions à sélectionner : ${effort.explicit} · concurrentes : ${effort.contested}`,
+                `Proposals requiring selection: ${effort.explicit} · overlapping: ${effort.contested}`)}</span>
+              <span>{tr(`Mentions proposées (sans doublon) : ${effort.proposed}`, `Distinct proposed mentions: ${effort.proposed}`)}</span>
+              <span>{tr(`Décisions individuelles : ${effort.individual}`, `Individual decisions: ${effort.individual}`)}</span>
+              <span>{tr(`Mentions protégées dans l’aperçu sans attribution : ${protectedWithoutOwner}`,
+                `Protected mentions in preview without assignment: ${protectedWithoutOwner}`)}</span>
+              <span>{tr(`Vérifications Rust en attente : ${waitingForChecks}`, `Pending Rust checks: ${waitingForChecks}`)}</span>
+              <span>{tr("Estimation avant lecture, sélection et correction ; ne valide pas l’export.",
+                "Estimate before reading, selection, and correction; does not authorize export.")}</span>
+            </>}
             {!approved && <span>{tr(
               `${excludedCount} ${excludedCount === 1 ? "écartée" : "écartées"}`,
               `${excludedCount} excluded`)}</span>}
