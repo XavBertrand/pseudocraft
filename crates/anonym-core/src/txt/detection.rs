@@ -269,6 +269,11 @@ pub(super) fn detect_with_history(
     without_review_overlaps(&mut candidates, &account_reserved);
     candidates.extend(verified_identifiers);
     if let Some(output) = model.final_nemo_entities(text)? {
+        let functional_nominal = model.take_c11_functional_nominal();
+        let checked_c11_source = output.profile == crate::inference::NemoProfile::ExperimentalS2
+            && !output.llm_enabled
+            && functional_nominal.is_available()
+            && functional_nominal.checked_for_source(text);
         let mut report = super::nemo_adapter::integrate(
             input,
             text,
@@ -277,16 +282,13 @@ pub(super) fn detect_with_history(
             super::nemo_adapter::IndependentReviews {
                 pending: identifier_reviews,
                 malformed_ibans: &iban.malformed,
+                checked_c11_source,
             },
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
         )?;
-        let functional_nominal = model.take_c11_functional_nominal();
         if report.nemo_profile == Some(crate::inference::NemoProfile::ExperimentalS2) {
-            if report.nemo_llm_enabled() == Some(false)
-                && functional_nominal.is_available()
-                && functional_nominal.checked_for_source(text)
-            {
+            if checked_c11_source {
                 report.c11_functional_nominal = functional_nominal.into();
             }
             super::nemo_identity::assign_established_people(text, &protected, history, &mut report);

@@ -32,6 +32,8 @@ pub(crate) enum C11Failure {
     OrtExecution,
 }
 
+pub(crate) const C11_OBSERVATION_FLOOR: f32 = 0.20;
+
 type C11Result = (NativeResult, NominalEvidence, Option<C11NominalLedger>);
 
 pub(crate) fn analyze(
@@ -41,13 +43,28 @@ pub(crate) fn analyze(
     cancel: &AtomicBool,
     mut progress: impl FnMut(NemoProgress),
 ) -> Result<C11Result, C11Failure> {
-    let check = || {
-        if cancel.load(Ordering::Acquire) {
-            Err(C11Failure::Cancelled)
-        } else {
-            Ok(())
-        }
-    };
+    let (raw, nominal, total) =
+        observe_decoded(source, graph_dir, ort_library, cancel, &mut progress)?;
+    let result = finalize_observed(source, &raw, total, Some(&nominal))?;
+    check_cancel(cancel)?;
+    Ok(result)
+}
+
+fn check_cancel(cancel: &AtomicBool) -> Result<(), C11Failure> {
+    if cancel.load(Ordering::Acquire) {
+        Err(C11Failure::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn observe_decoded(
+    source: &str,
+    graph_dir: &Path,
+    ort_library: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(NemoProgress),
+) -> Result<(EntityMap, NominalCollector, usize), C11Failure> {
     let event = |stage, completed, total, backend| NemoProgress {
         stage,
         completed,
@@ -56,7 +73,7 @@ pub(crate) fn analyze(
         retries: 0,
         retry_reason: None,
     };
-    check()?;
+    check_cancel(cancel)?;
     if source.is_empty() || source.contains('\0') {
         return Err(C11Failure::InvalidInput);
     }
@@ -72,7 +89,7 @@ pub(crate) fn analyze(
         let windows = windows_with_width(&doc, width);
         let mut fits = true;
         for window in &windows {
-            check()?;
+            check_cancel(cancel)?;
             let piece = source
                 .get(window.byte[0]..window.byte[1])
                 .ok_or(C11Failure::InvalidInput)?;
@@ -96,7 +113,7 @@ pub(crate) fn analyze(
     let mut raw = EntityMap::new();
     let mut nominal = NominalCollector::new(total);
     for (i, window) in windows.iter().enumerate() {
-        check()?;
+        check_cancel(cancel)?;
         progress(event(
             NemoStage::Detection,
             i,
@@ -109,7 +126,7 @@ pub(crate) fn analyze(
         // C11's native floor for the first experimental arm. S2 still applies
         // its own unchanged label/geometry rules to the complete candidate map.
         for (_, mut item) in runtime
-            .extract(piece, &labels, 0.20)
+            .extract(piece, &labels, C11_OBSERVATION_FLOOR)
             .map_err(|_| C11Failure::OrtExecution)?
         {
             for b in &mut item.utf8 {
@@ -133,13 +150,11 @@ pub(crate) fn analyze(
             }
         }
     }
-    check()?;
-    let result = finalize_observed(source, &raw, total, Some(&nominal))?;
-    check()?;
-    Ok(result)
+    check_cancel(cancel)?;
+    Ok((raw, nominal, total))
 }
 
-fn finalize_observed(
+pub(crate) fn finalize_observed(
     source: &str,
     raw: &EntityMap,
     windows: usize,

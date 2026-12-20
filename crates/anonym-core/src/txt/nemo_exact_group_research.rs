@@ -71,6 +71,35 @@ pub fn exact_person_groups_in_prepared_review(
     report: &DetectionReport,
     plan: &ReviewPlan,
 ) -> Result<Vec<ExactPersonGroup>, TxtError> {
+    exact_person_groups_internal(text, report, plan, None)
+}
+
+/// Exclusive entry reasons for initial pending rows that received no group.
+/// They explain a code path, not whether the mention is truly ambiguous.
+pub fn exact_group_entry_census(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+    proposed: &BTreeSet<ByteSpan>,
+) -> Result<BTreeMap<&'static str, usize>, TxtError> {
+    let mut reasons = BTreeMap::new();
+    exact_person_groups_internal(text, report, plan, Some(&mut reasons))?;
+    let mut counts = BTreeMap::new();
+    for row in &plan.pending {
+        if !proposed.contains(&row.span) {
+            let code = reasons.get(&row.span).copied().unwrap_or("outside_profile_or_unclassified");
+            *counts.entry(code).or_default() += 1;
+        }
+    }
+    Ok(counts)
+}
+
+fn exact_person_groups_internal(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+    mut omissions: Option<&mut BTreeMap<ByteSpan, &'static str>>,
+) -> Result<Vec<ExactPersonGroup>, TxtError> {
     use ExactPersonGroupVeto::*;
     if report.nemo_profile != Some(NemoProfile::ExperimentalS2)
         || report.nemo_llm_enabled != Some(false)
@@ -158,9 +187,15 @@ pub fn exact_person_groups_in_prepared_review(
         let conflict = span.start < furthest || next.is_some_and(|n| n.span.start < span.end);
         furthest = furthest.max(span.end);
         if item.category != Category::Person {
+            if let Some(reasons) = &mut omissions {
+                reasons.insert(span, "non_person_no_group");
+            }
             continue;
         }
         let Ok(spelling) = span.slice(text) else {
+            if let Some(reasons) = &mut omissions {
+                reasons.insert(span, "invalid_span");
+            }
             continue;
         };
         let label = native.get(&span).copied();
@@ -199,6 +234,16 @@ pub fn exact_person_groups_in_prepared_review(
         } else if bounded_full_name(spelling) {
             Role::Full
         } else {
+            if let Some(reasons) = &mut omissions {
+                let code = if label.is_none() {
+                    "no_exact_admitted_nominal_observation"
+                } else if nominal.has_possible_role_conflict(spelling) {
+                    "no_local_role_with_documentary_role_conflict"
+                } else {
+                    "no_eligible_name_shape_or_local_role"
+                };
+                reasons.insert(span, code);
+            }
             continue;
         };
         let reason = &plan.pending[index];
@@ -288,6 +333,11 @@ pub fn exact_person_groups_in_prepared_review(
         plan.dictionary_digest,
         Sha256::digest(review).into(),
     );
+    if let Some(reasons) = &mut omissions {
+        for members in groups.values().filter(|members| members.len() == 1) {
+            reasons.insert(members[0].span, "single_member_for_shape_and_role");
+        }
+    }
     Ok(groups
         .into_iter()
         .filter(|(_, members)| members.len() >= 2)
@@ -1091,4 +1141,294 @@ Varmont signe.";
         assert_eq!(short.members.len(), 3);
         assert!(short.explicit_selection);
     }
+}
+
+/// Explicit links to an existing owner. The index is local to the immutable
+/// review row, not an identifier for the person, and never authorizes export.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct CandidateGroupMember {
+    pub span: ByteSpan,
+    pub candidate: usize,
+}
+
+/// Recompute from the original prepared review and the current *explicit*
+/// choices. A confirmation may corroborate a proposed relation, never create
+/// a fact about all occurrences of its spelling. No derived link feeds back.
+pub fn existing_owner_groups(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+    decisions: &[ReviewDecision],
+    touched: &BTreeSet<ByteSpan>,
+) -> Result<Vec<Vec<CandidateGroupMember>>, TxtError> {
+    if report.nemo_profile != Some(NemoProfile::ExperimentalS2)
+        || report.nemo_llm_enabled != Some(false)
+        || !report.c11_functional_nominal().is_available()
+    {
+        return Ok(Vec::new());
+    }
+    let pending = &report.identifier_reviews;
+    if plan.pending.len() != pending.len() || decisions.len() != pending.len() {
+        return Err(TxtError::StaleReport);
+    }
+    let product = super::nemo_identity::product_name_rows(text, report);
+    let nominal = DocumentNominalEvidence::from_report(text, report);
+    let typed_surnames = product.iter().filter(|(_, (_, _, label))| *label == "last_name")
+        .map(|(span, _)| *span).collect();
+    let family = FamilyOwners::build(text, report, &BTreeMap::new(), &typed_surnames);
+    let independent = ProtectedRanges::find(text);
+    let contradictions = incompatible_full_names(text, pending);
+    let mut seeds = BTreeMap::<(String, Form, String), Vec<ByteSpan>>::new();
+    let mut candidates = BTreeMap::<(String, Form, String), Vec<CandidateGroupMember>>::new();
+    let mut furthest = 0;
+    for (index, ((item, row), decision)) in pending.iter().zip(&plan.pending).zip(decisions).enumerate() {
+        let span = item.span;
+        let overlap = span.start < furthest
+            || pending.get(index + 1).is_some_and(|p| p.span.start < span.end);
+        furthest = furthest.max(span.end);
+        if row.span != span {
+            return Err(TxtError::StaleReport);
+        }
+        let Some((_, _, label)) = product.get(&span) else { continue };
+        if item.category != Category::Person || item.source != DetectionSource::Nemo
+            || !matches!(row.reason, ReviewReason::AmbiguousIdentity)
+            || touched.contains(&span)
+            || report.homonym_reviews.contains(&span)
+            || contradictions.contains(&span)
+            || !restoration_boundary(text, span.start, span.end)
+            || independent.overlaps(span)
+            || report.guard_context_conflicts.iter()
+                .any(|guard| guard.start < span.end && span.start < guard.end)
+            || overlap
+        {
+            continue;
+        }
+        let Some((candidate, choice)) = (match decision {
+            ReviewDecision::Link { candidate } => row.candidates.get(*candidate)
+                .map(|choice| (*candidate, choice)),
+            ReviewDecision::Automatic if row.candidates.len() == 1 => Some((0, &row.candidates[0])),
+            _ => None,
+        }) else { continue };
+        if !choice.compatible {
+            continue;
+        }
+        let spelling = span.slice(text)?;
+        let form = choice.identity.form;
+        if nominal.has_strong_conflict(spelling)
+            || nominal.component_role_for_review(text, span, label) != Some(form)
+        {
+            continue;
+        }
+        match form {
+            Form::Surname => {
+                let (title, title_start, _) = super::nemo_identity::short_or_full_title(text, span);
+                let proof = family.assess(text, spelling, title, title_start).0;
+                if title.is_none() || proof.anchor_conflict || proof.family_role_conflict
+                    || proof.family_role_indeterminate
+                    || !family.candidate_owner_compatibility(
+                        text, spelling, title, title_start, &choice.identity.canonical,
+                    )
+                {
+                    continue;
+                }
+            }
+            Form::Given if !unresolved_given_family_context(text, span) => {}
+            _ => continue,
+        }
+        if !nominal.established_component_owners(form, spelling)
+            .any(|owner| owner == choice.identity.canonical)
+        {
+            continue;
+        }
+        let key = (choice.identity.canonical.clone(), form, surname_key(spelling));
+        if matches!(decision, ReviewDecision::Link { .. }) {
+            seeds.entry(key).or_default().push(span);
+        } else {
+            candidates.entry(key).or_default().push(CandidateGroupMember { span, candidate });
+        }
+    }
+    let discordant = |a: ByteSpan, b: ByteSpan| {
+        let (left, right) = if a < b { (a, b) } else { (b, a) };
+        coordinated_mentions(text, left, right)
+            || directly_asserts_distinctness(text, left, with_local_title(text, right))
+    };
+    Ok(candidates.into_iter().filter_map(|(key, group)| {
+        let anchors = seeds.get(&key).map(Vec::as_slice).unwrap_or_default();
+        if group.len() < 2 || group.len() > 512 || anchors.len() > 512
+            || (key.1 == Form::Given && anchors.is_empty())
+            || anchors.iter().enumerate().any(|(i, a)| anchors[i + 1..].iter().any(|b| discordant(*a, *b)))
+        {
+            return None;
+        }
+        let selected: Vec<_> = group.iter().enumerate().filter_map(|(i, member)| {
+            // Reject both endpoints instead of assigning the first by order.
+            (!group.iter().enumerate().any(|(j, peer)| i != j && discordant(member.span, peer.span))
+                && !anchors.iter().copied().any(|anchor| discordant(anchor, member.span)))
+                .then_some(*member)
+        }).collect();
+        (selected.len() >= 2).then_some(selected)
+    }).collect())
+}
+
+/// A proposed continuation of an explicitly created draft identity.
+/// Source geometry, form and target must be acceptable independently at
+/// both ends. Never promotes a linked occurrence into an anchor.
+pub struct DraftIdentityGroup {
+    pub target: MappingTarget,
+    pub members: Vec<ByteSpan>,
+}
+
+/// Only byte-identical complete names are proposed here. Equivalent
+/// civilities may be outside the restored range; weaker components and
+/// lexical aliases must not share a full-name replacement silently.
+pub fn draft_identity_groups(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+    decisions: &[ReviewDecision],
+    manual: &[MappingEdit],
+    unavailable: &BTreeSet<ByteSpan>,
+) -> Result<Vec<DraftIdentityGroup>, TxtError> {
+    if report.nemo_profile != Some(NemoProfile::ExperimentalS2)
+        || report.nemo_llm_enabled != Some(false)
+        || !report.c11_functional_nominal().is_available()
+    {
+        return Ok(Vec::new());
+    }
+    let pending = &report.identifier_reviews;
+    if plan.pending.len() != pending.len() || decisions.len() != pending.len() {
+        return Err(TxtError::StaleReport);
+    }
+    if manual.is_empty() || manual.len() > pending.len() {
+        return Ok(Vec::new());
+    }
+    let raw = super::nemo_identity::product_name_rows(text, report);
+    let incompatible = incompatible_full_names(text, pending);
+    let protected = ProtectedRanges::find(text);
+    let by_span: BTreeMap<_, _> = manual.iter().map(|edit| (edit.span, &edit.target)).collect();
+    if by_span.len() != manual.len() {
+        return Err(TxtError::InvalidSpan);
+    }
+    let mut furthest = 0;
+    let mut buckets = BTreeMap::<String, Vec<(ByteSpan, &str, bool, Option<&MappingTarget>)>>::new();
+    let mut occupied = BTreeSet::new();
+    for entity in &report.entities {
+        if entity.category == Category::Person
+            && let Ok(surface) = entity.span.slice(text)
+            && bounded_full_name(surface)
+        {
+            occupied.insert(surname_key(surface));
+        }
+    }
+    for (i, ((item, row), choice)) in pending.iter().zip(&plan.pending).zip(decisions).enumerate() {
+        let span = item.span;
+        if row.span != span {
+            return Err(TxtError::StaleReport);
+        }
+        let overlap = span.start < furthest
+            || pending.get(i + 1).is_some_and(|next| next.span.start < span.end);
+        furthest = furthest.max(span.end);
+        if item.category != Category::Person || item.source != DetectionSource::Nemo
+            || !raw.get(&span).is_some_and(|(_, _, label)| *label == "person_name")
+        {
+            continue;
+        }
+        let surface = span.slice(text)?;
+        if !bounded_full_name(surface) {
+            continue;
+        }
+        let blocked = overlap || unavailable.contains(&span)
+            || incompatible.contains(&span) || report.homonym_reviews.contains(&span)
+            || !matches!(row.reason, ReviewReason::AmbiguousIdentity)
+            || !row.candidates.is_empty()
+            || !restoration_boundary(text, span.start, span.end)
+            || protected.overlaps(span)
+            || unresolved_given_family_context(text, span)
+            || report.guard_context_conflicts.iter()
+                .any(|guard| guard.start < span.end && span.start < guard.end);
+        let target = by_span.get(&span).copied();
+        let anchor = target.filter(|target| matches!(
+            target,
+            MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. }
+                if *anchor == span && matches!(choice, ReviewDecision::Separate)
+        ));
+        let candidate = !blocked && target.is_none() && matches!(choice, ReviewDecision::Automatic);
+        // Keep ineligible rows in the bucket for conflict checks. A user
+        // explicitly creating or choosing a distinct mapping is contrary
+        // evidence even if it happens to produce similar pseudonym strings.
+        if incompatible.contains(&span) || report.homonym_reviews.contains(&span)
+            || matches!(row.reason, ReviewReason::IdentityConflict)
+            || (anchor.is_none() && matches!(choice, ReviewDecision::Link { .. }))
+            || (anchor.is_none() && matches!(choice, ReviewDecision::Separate)
+                && !unavailable.contains(&span))
+        {
+            occupied.insert(surname_key(surface));
+        }
+        buckets.entry(surname_key(surface)).or_default()
+            .push((span, surface, candidate, anchor.filter(|_| !blocked)));
+    }
+
+    let mut groups = Vec::new();
+    for (key, rows) in buckets {
+        if occupied.contains(&key) || rows.len() > 512 {
+            continue;
+        }
+        let mut anchors = rows.iter().filter_map(|(span, value, _, target)| {
+            target.map(|target| (*span, *value, target))
+        });
+        let Some((anchor, original, target)) = anchors.next() else { continue };
+        if anchors.next().is_some() {
+            continue;
+        }
+        // A known contradictory relationship in this bucket challenges the
+        // proof of identity, not merely the selected group size.
+        if rows.iter().enumerate().any(|(i, a)| {
+            rows[i + 1..].iter().any(|b| {
+                coordinated_mentions(text, a.0, b.0)
+                    || directly_asserts_distinctness(text, a.0, with_local_title(text, b.0))
+            })
+        }) { continue; }
+        let members: Vec<_> = rows.into_iter().filter_map(|(span, surface, candidate, _)| {
+            (span != anchor && candidate && surface == original).then_some(span)
+        }).collect();
+        if !members.is_empty() {
+            groups.push(DraftIdentityGroup { target: target.clone(), members });
+        }
+    }
+    Ok(groups)
+}
+
+/// Revalidate accepted continuation links at each approval and replay.
+/// They can never serve as manual anchors, and cannot survive revocation,
+/// a changed target, or conflicting evidence from another explicit choice.
+pub fn validate_draft_identity_links(
+    text: &str,
+    report: &DetectionReport,
+    plan: &ReviewPlan,
+    decisions: &[ReviewDecision],
+    manual: &[MappingEdit],
+    links: &[MappingEdit],
+    unavailable: &BTreeSet<ByteSpan>,
+) -> Result<(), TxtError> {
+    if links.is_empty() { return Ok(()); }
+    if decisions.len() != plan.pending.len() || links.len() > decisions.len() {
+        return Err(TxtError::InvalidSpan);
+    }
+    let mut unresolved = decisions.to_vec();
+    let mut selected = BTreeSet::new();
+    for edit in links {
+        let index = plan.pending.binary_search_by_key(&edit.span, |row| row.span)
+            .map_err(|_| TxtError::InvalidSpan)?;
+        if !selected.insert(edit.span) || !matches!(unresolved[index], ReviewDecision::Separate) {
+            return Err(TxtError::InvalidSpan);
+        }
+        unresolved[index] = ReviewDecision::Automatic;
+    }
+    let checked = draft_identity_groups(text, report, plan, &unresolved, manual, unavailable)?;
+    if links.iter().any(|edit| !checked.iter().any(|group|
+        group.target == edit.target && group.members.contains(&edit.span)))
+    {
+        return Err(TxtError::StaleReport);
+    }
+    Ok(())
 }

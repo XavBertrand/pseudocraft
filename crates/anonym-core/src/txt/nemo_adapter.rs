@@ -150,16 +150,22 @@ pub enum NemoObservationMeaning {
     TransmissionMedium,
     DatedCorrespondenceReference,
     ProceduralDate,
+    JudgmentPronouncementDate,
     DocumentaryDate,
     BirthDate,
     Age,
     Duration,
     UncertainTemporalValue,
     EmailAddress,
+    MisclassifiedDocumentaryDate,
     UncertainEmailValue,
     DocumentedMiddleGivenName,
     GenericNominalRole,
     UncertainMiddleNameValue,
+    DocumentSalutation,
+    SubordinatePronoun,
+    DocumentedProfessionalRole,
+    ContextualRoleFragment,
 }
 
 impl NemoObservationMeaning {
@@ -244,7 +250,7 @@ fn typed_count(value: &str, age: bool) -> bool {
 fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObservationMeaning> {
     use NemoObservationMeaning::*;
     if !matches!(label, "email" | "date_of_birth" | "middle_name") {
-        return None;
+        return bounded_linguistic_proof(text, span, label);
     }
     let value = span.slice(text).ok()?;
     let heading = document_field(text, span);
@@ -257,6 +263,18 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
                 ModelValidation::Accept
             ) {
                 EmailAddress
+            } else if matches!(
+                heading,
+                "date du jugement"
+                    | "date de l'audience"
+                    | "date de la décision"
+                    | "date du prononcé du jugement"
+                    | "date du courrier"
+                    | "date d'envoi"
+                    | "date de réception"
+            ) && super::date::ParsedDate::parse(value).is_some()
+            {
+                MisclassifiedDocumentaryDate
             } else if (matches!(
                 heading,
                 "mode de transmission"
@@ -305,6 +323,7 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
                     "date du jugement" | "date de l'audience" | "date de la décision" => {
                         ProceduralDate
                     }
+                    "date du prononcé du jugement" => JudgmentPronouncementDate,
                     "date du courrier" | "date d'envoi" | "date de réception" => DocumentaryDate,
                     "date de naissance" | "date de naissance de l'enfant" => BirthDate,
                     _ => UncertainTemporalValue,
@@ -345,9 +364,39 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
     })
 }
 
-fn documentary_field_proof(text: &str, span: ByteSpan, label: &str) -> bool {
-    semantic_meaning(text, span, label)
-        .is_some_and(NemoObservationMeaning::permits_documentary_preservation)
+// Controlled ablation in the synthetic tests. No production setting or
+// permission can bypass the recognized context or its independent guards.
+#[cfg(test)]
+std::thread_local! {
+    static ABLATED_C11_PROOF: std::cell::Cell<Option<NemoObservationMeaning>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn c11_proof_enabled(_meaning: NemoObservationMeaning) -> bool {
+    #[cfg(test)]
+    {
+        ABLATED_C11_PROOF.get() != Some(_meaning)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
+fn documentary_field_proof(text: &str, span: ByteSpan, label: &str, checked_c11: bool) -> bool {
+    if !matches!(label, "email" | "date_of_birth") {
+        return false;
+    }
+    semantic_meaning(text, span, label).is_some_and(|meaning| {
+        meaning.permits_documentary_preservation()
+            || (checked_c11
+                && c11_proof_enabled(meaning)
+                && matches!(
+                    meaning,
+                    NemoObservationMeaning::JudgmentPronouncementDate
+                        | NemoObservationMeaning::MisclassifiedDocumentaryDate
+                ))
+    })
 }
 
 fn intersects(left: ByteSpan, right: ByteSpan) -> bool {
@@ -1041,6 +1090,86 @@ fn contextual_nominal_surface(text: &str, span: ByteSpan, category: Category) ->
             .starts_with([':', '—'])
 }
 
+// A small set of positive grammatical proofs, on the full exact span.
+// These are deliberately not export-guard exemptions: an independent mask,
+// a residual name hit, or any separate review stays authoritative.
+fn bounded_linguistic_proof(
+    text: &str,
+    span: ByteSpan,
+    label: &str,
+) -> Option<NemoObservationMeaning> {
+    use NemoObservationMeaning::*;
+    if !matches!(label, "person_name" | "organization_name" | "company_name") {
+        return None;
+    }
+    let value = span.slice(text).ok()?;
+    if !restoration_boundary(text, span.start, span.end)
+        || value.trim() != value
+        || value.chars().any(char::is_control)
+    {
+        return None;
+    }
+    if matches!(label, "organization_name" | "company_name") {
+        // A whole explicitly typed field with a recognized professional role
+        // is not a named organization. Never accept a role plus a name.
+        return (document_field(text, span)
+            .is_some_and(|heading| matches!(heading.as_str(), "fonction" | "profession"))
+            && generic_role_surface(text, span, Category::Person))
+        .then_some(DocumentedProfessionalRole);
+    }
+    let horizontal = |ch| matches!(ch, ' ' | '\u{00a0}' | '\u{202f}');
+    let before = text.get(..span.start)?;
+    let after = text.get(span.end..)?;
+    if matches!(value, "Madame" | "Monsieur" | "Mademoiselle")
+        && before.trim_start_matches('\u{feff}').trim().is_empty()
+        && let Some(newline) = after.strip_prefix(',')
+        && let Some(next) = newline
+            .trim_start_matches(horizontal)
+            .strip_prefix("\r\n")
+            .or_else(|| newline.trim_start_matches(horizontal).strip_prefix('\n'))
+        && ["Je ", "Nous ", "Veuillez "]
+            .iter()
+            .any(|start| next.trim_start_matches(horizontal).starts_with(*start))
+    {
+        return Some(DocumentSalutation);
+    }
+    let line_before = before.rsplit(['\n', '\r']).next()?;
+    if let Some(prefix) = line_before
+        .strip_suffix("qu’")
+        .or_else(|| line_before.strip_suffix("qu'"))
+        && !prefix.ends_with(char::is_alphabetic)
+    {
+        let predicate = after.trim_start_matches(horizontal);
+        let token = predicate.split(|ch: char| !ch.is_alphabetic()).next()?;
+        if predicate.len() < after.len()
+            && matches!(
+                (value, token),
+                ("il" | "elle" | "on", "a" | "avait" | "est" | "était")
+                    | ("ils" | "elles", "ont" | "avaient" | "sont" | "étaient")
+            )
+        {
+            return Some(SubordinatePronoun);
+        }
+    }
+    // "en qualité de père" can be proposed as one native name. Certify the
+    // functional phrase only when the body already passes the local grammar.
+    // In particular, "en qualité de père de Lucie Martin" is never cleared.
+    if let Some(body) = value.strip_prefix("en qualité de ")
+        && !body.is_empty()
+        && !before.ends_with(char::is_alphanumeric)
+        && contextual_prose_fragment(
+            text,
+            ByteSpan {
+                start: span.end - body.len(),
+                end: span.end,
+            },
+        )
+    {
+        return Some(ContextualRoleFragment);
+    }
+    None
+}
+
 fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
     let Some(next) = next else {
         return false;
@@ -1075,6 +1204,7 @@ fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>)
 pub(super) struct IndependentReviews<'a> {
     pub(super) pending: Vec<Detection>,
     pub(super) malformed_ibans: &'a [ByteSpan],
+    pub(super) checked_c11_source: bool,
 }
 
 pub(super) fn integrate(
@@ -1089,6 +1219,7 @@ pub(super) fn integrate(
     let IndependentReviews {
         mut pending,
         malformed_ibans,
+        checked_c11_source,
     } = reviews;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
@@ -1286,13 +1417,16 @@ pub(super) fn integrate(
             } else if output.profile == NemoProfile::ExperimentalS2
                 && !output.llm_enabled
                 && raw.source == "fallback"
-                && documentary_field_proof(text, span, &raw.label)
+                && documentary_field_proof(text, span, &raw.label, checked_c11_source)
             {
                 NemoDisposition::PreservedDocumentaryField
             } else if output.profile == NemoProfile::ExperimentalS2
                 && !output.llm_enabled
                 && raw.source == "fallback"
-                && (generic_role_surface(text, span, category)
+                && ((checked_c11_source
+                    && bounded_linguistic_proof(text, span, &raw.label)
+                        .is_some_and(c11_proof_enabled))
+                    || generic_role_surface(text, span, category)
                     || (raw.label == "middle_name"
                         && generic_role_surface(text, span, Category::Person))
                     || (category == Category::Person
@@ -1473,7 +1607,9 @@ pub(super) fn integrate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inference::{EntitySpan, InferenceEngine, InferenceInput};
+    use crate::inference::{
+        EntitySpan, InferenceEngine, InferenceInput, nominal_evidence::NominalEvidence,
+    };
     use crate::txt::{ReviewDecision, TxtSession};
 
     struct Replay(Option<NemoOutput>);
@@ -1486,6 +1622,22 @@ mod tests {
                 .take()
                 .map(Some)
                 .ok_or(InferenceError::IncompleteAnalysis)
+        }
+    }
+
+    struct C11Replay(Replay, NominalEvidence);
+    impl InferenceEngine for C11Replay {
+        fn infer(&mut self, input: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            self.0.infer(input)
+        }
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            self.0.final_nemo_entities(text)
+        }
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            std::mem::take(&mut self.1)
         }
     }
 
@@ -2571,6 +2723,269 @@ mod tests {
                 text.as_bytes()
             );
         }
+    }
+
+    #[test]
+    fn nominal_semantic_proofs_refuse_stale_or_non_utf8_boundaries() {
+        for span in [ByteSpan { start: 5, end: 9 }, ByteSpan { start: 1, end: 2 }] {
+            let text = "Élu.";
+            assert_eq!(semantic_meaning(text, span, "person_name"), None);
+            assert_eq!(semantic_meaning(text, span, "organization_name"), None);
+        }
+    }
+
+    #[test]
+    fn s2_c11_linguistic_proofs_require_exact_context_and_keep_export_reversible() {
+        use NemoObservationMeaning::*;
+        let cases = [
+            (
+                "Madame,\r\nJe vous écris au sujet du courrier.",
+                "Madame",
+                "person_name",
+                Some(DocumentSalutation),
+            ),
+            (
+                "Monsieur,\nVeuillez consulter le dossier.",
+                "Monsieur",
+                "person_name",
+                Some(DocumentSalutation),
+            ),
+            (
+                "Nom : Madame,\nJe vous écris.",
+                "Madame",
+                "person_name",
+                None,
+            ),
+            (
+                "Madame Favier,\nJe vous écris.",
+                "Madame Favier",
+                "person_name",
+                None,
+            ),
+            (
+                "Je confirme qu’elle est partie.",
+                "elle",
+                "person_name",
+                Some(SubordinatePronoun),
+            ),
+            (
+                "Je confirme qu'iels sont partis.",
+                "iels",
+                "person_name",
+                None,
+            ),
+            (
+                "Je confirme qu’Elle est partie.",
+                "Elle",
+                "person_name",
+                None,
+            ),
+            (
+                "Je confirme qu’elle est partie.",
+                "elle",
+                "employee_id",
+                None,
+            ),
+            (
+                "La personne intervient en qualité de père de la partie défenderesse.",
+                "en qualité de père",
+                "person_name",
+                Some(ContextualRoleFragment),
+            ),
+            (
+                "La personne intervient en qualité de père de Lucie Martin.",
+                "en qualité de père de Lucie Martin",
+                "person_name",
+                None,
+            ),
+            (
+                "Profession : Médecin\r\n",
+                "Médecin",
+                "organization_name",
+                Some(DocumentedProfessionalRole),
+            ),
+            (
+                "Fonction : Greffière\r\n",
+                "Greffière",
+                "company_name",
+                Some(DocumentedProfessionalRole),
+            ),
+            (
+                "Profession : Médecin Lucie Martin\r\n",
+                "Médecin Lucie Martin",
+                "organization_name",
+                None,
+            ),
+            (
+                "Entreprise : Médecin\r\n",
+                "Médecin",
+                "organization_name",
+                None,
+            ),
+            (
+                "Date du prononcé du jugement : 04 août 2022\r\n",
+                "04 août 2022",
+                "date_of_birth",
+                Some(JudgmentPronouncementDate),
+            ),
+            (
+                "Date de l’audience : 04 août 2022\r\n",
+                "04 août 2022",
+                "email",
+                Some(MisclassifiedDocumentaryDate),
+            ),
+            (
+                "Date de naissance : 04 août 2022\r\n",
+                "04 août 2022",
+                "email",
+                Some(UncertainEmailValue),
+            ),
+            (
+                "Date de l’audience : Lucie Martin, 04 août 2022\r\n",
+                "Lucie Martin, 04 août 2022",
+                "email",
+                Some(UncertainEmailValue),
+            ),
+            (
+                "Date de naissance : 04 août 2022\r\n",
+                "04 août 2022",
+                "date_of_birth",
+                Some(BirthDate),
+            ),
+            (
+                "Référence : courriel de Lucie Martin\r\n",
+                "courriel de Lucie Martin",
+                "email",
+                Some(UncertainEmailValue),
+            ),
+        ];
+        // The labels below are the synthetic evaluator only. The detector
+        // receives the same raw observations in every arm.
+        let mechanisms = [
+            (DocumentSalutation, 2usize),
+            (SubordinatePronoun, 1),
+            (ContextualRoleFragment, 1),
+            (DocumentedProfessionalRole, 2),
+            (JudgmentPronouncementDate, 1),
+            (MisclassifiedDocumentaryDate, 1),
+        ];
+        let mut totals = std::collections::BTreeMap::new();
+        const EMAIL: &str = "preuve@example.invalid";
+        const IBAN: &str = "FR76 3000 6000 0112 3456 7890 189";
+        for (text, value, label, meaning) in cases {
+            let text = format!("{text}\r\nContact : {EMAIL}.\r\nIBAN : {IBAN}");
+
+            let bytes = text.as_bytes();
+            let mut observed = entity(&text, value, label);
+            observed.source = "fallback".to_owned();
+            let raw = interval(&observed);
+            let preserve = mechanisms.iter().any(|(proof, _)| Some(*proof) == meaning);
+            for (arm, pool_source, authenticated, ablated) in [
+                ("no_pool", None, false, None),
+                ("stale_pool", Some("Other source."), false, None),
+                ("full", Some(text.as_str()), true, None),
+            ]
+            .into_iter()
+            .chain(mechanisms.iter().map(|(proof, _)| {
+                let name = match proof {
+                    DocumentSalutation => "omit_salutation",
+                    SubordinatePronoun => "omit_pronoun",
+                    ContextualRoleFragment => "omit_role_fragment",
+                    DocumentedProfessionalRole => "omit_profession",
+                    JudgmentPronouncementDate => "omit_judgment_date",
+                    MisclassifiedDocumentaryDate => "omit_documentary_date_wrong_label",
+                    _ => unreachable!(),
+                };
+                (name, Some(text.as_str()), true, Some(*proof))
+            })) {
+                // The switch is only consumed during detection; restore it
+                // immediately, before making any assertions.
+                let _ = ABLATED_C11_PROOF.replace(ablated);
+                let mut session = TxtSession::with_seed([42; 32]);
+                let raw_engine = Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![observed.clone()],
+                }));
+                let report = session.detect(
+                    bytes,
+                    &mut C11Replay(
+                        raw_engine,
+                        pool_source
+                            .and_then(|source| NominalEvidence::from_source(source, []))
+                            .unwrap_or_default(),
+                    ),
+                );
+                let _ = ABLATED_C11_PROOF.replace(None);
+                let mut report = report.unwrap();
+                assert_eq!(
+                    report.c11_functional_nominal().is_available(),
+                    authenticated
+                );
+                assert_eq!(
+                    report.nemo_product_observations()[0].semantic_meaning(&text),
+                    meaning,
+                    "{text} — {value}"
+                );
+                let preserve =
+                    preserve && authenticated && ablated.is_none_or(|old| Some(old) != meaning);
+                let plan = session.prepare_review(bytes, &mut report).unwrap();
+                let original = report.clone();
+                let pending = plan
+                    .pending
+                    .iter()
+                    .filter(|entry| intersects(entry.span, raw))
+                    .count();
+                assert_eq!(pending, usize::from(!preserve), "{arm}: {text} — {value}");
+                *totals.entry(arm).or_insert(0usize) += pending;
+                if !preserve {
+                    assert!(matches!(
+                        session.rewrite(bytes, report.clone()),
+                        Err(TxtError::ReviewRequired)
+                    ));
+                }
+                report
+                    .resolve_export_review(
+                        bytes,
+                        &plan,
+                        &vec![ReviewDecision::Automatic; plan.pending.len()],
+                        &original,
+                    )
+                    .unwrap();
+                let output = session.rewrite(bytes, report).unwrap();
+                let rendered = std::str::from_utf8(&output.bytes).unwrap();
+                assert_eq!(
+                    output
+                        .replacement_spans()
+                        .iter()
+                        .any(|row| intersects(row.source, raw)),
+                    !preserve,
+                    "{text} — {value}"
+                );
+                assert!(!rendered.contains(EMAIL));
+                assert!(!rendered.contains(IBAN));
+                assert_eq!(output.restore(rendered).plain_text.as_bytes(), bytes);
+            }
+        }
+        assert_eq!(
+            totals,
+            std::collections::BTreeMap::from([
+                ("no_pool", 20),
+                ("stale_pool", 20),
+                ("full", 12),
+                ("omit_salutation", 14),
+                ("omit_pronoun", 13),
+                ("omit_role_fragment", 13),
+                ("omit_profession", 14),
+                ("omit_judgment_date", 13),
+                ("omit_documentary_date_wrong_label", 13),
+            ])
+        );
+        println!(
+            "C11_FALSE_POSITIVE_ABLATION synthetic_documents={} pending_by_arm={totals:?}",
+            cases.len()
+        );
     }
 
     #[test]
@@ -3790,6 +4205,7 @@ mod tests {
             IndependentReviews {
                 pending: vec![],
                 malformed_ibans: &[],
+                checked_c11_source: false,
             },
             observations,
             |reason, _, _| panic!("unexpected failure: {reason:?}"),
@@ -4009,6 +4425,7 @@ mod tests {
                 IndependentReviews {
                     pending: vec![],
                     malformed_ibans: &[],
+                    checked_c11_source: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),
@@ -4122,6 +4539,7 @@ mod tests {
             IndependentReviews {
                 pending: vec![],
                 malformed_ibans: &[],
+                checked_c11_source: false,
             },
             ObservationRegistry::default(),
             |reason, index, total| observed = Some((reason, index, total)),
@@ -4168,6 +4586,7 @@ mod tests {
                 IndependentReviews {
                     pending,
                     malformed_ibans: &[],
+                    checked_c11_source: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),

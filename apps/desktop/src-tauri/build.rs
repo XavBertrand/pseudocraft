@@ -26,6 +26,8 @@ fn main() {
             "cancel_txt_assistance",
             "suggest_mapping_alias",
             "suggest_group_alias",
+            "confirm_candidate_group",
+            "confirm_draft_identity_group",
             "resume_txt_review",
             "cancel_txt_review",
             "save_txt_review_diagnostic",

@@ -147,6 +147,23 @@ fn structured_full_name_field(text: &str, title_start: usize) -> bool {
     })
 }
 
+fn document_given_marker(text: &str, span: ByteSpan) -> bool {
+    let Some(left) = text.get(..span.start) else { return false };
+    let Some(right) = text.get(span.end..) else { return false };
+    let bounded = &left[left.ceil_char_boundary(left.len().saturating_sub(128))..];
+    let line = bounded.rsplit(['\r', '\n']).next().unwrap_or_default();
+    let mut previous = line.trim_end_matches(horizontal).split_whitespace().rev();
+    let marker = previous.next();
+    let noun = previous.next();
+    let determiner = previous.next();
+    // Require a direct positive noun phrase, not "n’est pas prénommée".
+    matches!(marker.map(canonical).as_deref(), Some("prénommé" | "prénommée"))
+        && noun.is_some_and(|word| word.chars().all(char::is_lowercase))
+        && matches!(determiner.map(canonical).as_deref(), Some("la" | "le" | "une" | "un"))
+        && line.chars().next_back().is_some_and(horizontal)
+        && (right.is_empty() || right.trim_start_matches(horizontal).starts_with(['.', ',', ';', ')', '\r', '\n']))
+}
+
 fn component_key(surface: &str) -> String {
     canonical(surface)
         .split_whitespace()
@@ -880,6 +897,15 @@ impl<'a> DocumentNominalEvidence<'a> {
         let (title, title_start, wrapped) = short_or_full_title(text, span);
         if !wrapped && structured_component_form(text, title_start).is_some() {
             return self.explicit_component_role(text, span);
+        }
+        // A direct grammatical marker in running prose identifies a
+        // role, not the bearer. This is intentionally a review-only proof.
+        if self.native.is_some() && title.is_none() && !wrapped
+            && surface.starts_with(char::is_uppercase) && name_component(surface)
+            && document_given_marker(text, span)
+            && self.established_component_owners(Form::Given, surface).next().is_some()
+        {
+            return Some(Form::Given);
         }
         if self.native.is_some() && title.is_some() && self.has_possible_role_conflict(surface) {
             // A title + credible surname shape can recover a local review
@@ -2346,6 +2372,177 @@ mod tests {
             output.restore(rendered).plain_text.as_bytes(),
             fixture.text.as_bytes()
         );
+    }
+
+    #[test]
+    fn v4_offers_a_confirmable_subset_without_assigning_the_unresolved_family_member() {
+        use crate::txt::nemo_exact_group_research::{exact_person_groups_in_prepared_review, existing_owner_groups};
+        for repetitions in [3, 100] {
+            let mut fixture = Fixture::default();
+            fixture.push("M. ", "Abel Varmont", ".\r\n", "person_name");
+            fixture.push("Mme ", "Léonie Varmont", ".\r\n", "person_name");
+            fixture.push("", "Varmont Dorval", ".\r\n", "person_name");
+            for i in 0..repetitions {
+                let title = if i % 2 == 0 { "Monsieur Varmont" } else { "M. Varmont" };
+                fixture.push("", title, " s’exprime.\r\n", "person_name");
+            }
+            fixture.push("Fils : M. ", "Varmont", " téléphone.\r\n", "last_name");
+            let (mut session, mut report) = inspect_with_c11_pool(&fixture);
+            let plan = session.prepare_review(fixture.text.as_bytes(), &mut report).unwrap();
+            let scoped = |n: usize| super::ByteSpan { start: fixture.rows[n].start, end: fixture.rows[n].end };
+            let ambiguous = scoped(3 + repetitions);
+            let defaults = vec![ReviewDecision::Automatic; plan.pending.len()];
+            let groups = existing_owner_groups(&fixture.text, &report, &plan, &defaults, &Default::default()).unwrap();
+            let selected = groups.iter().find(|group| group.len() == repetitions).expect("same compatible owner, explicitly confirmable");
+            let initially = exact_person_groups_in_prepared_review(&fixture.text, &report, &plan).unwrap();
+            assert!(!initially.iter().any(|g| g.vetoes.is_empty() && g.members.len() >= repetitions));
+            eprintln!("C11_ITER synthetic=surname pending={} automatic={} old_usable={} new_usable={} selected={} confirmations=1",
+                plan.pending.len(), count_automatic(&report),
+                initially.iter().filter(|g| g.vetoes.is_empty()).count(), groups.len(), selected.len());
+            assert!(groups.iter().flatten().all(|member| member.span != ambiguous));
+            let proposed = initially.iter().flat_map(|group| group.members.iter().map(|member| member.span))
+                .chain(groups.iter().flatten().map(|member| member.span)).collect::<std::collections::BTreeSet<_>>();
+            let omissions = crate::txt::nemo_exact_group_research::exact_group_entry_census(
+                &fixture.text, &report, &plan, &proposed,
+            ).unwrap();
+            assert_eq!(omissions.values().sum::<usize>() + proposed.len(), plan.pending.len());
+            assert!(matches!(session.rewrite(fixture.text.as_bytes(), report.clone()), Err(crate::txt::TxtError::ReviewRequired)));
+
+            let mut decisions = defaults.clone();
+            let index = plan.pending.iter().position(|row| row.span == selected[0].span).unwrap();
+            decisions[index] = ReviewDecision::Link { candidate: selected[0].candidate };
+            let after_one = existing_owner_groups(&fixture.text, &report, &plan, &decisions, &Default::default()).unwrap();
+            assert!(after_one.iter().any(|group| group.len() == repetitions - 1));
+            assert_eq!(groups, existing_owner_groups(&fixture.text, &report, &plan, &defaults, &Default::default()).unwrap());
+
+            let mut approved = report.clone();
+            let choices = plan.pending.iter().map(|row|
+                selected.iter().find(|member| member.span == row.span).map_or(ReviewDecision::Mask,
+                    |member| ReviewDecision::Link { candidate: member.candidate })).collect::<Vec<_>>();
+            approved.resolve_export_review(fixture.text.as_bytes(), &plan, &choices, &report).unwrap();
+            let exported = session.rewrite(fixture.text.as_bytes(), approved).unwrap();
+            let rendered = std::str::from_utf8(&exported.bytes).unwrap();
+            assert!(!rendered.contains("Varmont"));
+            assert_eq!(exported.restore(rendered).plain_text.as_bytes(), fixture.text.as_bytes());
+        }
+    }
+
+    #[test]
+    fn v4_confirmed_given_role_unlocks_a_second_review_round_and_undo_retracts_it() {
+        use crate::txt::nemo_exact_group_research::existing_owner_groups;
+        let mut fixture = Fixture::default();
+        fixture.push("Mme ", "Claire Varmont", ".\r\n", "person_name");
+        fixture.push("", "Aline Claire", ".\r\n", "person_name");
+        for _ in 0..3 {
+            fixture.push("La personne prénommée ", "Claire", ".\r\n", "person_name");
+        }
+        fixture.push("", "Claire", " parle.\r\n", "person_name");
+        fixture.push("La personne n’est pas prénommée ", "Claire", ".\r\n", "person_name");
+        let (session, mut report) = inspect_with_c11_pool(&fixture);
+        let plan = session.prepare_review(fixture.text.as_bytes(), &mut report).unwrap();
+        let indices: Vec<_> = (2..5).map(|row| plan.pending.iter().position(|p|
+            p.span.start == fixture.rows[row].start).unwrap()).collect();
+        assert!(indices.iter().all(|i| plan.pending[*i].candidates.len() == 1));
+        for row in 5..=6 {
+            assert!(plan.pending.iter().find(|p| p.span.start == fixture.rows[row].start).unwrap().candidates.is_empty());
+        }
+        let initial = vec![ReviewDecision::Automatic; plan.pending.len()];
+        let groups = |decisions: &[ReviewDecision]| existing_owner_groups(&fixture.text, &report, &plan, decisions, &Default::default()).unwrap();
+        assert!(groups(&initial).is_empty());
+        let mut chosen = initial.clone();
+        chosen[indices[0]] = ReviewDecision::Link { candidate: 0 };
+        let proposals = groups(&chosen);
+        assert_eq!(proposals.len(), 1);
+        assert_eq!(proposals[0].len(), 2);
+        for member in &proposals[0] {
+            chosen[plan.pending.iter().position(|p| p.span == member.span).unwrap()] =
+                ReviewDecision::Link { candidate: member.candidate };
+        }
+        assert!(groups(&chosen).is_empty(), "fixed point after explicit confirmations");
+        assert!(groups(&initial).is_empty(), "undo discards all dependent proposals");
+        assert!(plan.pending.iter().all(|p| p.span != proposals[0][0].span || p.candidates[0].compatible));
+        eprintln!("C11_ITER synthetic=given pending={} automatic={} before_groups=0 after_groups={} selected={} confirmations=2",
+            plan.pending.len(), count_automatic(&report), proposals.len(), proposals[0].len());
+    }
+
+    #[test]
+    fn vnext_newly_created_anchor_supplies_candidates_and_revocation_is_fail_closed() {
+        use crate::txt::nemo_exact_group_research::{draft_identity_groups, validate_draft_identity_links};
+        use crate::txt::{MappingEdit, MappingTarget};
+        let mut fixture = Fixture::default();
+        for tail in [" comparaît.\r\n", " témoigne.\r\n", " répond.\r\n"] {
+            fixture.push("", "Éloane Morval", tail, "person_name");
+        }
+        let (mut session, mut report) = inspect_with_c11_pool(&fixture);
+        let source = fixture.text.as_bytes();
+        let plan = session.prepare_review(source, &mut report).unwrap();
+        assert_eq!(plan.pending.len(), 3);
+        assert!(plan.pending.iter().all(|row| row.candidates.is_empty()));
+        let mut decisions = [ReviewDecision::Automatic; 3];
+        let none = Default::default();
+        let groups = |decisions: &[ReviewDecision], mapping: &[MappingEdit]| {
+            draft_identity_groups(&fixture.text, &report, &plan, decisions, mapping, &none).unwrap()
+        };
+        assert!(groups(&decisions, &[]).is_empty());
+        let target = MappingTarget::New { anchor: plan.pending[0].span };
+        let manual = [MappingEdit { span: plan.pending[0].span, target: target.clone() }];
+        decisions[0] = ReviewDecision::Separate;
+        let found = groups(&decisions, &manual);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].members, vec![plan.pending[1].span, plan.pending[2].span]);
+        let proof: Vec<_> = found[0].members.iter().map(|span| MappingEdit {
+            span: *span, target: target.clone(),
+        }).collect();
+
+        decisions[1] = ReviewDecision::Separate;
+        let after_one = draft_identity_groups(
+            &fixture.text, &report, &plan, &decisions, &manual,
+            &std::collections::BTreeSet::from([plan.pending[1].span]),
+        ).unwrap();
+        assert_eq!(after_one[0].members, vec![plan.pending[2].span]);
+        decisions[2] = ReviewDecision::Separate;
+        assert!(groups(&decisions, &manual).is_empty(), "selected links leave no extra suggestion");
+        let validate = |decisions: &[ReviewDecision], anchors: &[MappingEdit], links: &[MappingEdit], unavailable: &std::collections::BTreeSet<super::ByteSpan>| {
+            validate_draft_identity_links(&fixture.text, &report, &plan, decisions, anchors, links, unavailable)
+        };
+        validate(&decisions, &manual, &proof, &none).unwrap();
+        assert!(validate(&decisions, &[], &proof, &none).is_err(), "anchor revoked");
+        assert!(validate(&decisions, &manual, &proof, &std::collections::BTreeSet::from([plan.pending[0].span])).is_err());
+        let wrong = [MappingEdit { span: plan.pending[0].span, target: MappingTarget::Replacement {
+            anchor: plan.pending[0].span, generation: 1, alias: Some("Camille Durand".into()),
+        }}];
+        assert!(validate(&decisions, &wrong, &proof, &none).is_err(), "anchor edited");
+        let mut reviewed = report.clone();
+        reviewed.resolve_export_review(source, &plan, &decisions, &report).unwrap();
+        let all: Vec<_> = manual.iter().chain(&proof).cloned().collect();
+        reviewed.apply_mapping(&plan, &all).unwrap();
+        let exported = session.rewrite(source, reviewed).unwrap();
+        let rendering = std::str::from_utf8(&exported.bytes).unwrap();
+        assert!(!rendering.contains("Éloane Morval"));
+        assert_eq!(exported.restore(rendering).plain_text.as_bytes(), source);
+    }
+
+    #[test]
+    fn vnext_documentary_homonyms_and_explicit_split_suspend_new_draft_candidates() {
+        use crate::txt::nemo_exact_group_research::draft_identity_groups;
+        use crate::txt::{MappingEdit, MappingTarget};
+        for explicit in [false, true] {
+            let mut fixture = Fixture::default();
+            fixture.push("", "Éloane Morval", if explicit { ", distincte de " } else { " arrive.\r\n" }, "person_name");
+            fixture.push("", "Éloane Morval", ".\r\n", "person_name");
+            fixture.push("", "Éloane Morval", " revient.\r\n", "person_name");
+            let (session, mut report) = inspect_with_c11_pool(&fixture);
+            let plan = session.prepare_review(fixture.text.as_bytes(), &mut report).unwrap();
+            assert_eq!(plan.pending.len(), 3);
+            let span = plan.pending[0].span;
+            let manual = [MappingEdit { span, target: MappingTarget::New { anchor: span } }];
+            let mut decisions = [ReviewDecision::Separate, ReviewDecision::Automatic, ReviewDecision::Automatic];
+            if !explicit {
+                decisions[1] = ReviewDecision::Separate;
+            }
+            assert!(draft_identity_groups(&fixture.text, &report, &plan, &decisions, &manual, &Default::default())
+                .unwrap().is_empty());
+        }
     }
 
     #[test]

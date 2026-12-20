@@ -702,6 +702,10 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onSuggestGroupAlias={backend.suggestGroupAlias && backend.prepareReview ?
       (groupId, spans, detached, currentAliases, expectedAlias) =>
         backend.suggestGroupAlias!(draft.selection, draft.token, groupId, spans, detached, currentAliases, expectedAlias) : undefined}
+    onConfirmCandidateGroup={backend.confirmCandidateGroup && backend.prepareReview ?
+      (groupId, spans, edits) => backend.confirmCandidateGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
+    onConfirmDraftIdentityGroup={backend.confirmDraftIdentityGroup && backend.prepareReview ?
+      (groupId, spans, edits) => backend.confirmDraftIdentityGroup!(draft.selection, draft.token, groupId, spans, edits) : undefined}
     onResolveIssue={() => setReviewConflict(null)} /> :
       <main className="workspace">
         <div className="desk-top"><span><LockKeyhole size={15} aria-hidden="true" /> Espace de travail local</span>

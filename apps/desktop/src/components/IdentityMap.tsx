@@ -222,8 +222,14 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
     }
   }
   const usableProposalIds = new Set(actionableProposals.map(({ group }) => group.id));
+  const draftProposalKeys = new Set(actionableProposals.filter(entry => entry.group.draftTarget)
+    .flatMap(entry => entry.members.map(member => keyOf(member.span))));
   const proposalsAtRow = new Map<string, GroupedReview[]>();
   for (const candidate of proposals?.groups ?? []) {
+    // Retain the veto in diagnostics. Don't render another proposal below
+    // the same occurrence when Rust offers an actionable replacement group.
+    if (candidate.vetoes.includes("RetainedExplicitDraftAnchor")
+      && candidate.members.some(member => draftProposalKeys.has(keyOf(member.span)))) continue;
     if (!candidate.vetoes.length && !usableProposalIds.has(candidate.id)) continue;
     const member = candidate.members.find(member => visibleAnchors.has(keyOf(member.span))
       && (candidate.vetoes.length > 0 || (!member.vetoes.length && Boolean(proposalCandidates.get(keyOf(member.span))?.includes(candidate)))));
@@ -765,7 +771,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
                 onClick={() => onDecision?.(first)}>{stateLabel}</button>
             : <strong id={`identity-replacement-${replacementId}`}>{label}</strong>}
           {proposals && inlineGroups.map(candidate =>
-            <InlineIdentityProposal key={candidate.id} group={candidate} {...proposals} eligibleMembers={assessment.entries.find(entry => entry.group === candidate)?.members}
+            <InlineIdentityProposal key={JSON.stringify([proposals.proposalRevision, candidate.id, candidate.draftTarget, candidate.members.map(member => [member.span, member.candidate, member.vetoes]), candidate.vetoes, candidate.explicitSelection])} group={candidate} {...proposals} eligibleMembers={assessment.entries.find(entry => entry.group === candidate)?.members}
               disabled={disabled} english={english} />)}
           {first.replacementReason && <small>{first.replacementReason}</small>}
         </div>}

@@ -30,6 +30,8 @@
     "allow-cancel-txt-assistance",
     "allow-suggest-mapping-alias",
     "allow-suggest-group-alias",
+    "allow-confirm-candidate-group",
+    "allow-confirm-draft-identity-group",
     "allow-resume-txt-review",
     "allow-cancel-txt-review",
     "allow-save-txt-review-diagnostic",

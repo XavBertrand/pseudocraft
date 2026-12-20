@@ -195,8 +195,10 @@ export interface GroupedReview {
   kind: "person" | "organization";
   explicitSelection?: boolean;
   titledSurname?: boolean;
+  draftTarget?: MappingTarget;
+  draftTargetLabel?: string;
   vetoes: string[];
-  members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[] }[];
+  members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[]; candidate?: number }[];
 }
 
 export interface ReviewDraft {
@@ -227,6 +229,7 @@ export interface ReviewDraft {
     separated: number[];
     decisions: (ReviewDecision | null)[];
     mapping: MappingEdit[];
+    iterationProofs?: MappingEdit[];
     reclassified?: ManualSpan[];
     merged?: MergedReviewMention[];
     canonical_labels?: CanonicalLabel[];
@@ -259,6 +262,7 @@ export interface ReviewEdits {
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];
   mapping?: MappingEdit[];
+  iterationProofs?: MappingEdit[];
   reclassified?: ManualSpan[];
   merged?: MergedReviewMention[];
   canonical_labels?: CanonicalLabel[];
@@ -348,7 +352,13 @@ export interface ReviewConflict {
 
 export interface PreparedReview {
   stamp: string;
+  groupedReview?: GroupedReview[];
   replacements: (ManualSpan & { replacement: string })[];
+}
+
+export interface ConfirmedGroupLink {
+  span: Pick<ManualSpan, "start" | "end">;
+  candidate: number;
 }
 
 export type ReviewPreparation = { prepared: PreparedReview } | ReviewConflict;
@@ -462,6 +472,10 @@ export interface CaseBackend {
   assistance?: ReviewAssistance;
   suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
     spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: ConfirmedGroupLink["span"][], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
+  confirmDraftIdentityGroup?(selection: CaseSelection, token: string, groupId: number,
+    spans: MappingEdit["span"][], edits: ReviewEdits): Promise<MappingEdit[]>;
   suggestMappingAlias?(selection: CaseSelection, token: string,
     span: Pick<ManualSpan, "start" | "end">, category: ManualSpan["category"], currentAliases: string[]): Promise<SuggestedReviewAlias>;
   prepareReview?(selection: CaseSelection, token: string, edits: ReviewEdits): Promise<ReviewPreparation>;

@@ -174,6 +174,7 @@ struct Summary<'a> {
     engine_package_version: &'static str,
     identity_engine_revision: &'static str,
     nominal_workload: anonym_core::txt::NominalSummary,
+    initial_no_group_reasons: Option<BTreeMap<&'static str, usize>>,
     review_counts: aggregate::ReviewCounts<'a>,
     preview_guard_additions_count: Option<usize>,
     product_semantic_meanings: Option<BTreeMap<anonym_core::txt::NemoObservationMeaning, usize>>,
@@ -217,17 +218,20 @@ fn summary<'a>(
             group
                 .members
                 .iter()
-                .map(|member| (member.span.start, member.span.end))
+                .map(|member| member.span)
         })
         .collect();
     Summary {
         schema: 2,
         evidence_status,
         scope: "rust_initial_review_before_user_edits",
-        aggregation_revision: 4,
+        aggregation_revision: 5,
         engine_package_version: env!("CARGO_PKG_VERSION"),
-        identity_engine_revision: "c11_documentary_v3",
+        identity_engine_revision: "c11_documentary_v4_experimental",
         nominal_workload: report.nominal_summary(source),
+        initial_no_group_reasons: anonym_core::txt::nemo_exact_group_research::exact_group_entry_census(
+            source, report, plan, &members,
+        ).ok(),
         review_counts: aggregate::counts(report, plan, queries, groups),
         preview_guard_additions_count,
         product_semantic_meanings: (evidence_status.product_and_automatic_family_proofs

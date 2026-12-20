@@ -9,7 +9,7 @@ import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } fro
 import { messageFor } from "../lib/backend";
 import { useReviewAssistance } from "../hooks/useReviewAssistance";
 import type {
-  ApprovedReview, CanonicalLabel, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias, CaseSelection, ReviewAssistance,
+  ApprovedReview, CanonicalLabel, ConfirmedGroupLink, GroupedReview, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias, CaseSelection, ReviewAssistance,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -18,11 +18,15 @@ type Occurrence = PendingOccurrence & { index: number; line: number; page?: numb
 const preservesSource = (decision?: ReviewDecision) => decision?.action === "keep" || decision?.action === "exclude_false_positive";
 type MapSnapshot = {
   excluded: number[]; added: ReviewEdits["added"]; separated: number[];
-  decisions: Record<number, ReviewDecision>; mapping: MappingEdit[];
+  decisions: Record<number, ReviewDecision>; mapping: MappingEdit[]; iterationProofs: MappingEdit[];
   reclassified: ManualSpan[]; merged: MergedReviewMention[]; canonicalLabels: CanonicalLabel[];
   unassigned: Range[];
 };
 function spanKey(span: Range) { return `${span.start}:${span.end}`; }
+function sameDraftTarget(a: MappingTarget, b: MappingTarget) {
+  if (a.kind === "existing" || b.kind === "existing" || a.kind !== b.kind || spanKey(a.anchor) !== spanKey(b.anchor)) return false;
+  return a.kind === "new" || (b.kind === "replacement" && a.generation === b.generation && a.alias === b.alias);
+}
 function groupable(category: ManualSpan["category"]) {
   return category === "person" || category === "organization" || category === "location";
 }
@@ -205,7 +209,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, onSuggestGroupAlias, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, onSuggestGroupAlias, onConfirmCandidateGroup, onConfirmDraftIdentityGroup, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -230,6 +234,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   onSuggestAlias?(span: Range, category: ManualSpan["category"], aliases: string[]): Promise<SuggestedReviewAlias>;
   onSaveDiagnostic?(advanced?: boolean, clientProjection?: FrontendGroupProjection): Promise<boolean>;
   onSuggestGroupAlias?(groupId: number, spans: Range[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  onConfirmCandidateGroup?(groupId: number, spans: Range[], edits: ReviewEdits): Promise<ConfirmedGroupLink[]>;
+  onConfirmDraftIdentityGroup?(groupId: number, spans: Range[], edits: ReviewEdits): Promise<MappingEdit[]>;
   onBack(): void;
   onFilename(name: string): void;
   onExport(): void;
@@ -288,9 +294,14 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [excluded, setExcluded] = useState<number[]>(() => draft.historicalEdits?.excluded ?? []);
   const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
   const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
-  const [decisions, setDecisions] = useState<Record<number, ReviewDecision>>(() =>
-    Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) =>
-      decision ? [[index, decision]] : [])));
+  const [iterationProofs, setIterationProofs] = useState<MappingEdit[]>(() => draft.historicalEdits?.iterationProofs ?? []);
+  const [explicitDecisions, setDecisions] = useState<Record<number, ReviewDecision>>(() => {
+    const proved = new Set((draft.historicalEdits?.iterationProofs ?? []).map(edit => spanKey(edit.span)));
+    return Object.fromEntries((draft.historicalEdits?.decisions ?? []).flatMap((decision, index) => {
+      const row = draft.identifierReviews?.[index];
+      return decision && (!row || !proved.has(spanKey(row))) ? [[index, decision]] : [];
+    }));
+  });
   const [mapping, setMapping] = useState<MappingEdit[]>(() => draft.historicalEdits?.mapping ?? []);
   const [reclassified, setReclassified] = useState<ManualSpan[]>(() => draft.historicalEdits?.reclassified ?? []);
   const [merged, setMerged] = useState<MergedReviewMention[]>(() => draft.historicalEdits?.merged ?? []);
@@ -305,6 +316,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [localError, setLocalError] = useState<"noSelection" | "invalidSelection" | null>(null);
   const offsets = useMemo(() => positions(draft.text), [draft.text]);
   const lines = useMemo(() => [0, ...Array.from(draft.text.matchAll(/\n/g), ({ index }) => index + 1)], [draft.text]);
+  const provedKeys = useMemo(() => new Set(iterationProofs.map(edit => spanKey(edit.span))), [iterationProofs]);
+  const decisions = useMemo(() => {
+    if (!iterationProofs.length) return explicitDecisions;
+    const projected = { ...explicitDecisions };
+    draft.identifierReviews?.forEach((item, index) => {
+      if (provedKeys.has(spanKey(item))) projected[index] = { action: "separate" };
+    });
+    return projected;
+  }, [explicitDecisions, draft.identifierReviews, iterationProofs, provedKeys]);
   const pending = draft.identifierReviews ?? [];
   const occurrences = useMemo(() => (draft.identifierReviews ?? []).map((item, index) => ({
     ...item, index, line: locateLine(lines, offsets.units[item.start]),
@@ -351,11 +371,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       ...(merged.length > 0 && { merged }),
       ...(labels.length > 0 && { canonical_labels: labels }),
       ...(retained.length > 0 && { mapping: retained }),
+      ...(iterationProofs.length > 0 && { iterationProofs }),
       ...(unassigned.length > 0 && { unassigned }),
       ...((draft.identifierReviews?.length ?? 0) > 0 && {
         decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
       }) };
-  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural]);
+  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural, iterationProofs]);
   // The token is validated by Rust; this scope also detects edits made locally
   // while a proposal was awaiting its asynchronous reply.
   const proposalScope = useRef<{ token: string; edits: ReviewEdits; open: boolean } | null>(null);
@@ -364,7 +385,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     return () => { proposalScope.current = null; };
   }, [draft.token, edits, approved, workBusy]);
   const [preparation, setPreparation] = useState<{
-    edits: ReviewEdits; result?: ReviewPreparation; error?: unknown;
+    edits: ReviewEdits; result?: ReviewPreparation; error?: unknown; dynamic?: boolean;
   }>();
   const [preparationRetry, setPreparationRetry] = useState(0);
   useEffect(() => {
@@ -374,11 +395,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     function fetchMap(attempt = 0) {
       timer = setTimeout(() => {
         void onPrepare!(edits).then(result => {
-          if (!cancelled) setPreparation({ edits, result });
+          if (!cancelled) setPreparation(previous => ({ edits, result, dynamic: previous?.dynamic
+            || ("prepared" in result && result.prepared.groupedReview !== undefined) }));
         }, error => {
           if (cancelled) return;
           if (error === "busy" && attempt < 4) fetchMap(attempt + 1);
-          else setPreparation({ edits, error });
+          else setPreparation(previous => ({ edits, error, dynamic: previous?.dynamic }));
         });
       }, attempt === 0 ? 100 : 150 * attempt);
     }
@@ -388,11 +410,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const currentPreparation = preparation?.edits === edits ? preparation : undefined;
   const result = currentPreparation?.result;
   const prepared = result && "prepared" in result ? result.prepared : undefined;
+  // Once Rust supplies proposals tied to the edited plan, the initial
+  // hypotheses must not reappear while a new edit/undo is being checked.
+  const usesDynamicProposals = Boolean(preparation?.dynamic || prepared?.groupedReview !== undefined);
+  const rawGroups = prepared?.groupedReview ?? (usesDynamicProposals ? [] : draft.groupedReview ?? []);
   const conflict = approvalConflict ?? (result && "conflict" in result ? result : null);
   const preparationError = currentPreparation?.error;
   const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
   const tr = (fr: string, en: string) => language === "fr" ? fr : en;
-  const mappingBySpan = useMemo(() => new Map(mapping.map(edit => [spanKey(edit.span), edit.target])), [mapping]);
+  const mappingBySpan = useMemo(() => new Map([...mapping, ...iterationProofs].map(edit => [spanKey(edit.span), edit.target])), [mapping, iterationProofs]);
   const mapRows: MapRow[] = [];
   const mapAliases = new Map<string, MapAlias>();
   const originalColors = new Map(draft.entities.filter(item => item.group !== undefined)
@@ -501,9 +527,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     mapRows.sort((a, b) => a.span.start - b.span.start);
   }
   function snapshot(): MapSnapshot {
-    return { excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned };
+    return { excluded, added, separated, decisions: explicitDecisions, mapping, iterationProofs, reclassified, merged, canonicalLabels, unassigned };
   }
-  function saveMapEdit() { setPast([...past.slice(-39), snapshot()]); setFuture([]); }
+  function saveMapEdit(keepIterationProofs = false) {
+    setPast([...past.slice(-39), snapshot()]);
+    setFuture([]);
+    // Manual edits may invalidate anchor evidence. The proof-derived
+    // "separate" entries are virtual; removing the proofs restores review
+    // without modifying intentionally separate, linked or excluded rows.
+    if (!keepIterationProofs && iterationProofs.length) setIterationProofs([]);
+  }
   function openDecisions() {
     setExpandedPane(null);
     const next = unresolved[0] ?? occurrences[0];
@@ -511,7 +544,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
   function restoreMap(state: MapSnapshot) {
     setExcluded(state.excluded); setAdded(state.added); setSeparated(state.separated);
-    setDecisions(state.decisions); setMapping(state.mapping);
+    setDecisions(state.decisions); setMapping(state.mapping); setIterationProofs(state.iterationProofs);
     setReclassified(state.reclassified); setMerged(state.merged); setCanonicalLabels(state.canonicalLabels);
     setUnassigned(state.unassigned);
   }
@@ -520,7 +553,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     saveMapEdit();
     const keys = new Set(rows.map(row => row.key));
     setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
-    const next = { ...decisions };
+    const next = { ...explicitDecisions };
     for (const item of occurrences) {
       if (!keys.has(spanKey(item)) || next[item.index]?.action === "reclassify_identity"
         || (preserveChoices && next[item.index]?.action === "link")) continue;
@@ -539,14 +572,14 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   function removeMapAlias(alias: MapAlias) {
     if (busy) return;
     const key = targetKey(alias.target);
-    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key && !provedKeys.has(row.key));
     if (rows.length === 0) return;
     const keys = new Set(rows.map(row => row.key));
     saveMapEdit();
     setUnassigned([...unassigned.filter(span => !keys.has(spanKey(span))), ...rows.map(row => row.span)]);
     setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
     setCanonicalLabels(canonicalLabels.filter(entry => targetKey(entry.target) !== key));
-    const next = { ...decisions };
+    const next = { ...explicitDecisions };
     for (const item of occurrences) if (keys.has(spanKey(item))) delete next[item.index];
     setDecisions(next);
     setIndex(undefined);
@@ -554,7 +587,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   function maskAmbiguousPeople() {
     if (busy || neutralEligible.length === 0) return;
     saveMapEdit();
-    const next = { ...decisions };
+    const next = { ...explicitDecisions };
     const resolved = new Set(neutralEligible.map(spanKey));
     for (const item of neutralEligible) next[item.index] = { action: "mask_ambiguous_person" };
     setUnassigned(unassigned.filter(span => !resolved.has(spanKey(span))));
@@ -568,7 +601,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       ? item.canMaskAmbiguousPerson === true : item.canExcludeAsFalsePositive === true));
     if (!resolved.length || resolved.length !== requested.size) return;
     saveMapEdit();
-    const next = { ...decisions };
+    const next = { ...explicitDecisions };
     for (const item of resolved) next[item.index] = {
       action: action === "mask" ? "mask_ambiguous_person" : "exclude_false_positive",
     };
@@ -584,7 +617,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       && item.canReclassifyIdentity === true && item.category !== category);
     if (resolved.length !== keys.size) return;
     saveMapEdit();
-    const next = { ...decisions };
+    const next = { ...explicitDecisions };
     for (const item of resolved) next[item.index] = { action: "reclassify_identity", category };
     setMapping(mapReanchor(mapping.filter(edit => !keys.has(spanKey(edit.span)))));
     setUnassigned(unassigned.filter(span => !keys.has(spanKey(span))));
@@ -597,7 +630,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     const row = allGroupRows.get(key);
     const reasons: UiGroupBlock[] = [];
     if (approved) return ["group_action_unavailable"];
-    if (!onSuggestGroupAlias) reasons.push("group_action_unavailable");
+    if (!onSuggestGroupAlias && !onConfirmCandidateGroup && !onConfirmDraftIdentityGroup) reasons.push("group_action_unavailable");
     if (structural.replaced.has(key)) reasons.push("structural_replacement");
     if (structural.types.has(key)) reasons.push("structural_category");
     if (!row) return [...reasons, "missing_row"];
@@ -609,7 +642,43 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     if (!row.canLink) reasons.push("cannot_link");
     return reasons;
   }
-  const groupAssessment = groupEligibility(draft.groupedReview ?? [], uiGroupBlocks);
+  const occurrenceBySpan = new Map(occurrences.map(item => [spanKey(item), item]));
+  function groupCandidate({ span, candidate }: GroupedReview["members"][number]) {
+    const item = occurrenceBySpan.get(spanKey(span));
+    const option = item && candidate !== undefined && Number.isSafeInteger(candidate) && candidate >= 0
+      ? item.candidates[candidate] : undefined;
+    return item && option?.compatible !== false && option ? { item, option } : undefined;
+  }
+  function groupCandidateLabel(member: GroupedReview["members"][number]) {
+    const option = groupCandidate(member)?.option;
+    return option && (mapAliases.get(targetKey({ kind: "existing", group: option.id }))?.label ?? option.pseudonym);
+  }
+  function draftIdentityLabel(group: GroupedReview) {
+    const target = group.draftTarget;
+    if (!target || target.kind === "existing") return;
+    return group.draftTargetLabel ?? mapAliases.get(targetKey(target))?.label;
+  }
+  const currentGroups = rawGroups.filter(group => {
+    const target = group.draftTarget;
+    if (target) {
+      // Only a freshly prepared plan may propose a link to a draft anchor.
+      // Independently check that the anchor is present in ordinary mapping,
+      // not merely reachable from another proof-derived link.
+      return Boolean(onConfirmDraftIdentityGroup && prepared?.groupedReview
+        && target.kind !== "existing" && group.kind === "person"
+        && group.members.every(member => member.candidate === undefined)
+        && edits.mapping?.some(edit => spanKey(edit.span) === spanKey(target.anchor) && sameDraftTarget(edit.target, target))
+        && emitted.has(spanKey(target.anchor)) && draftIdentityLabel(group));
+    }
+    const anchored = group.members.some(member => member.candidate !== undefined);
+    if (!anchored) return true;
+    if (!onConfirmCandidateGroup || !onPrepare) return false;
+    const eligible = group.members.filter(member => !member.vetoes.length);
+    const targets = eligible.map(member => groupCandidate(member)?.option.id);
+    // Never present a partially malformed or mixed-target proposal.
+    return targets.length >= 2 && targets[0] !== undefined && targets.every(id => id === targets[0]);
+  });
+  const groupAssessment = groupEligibility(currentGroups, uiGroupBlocks);
   function canUseGroupSpan(span: Range, kind: GroupKind) { return !uiGroupBlocks(span, kind).length; }
   function groupContext(span: Range) {
     const start = offsets.units[span.start], end = offsets.units[span.end];
@@ -624,11 +693,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
   async function suggestGroup(groupId: number, spans: Range[], detached: boolean, expectedAlias?: string) {
     const scope = proposalScope.current;
-    const group = draft.groupedReview?.find(group => group.id === groupId);
+    const group = currentGroups.find(group => group.id === groupId);
     const eligible = groupAssessment.entries.find(entry => entry.group === group)?.members ?? [];
     const rows = spans.map(span => allGroupRows.get(spanKey(span)));
     if (!onSuggestGroupAlias || busy || suggestActive.current || !scope?.open || scope.edits !== edits
-      || !group || group.vetoes.length !== 0 || (detached && group.explicitSelection)
+      || !group || group.draftTarget || group.vetoes.length !== 0 || group.members.some(member => member.candidate !== undefined)
+      || (detached && group.explicitSelection)
       || spans.length < (detached ? 1 : 2) || (detached && spans.length === group.members.length)
       || new Set(spans.map(spanKey)).size !== spans.length
       || !rows.every((row): row is MapRow => Boolean(row && row.category === group.kind))
@@ -652,6 +722,78 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         updateLinks(rows, target);
       }
       return proposed;
+    } finally {
+      suggestActive.current = false;
+      setSuggesting(false);
+    }
+  }
+
+  async function confirmCandidateGroup(groupId: number, spans: Range[]) {
+    const scope = proposalScope.current;
+    const entry = groupAssessment.entries.find(entry => entry.group.id === groupId);
+    if (!onConfirmCandidateGroup || busy || suggestActive.current || !scope?.open || scope.edits !== edits
+      || !entry || entry.group.draftTarget || entry.group.vetoes.length || spans.length < 2 || new Set(spans.map(spanKey)).size !== spans.length) {
+      throw "invalid_review";
+    }
+    const selected = spans.map(span => entry.members.find(member => spanKey(member.span) === spanKey(span)));
+    const expected = new Map<string, { index: number; candidate: number }>();
+    for (const member of selected) {
+      if (!member || member.candidate === undefined) throw "invalid_review";
+      const choice = groupCandidate(member);
+      if (!choice || decisions[choice.item.index]) throw "invalid_review";
+      expected.set(spanKey(member.span), { index: choice.item.index, candidate: member.candidate });
+    }
+    suggestActive.current = true;
+    setSuggesting(true);
+    try {
+      const confirmed = await onConfirmCandidateGroup(groupId, spans, edits);
+      if (proposalScope.current !== scope) throw "review_expired";
+      // The reply must acknowledge exactly this subset and the stable
+      // candidate index of each base review row, or record nothing.
+      if (confirmed.length !== expected.size || new Set(confirmed.map(({ span }) => spanKey(span))).size !== expected.size
+        || !confirmed.every(({ span, candidate }) => typeof candidate === "number"
+          && expected.get(spanKey(span))?.candidate === candidate)) {
+        throw "integrity";
+      }
+      saveMapEdit(true);
+      const next = { ...explicitDecisions };
+      for (const { index, candidate } of expected.values()) next[index] = { action: "link", candidate };
+      setMapping(mapReanchor(mapping.filter(edit => !expected.has(spanKey(edit.span)))));
+      setAliasError(null);
+      resolve(next);
+    } finally {
+      suggestActive.current = false;
+      setSuggesting(false);
+    }
+  }
+
+  async function confirmDraftIdentityGroup(groupId: number, spans: Range[]) {
+    const scope = proposalScope.current;
+    const entry = groupAssessment.entries.find(entry => entry.group.id === groupId);
+    const target = entry?.group.draftTarget;
+    if (!onConfirmDraftIdentityGroup || busy || suggestActive.current || !scope?.open || scope.edits !== edits
+      || !target || !entry || entry.group.vetoes.length || spans.length === 0) throw "invalid_review";
+    const selected = new Set(spans.map(spanKey));
+    const eligible = new Set(entry.members.map(member => spanKey(member.span)));
+    if (selected.size !== spans.length || [...selected].some(key => {
+      const item = occurrenceBySpan.get(key);
+      return !eligible.has(key) || !item || item.category !== "person" || decisions[item.index];
+    })) throw "invalid_review";
+    suggestActive.current = true;
+    setSuggesting(true);
+    try {
+      const confirmed = await onConfirmDraftIdentityGroup(groupId, spans, edits);
+      if (proposalScope.current !== scope) throw "review_expired";
+      if (confirmed.length !== selected.size || new Set(confirmed.map(({ span }) => spanKey(span))).size !== selected.size
+        || !confirmed.every(edit => selected.has(spanKey(edit.span)) && sameDraftTarget(edit.target, target))) {
+        throw "integrity";
+      }
+      saveMapEdit(true);
+      // Do not add a regular mapping: these proofs are replayed by Rust
+      // against their original independent anchor on every preview/export.
+      setIterationProofs([...iterationProofs, ...confirmed]);
+      setIndex(undefined);
+      setAliasError(null);
     } finally {
       suggestActive.current = false;
       setSuggesting(false);
@@ -701,7 +843,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
 
   async function editMapAlias(alias: MapAlias, value?: string) {
     const key = targetKey(alias.target);
-    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key);
+    const rows = mapRows.filter(row => row.target && targetKey(row.target) === key && !provedKeys.has(row.key));
     if (!rows.length) return;
     const generation = alias.target.kind === "replacement" ? alias.target.generation + 1 : 1;
     try {
@@ -783,7 +925,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       && decisions[item.index]?.action === "exclude_false_positive");
     if (!busy && pending) {
       saveMapEdit();
-      const next = { ...decisions };
+      const next = { ...explicitDecisions };
       delete next[pending.index];
       setDecisions(next);
       return;
@@ -848,7 +990,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     ? occurrences.filter(item => decisions[item.index]).length : 0;
   const remaining = unresolved.length + unmapped + waitingForChecks;
   const showEffort = !approved && (draft.nemoProfile === "experimental_s2"
-    || Boolean(onSuggestGroupAlias && draft.groupedReview?.length));
+    || Boolean(currentGroups.length));
   const effort = showEffort ? eligibleReviewEffort(groupAssessment,
     new Set([...unresolved, ...unmappedSpans, ...unassigned].map(spanKey))) : undefined;
   const detectedCount = new Set([...draft.entities, ...pending].map(spanKey)).size;
@@ -1045,14 +1187,16 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     if (direct ? directDisabled : previewDisabled) return;
     setLocalError(null);
     const refreshed = await onApprove(edits, direct, prepared?.stamp);
-    if (refreshed) setPreparation({ edits, result: { prepared: refreshed } });
+    if (refreshed) setPreparation(previous => ({ edits, result: { prepared: refreshed },
+      dynamic: previous?.dynamic || refreshed.groupedReview !== undefined }));
   }
 
   function editIssue() {
+    if (issueAdded >= 0 || issueAutomatic || issuePending) saveMapEdit();
     if (issueAdded >= 0) setAdded(added.filter((_, index) => index !== issueAdded));
     else if (issueAutomatic) toggleAutomatic(issueAutomatic.index, false);
     else if (issuePending) {
-      const next = { ...decisions };
+      const next = { ...explicitDecisions };
       delete next[issuePending.index];
       setDecisions(next);
       jumpTo(issuePending.index);
@@ -1061,6 +1205,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function separateIssue() {
+    if (issueAdded >= 0 || issueAutomatic) saveMapEdit();
     if (issueAdded >= 0) {
       const { start, end } = added[issueAdded];
       const span = { start, end };
@@ -1478,9 +1623,12 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           </section>
           <div className="review-mapping-panel" hidden={expandedPane === "source"}>
             <IdentityMap rows={mapRows} aliases={[...mapAliases.values()]} text={draft.text}
-              proposals={onSuggestGroupAlias && draft.groupedReview ? {
-                groups: draft.groupedReview, assessment: groupAssessment, canUse: canUseGroupSpan, context: groupContext,
+              proposals={(onSuggestGroupAlias || onConfirmCandidateGroup || onConfirmDraftIdentityGroup) && currentGroups.length ? {
+                groups: currentGroups, assessment: groupAssessment, canUse: canUseGroupSpan, context: groupContext,
                 focus: span => refocusSource(spanKey(span)), prepare: suggestGroup,
+                confirmCandidate: onConfirmCandidateGroup ? confirmCandidateGroup : undefined, candidateLabel: groupCandidateLabel,
+                confirmDraftIdentity: onConfirmDraftIdentityGroup ? confirmDraftIdentityGroup : undefined, draftIdentityLabel,
+                proposalRevision: usesDynamicProposals ? prepared?.stamp : undefined,
               } : undefined}
               disabled={busy} english={language === "en"} undo={past.length > 0} redo={future.length > 0}
               onUndo={() => {
@@ -1536,7 +1684,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                   if (decision.action === "link" && !current.candidates[decision.candidate]?.compatible) return;
                   saveMapEdit();
                   setMapping(mapReanchor(mapping.filter(edit => spanKey(edit.span) !== spanKey(current))));
-                  const next = { ...decisions, [current.index]: decision };
+                  const next = { ...explicitDecisions, [current.index]: decision };
                   for (const item of sameIdentifier) next[item.index] = decision;
                   resolve(next);
                 }}
@@ -1546,7 +1694,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 onLinkAll={(id) => {
                   if (!compatible.length || current.candidates.length !== 1 || current.candidates[0].id !== id) return;
                   saveMapEdit();
-                  const next = { ...decisions };
+                  const next = { ...explicitDecisions };
                   const affectedKeys = new Set([current, ...compatible].map(spanKey));
                   setMapping(mapReanchor(mapping.filter(edit => !affectedKeys.has(spanKey(edit.span)))));
                   for (const item of [current, ...compatible]) {
@@ -1574,6 +1722,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             {replacementIssue ? <>
               {issueAdded >= 0 && added[issueAdded].category !== "sensitive_data" &&
                 <button type="button" className="button" disabled={busy} onClick={() => {
+                  saveMapEdit();
                   setAdded(added.map((item, index) => index === issueAdded
                     ? { ...item, category: "sensitive_data" } : item));
                   setMapping(mapReanchor(mapping.filter(edit => !affected(edit.span))));

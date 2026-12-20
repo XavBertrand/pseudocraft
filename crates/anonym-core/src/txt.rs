@@ -15,6 +15,8 @@ mod name_recovery;
 mod nemo_adapter;
 #[cfg(feature = "identity-diagnostics")]
 pub mod nemo_exact_group_research;
+#[cfg(all(feature = "nemo-c11", feature = "nemo-replay", feature = "identity-diagnostics"))]
+pub mod dynamic_c11;
 mod nemo_identity;
 pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
 #[cfg(feature = "identity-diagnostics")]

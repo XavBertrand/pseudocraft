@@ -11,6 +11,11 @@ export type InlineProposalActions = {
   context(span: Range): Visible;
   focus(span: Range): void;
   prepare(group: number, spans: Range[], detached: boolean, expectedAlias?: string): Promise<SuggestedReviewAlias>;
+  confirmCandidate?(group: number, spans: Range[]): Promise<void>;
+  confirmDraftIdentity?(group: number, spans: Range[]): Promise<void>;
+  draftIdentityLabel?(group: GroupedReview): string | undefined;
+  candidateLabel?(member: GroupedReview["members"][number]): string | undefined;
+  proposalRevision?: string;
   english: boolean;
 };
 type Props = InlineProposalActions & { groups: GroupedReview[]; undo?(): void };
@@ -56,7 +61,7 @@ export function InlineIdentityProposal(props: InlineProposalActions & { group: G
   return <Candidate {...props} open={open} onToggle={() => setOpen(current => !current)} inline />;
 }
 
-function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, prepare, english, open, onToggle, inline }:
+function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, prepare, confirmCandidate, confirmDraftIdentity, draftIdentityLabel, candidateLabel, english, open, onToggle, inline }:
   InlineProposalActions & { group: GroupedReview; open: boolean; onToggle(): void; inline?: boolean }) {
   const [excluded, setExcluded] = useState<string[]>([]);
   const [included, setIncluded] = useState<string[]>([]);
@@ -74,19 +79,30 @@ function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, p
   const variants = new Set(group.members.map(m => context(m.span).mention));
   const reasons = (codes: string[]) => codes.map(code => messages[code]?.[english ? 1 : 0]
     ?? tr("Indice à vérifier", "Evidence needs review")).join(" · ");
-  const eligible = !group.vetoes.length;
+  const draftIdentity = Boolean(group.draftTarget);
+  const anchored = draftIdentity || group.members.some(member => member.candidate !== undefined);
+  const targetLabels = new Set(possible.map(member => candidateLabel?.(member)));
+  const targetLabel = draftIdentity ? draftIdentityLabel?.(group) : targetLabels.size === 1 ? [...targetLabels][0] : undefined;
+  const eligible = !group.vetoes.length && (!anchored || Boolean((draftIdentity ? confirmDraftIdentity : confirmCandidate) && targetLabel));
   const actions = [
-    { rows: kept, detached: false, allowed: kept.length >= 2 },
-    { rows: detached, detached: true, allowed: !group.explicitSelection && detached.length > 0 && detached.length < group.members.length },
+    { rows: kept, detached: false, allowed: kept.length >= (draftIdentity ? 1 : 2) },
+    { rows: detached, detached: true, allowed: !anchored && !group.explicitSelection && detached.length > 0 && detached.length < group.members.length },
   ];
   async function act(rows: Range[], isDetached: boolean, previous?: string) {
     if (pending || disabled || !eligible) return;
     setError(undefined);
     setPending(true);
     try {
-      const value = await prepare(group.id, rows, isDetached, previous);
-      setAlias({ scope: rows.map(key).join(","), value });
-      if (previous !== undefined) setConfirmed(true);
+      if (anchored) {
+        const confirm = draftIdentity ? confirmDraftIdentity : confirmCandidate;
+        if (isDetached || !confirm) throw "invalid_review";
+        await confirm(group.id, rows);
+        setConfirmed(true);
+      } else {
+        const value = await prepare(group.id, rows, isDetached, previous);
+        setAlias({ scope: rows.map(key).join(","), value });
+        if (previous !== undefined) setConfirmed(true);
+      }
     } catch (cause) {
       // Only fixed codes leave this local branch; never surface raw bridge messages.
       const raw = typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "";
@@ -106,7 +122,7 @@ function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, p
   // from that exact selection and originate in the explicit button handler.
   useEffect(() => {
     const scope = kept.map(key).join(",");
-    if (group.explicitSelection || !open || !eligible || disabled || pending || error || confirmed
+    if (anchored || group.explicitSelection || !open || !eligible || disabled || pending || error || confirmed
       || kept.length < 2 || alias?.scope === scope || attempted.current.has(scope)) return;
     attempted.current.add(scope);
     void act(kept, false);
@@ -115,11 +131,13 @@ function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, p
   return <article className={inline ? "identity-inline-proposal" : "review-card"} data-identity-group={group.id}>
     <button type="button" className="button" data-group-toggle disabled={disabled || pending}
       aria-expanded={open} onClick={onToggle}>
-      {inline ? tr("Groupe à vérifier", "Review proposal") : Array.from(variants)[0]} · {group.members.length} {tr("occurrences", "occurrences")} · {variants.size} {tr("graphies", "spellings")}
+      {inline ? tr("Groupe à vérifier", "Review proposal") : Array.from(variants)[0]} · {group.members.length} {group.members.length === 1 ? "occurrence" : "occurrences"} · {variants.size} {tr("graphies", "spellings")}
     </button>
     <p>{eligible ? tr("Identité plausible, à confirmer", "Plausible identity, confirmation required")
       : tr("Identité ambiguë : traiter les occurrences séparément", "Ambiguous identity: review occurrences separately")}</p>
-    {group.explicitSelection && (open || !inline) && <p>{group.titledSurname
+    {group.explicitSelection && (open || !inline) && <p>{draftIdentity
+      ? tr("Vérifiez que chaque contexte renvoie bien à l’identité déjà confirmée.", "Check that every context refers to the confirmed identity.")
+      : group.titledSurname
       ? tr("Même patronyme et civilités compatibles ne prouvent pas le titulaire. Vérifiez les contextes avant toute sélection.",
         "A shared surname and compatible titles do not prove the holder. Check the contexts before selecting.")
       : tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
@@ -152,24 +170,25 @@ function Candidate({ group, disabled, canUse, eligibleMembers, context, focus, p
           </li>;
         })}
       </ol>
-      {group.titledSurname && group.explicitSelection && eligible && possible.length >= 2 &&
+      {(anchored || group.titledSurname) && group.explicitSelection && eligible && possible.length >= 2 &&
         <button type="button" className="button" disabled={disabled || pending} onClick={() => {
           setIncluded(possible.map(member => key(member.span)));
           setAlias(undefined); setConfirmed(false); setError(undefined);
         }}>{tr("Sélectionner toutes les occurrences vérifiées", "Select all reviewed occurrences")}</button>}
       {confirmed && <p role="status">{tr("Choix ajouté à la revue. Aucun export effectué.", "Choice staged for review. No export was made.")}</p>}
+      {anchored && targetLabel && <p>{tr("Rattacher au pseudonyme existant :", "Link to existing alias:")} <strong>{targetLabel}</strong></p>}
       {actions.filter(action => action.allowed && eligible).map(action => {
         const scope = action.rows.map(key).join(",");
         const ready = alias?.scope === scope ? alias.value : undefined;
         return <div key={String(action.detached)}>
           {ready && <p data-group-alias>{tr("Pseudonyme proposé :", "Proposed alias:")} <strong>{ready.rendered}</strong></p>}
           <button type="button" className="button" disabled={disabled || pending}
-            {...(action.detached ? { "data-group-detached": true } : ready ? { "data-group-confirm": true } : { "data-group-preview": true })}
+            {...(action.detached ? { "data-group-detached": true } : ready || anchored ? { "data-group-confirm": true } : { "data-group-preview": true })}
             onClick={() => void act(action.rows, action.detached, ready?.alias)}>
             {action.detached
               ? ready ? tr("Confirmer une autre identité pour le retrait", "Confirm a different identity for detached mentions")
                 : tr("Préparer une autre identité pour le retrait", "Prepare a different identity for detached mentions")
-              : ready ? tr("Confirmer les occurrences sélectionnées", "Confirm selected occurrences")
+              : ready || anchored ? tr("Confirmer les occurrences sélectionnées", "Confirm selected occurrences")
                 : tr("Voir le pseudonyme proposé", "Show proposed alias")}
           </button>
         </div>;

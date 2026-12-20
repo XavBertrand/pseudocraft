@@ -491,6 +491,34 @@ async fn suggest_group_alias(
 }
 
 #[tauri::command]
+async fn confirm_candidate_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::nemo_exact_group_research::CandidateGroupMember>, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.confirm_candidate_group(&selection, &token, group_id, &spans, edits)
+    }).await
+}
+
+#[tauri::command]
+async fn confirm_draft_identity_group(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    group_id: usize,
+    spans: Vec<anonym_core::txt::ByteSpan>,
+    edits: workspace::ReviewEdits,
+) -> Result<Vec<anonym_core::txt::MappingEdit>, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.confirm_draft_identity_group(&selection, &token, group_id, &spans, edits)
+    }).await
+}
+
+#[tauri::command]
 async fn suggest_mapping_alias(
     app: AppHandle,
     selection: Selection,
@@ -1006,6 +1034,8 @@ pub fn run() {
             reopen_case_mappings,
             suggest_mapping_alias,
             suggest_group_alias,
+            confirm_candidate_group,
+            confirm_draft_identity_group,
             import_document::pick_document,
             import_document::cancel_document_import,
             get_ocr_preview_page,

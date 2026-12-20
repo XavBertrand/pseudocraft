@@ -151,6 +151,10 @@ export async function connectBackend(): Promise<BackendConnection> {
           },
           suggestGroupAlias: (selection, token, groupId, spans, detached, currentAliases, expectedAlias) =>
             invoke("suggest_group_alias", { selection, token, groupId, spans, detached, currentAliases, expectedAlias }),
+          confirmCandidateGroup: (selection, token, groupId, spans, edits) =>
+            invoke("confirm_candidate_group", { selection, token, groupId, spans, edits }),
+          confirmDraftIdentityGroup: (selection, token, groupId, spans, edits) =>
+            invoke("confirm_draft_identity_group", { selection, token, groupId, spans, edits }),
           suggestMappingAlias: (selection, token, span, category, currentAliases) =>
             invoke("suggest_mapping_alias", { selection, token, span, category, currentAliases }),
           prepareReview: (selection, token, edits) => invoke("approve_txt_review", { selection, token, edits, prepareOnly: true }),

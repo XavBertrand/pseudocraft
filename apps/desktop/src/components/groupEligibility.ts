@@ -43,7 +43,7 @@ export function groupEligibility(groups: readonly GroupedReview[],
       // A repeated span cannot outweigh an ineligible copy.
       if (sameSpan.every(({ reasons }) => !reasons.size)) eligible.set(key, sameSpan[0].member);
     }
-    const actionable = eligible.size >= 2;
+    const actionable = eligible.size >= (group.draftTarget ? 1 : 2);
     for (const [key, sameSpan] of candidates) {
       const combined = membersBySpan.get(key) ?? new Set<string>();
       for (const { reasons } of sameSpan) for (const reason of reasons) combined.add(reason);
