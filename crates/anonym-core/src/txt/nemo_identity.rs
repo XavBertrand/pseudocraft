@@ -178,48 +178,114 @@ enum FamilyField {
     Mother,
     Son,
     Daughter,
+    Brother,
+    Sister,
 }
 
-fn family_field(text: &str, phrase_start: usize) -> Option<FamilyField> {
-    let prefix = &text[..phrase_start];
-    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(96));
-    let recent = &prefix[start..];
-    let line = match recent.rsplit_once(['\r', '\n']) {
-        Some((_, line)) => line,
-        None if start == 0 => recent,
-        None => return None,
-    };
-    let heading = line.trim_end_matches(horizontal).strip_suffix(':')?;
-    match canonical(heading.trim_matches(horizontal)).as_str() {
-        "père" | "le père" | "père de l'enfant" => Some(FamilyField::Father),
-        "mère" | "la mère" | "mère de l'enfant" => Some(FamilyField::Mother),
-        "fils" | "le fils" => Some(FamilyField::Son),
-        "fille" | "la fille" => Some(FamilyField::Daughter),
-        _ => None,
+impl FamilyField {
+    fn parse(value: &str) -> Option<Self> {
+        match canonical(value).as_str() {
+            "père" | "le père" | "père de l'enfant" => Some(Self::Father),
+            "mère" | "la mère" | "mère de l'enfant" => Some(Self::Mother),
+            "fils" | "le fils" => Some(Self::Son),
+            "fille" | "la fille" => Some(Self::Daughter),
+            "frère" | "le frère" => Some(Self::Brother),
+            "sœur" | "soeur" | "la sœur" | "la soeur" => Some(Self::Sister),
+            _ => None,
+        }
     }
 }
 
-// A possessive immediately attached to this short mention is a
-// relation with an unresolved reference, not a document-wide role fact.
-fn unresolved_family_possessor(text: &str, phrase_start: usize) -> bool {
-    let prefix = &text[..phrase_start];
-    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(96));
-    let recent = &prefix[start..];
-    let line = recent.rsplit(['\r', '\n']).next().unwrap_or_default();
-    let Some(phrase) = line.trim_end_matches(horizontal).strip_suffix(',') else {
-        return false;
+#[derive(Clone, Copy)]
+enum LocalFamilyRole {
+    Written(FamilyField),
+    // A reference without known possessor, or an adjacent line whose
+    // structure is insufficient for automatic attribution.
+    Unresolved,
+}
+
+fn family_heading(line: &str) -> Option<FamilyField> {
+    let line = line.trim_end_matches(horizontal).strip_suffix(':')?;
+    let field = line
+        .rsplit([';', '|', ','])
+        .next()?
+        .trim_matches(horizontal);
+    let field = match field.chars().next() {
+        Some(bullet @ ('-' | '–' | '—' | '•')) => {
+            let rest = &field[bullet.len_utf8()..];
+            if !rest.starts_with(horizontal) {
+                return None;
+            }
+            rest.trim_start_matches(horizontal)
+        }
+        _ => field,
     };
+    FamilyField::parse(field)
+}
+
+fn has_implicit_family_reference(line: &str) -> bool {
+    let phrase = line.trim_end_matches(horizontal);
+    let phrase = phrase.strip_suffix([',', ':']).unwrap_or(phrase);
     let mut words = phrase.rsplit(horizontal).filter(|word| !word.is_empty());
-    let Some(role) = words.next().map(canonical) else {
+    if words.next().and_then(FamilyField::parse).is_none() {
         return false;
-    };
+    }
     let Some(possessor) = words.next().map(canonical) else {
         return false;
     };
+    matches!(possessor.as_str(), "son" | "sa" | "leur")
+}
+
+fn local_family_role(text: &str, phrase_start: usize) -> Option<LocalFamilyRole> {
+    let prefix = &text[..phrase_start];
+    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(160));
+    let recent = &prefix[start..];
+    let (previous, line) = match recent.rfind(['\r', '\n']) {
+        Some(offset) => recent.split_at(offset + 1),
+        None if start == 0 => ("", recent),
+        None => {
+            // We cannot identify a standalone heading from a truncated line,
+            // but an immediate bounded possessive remains a local warning.
+            return has_implicit_family_reference(recent).then_some(LocalFamilyRole::Unresolved);
+        }
+    };
+    if has_implicit_family_reference(line) {
+        return Some(LocalFamilyRole::Unresolved);
+    }
+    if let Some(role) = family_heading(line) {
+        return Some(LocalFamilyRole::Written(role));
+    }
+    if line.trim_matches(horizontal).is_empty() {
+        let previous = previous
+            .strip_suffix("\r\n")
+            .or_else(|| previous.strip_suffix(['\r', '\n']))?;
+        let (before, previous_line) = previous
+            .rsplit_once(['\r', '\n'])
+            .map_or(("", previous), |(before, line)| (before, line));
+        // With only a suffix of the previous line available, do not treat it
+        // as a structural heading. A wrapped title is never positive proof.
+        if (start == 0 || !before.is_empty())
+            && (family_heading(previous_line).is_some()
+                || has_implicit_family_reference(previous_line))
+        {
+            return Some(LocalFamilyRole::Unresolved);
+        }
+    }
+    None
+}
+
+fn family_field(text: &str, phrase_start: usize) -> Option<FamilyField> {
+    match local_family_role(text, phrase_start)? {
+        LocalFamilyRole::Written(role) => Some(role),
+        LocalFamilyRole::Unresolved => None,
+    }
+}
+
+fn unresolved_local_family_role(text: &str, phrase_start: usize) -> bool {
     matches!(
-        role.as_str(),
-        "père" | "mère" | "fils" | "fille" | "frère" | "sœur"
-    ) && matches!(possessor.as_str(), "son" | "sa" | "leur")
+        local_family_role(text, phrase_start),
+        Some(LocalFamilyRole::Unresolved)
+    )
 }
 
 // Only standalone explicit headings open a family frame. Heading byte
@@ -399,7 +465,7 @@ impl FamilyOwners {
     ) -> (FamilyCompatibility, Option<&str>) {
         let key = component_key(spelling);
         let role = family_field(text, title_start);
-        let unresolved_possessor = unresolved_family_possessor(text, title_start);
+        let unresolved_possessor = unresolved_local_family_role(text, title_start);
         let frame = self.frame_at(title_start);
         let mut evidence = FamilyCompatibility {
             explicit_civil_title: title.is_some(),
@@ -911,7 +977,7 @@ pub(super) fn assign_established_people(
                     (legacy_owner, None)
                 }
             } else if form == Form::Surname
-                && (local_role.is_some() || unresolved_family_possessor(text, *title_start))
+                && (local_role.is_some() || unresolved_local_family_role(text, *title_start))
             {
                 // A short explicit relation without documentary proof (or
                 // with a historical competitor) cannot use the legacy path.
@@ -1496,6 +1562,42 @@ mod tests {
             assert_eq!(proof.family_role_indeterminate, index == 1);
             assert!(!proof.nominal_component_conflict);
         }
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn bounded_family_role_grammar_covers_lists_possessives_lf_crlf_and_multiple_fields() {
+        for before in [
+            "Son fils : M. ",
+            "Son fils M. ",
+            "Sa mère : M. ",
+            "- Fils : M. ",
+            "Fils :\nM. ",
+            "Fils :\r\nM. ",
+            "Son fils :\r\nM. ",
+            "Père : premier intervenant; Fils : M. ",
+            "Frère : M. ",
+        ] {
+            let mut fixture = Fixture::default();
+            fixture.push("Père : Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+            fixture.push(before, "Varmont", " téléphone.\r\n", "last_name");
+            fixture.push("M. ", "Varmont", " répond.\r\n", "person_name");
+            let (mut session, report) = fixture.inspect();
+            assert_eq!(count_automatic(&report), 2, "{before:?}");
+            assert_eq!(report.identifier_reviews().len(), 1, "{before:?}");
+            assert_round_trip(&fixture, &mut session, report);
+        }
+    }
+
+    #[test]
+    fn structured_sibling_role_can_corroborate_only_with_a_matching_local_anchor() {
+        let mut fixture = Fixture::default();
+        fixture.push("Frère : Monsieur ", "Abel Varmont", ".\n", "person_name");
+        fixture.push("- Frère : M. ", "Varmont", ".\n", "last_name");
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 2);
+        assert!(report.identifier_reviews().is_empty());
+        assert_eq!(report.family_attribution_proofs().len(), 1);
         assert_round_trip(&fixture, &mut session, report);
     }
 
