@@ -123,7 +123,8 @@ pub fn exact_person_groups_in_prepared_review(
     // Distinct full-name anchors sharing a surname make short occurrences
     // ambiguous even if the same civil title happens to be used. Do not rank
     // family members by distance, frequency or model score.
-    let mut owners = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut owners = BTreeMap::<String, BTreeMap<String, Vec<ByteSpan>>>::new();
+    let mut contradicted_anchors = BTreeSet::new();
     for item in pending
         .iter()
         .chain(&report.entities)
@@ -137,10 +138,28 @@ pub fn exact_person_groups_in_prepared_review(
             && bounded_full_name(spelling)
             && let Some(parts) = person_name(spelling)
         {
+            let surname = surname_key(parts.surname);
+            if contradictions.contains(&item.span) {
+                contradicted_anchors.insert(surname.clone());
+            }
             owners
-                .entry(surname_key(parts.surname))
+                .entry(surname)
                 .or_default()
-                .insert(surname_key(spelling));
+                .entry(surname_key(spelling))
+                .or_default()
+                .push(item.span);
+        }
+    }
+    for (surname, by_spelling) in &mut owners {
+        for spans in by_spelling.values_mut() {
+            spans.sort_unstable();
+            spans.dedup();
+            if spans.windows(2).any(|p| {
+                coordinated_mentions(text, p[0], p[1])
+                    || directly_asserts_distinctness(text, p[0], with_local_title(text, p[1]))
+            }) {
+                contradicted_anchors.insert(surname.clone());
+            }
         }
     }
     #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -258,15 +277,10 @@ pub fn exact_person_groups_in_prepared_review(
             {
                 vetoes.push(CompetingDecision);
             }
-            if members.windows(2).any(|p| {
-                text.get(p[0].span.end..with_local_title(text, p[1].span).start)
-                    .is_some_and(|gap| {
-                        matches!(
-                            canonical(gap.trim()).as_str(),
-                            "et" | "ou" | "&" | "," | ";"
-                        )
-                    })
-            }) {
+            if members
+                .windows(2)
+                .any(|p| coordinated_mentions(text, p[0].span, p[1].span))
+            {
                 vetoes.push(ExplicitCoordination);
             }
             if members.windows(2).any(|p| {
@@ -290,7 +304,10 @@ pub fn exact_person_groups_in_prepared_review(
             {
                 vetoes.push(TooFewEligible);
             }
-            if titled_surname && owners.get(&spelling).is_some_and(|known| known.len() > 1) {
+            if titled_surname
+                && (owners.get(&spelling).is_some_and(|known| known.len() > 1)
+                    || contradicted_anchors.contains(&spelling))
+            {
                 vetoes.push(CompetingSurnameOwners);
             }
             ExactPersonGroup {
@@ -398,6 +415,16 @@ fn with_local_title(text: &str, span: ByteSpan) -> ByteSpan {
     } else {
         span
     }
+}
+
+fn coordinated_mentions(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
+    text.get(left.end..with_local_title(text, right).start)
+        .is_some_and(|gap| {
+            matches!(
+                canonical(gap.trim()).as_str(),
+                "et" | "ou" | "&" | "," | ";"
+            )
+        })
 }
 
 pub(super) fn directly_asserts_distinctness(text: &str, left: ByteSpan, right: ByteSpan) -> bool {
@@ -691,7 +718,7 @@ mod tests {
     #[test]
     fn explicitly_typed_surname_next_to_a_separate_title_is_the_same_proposal() {
         let source = "Mme Le Gall signe. Madame\u{00a0}Le\u{202f}Gall écrit.";
-        let session = TxtSession::with_seed([42; 32]);
+        let mut session = TxtSession::with_seed([42; 32]);
         let report = repeated_replay(
             source,
             &[
@@ -709,6 +736,21 @@ mod tests {
         };
         assert!(group.titled_surname && group.vetoes.is_empty());
         assert_eq!(group.members.len(), 2);
+        let selected: Vec<_> = group.members.iter().map(|member| member.span).collect();
+        let exported = confirm_exact_person_group(
+            &mut session,
+            source.as_bytes(),
+            &report,
+            group,
+            &selected,
+            &[None, None],
+        )
+        .unwrap();
+        let rendered = std::str::from_utf8(&exported.bytes).unwrap();
+        assert_eq!(
+            exported.restore(rendered).plain_text.as_bytes(),
+            source.as_bytes()
+        );
     }
 
     #[test]
@@ -781,5 +823,27 @@ mod tests {
                 .expect("short surname proposal");
             assert!(short.vetoes.contains(&veto), "{:?}", short.vetoes);
         }
+    }
+
+    #[test]
+    fn contradictory_full_anchors_veto_short_proposal_even_with_identical_graphy() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "Mme Élodie Varnel et Madame Élodie Varnel signent. Mme Varnel s’exprime. Madame Varnel écrit.";
+        let report = repeated_replay(
+            source,
+            &[
+                ("Élodie Varnel", "person_name"),
+                ("Mme Varnel", "person_name"),
+                ("Madame Varnel", "person_name"),
+            ],
+            &session,
+        );
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let short = groups.iter().find(|g| g.titled_surname).unwrap();
+        assert!(
+            short
+                .vetoes
+                .contains(&ExactPersonGroupVeto::CompetingSurnameOwners)
+        );
     }
 }
