@@ -34,6 +34,10 @@ pub enum ReviewReason {
     IdentityConflict,
 }
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityCandidate {
@@ -42,6 +46,9 @@ pub struct IdentityCandidate {
     pub pseudonym: String,
     pub saved: bool,
     pub compatible: bool,
+    /// A plausible documentary option is not authority for repeated forms.
+    #[serde(skip_serializing_if = "is_false")]
+    pub individual_only: bool,
     #[serde(skip)]
     pub(super) identity: Identity,
 }

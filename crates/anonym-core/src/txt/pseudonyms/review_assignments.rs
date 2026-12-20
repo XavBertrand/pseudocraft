@@ -5,10 +5,11 @@ use super::{
     separate_owner, set_date_shift, surname,
 };
 use crate::txt::{
-    DetectionSource, IdentityCandidate, NemoDisposition, PendingReview, ReviewPlan, ReviewProposal,
-    ReviewReason,
+    DetectionSource, IdentityCandidate, PendingReview, ReviewPlan, ReviewProposal, ReviewReason,
     identity::{following_legal_form, person_name, preceding_legal_form},
-    nemo_identity::{DocumentNominalEvidence, FamilyOwners, unresolved_given_family_context},
+    nemo_identity::{
+        DocumentNominalEvidence, FamilyOwners, product_name_rows, unresolved_given_family_context,
+    },
     nominal_context::title_before,
     protected::ProtectedRanges,
     review::{IdentityChoice, identity_category},
@@ -165,23 +166,12 @@ impl TxtSession {
             == Some(crate::inference::NemoProfile::ExperimentalS2)
             && report.nemo_llm_enabled == Some(false))
         .then(|| DocumentNominalEvidence::from_report(text, report));
-        let product_roles: BTreeMap<_, _> = report
-            .nemo_product_observations
-            .iter()
-            .filter(|row| {
-                row.disposition == NemoDisposition::ReviewRequired
-                    && row.mapped_category == Some(Category::Person)
-                    && matches!(
-                        row.raw.label.as_str(),
-                        "person_name" | "first_name" | "last_name"
-                    )
-            })
-            .map(|row| ((row.raw.start, row.raw.end), row.raw.label.as_str()))
-            .collect();
+        let has_c11_pool = report.c11_functional_nominal().is_available();
+        let product_roles = product_name_rows(text, report);
         let typed_surnames = product_roles
             .iter()
-            .filter(|(_, l)| **l == "last_name")
-            .map(|(&(start, end), _)| crate::txt::ByteSpan { start, end })
+            .filter(|(_, (_, _, label))| *label == "last_name")
+            .map(|(span, _)| *span)
             .collect();
         let family = FamilyOwners::build(text, report, &BTreeMap::new(), &typed_surnames);
         let protected = ProtectedRanges::find(text);
@@ -270,8 +260,22 @@ impl TxtSession {
                         {
                             return None;
                         }
-                        let label = product_roles.get(&(item.span.start, item.span.end))?;
+                        let (ordinary, _, label) = product_roles.get(&item.span)?;
                         let form = document.component_role_for_review(text, item.span, label)?;
+                        let title = title_before(text, item.span.start);
+                        let (gender, title_start) = title.map_or(
+                            (None, item.span.start), |title| (title.gender, title.span[0]),
+                        );
+                        let individual_only = has_c11_pool && (!*ordinary
+                            || document.component_role(text, item.span, label) != Some(form));
+                        if !*ordinary && (!has_c11_pool || form != Form::Surname || gender.is_none()
+                            || !family.assess(text, surface, gender, title_start).0
+                                .blocks_collective_surname_confirmation())
+                        {
+                            // Existing confirmable groups from a simple
+                            // title partition take priority over new options.
+                            return None;
+                        }
                         let owners: BTreeSet<_> = document.established_component_owners(form, surface).collect();
                         let key = canonical(surface);
                         // Do not mistake a new document for the entire history.
@@ -283,12 +287,10 @@ impl TxtSession {
                         }) {
                             return None;
                         }
-                        let title = title_before(text, item.span.start);
                         let candidates = owners.into_iter().filter_map(|owner| {
                             if form == Form::Surname
                                 && !family.candidate_owner_compatibility(
-                                    text, surface, title.and_then(|title| title.gender),
-                                    title.map_or(item.span.start, |title| title.span[0]), owner,
+                                    text, surface, gender, title_start, owner,
                                 )
                             {
                                 return None;
@@ -296,10 +298,15 @@ impl TxtSession {
                             let identity = Identity { canonical: owner.to_owned(), form };
                             (!staged.identity_conflict(item.category, surface, &identity)).then_some(identity)
                         });
-                        Some(candidates.collect::<Vec<_>>())
+                        Some((candidates.collect::<Vec<_>>(), individual_only))
                     });
-                    for identity in documentary_claims.into_iter().flatten() {
-                        claims.insert(identity.canonical, identity.form);
+                    let (options, individual_only) = documentary_claims.unwrap_or_default();
+                    let mut individual_owners = BTreeSet::new();
+                    for id in options {
+                        if individual_only {
+                            individual_owners.insert(id.canonical.clone());
+                        }
+                        claims.insert(id.canonical, id.form);
                     }
                     for (owner, form) in claims {
                         let owner_key = (item.category, owner.clone());
@@ -362,6 +369,7 @@ impl TxtSession {
                             pseudonym: base.clone(),
                             saved: prior.names.contains_key(&owner_key),
                             compatible: !separate_owner(&owner) && !conflicts.contains(&item.span),
+                            individual_only: individual_owners.contains(&owner),
                             identity: Identity {
                                 canonical: owner,
                                 form,

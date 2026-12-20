@@ -354,7 +354,8 @@ pub(super) fn detail(
                         "candidate_index": index,
                         "candidate_id": c.id,
                         "saved": c.saved,
-                        "compatible": c.compatible
+                        "compatible": c.compatible,
+                        "individual_only": c.individual_only
                     })
                 })
                 .collect();

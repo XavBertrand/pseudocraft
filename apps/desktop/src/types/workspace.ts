@@ -113,6 +113,7 @@ export interface IdentityCandidate {
   pseudonym: string;
   saved: boolean;
   compatible: boolean;
+  individualOnly?: boolean;
 }
 
 export interface PendingOccurrence extends ManualSpan {

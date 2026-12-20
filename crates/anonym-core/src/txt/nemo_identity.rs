@@ -186,6 +186,16 @@ pub struct FamilyCompatibility {
     pub anchor_conflict: bool,
 }
 
+impl FamilyCompatibility {
+    pub(super) fn blocks_collective_surname_confirmation(self) -> bool {
+        self.anchor_conflict
+            || self.nominal_component_conflict
+            || self.compatible > 1
+            || (self.indeterminate != 0
+                && self.compatible + self.incompatible + self.indeterminate > 1)
+    }
+}
+
 /// A positive edge actually used for a shared-surname automatic assignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -635,7 +645,10 @@ impl FamilyOwners {
 
 type ProductNameRows<'a> = BTreeMap<ByteSpan, (bool, ByteSpan, &'a str)>;
 
-fn product_name_rows<'a>(text: &str, report: &'a DetectionReport) -> ProductNameRows<'a> {
+pub(super) fn product_name_rows<'a>(
+    text: &str,
+    report: &'a DetectionReport,
+) -> ProductNameRows<'a> {
     report
         .nemo_product_observations
         .iter()
@@ -764,7 +777,19 @@ impl<'a> DocumentNominalEvidence<'a> {
         self.documented_roles.contains(&key) || self.uncertain_document_roles.contains(&key)
     }
 
+    /// Two assigned full-name anchors really use this spelling in different
+    /// roles. A plausible parse or middle component is not a second anchor.
     pub(super) fn has_strong_conflict(&self, surface: &str) -> bool {
+        self.established_component_owners(Form::Given, surface)
+            .next()
+            .is_some()
+            && self
+                .established_component_owners(Form::Surname, surface)
+                .next()
+                .is_some()
+    }
+
+    pub(super) fn has_possible_role_conflict(&self, surface: &str) -> bool {
         let spelling = component_key(surface);
         self.has_role(Form::Given, &spelling) && self.has_role(Form::Surname, &spelling)
     }
@@ -789,31 +814,83 @@ impl<'a> DocumentNominalEvidence<'a> {
             .as_deref()
     }
 
-    /// A named local field can scope a candidate role even when the same
-    /// spelling is used in both roles elsewhere. Do not feed this override
-    /// into automatic attribution or create an owner from the field itself.
+    fn explicit_component_role(&self, text: &str, span: ByteSpan) -> Option<Form> {
+        let surface = span.slice(text).ok()?;
+        let (title, title_start, wrapped) = short_or_full_title(text, span);
+        if wrapped {
+            return None;
+        }
+        let form = structured_component_form(text, title_start)?;
+        match form {
+            Form::Given
+                if title.is_none()
+                    && surface.starts_with(char::is_uppercase)
+                    && name_component(surface) =>
+            {
+                Some(form)
+            }
+            Form::Surname if bounded_surname(surface) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// The proof of the local role may resolve an *unconfirmed* different
+    /// parse, but not a second established role. Holder rules are independent.
+    fn component_role_for_automatic(
+        &self,
+        text: &str,
+        span: ByteSpan,
+        model_label: &str,
+    ) -> Option<Form> {
+        self.component_role(text, span, model_label).or_else(|| {
+            if self.native.is_none()
+                || !matches!(model_label, "person_name" | "first_name" | "last_name")
+            {
+                return None;
+            }
+            let surface = span.slice(text).ok()?;
+            if !self.has_possible_role_conflict(surface) || self.has_strong_conflict(surface) {
+                return None;
+            }
+            let form = self.explicit_component_role(text, span)?;
+            // For an automatic override, require the entire explicit value
+            // on this line. Do not treat a clipped field / adjacent token as
+            // documentary proof.
+            let tail = text.get(span.end..)?.split(['\r', '\n']).next()?;
+            if !tail.trim_matches(horizontal).is_empty() {
+                return None;
+            }
+            self.unique_owner(form, &component_key(surface))
+                .map(|_| form)
+        })
+    }
+
+    /// Review options can use a plausible local role. A title alone never
+    /// promotes an alias automatically, and a field cannot create an owner.
     pub(super) fn component_role_for_review(
         &self,
         text: &str,
         span: ByteSpan,
         model_label: &str,
     ) -> Option<Form> {
-        if matches!(model_label, "person_name" | "first_name" | "last_name") {
-            let surface = span.slice(text).ok()?;
-            let (title, title_start, wrapped) = short_or_full_title(text, span);
-            if !wrapped && let Some(form) = structured_component_form(text, title_start) {
-                return match form {
-                    Form::Given
-                        if title.is_none()
-                            && surface.starts_with(char::is_uppercase)
-                            && name_component(surface) =>
-                    {
-                        Some(form)
-                    }
-                    Form::Surname if bounded_surname(surface) => Some(form),
-                    _ => None,
-                };
-            }
+        if !matches!(model_label, "person_name" | "first_name" | "last_name") {
+            return None;
+        }
+        let surface = span.slice(text).ok()?;
+        let (title, title_start, wrapped) = short_or_full_title(text, span);
+        if !wrapped && structured_component_form(text, title_start).is_some() {
+            return self.explicit_component_role(text, span);
+        }
+        if self.native.is_some() && title.is_some() && self.has_possible_role_conflict(surface) {
+            // A title + credible surname shape can recover a local review
+            // option even if the spelling is a first name elsewhere.
+            // Family, actual candidate titles and dictionary still veto it.
+            return (bounded_surname(surface)
+                && self
+                    .established_component_owners(Form::Surname, surface)
+                    .next()
+                    .is_some())
+            .then_some(Form::Surname);
         }
         self.component_role(text, span, model_label)
     }
@@ -834,7 +911,7 @@ impl<'a> DocumentNominalEvidence<'a> {
         let given_shape = surface.starts_with(char::is_uppercase) && name_component(surface);
         let surname_shape = bounded_surname(surface);
         let spelling = component_key(surface);
-        if self.has_strong_conflict(surface) {
+        if self.has_possible_role_conflict(surface) {
             return None;
         }
         let (title, _, _) = short_or_full_title(text, span);
@@ -1091,7 +1168,7 @@ pub(super) fn assign_established_people(
             continue;
         };
         let (title, title_start, wrapped) = short_or_full_title(text, item.span);
-        let Some(form) = components.component_role(text, item.span, label) else {
+        let Some(form) = components.component_role_for_automatic(text, item.span, label) else {
             continue;
         };
         // A written role is a local veto, never an automatic grant. Its
@@ -1319,6 +1396,57 @@ mod tests {
                 .unwrap();
             (session, report)
         }
+    }
+
+    fn inspect_with_c11_pool(fixture: &Fixture) -> (TxtSession, DetectionReport) {
+        use crate::inference::nominal_evidence::{NominalEvidence, NominalHypothesis, NominalRole};
+        struct ReplayC11(Replay, NominalEvidence);
+        impl InferenceEngine for ReplayC11 {
+            fn infer(
+                &mut self,
+                input: InferenceInput<'_>,
+            ) -> Result<Vec<EntitySpan>, InferenceError> {
+                self.0.infer(input)
+            }
+            fn final_nemo_entities(
+                &mut self,
+                source: &str,
+            ) -> Result<Option<NemoOutput>, InferenceError> {
+                self.0.final_nemo_entities(source)
+            }
+            fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+                std::mem::take(&mut self.1)
+            }
+        }
+        let pool = NominalEvidence::from_source(
+            &fixture.text,
+            fixture.rows.iter().map(|row| NominalHypothesis {
+                start: row.start,
+                end: row.end,
+                role: match row.label.as_str() {
+                    "first_name" => NominalRole::FirstName,
+                    "last_name" => NominalRole::LastName,
+                    _ => NominalRole::Person,
+                },
+                score: row.score.unwrap() as f32,
+            }),
+        )
+        .unwrap();
+        let mut engine = ReplayC11(
+            Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                entities: fixture.rows.clone(),
+                evidence: Default::default(),
+            })),
+            pool,
+        );
+        let session = TxtSession::with_seed([42; 32]);
+        let report = session
+            .detect(fixture.text.as_bytes(), &mut engine)
+            .unwrap();
+        assert!(report.c11_functional_nominal().is_available());
+        (session, report)
     }
 
     struct Replay(Option<NemoOutput>);
@@ -2114,6 +2242,109 @@ mod tests {
         assert_eq!(
             index.component_role_for_review(&fixture.text, pending[2].span, "person_name"),
             None
+        );
+    }
+
+    #[test]
+    fn exact_written_given_field_resolves_a_plausible_but_unconfirmed_opposite_role() {
+        let mut fixture = Fixture::default();
+        fixture.push("Mme ", "Claire Varmont", ".\n", "person_name");
+        fixture.push("", "Aline Claire", ".\n", "person_name");
+        fixture.push("Prénom : ", "Claire", "\r\n", "last_name");
+        fixture.push("", "Claire", " parle.\n", "person_name");
+        let written = super::ByteSpan {
+            start: fixture.rows[2].start,
+            end: fixture.rows[2].end,
+        };
+        let ambiguous = super::ByteSpan {
+            start: fixture.rows[3].start,
+            end: fixture.rows[3].end,
+        };
+        let (mut session, report) = inspect_with_c11_pool(&fixture);
+        let (_, without_c11_pool) = fixture.inspect();
+        assert!(
+            without_c11_pool
+                .identifier_reviews()
+                .iter()
+                .any(|row| row.span == written)
+        );
+        let resolved = report
+            .entities
+            .iter()
+            .find(|row| row.span == written)
+            .expect("an exact documented role with an established owner");
+        assert!(resolved.identity.as_ref().is_some_and(|id|
+            id.form == super::Form::Given && id.canonical == "claire varmont"
+        ));
+        assert!(
+            report
+                .identifier_reviews()
+                .iter()
+                .any(|row| row.span == ambiguous)
+        );
+        let index = super::DocumentNominalEvidence::from_report(&fixture.text, &report);
+        assert!(index.has_possible_role_conflict("Claire"));
+        assert!(!index.has_strong_conflict("Claire"));
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn title_geometry_and_competing_roles_offer_only_a_local_review_candidate() {
+        let mut fixture = Fixture::default();
+        fixture.push("M. ", "Abel Varmont", ".\r\n", "person_name");
+        fixture.push("Mme ", "Léonie Varmont", ".\r\n", "person_name");
+        fixture.push("M. ", "Varmont Dorval", ".\r\n", "person_name");
+        fixture.push("", "Monsieur Varmont", " téléphone.\r\n", "person_name");
+        fixture.push("M. ", "Varmont", " s’exprime.\r\n", "last_name");
+        fixture.push("Fils : M. ", "Varmont", " a téléphoné.\r\n", "last_name");
+        let (mut session, mut report) = inspect_with_c11_pool(&fixture);
+        let (legacy, mut report_without_c11) = fixture.inspect();
+        let legacy_plan = legacy
+            .prepare_review(fixture.text.as_bytes(), &mut report_without_c11)
+            .unwrap();
+        assert!(
+            legacy_plan
+                .pending
+                .iter()
+                .all(|row| row.candidates.is_empty())
+        );
+        assert_eq!(count_automatic(&report), 3);
+        assert_eq!(report.identifier_reviews().len(), 3);
+        let plan = session
+            .prepare_review(fixture.text.as_bytes(), &mut report)
+            .unwrap();
+        for row in &plan.pending[..2] {
+            assert_eq!(row.span.slice(&fixture.text).unwrap(), "Varmont");
+            assert_eq!(row.candidates.len(), 1);
+            let option = &row.candidates[0];
+            assert_eq!(option.original, "Abel Varmont");
+            assert!(option.compatible);
+            assert!(option.individual_only);
+        }
+        assert!(plan.pending[2].candidates.is_empty());
+        assert!(matches!(
+            session.rewrite(fixture.text.as_bytes(), report.clone()),
+            Err(crate::txt::TxtError::ReviewRequired)
+        ));
+        let before = report.clone();
+        report
+            .resolve_export_review(
+                fixture.text.as_bytes(),
+                &plan,
+                &[
+                    ReviewDecision::Link { candidate: 0 },
+                    ReviewDecision::Mask,
+                    ReviewDecision::Mask,
+                ],
+                &before,
+            )
+            .unwrap();
+        let output = session.rewrite(fixture.text.as_bytes(), report).unwrap();
+        let rendered = std::str::from_utf8(&output.bytes).unwrap();
+        assert!(rendered.contains("Monsieur "));
+        assert_eq!(
+            output.restore(rendered).plain_text.as_bytes(),
+            fixture.text.as_bytes()
         );
     }
 

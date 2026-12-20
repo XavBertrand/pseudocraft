@@ -10,6 +10,7 @@ pub(super) struct ReviewCounts<'a> {
     pending_rows_by_review_reason: BTreeMap<&'static str, usize>,
     pending_rows_by_candidate_count: BTreeMap<usize, usize>,
     distinct_candidate_owner_options_in_plan: usize,
+    pending_rows_with_an_individual_only_candidate: usize,
     groups_after_rust_vetoes: usize,
     distinct_members_after_rust_vetoes: usize,
     distinct_excluded_members_of_rust_proposals: usize,
@@ -55,6 +56,7 @@ pub(super) fn counts<'a>(
     let mut reasons = BTreeMap::new();
     let mut candidates = BTreeMap::new();
     let mut owners = BTreeSet::new();
+    let mut individual_candidate_rows = 0;
     for item in &plan.pending {
         let reason = match item.reason {
             ReviewReason::Identifier => "identifier",
@@ -64,6 +66,7 @@ pub(super) fn counts<'a>(
         *reasons.entry(reason).or_default() += 1;
         *candidates.entry(item.candidates.len()).or_default() += 1;
         owners.extend(item.candidates.iter().map(|candidate| candidate.id));
+        individual_candidate_rows += usize::from(item.candidates.iter().any(|c| c.individual_only));
     }
     let mut status = BTreeMap::new();
     let mut vetoes = BTreeMap::new();
@@ -104,6 +107,7 @@ pub(super) fn counts<'a>(
         pending_rows_by_review_reason: reasons,
         pending_rows_by_candidate_count: candidates,
         distinct_candidate_owner_options_in_plan: owners.len(),
+        pending_rows_with_an_individual_only_candidate: individual_candidate_rows,
         groups_after_rust_vetoes: groups_after,
         distinct_members_after_rust_vetoes: eligible.len(),
         distinct_excluded_members_of_rust_proposals: proposed.len() - eligible.len(),

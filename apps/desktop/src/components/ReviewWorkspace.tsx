@@ -124,12 +124,13 @@ function identifierGroup(item: Occurrence) {
 }
 
 function matchingPassages(current: Occurrence, occurrences: Occurrence[], decisions: Record<number, ReviewDecision>) {
-  if (current.candidates.length !== 1 || !current.candidates[0].compatible) return [];
+  if (current.candidates.length !== 1 || !current.candidates[0].compatible
+    || current.candidates[0].individualOnly) return [];
   return occurrences.filter((item) =>
     item.index !== current.index && !decisions[item.index] && item.reason === current.reason
       && item.category === current.category && item.value === current.value
       && item.candidates.length === current.candidates.length
-      && item.candidates.every((candidate, i) => candidate.compatible && candidate.id === current.candidates[i].id));
+      && item.candidates.every((candidate, i) => candidate.compatible && !candidate.individualOnly && candidate.id === current.candidates[i].id));
 }
 
 function ReviewError({ text }: { text: string | null }) {
@@ -315,6 +316,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const neutralEligible = unresolved.filter(item => item.canMaskAmbiguousPerson === true);
   const current = occurrences.find((item) => item.index === index);
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
+  const reviewLocalChoices = Boolean(current && (current.candidates.length > 1
+    || current.candidates.some(candidate => candidate.individualOnly)));
   const group = current ? identifierGroup(current) : null;
   const sameIdentifier = !current || group === null ? [] : occurrences.filter((item) =>
     item.index !== current.index && item.category === current.category && identifierGroup(item) === group);
@@ -1518,15 +1521,15 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }
               }}
               decisionKey={current && spanKey(current)}
-              showCompetingDecision={Boolean(current && current.candidates.length > 1)}
+              showCompetingDecision={reviewLocalChoices}
               decisionAdvice={contextualAdvice}
               decisionCard={current && <>
-                {onPrepare && current.reason !== "identifier" && current.candidates.length <= 1 && <div className="review-controls">
+                {onPrepare && current.reason !== "identifier" && !reviewLocalChoices && <div className="review-controls">
                   <button type="button" className="text-button" aria-expanded={showSuggestions}
                     onClick={() => setShowSuggestions(!showSuggestions)}>{tr("Suggestions facultatives", "Optional suggestions")}</button>
                 </div>}
                 {(!onPrepare || current.reason === "identifier" || showSuggestions
-                  || current.candidates.length > 1) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
+                  || reviewLocalChoices) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
                 text={draft.text} units={offsets.units} copy={copy} busy={busy}
                 identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
                 onChoose={(decision) => {

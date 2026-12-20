@@ -337,13 +337,7 @@ pub fn exact_person_groups_in_prepared_review(
                 && members
                     .iter()
                     .filter_map(|m| m.family_compatibility)
-                    .any(|proof| {
-                        proof.anchor_conflict
-                            || proof.nominal_component_conflict
-                            || proof.compatible > 1
-                            || (proof.indeterminate != 0
-                                && proof.compatible + proof.incompatible + proof.indeterminate > 1)
-                    }))
+                    .any(FamilyCompatibility::blocks_collective_surname_confirmation))
                 || (role == Role::Given && family.known_surname(&spelling))
             {
                 vetoes.push(CompetingSurnameOwners);

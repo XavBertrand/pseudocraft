@@ -26,6 +26,7 @@ pub struct NominalSummary {
 #[derive(Default, Serialize)]
 pub struct RoleIndicators {
     strong_nominal_component_conflict: usize,
+    possible_nominal_component_conflict_without_two_established_roles: usize,
     explicit_family_role_conflict: usize,
     indeterminate_explicit_family_role: usize,
 }
@@ -122,8 +123,10 @@ impl DetectionReport {
             let family = FamilyOwners::build(source, self, &BTreeMap::new(), &typed_surnames);
             let mut found = RoleIndicators::default();
             for (&span, spelling) in &surface_by_span {
-                found.strong_nominal_component_conflict +=
-                    usize::from(documentary.has_strong_conflict(spelling));
+                let strong = documentary.has_strong_conflict(spelling);
+                found.strong_nominal_component_conflict += usize::from(strong);
+                found.possible_nominal_component_conflict_without_two_established_roles +=
+                    usize::from(!strong && documentary.has_possible_role_conflict(spelling));
                 let local = nominal_context::title_before(source, span.start);
                 let included = span
                     .slice(source)

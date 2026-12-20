@@ -94,3 +94,26 @@ it("serializes the two native save actions while one dialogue is pending", async
   finish(false);
   await vi.waitFor(() => expect((trace() as HTMLButtonElement).disabled).toBe(false));
 });
+
+it("offers a local documentary link without offering link-all for the same spelling", () => {
+  const candidate = { id: 8, original: "Abel Varmont", pseudonym: "Luc Dorval",
+    compatible: true, saved: false, individualOnly: true };
+  const text = "M. Varmont signe. M. Varmont répond.";
+  const occurrences = [...text.matchAll(/Varmont/g)].map(match => ({
+    start: match.index, end: match.index + match[0].length, category: "person" as const,
+    reason: "ambiguous_identity" as const, candidates: [candidate],
+  }));
+  render(<ReviewWorkspace draft={{
+    token: "synthetic-token", filename: "synthetic.txt", text, entities: [],
+    identifierReviews: occurrences, detectionEngine: "nemo", nemoProfile: "experimental_s2",
+    nemoLlmEnabled: false,
+  }} approved={null} filename="synthetic.txt" busy={false} exporting={false}
+    previewRequested={false} exportCancelled={false} error={null} conflict={null}
+    language="fr" onLanguage={noop} onClose={noop} onApprove={noop} onBack={noop}
+    onFilename={noop} onExport={noop} onResolveIssue={noop}
+    onPrepare={vi.fn(async (): Promise<never> => { throw Error("not required to review"); })} />);
+  fireEvent.click(screen.getByRole("button", { name: "À décider (2)" }));
+  expect(screen.getByRole("button", { name: /Associer à Abel Varmont/ })).toBeTruthy();
+  expect(screen.queryByText("Voir les 2 occurrences compatibles")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Associer.*2 occurrences/ })).toBeNull();
+});
