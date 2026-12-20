@@ -33,6 +33,7 @@ mod witness {
         text: String,
         rows: Vec<NemoEntity>,
         owners: Vec<(ByteSpan, usize)>,
+        other_sensitive: Vec<ByteSpan>,
         keep: Vec<ByteSpan>,
     }
 
@@ -58,6 +59,13 @@ mod witness {
                     self.keep.push(range);
                 }
             }
+        }
+
+        fn sensitive(&mut self, line: &str, observations: &[(&str, &str)]) {
+            let start = self.keep.len();
+            let observed: Vec<_> = observations.iter().map(|&(v, l)| (v, l, None)).collect();
+            self.line(line, &observed);
+            self.other_sensitive.extend(self.keep.drain(start..));
         }
 
         fn titled(&mut self, title: &str, surname: &str, owner: usize) {
@@ -170,7 +178,8 @@ mod witness {
             let outcomes = export.ok().map(|result| {
                 let rendered = std::str::from_utf8(&result.bytes).expect("UTF-8");
                 let rows = &result.detections.entities;
-                let coverage = self.owners.iter().filter(|(s,_)| rows.iter().any(|row| row.span().start <= s.start && s.end <= row.span().end)).count();
+                let coverage = self.owners.iter().map(|(s,_)| s).chain(&self.other_sensitive)
+                    .filter(|s| rows.iter().any(|row| row.span().start <= s.start && s.end <= row.span().end)).count();
                 let false_positives = self.keep.iter().filter(|s| rows.iter().any(|row| row.span().start < s.end && s.start < row.span().end)).count();
                 let unplanned_final_spans = rows.iter().filter(|r| !original_ranges.contains(&r.span())).count();
                 json!({"protected_expected_mentions":coverage, "touched_expected_clear_spans":false_positives,
@@ -183,7 +192,7 @@ mod witness {
             println!(
                 "{}",
                 json!({
-                    "fixture":id,"expected_mentions":self.owners.len(),"initial_review_rows":initial_rows,
+                    "fixture":id,"expected_mentions":self.owners.len()+self.other_sensitive.len(),"initial_review_rows":initial_rows,
                     "automatic_nominal_assignments":automatic,
                     "confirmable_groups":available_groups,"credited_pure_groups":pure,
                     "candidate_groups_with_multiple_owners":contested,"incorrect_automatic_fusions":incorrect,
@@ -192,6 +201,174 @@ mod witness {
                 })
             );
         }
+    }
+
+    // Entirely fictional, one set of semantic blocks run in several orders.
+    // Predictions are also supplied backwards on one pass, then sorted by
+    // canonical source coordinates to satisfy the final-entity contract.
+    fn family_submission(rotation: usize, reversed_observations: bool) -> Case {
+        fn parties(c: &mut Case) {
+            c.line("DEMANDE ET ÉTAT CIVIL.", &[]);
+            c.line(
+                "Père : Monsieur Rémi Varnel ; mère : Madame Adèle Quenot.",
+                &[
+                    ("Rémi Varnel", "person_name", Some(1)),
+                    ("Adèle Quenot", "person_name", Some(2)),
+                ],
+            );
+            c.line(
+                "Enfants : Mademoiselle Inès Varnel et Mademoiselle Noémie Varnel.",
+                &[
+                    ("Inès Varnel", "person_name", Some(3)),
+                    ("Noémie Varnel", "person_name", Some(4)),
+                ],
+            );
+            c.line(
+                "Foyer témoin : Monsieur Luc Delmas et Monsieur Émile Delmas.",
+                &[
+                    ("Luc Delmas", "person_name", Some(5)),
+                    ("Émile Delmas", "person_name", Some(6)),
+                ],
+            );
+            c.line(
+                "Une tierce personne est désignée : Maël Delmas.",
+                &[("Maël Delmas", "person_name", Some(7))],
+            );
+        }
+        fn chronology(c: &mut Case) {
+            c.line(
+                "Le 18 octobre, M. Varnel remet l’attestation de résidence.",
+                &[("Varnel", "last_name", Some(1))],
+            );
+            c.line(
+                "Monsieur Varnel indique à Madame Quenot qu’il ne conteste pas la date.",
+                &[
+                    ("Varnel", "last_name", Some(1)),
+                    ("Quenot", "last_name", Some(2)),
+                ],
+            );
+            c.line(
+                "Mme\u{202f}Quenot a déclaré : « Je n’écrirai pas au greffe. »",
+                &[("Quenot", "last_name", Some(2))],
+            );
+            c.line(
+                "Le message a été transmis à Monsieur Varnel par Madame Quenot.",
+                &[
+                    ("Varnel", "last_name", Some(1)),
+                    ("Quenot", "last_name", Some(2)),
+                ],
+            );
+            c.line(
+                "Madame Quenot joint une citation ; Mlle Inès en accuse réception.",
+                &[
+                    ("Quenot", "last_name", Some(2)),
+                    ("Inès", "first_name", Some(3)),
+                ],
+            );
+            c.line(
+                "Noémie n’obtiendra pas la réponse attendue.",
+                &[("Noémie", "first_name", Some(4))],
+            );
+            c.line(
+                "Elle note que Inès a déjà communiqué sa disponibilité.",
+                &[("Inès", "first_name", Some(3))],
+            );
+            c.line(
+                "Le commentaire de Noémie a été joint au dossier.",
+                &[("Noémie", "first_name", Some(4))],
+            );
+            c.line(
+                "M. Varnel a indiqué qu’une autre copie serait déposée.",
+                &[("Varnel", "last_name", Some(1))],
+            );
+        }
+        fn construction(c: &mut Case) {
+            c.line(
+                "Le Juge aux affaires\r\nfamiliales, aux termes de laquelle le dossier est repris.",
+                &[
+                    ("Juge", "person_name", None),
+                    ("familiales", "person_name", None),
+                ],
+            );
+            c.line(
+                "Le Juge\r\naux Affaires Familiales près le Tribunal judiciaire examine le suivi.",
+                &[
+                    ("Affaires", "person_name", None),
+                    ("Tribunal", "person_name", None),
+                ],
+            );
+            c.line(
+                "Comparution devant la Cour d’appel et assistée du Greffier du tribunal.",
+                &[
+                    ("Cour", "person_name", None),
+                    ("Greffier", "person_name", None),
+                ],
+            );
+            c.line(
+                "Article 3-2 : modalités de dépôt et production de l’attestation.",
+                &[("Article", "person_name", None)],
+            );
+            c.line(
+                "Monsieur Armand Le Juge dépose l’accusé de réception.",
+                &[("Armand Le Juge", "person_name", Some(8))],
+            );
+            c.line(
+                "Madame Solène Cour confirme la date du dépôt.",
+                &[("Solène Cour", "person_name", Some(9))],
+            );
+        }
+        fn identifiers(c: &mut Case) {
+            c.sensitive(
+                "La personne de référence est née le 14 juin 1988, mention vérifiée.",
+                &[("14 juin 1988", "date_of_birth")],
+            );
+            c.sensitive(
+                "Envoi au 12 rue des Ormes, 75000 Montfaucon, selon la déclaration.",
+                &[("12 rue des Ormes, 75000 Montfaucon", "address")],
+            );
+            c.sensitive(
+                "Courriel : essai.famille@example.invalid ; tél. : 06 40 70 80 20.",
+                &[
+                    ("essai.famille@example.invalid", "email"),
+                    ("06 40 70 80 20", "phone_number"),
+                ],
+            );
+            c.sensitive(
+                "Pièce n° 14 : l’attestation cite le matricule FICT-4728.",
+                &[("FICT-4728", "employee_id")],
+            );
+        }
+        fn disputed(c: &mut Case) {
+            c.sensitive(
+                "Le courrier a été remis à Monsieur Delmas, le titulaire est discuté.",
+                &[("Delmas", "last_name")],
+            );
+            c.sensitive(
+                "Varnel est cité sans que le dossier en précise l’auteur.",
+                &[("Varnel", "last_name")],
+            );
+            c.sensitive(
+                "Le reçu de Monsieur Delmas ne précise pas le foyer.",
+                &[("Delmas", "last_name")],
+            );
+            c.line(
+                "Entre deux paragraphes, la portée du témoignage est contestée.",
+                &[],
+            );
+            c.line(
+                "Mme\nQuenot a confirmé la date par écrit.",
+                &[("Quenot", "last_name", Some(2))],
+            );
+        }
+        let blocks: [fn(&mut Case); 5] = [parties, chronology, construction, identifiers, disputed];
+        let mut c = Case::default();
+        for i in 0..blocks.len() {
+            blocks[(i + rotation) % blocks.len()](&mut c);
+        }
+        if reversed_observations {
+            c.rows.reverse();
+        }
+        c
     }
 
     pub fn run() {
@@ -265,6 +442,10 @@ mod witness {
             &[("Léonie Familiales", "person_name", Some(1))],
         );
         g.measure("contextual_false_positives");
+        family_submission(0, false).measure("family_submission_original");
+        family_submission(0, true).measure("family_submission_reverse_inputs");
+        family_submission(2, false).measure("family_submission_rotation");
+        family_submission(4, true).measure("family_submission_disputes_first");
     }
 }
 #[cfg(feature = "identity-diagnostics")]
