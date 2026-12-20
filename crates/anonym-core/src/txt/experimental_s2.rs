@@ -373,11 +373,21 @@ fn c11_recompose(
             continue;
         }
         let full = [start, last.utf8[1]];
-        // An existing enclosing PERSON can still be repaired by proven
-        // internal geometry. Other incompatible overlaps veto the proposal.
+        let same_line_title = super::nominal_context::title_before(source, start)
+            .is_some_and(|title| !title.wrapped && title.clearable);
+        // A coextensive generic label on a single atom does not contradict
+        // two independently admitted roles under a written title. Keep
+        // a competing full-name interpretation, other roles and crossings.
+        let alias_of_component = |span: [usize; 2]| {
+            same_line_title
+                && (span == first.utf8
+                    || (span == last.utf8
+                        && source.get(span[0]..span[1]).is_some_and(c11_name_atom)))
+        };
         if index.overlapping(full).any(|row| {
             let other = row.utf8;
-            !(matches!(row.label.as_str(), "person" | "full_name") && includes(other, full))
+            let name_alias = matches!(row.label.as_str(), "person" | "full_name");
+            !(name_alias && (includes(other, full) || alias_of_component(other)))
                 && !(other == first.utf8 && row.label == "first_name")
                 && !(other == last.utf8 && row.label == "last_name")
         }) {
@@ -1255,6 +1265,126 @@ mod tests {
                 .collect::<Vec<_>>(),
             [[0, source.len() - 1]],
         );
+    }
+
+    #[cfg(all(feature = "nemo-c11", feature = "nemo-replay"))]
+    #[test]
+    fn c11_titled_recomposition_uses_typed_components_despite_exact_generic_aliases() {
+        use crate::inference::NemoProfile;
+        use crate::nemo_replay::{ProductPhase, replay};
+        use crate::txt::{ReviewDecision, TxtSession};
+
+        for (title, first, gap, last, last_alias) in [
+            ("Madame", "Éloane", "\u{202f}", "de Varenne", false),
+            ("Mme", "Lucie", " ", "D’Armont", true),
+            ("Dr.", "Léane", "\u{a0}", "Morval", true),
+        ] {
+            let source = format!("{title}\u{a0}{first}{gap}{last} répond.\r\n");
+            let mut rows = vec![
+                (title, "person", 0.90),
+                (first, "first_name", 0.83),
+                (first, "person", 0.97),
+                (last, "last_name", 0.82),
+            ];
+            if last_alias {
+                rows.push((last, "full_name", 0.94));
+            }
+            let native = c11_native(&source, &rows);
+            let name = format!("{first}{gap}{last}");
+            let start = source.find(&name).unwrap();
+            let span = [start, start + name.len()];
+            let mut events = Vec::new();
+            let projected = project_c11_native_evidence_traced(&source, &native, &mut |event| {
+                events.push(event);
+            })
+            .unwrap();
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.reason == C11ProjectionReason::JoinedTypedRoles
+                        && e.result_utf8 == [span]),
+                "{source:?}"
+            );
+            let rows = projected.values().collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "{source:?}");
+            assert_eq!(rows[0].utf8, span);
+            assert_eq!(rows[0].char, span.map(|i| source[..i].chars().count()));
+            assert_eq!(rows[0].label, "person_name");
+            assert_eq!(rows[0].score, 0.82);
+
+            let mut session = TxtSession::with_seed([42; 32]);
+            let ProductPhase::Ready { mut report, review } = replay(
+                source.as_bytes(),
+                &projected,
+                &session,
+                &[],
+                NemoProfile::ExperimentalS2,
+            )
+            .unwrap()
+            .product
+            else {
+                panic!("expected an exact product plan");
+            };
+            assert_eq!(report.entities.len() + review.pending.len(), 1);
+            let original = (*report).clone();
+            report
+                .resolve_export_review(
+                    source.as_bytes(),
+                    &review,
+                    &vec![ReviewDecision::Automatic; review.pending.len()],
+                    &original,
+                )
+                .unwrap();
+            let output = session.rewrite(source.as_bytes(), *report).unwrap();
+            let rendered = std::str::from_utf8(&output.bytes).unwrap();
+            assert!(
+                rendered.starts_with(&format!("{title}\u{a0}")),
+                "{source:?}"
+            );
+            assert!(rendered.ends_with(" répond.\r\n"));
+            assert!(!rendered.contains(first) && !rendered.contains(last));
+            assert_eq!(
+                output.restore(rendered).plain_text.as_bytes(),
+                source.as_bytes()
+            );
+        }
+    }
+
+    #[cfg(feature = "nemo-c11")]
+    #[test]
+    fn c11_titled_recomposition_abstains_on_competing_roles_names_and_fragments() {
+        for (source, first, last, extra) in [
+            ("Mme Anne Claire Perval.", "Anne", "Claire Perval", None),
+            ("Mme Anne,\u{a0}Perval.", "Anne", "Perval", None),
+            ("Mme Anne\r\nPerval.", "Anne", "Perval", None),
+            ("Madame\nAnne Perval.", "Anne", "Perval", None),
+            ("Madame la juge a signé.", "la", "juge", None),
+            ("Mme Anne Perval.", "Anne", "Perval", Some("account_id")),
+            ("Mme Anne Perval.", "Anne", "Perval", Some("first_name")),
+        ] {
+            let mut observations = vec![
+                (first, "first_name", 0.83),
+                (last, "last_name", 0.82),
+                (first, "person", 0.97),
+                (last, "full_name", 0.94),
+            ];
+            if let Some(label) = extra {
+                observations.push((last, label, 0.98));
+            }
+            let mut events = Vec::new();
+            project_c11_native_evidence_traced(
+                source,
+                &c11_native(source, &observations),
+                &mut |event| events.push(event),
+            )
+            .unwrap();
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| e.reason == C11ProjectionReason::JoinedTypedRoles),
+                "{source:?}"
+            );
+        }
     }
 
     #[cfg(all(feature = "nemo-c11", feature = "nemo-replay"))]
