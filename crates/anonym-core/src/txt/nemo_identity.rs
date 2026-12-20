@@ -139,7 +139,7 @@ fn structured_component_form(text: &str, phrase_start: usize) -> Option<Form> {
     }
 }
 
-fn structured_full_name_field(text: &str, title_start: usize) -> bool {
+pub(super) fn structured_full_name_field(text: &str, title_start: usize) -> bool {
     structured_field_before(text, title_start).is_some_and(|field| {
         matches!(
             field.as_str(),

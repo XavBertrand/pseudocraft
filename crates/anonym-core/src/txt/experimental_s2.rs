@@ -378,11 +378,20 @@ fn c11_recompose(
         let full = [start, last.utf8[1]];
         let same_line_title = super::nominal_context::title_before(source, start)
             .is_some_and(|title| !title.wrapped && title.clearable);
+        // A written title or an entire explicitly named identity field
+        // can corroborate two admitted components. A bare heading, a prose
+        // prefix or a field with trailing material is not sufficient.
+        let complete_identity_field =
+            super::nemo_identity::structured_full_name_field(source, start)
+                && source[full[1]..]
+                    .split(['\r', '\n'])
+                    .next()
+                    .is_some_and(|tail| tail.chars().all(c11_horizontal));
         // A coextensive generic label on a single atom does not contradict
-        // two independently admitted roles under a written title. Keep
-        // a competing full-name interpretation, other roles and crossings.
+        // both roles in this scope. Keep any competing full-name
+        // interpretation, other roles and crossings.
         let alias_of_component = |span: [usize; 2]| {
-            same_line_title
+            (same_line_title || complete_identity_field)
                 && (span == first.utf8
                     || (span == last.utf8
                         && source.get(span[0]..span[1]).is_some_and(c11_name_atom)))
@@ -1414,6 +1423,76 @@ mod tests {
                 output.restore(rendered).plain_text.as_bytes(),
                 source.as_bytes()
             );
+        }
+    }
+
+    #[cfg(all(feature = "nemo-c11", feature = "nemo-replay"))]
+    #[test]
+    fn c11_complete_identity_field_resolves_two_disjoint_components_once() {
+        use crate::inference::NemoProfile;
+        use crate::nemo_replay::{ProductPhase, replay};
+        use crate::txt::{ReviewDecision, TxtSession};
+
+        for (text, joins, competing) in [
+            ("Nom complet : Éloane\u{202f}Morval\r\n", true, false),
+            ("Prénom et nom : Éloane\u{a0}Morval   \n", true, false),
+            ("Identité complète : Éloane Morval", true, false),
+            ("Nom : Éloane Morval", false, false),
+            ("Note : Nom complet : Éloane Morval", false, false),
+            ("Nom complet : Éloane à Morval", false, false),
+            ("Nom complet : Éloane et Morval", false, false),
+            ("Nom complet : Éloane Morval ou Tess", false, false),
+            ("Nom complet : Éloane\r\nMorval", false, false),
+            ("Nom complet : Éloane Morval", false, true),
+        ] {
+            let mut rows = vec![
+                ("Éloane", "first_name", 0.88),
+                ("Éloane", "person", 0.97),
+                ("Morval", "last_name", 0.82),
+                ("Morval", "full_name", 0.95),
+            ];
+            if competing {
+                rows.push(("Morval", "account_id", 0.98));
+            }
+            let mut events = Vec::new();
+            let projected = project_c11_native_evidence_traced(text, &c11_native(text, &rows), &mut |event| {
+                events.push(event);
+            })
+            .unwrap();
+            assert_eq!(events.iter().any(|e| e.reason == C11ProjectionReason::JoinedTypedRoles), joins, "{text}");
+            if !joins {
+                continue;
+            }
+            let mut session = TxtSession::with_seed([42; 32]);
+            let ProductPhase::Ready { mut report, review } = replay(
+                text.as_bytes(),
+                &projected,
+                &session,
+                &[],
+                NemoProfile::ExperimentalS2,
+            )
+            .unwrap()
+            .product
+            else {
+                panic!("expected an exact product plan");
+            };
+            assert_eq!(report.entities.len() + review.pending.len(), 1);
+            let original = (*report).clone();
+            report.resolve_export_review(
+                text.as_bytes(),
+                &review,
+                &vec![ReviewDecision::Automatic; review.pending.len()],
+                &original,
+            ).unwrap();
+            let output = session.rewrite(text.as_bytes(), *report).unwrap();
+            let rendered = std::str::from_utf8(&output.bytes).unwrap();
+            let start = text.find("Éloane").unwrap();
+            let end = text.find("Morval").unwrap() + "Morval".len();
+            assert!(rendered.starts_with(&text[..start]), "{text}");
+            assert!(rendered.ends_with(&text[end..]), "{text}");
+            assert_eq!(output.replacement_spans().len(), 1);
+            assert!(!rendered.contains("Éloane") && !rendered.contains("Morval"));
+            assert_eq!(output.restore(rendered).plain_text.as_bytes(), text.as_bytes());
         }
     }
 
