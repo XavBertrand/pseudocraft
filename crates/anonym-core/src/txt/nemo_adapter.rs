@@ -166,6 +166,8 @@ pub enum NemoObservationMeaning {
     SubordinatePronoun,
     DocumentedProfessionalRole,
     ContextualRoleFragment,
+    ExplicitCapacityPhrase,
+    ExplicitDeliveryChannel,
     ProceduralDateInProse,
     CorrespondenceMediumInProse,
     CorrespondenceDateInProse,
@@ -313,6 +315,24 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
             ) && super::date::ParsedDate::parse(value).is_some()
             {
                 MisclassifiedDocumentaryDate
+            } else if matches!(
+                heading,
+                "canal de transmission"
+                    | "canal de correspondance"
+                    | "mode de notification"
+                    | "mode de signification"
+            ) && matches!(
+                surface.as_str(),
+                "courriel"
+                    | "mail"
+                    | "sms"
+                    | "rar"
+                    | "lettre recommandée"
+                    | "lettre recommandée avec accusé de réception"
+                    | "courrier recommandé"
+                    | "courrier recommandé avec avis de réception"
+            ) {
+                ExplicitDeliveryChannel
             } else if (matches!(
                 heading,
                 "mode de transmission"
@@ -442,6 +462,7 @@ fn documentary_field_proof(text: &str, span: ByteSpan, label: &str, checked_c11:
                         | NemoObservationMeaning::ProceduralDateInProse
                         | NemoObservationMeaning::CorrespondenceMediumInProse
                         | NemoObservationMeaning::CorrespondenceDateInProse
+                        | NemoObservationMeaning::ExplicitDeliveryChannel
                 ))
     })
 }
@@ -1197,6 +1218,32 @@ fn bounded_linguistic_proof(
         {
             return Some(SubordinatePronoun);
         }
+    }
+    // A possessive capacity phrase is not a name, but removing a role
+    // adjacent to a possible name must not suppress the larger observation.
+    // Require the whole grammatical head and a clearly delimited clause;
+    // leave free-standing role words and titular or relational tails alone.
+    if !line_before.ends_with(super::surface::word)
+        && let Some(role) = value
+            .strip_prefix("en sa qualité de ")
+            .or_else(|| value.strip_prefix("en leur qualité de "))
+            .or_else(|| value.strip_prefix("En sa qualité de "))
+            .or_else(|| value.strip_prefix("En leur qualité de "))
+        && matches!(
+            role,
+            "greffier"
+                | "greffière"
+                | "mandataire"
+                | "représentant légal"
+                | "représentante légale"
+                | "commissaire de justice"
+        )
+        && (after.is_empty()
+            || after
+                .trim_start_matches(horizontal)
+                .starts_with([',', ';', '.', '\r', '\n']))
+    {
+        return Some(ExplicitCapacityPhrase);
     }
     // "en qualité de père" can be proposed as one native name. Certify the
     // functional phrase only when the body already passes the local grammar.
@@ -2805,6 +2852,84 @@ mod tests {
                 text.as_bytes()
             );
         }
+    }
+
+    #[test]
+    fn c11_exact_delivery_and_capacity_proofs_keep_true_contacts_and_names() {
+        use NemoObservationMeaning::*;
+
+        let cases = [
+            ("Canal de transmission : courrier recommandé\r\n", "courrier recommandé", "email", Some(ExplicitDeliveryChannel)),
+            ("Mode de notification : mail\r\n", "mail", "email", Some(ExplicitDeliveryChannel)),
+            ("Canal de correspondance : SMS\r\n", "SMS", "email", Some(ExplicitDeliveryChannel)),
+            ("En leur qualité de mandataire, les personnes signent.", "En leur qualité de mandataire", "person_name", Some(ExplicitCapacityPhrase)),
+            ("Elle signe en sa qualité de greffière.", "en sa qualité de greffière", "person_name", Some(ExplicitCapacityPhrase)),
+            ("Canal de transmission : autre valeur\r\n", "autre valeur", "email", None),
+            ("Contact : courrier recommandé\r\n", "courrier recommandé", "email", None),
+            ("Canal de transmission : mail de Tess Morval\r\n", "mail de Tess Morval", "email", None),
+            ("Canal de transmission : mail, Tess Morval\r\n", "mail", "email", None),
+            ("Canal de correspondance : tess@example.invalid\r\n", "tess@example.invalid", "email", None),
+            ("Elle signe en sa qualité de greffière Tess Morval.", "en sa qualité de greffière", "person_name", None),
+            ("Elle signe en sa qualité de greffière Tess Morval.", "en sa qualité de greffière Tess Morval", "person_name", None),
+            ("Elle signe en sa qualité de mère de Tess Morval.", "en sa qualité de mère de Tess Morval", "person_name", None),
+            ("Elle signe en sa qualité de mandataire.", "en sa qualité de mandataire", "employee_id", None),
+        ];
+        let mut baseline_count = 0;
+        let mut active_count = 0;
+        const EMAIL: &str = "preuve@example.invalid";
+        const IBAN: &str = "FR76 3000 6000 0112 3456 7890 189";
+        for (text, value, label, expected) in cases {
+            let text = format!("{text}\r\nContact : {EMAIL}.\r\nIBAN : {IBAN}");
+            let source = text.as_bytes();
+            let mut observed = entity(&text, value, label);
+            observed.source = "fallback".to_owned();
+            let span = interval(&observed);
+            let proof = semantic_meaning(&text, span, label).filter(|m| matches!(m, ExplicitCapacityPhrase | ExplicitDeliveryChannel));
+            assert_eq!(proof, expected, "{text}");
+            for authenticated in [false, true] {
+                let mut session = TxtSession::with_seed([42; 32]);
+                let raw_engine = Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![observed.clone()],
+                }));
+                let mut report = session.detect(
+                    source,
+                    &mut C11Replay(raw_engine, if authenticated {
+                        NominalEvidence::from_source(&text, []).unwrap()
+                    } else {
+                        NominalEvidence::default()
+                    }),
+                ).unwrap();
+                let plan = session.prepare_review(source, &mut report).unwrap();
+                let original = report.clone();
+                let preserved = authenticated && expected.is_some();
+                let local_pending = plan.pending.iter().filter(|row| intersects(row.span, span)).count();
+                if authenticated {
+                    active_count += local_pending;
+                } else {
+                    baseline_count += local_pending;
+                }
+                report.resolve_export_review(
+                    source,
+                    &plan,
+                    &vec![ReviewDecision::Automatic; plan.pending.len()],
+                    &original,
+                ).unwrap();
+                let output = session.rewrite(source, report).unwrap();
+                let rendered = std::str::from_utf8(&output.bytes).unwrap();
+                assert_eq!(
+                    output.replacement_spans().iter().any(|row| contains(row.source, span)),
+                    !preserved,
+                    "{text}"
+                );
+                assert!(!rendered.contains(EMAIL));
+                assert!(!rendered.contains(IBAN));
+                assert_eq!(output.restore(rendered).plain_text.as_bytes(), source);
+            }
+        }
+        assert_eq!(baseline_count - active_count, 5);
     }
 
     #[test]
