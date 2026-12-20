@@ -166,6 +166,10 @@ pub enum NemoObservationMeaning {
     SubordinatePronoun,
     DocumentedProfessionalRole,
     ContextualRoleFragment,
+    ProceduralDateInProse,
+    CorrespondenceMediumInProse,
+    CorrespondenceDateInProse,
+    BirthDateInProse,
 }
 
 impl NemoObservationMeaning {
@@ -247,6 +251,33 @@ fn typed_count(value: &str, age: bool) -> bool {
         && words.next().is_none()
 }
 
+/// Bounded, adjacent lexical context. A date merely near one of these words
+/// or a span embedded in a longer address is not a documentary field.
+fn immediately_preceded(text: &str, span: ByteSpan, phrases: &[&str]) -> bool {
+    let Some(left) = text.get(..span.start) else { return false };
+    let left = &left[left.ceil_char_boundary(left.len().saturating_sub(128))..];
+    let left = left.rsplit(['\r', '\n']).next().unwrap_or_default();
+    if !left.ends_with(char::is_whitespace) { return false; }
+    let prefix = super::surface::canonical(left).split_whitespace().collect::<Vec<_>>().join(" ");
+    phrases.iter().any(|phrase| prefix.strip_suffix(phrase).is_some_and(|before| {
+        before.is_empty() || before.ends_with(|ch: char| !super::surface::word(ch))
+    }))
+}
+
+fn correspondence_medium_in_prose(text: &str, span: ByteSpan, surface: &str) -> bool {
+    if !restoration_boundary(text, span.start, span.end) { return false; }
+    let right = text[span.end..].trim_start_matches(char::is_whitespace);
+    match surface {
+        "mail" | "courriel" => immediately_preceded(text, span, &["par", "ce"])
+            && (right.starts_with(['.', ',', ';', ')']) || right.starts_with("et ")),
+        "sms" => immediately_preceded(text, span, &["échange de", "échanges de"])
+            && right.starts_with("entre "),
+        "rar" => immediately_preceded(text, span, &["courrier"])
+            && right.starts_with("à "),
+        _ => false,
+    }
+}
+
 fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObservationMeaning> {
     use NemoObservationMeaning::*;
     if !matches!(label, "email" | "date_of_birth" | "middle_name") {
@@ -263,6 +294,13 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
                 ModelValidation::Accept
             ) {
                 EmailAddress
+            } else if correspondence_medium_in_prose(text, span, &surface) {
+                CorrespondenceMediumInProse
+            } else if super::date::ParsedDate::parse(value).is_some()
+                && immediately_preceded(text, span, &["mail du", "courriel du", "courrier du"])
+                && restoration_boundary(text, span.start, span.end)
+            {
+                CorrespondenceDateInProse
             } else if matches!(
                 heading,
                 "date du jugement"
@@ -326,6 +364,12 @@ fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObser
                     "date du prononcé du jugement" => JudgmentPronouncementDate,
                     "date du courrier" | "date d'envoi" | "date de réception" => DocumentaryDate,
                     "date de naissance" | "date de naissance de l'enfant" => BirthDate,
+                    _ if immediately_preceded(text, span, &["né le", "née le"])
+                        && restoration_boundary(text, span.start, span.end) => BirthDateInProse,
+                    _ if immediately_preceded(text, span, &["jugement du", "jugement de divorce du", "ordonnance du", "arrêt du"])
+                        && restoration_boundary(text, span.start, span.end) => ProceduralDateInProse,
+                    _ if immediately_preceded(text, span, &["mail du", "courriel du", "courrier du"])
+                        && restoration_boundary(text, span.start, span.end) => CorrespondenceDateInProse,
                     _ => UncertainTemporalValue,
                 }
             } else if matches!(
@@ -395,6 +439,9 @@ fn documentary_field_proof(text: &str, span: ByteSpan, label: &str, checked_c11:
                     meaning,
                     NemoObservationMeaning::JudgmentPronouncementDate
                         | NemoObservationMeaning::MisclassifiedDocumentaryDate
+                        | NemoObservationMeaning::ProceduralDateInProse
+                        | NemoObservationMeaning::CorrespondenceMediumInProse
+                        | NemoObservationMeaning::CorrespondenceDateInProse
                 ))
     })
 }
@@ -1224,7 +1271,7 @@ pub(super) fn integrate(
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
-    let independent = common.automatic;
+    let mut independent = common.automatic;
     let mut accepted = Vec::new();
     let pending_independent = pending.len();
     let protected = std::cell::OnceCell::new();
@@ -1251,6 +1298,27 @@ pub(super) fn integrate(
             bad()
         })?;
         last_end = raw.end;
+    }
+    // An exact independent date proposal and an authenticated C11 birth
+    // observation agree on the bytes. The explicit local birth grammar
+    // resolves the type conflict in favour of mandatory protection. Never
+    // absorb a partial overlap or an independent pending decision.
+    if checked_c11_source && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
+        && c11_proof_enabled(NemoObservationMeaning::BirthDateInProse)
+    {
+        for item in independent.iter_mut().filter(|item| item.category == Category::Date) {
+            let span = item.span;
+            let matched = output.entities.binary_search_by_key(&span.start, |raw| raw.start)
+                .ok().map(|index| &output.entities[index]);
+            if matched.is_some_and(|raw| interval(raw) == span && raw.label == "date_of_birth"
+                && raw.source == "fallback"
+                && semantic_meaning(text, span, &raw.label) == Some(NemoObservationMeaning::BirthDateInProse))
+                && !pending.iter().any(|row| intersects(row.span, span))
+                && !protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span)
+            {
+                item.category = Category::SensitiveData;
+            }
+        }
     }
     let categories: Vec<_> = output
         .entities
@@ -1499,6 +1567,20 @@ pub(super) fn integrate(
                     item.span = name;
                     pending.push(item);
                     NemoDisposition::CivilTitleReview
+                } else if output.profile == NemoProfile::ExperimentalS2
+                    && !output.llm_enabled
+                    && checked_c11_source
+                    && raw.label == "date_of_birth"
+                    && raw.source == "fallback"
+                    && category == Category::SensitiveData
+                    && semantic_meaning(text, span, &raw.label) == Some(NemoObservationMeaning::BirthDateInProse)
+                    && c11_proof_enabled(NemoObservationMeaning::BirthDateInProse)
+                {
+                    // This is a validated mandatory protective value, not
+                    // an identity attribution. The usual allocator and exact
+                    // inverse dictionary checks still apply.
+                    accepted.push(item);
+                    NemoDisposition::Accepted
                 } else if identity_category(category)
                     || (!output.llm_enabled && raw.source == "fallback")
                 {
@@ -2986,6 +3068,48 @@ mod tests {
             "C11_FALSE_POSITIVE_ABLATION synthetic_documents={} pending_by_arm={totals:?}",
             cases.len()
         );
+    }
+
+    #[test]
+    fn c11_adjacent_documentary_dates_and_media_preserve_only_proven_ranges() {
+        use NemoObservationMeaning::*;
+        let cases = [
+            ("Le jugement de divorce du 04 août 2022 est définitif.", "04 août 2022", "date_of_birth", ProceduralDateInProse, false),
+            ("Elle répond au mail du 04 août 2022.", "04 août 2022", "date_of_birth", CorrespondenceDateInProse, false),
+            ("Je vous réponds par mail.", "mail", "email", CorrespondenceMediumInProse, false),
+            ("Échanges de sms entre les parties.", "sms", "email", CorrespondenceMediumInProse, false),
+            ("Courrier RAR à la partie adverse.", "RAR", "email", CorrespondenceMediumInProse, false),
+            ("Mme Exemple est née le 04 août 2022.", "04 août 2022", "date_of_birth", BirthDateInProse, true),
+            ("Le jugement précise sa naissance le 04 août 2022.", "04 août 2022", "date_of_birth", UncertainTemporalValue, true),
+            ("On le contacte par mail@example.invalid.", "mail@example.invalid", "email", EmailAddress, true),
+            ("Référence du jugement : 04 août 2022 et Mme Exemple.", "04 août 2022 et Mme Exemple", "date_of_birth", UncertainTemporalValue, true),
+        ];
+        for (text, value, label, meaning, covered) in cases {
+            let text = format!("{text}\r\nContact : preuve@example.invalid.");
+            let bytes = text.as_bytes();
+            let mut observed = entity(&text, value, label);
+            observed.source = "fallback".to_owned();
+            let raw = interval(&observed);
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session.detect(bytes, &mut C11Replay(Replay(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![observed],
+            })), NominalEvidence::from_source(&text, []).unwrap())).unwrap();
+            assert_eq!(report.nemo_product_observations()[0].semantic_meaning(&text), Some(meaning));
+            let plan = session.prepare_review(bytes, &mut report).unwrap();
+            if matches!(meaning, BirthDateInProse | ProceduralDateInProse | CorrespondenceDateInProse | CorrespondenceMediumInProse) {
+                assert!(plan.pending.iter().all(|row| !intersects(row.span, raw)), "{text} — {value}: {:?}", report.nemo_product_observations()[0].disposition);
+            }
+            let original = report.clone();
+            report.resolve_export_review(bytes, &plan, &vec![ReviewDecision::Automatic; plan.pending.len()], &original).unwrap();
+            let output = session.rewrite(bytes, report).unwrap();
+            assert_eq!(output.replacement_spans().iter().any(|row| intersects(row.source, raw)), covered);
+            let rendered = std::str::from_utf8(&output.bytes).unwrap();
+            assert!(!rendered.contains("preuve@example.invalid"));
+            assert_eq!(output.restore(rendered).plain_text.as_bytes(), bytes);
+        }
     }
 
     #[test]
