@@ -24,9 +24,17 @@ pub enum Arm {
 #[serde(rename_all = "snake_case")]
 pub enum ScenarioChoice {
     MaskAmbiguousPerson,
+    Mask,
     Separate,
     Substitute,
     ExcludeFalsePositive,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndividualDecision {
+    pub span: ByteSpan,
+    pub choice: ScenarioChoice,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,6 +53,11 @@ pub enum ScenarioAction {
     Decide {
         span: ByteSpan,
         choice: ScenarioChoice,
+    },
+    /// Evaluate an explicitly enumerated set of individual decisions in one
+    /// preview transaction. The cost is one decision for every occurrence.
+    DecideIndividually {
+        decisions: Vec<IndividualDecision>,
     },
     Undo,
 }
@@ -95,15 +108,32 @@ pub struct ScenarioSummary {
     pub independent_protections_covered: Option<bool>,
     pub identical_sources_in_confirmed_group_emit_same: Option<bool>,
     pub restoration_exact_after_dictionary_reload: Option<bool>,
+    pub restored_substitution_pairs: Option<usize>,
+    pub incorrect_restored_pairs: Option<usize>,
     pub incorrect_owner_attributions: Option<usize>,
     pub ui_gestures: Option<usize>,
     #[serde(skip)]
     output_digest: Option<[u8; 32]>,
     #[serde(skip)]
     reviewed_projection_digest: Option<[u8; 32]>,
+    #[serde(skip)]
+    local_substitutions: Vec<LocalSubstitution>,
+}
+
+/// Kept exclusively in an explicitly requested private qualification file.
+#[derive(Serialize)]
+pub struct LocalSubstitution {
+    source: ByteSpan,
+    output: ByteSpan,
+    emitted: String,
+    owner_digest: Option<String>,
+    restored_exactly: bool,
 }
 
 impl ScenarioSummary {
+    pub fn local_substitutions(&self) -> &[LocalSubstitution] {
+        &self.local_substitutions
+    }
     /// Does not expose a content fingerprint even in JSON. Only compare
     /// successfully rendered, fully and explicitly resolved scenarios.
     pub fn same_output(&self, other: &Self) -> Option<bool> {
@@ -248,6 +278,7 @@ fn preview(
         .cloned()
         .collect();
     candidate.apply_mapping(plan, &mapping)?;
+    candidate.apply_c11_declared_name_forms(source, report, &derived)?;
     // Neither a tentative decision nor an interim renderer updates the starting dictionary.
     let mut scratch = TxtSession::from_snapshot(session.snapshot())?;
     let output = scratch.rewrite(input, candidate)?;
@@ -363,15 +394,30 @@ fn apply(
         }
         ScenarioAction::Decide { span, choice } => {
             let i = row(report, state, *span)?;
-            state.decisions[i] = match choice {
-                ScenarioChoice::MaskAmbiguousPerson => ReviewDecision::MaskAmbiguousPerson,
-                ScenarioChoice::Separate => ReviewDecision::Separate,
-                ScenarioChoice::Substitute => ReviewDecision::Substitute,
-                ScenarioChoice::ExcludeFalsePositive => ReviewDecision::ExcludeFalsePositive,
-            };
+            state.decisions[i] = choice.review_decision();
             Ok(("explicit_review_decision", 1))
         }
+        ScenarioAction::DecideIndividually { decisions } => {
+            let spans: Vec<_> = decisions.iter().map(|decision| decision.span).collect();
+            let indices = select(report, state, &spans)?;
+            for (index, decision) in indices.into_iter().zip(decisions) {
+                state.decisions[index] = decision.choice.review_decision();
+            }
+            Ok(("individual_decisions_one_preview", decisions.len()))
+        }
         ScenarioAction::Undo => Err(TxtError::InvalidSpan),
+    }
+}
+
+impl ScenarioChoice {
+    fn review_decision(self) -> ReviewDecision {
+        match self {
+            Self::MaskAmbiguousPerson => ReviewDecision::MaskAmbiguousPerson,
+            Self::Mask => ReviewDecision::Mask,
+            Self::Separate => ReviewDecision::Separate,
+            Self::Substitute => ReviewDecision::Substitute,
+            Self::ExcludeFalsePositive => ReviewDecision::ExcludeFalsePositive,
+        }
     }
 }
 
@@ -545,10 +591,13 @@ pub fn run(
         independent_protections_covered: None,
         identical_sources_in_confirmed_group_emit_same: None,
         restoration_exact_after_dictionary_reload: None,
+        restored_substitution_pairs: None,
+        incorrect_restored_pairs: None,
         incorrect_owner_attributions: None,
         ui_gestures: None,
         output_digest: None,
         reviewed_projection_digest,
+        local_substitutions: Vec::new(),
     };
     if complete {
         if let Some((output, scratch)) = prepared_preview {
@@ -557,10 +606,30 @@ pub fn run(
                 serde_json::to_vec(&scratch.snapshot()).map_err(|_| TxtError::Integrity)?;
             let recovered = serde_json::from_slice(&serialized).map_err(|_| TxtError::Integrity);
             serialized.fill(0);
-            let restored = TxtSession::from_snapshot(recovered?)?.restore(source);
+            let reopened = TxtSession::from_snapshot(recovered?)?;
+            let restored = reopened.restore(source);
             result.guarded_rewrite = "completed_in_memory";
             result.restoration_exact_after_dictionary_reload =
                 Some(restored.plain_text.as_bytes() == input);
+            let body = decode(&output.bytes)?.0;
+            for replacement in output.replacement_spans() {
+                let emitted = replacement.output.slice(body)?;
+                let original = replacement.source.slice(text)?;
+                let restored_exactly = reopened.restore(emitted).plain_text == original;
+                let owner = output.detections.review_choices.get(&replacement.source)
+                    .map(|choice| choice.owner_and_form().0)
+                    .or_else(|| output.detections.entities.iter().find(|row| row.span == replacement.source)
+                        .and_then(|row| row.identity.as_ref().map(|identity| identity.canonical.as_str())));
+                result.local_substitutions.push(LocalSubstitution {
+                    source: replacement.source,
+                    output: replacement.output,
+                    emitted: emitted.to_owned(),
+                    owner_digest: owner.map(|owner| format!("{:x}", Sha256::digest(owner.as_bytes()))),
+                    restored_exactly,
+                });
+            }
+            result.restored_substitution_pairs = Some(result.local_substitutions.len());
+            result.incorrect_restored_pairs = Some(result.local_substitutions.iter().filter(|row| !row.restored_exactly).count());
             result.independent_protections_covered = Some(
                 report
                     .entities

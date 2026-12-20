@@ -2,7 +2,7 @@
 use super::*;
 use anonym_core::txt::{
     DetectionReport, MappingTarget, ReviewDecision, ReviewPlan,
-    dynamic_c11::{Arm, ScenarioAction, ScenarioChoice, ScenarioSummary, run},
+    dynamic_c11::{Arm, IndividualDecision, ScenarioAction, ScenarioChoice, ScenarioSummary, run},
     nemo_exact_group_research::{exact_group_entry_census, existing_owner_groups},
 };
 
@@ -509,7 +509,17 @@ enum LocalAction {
         occurrence: String,
         choice: ScenarioChoice,
     },
+    DecideIndividually {
+        decisions: Vec<LocalDecision>,
+    },
     Undo,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalDecision {
+    occurrence: String,
+    choice: ScenarioChoice,
 }
 
 fn translate(study: &Study, draft: Scenario) -> Outcome<Vec<ScenarioAction>> {
@@ -567,6 +577,14 @@ fn translate(study: &Study, draft: Scenario) -> Outcome<Vec<ScenarioAction>> {
                     span: get(&occurrence)?,
                     choice,
                 },
+                LocalAction::DecideIndividually { decisions } => {
+                    ensure(!decisions.is_empty() && decisions.len() <= 512, "invalid individual decision count")?;
+                    ScenarioAction::DecideIndividually {
+                        decisions: decisions.into_iter().map(|decision| {
+                            Ok(IndividualDecision { span: get(&decision.occurrence)?, choice: decision.choice })
+                        }).collect::<Outcome<Vec<_>>>()?,
+                    }
+                }
                 LocalAction::Undo => ScenarioAction::Undo,
             })
         })
@@ -621,7 +639,7 @@ fn run_pair(
     actions: &[ScenarioAction],
     build: &str,
     with_trace: bool,
-) -> Outcome<(Value, Option<Value>)> {
+) -> Outcome<(Value, Option<Value>, Option<Value>)> {
     let evaluate = |arm: Arm| {
         let mut session = TxtSession::with_seed(study.fixed_seed);
         run(
@@ -647,6 +665,7 @@ fn run_pair(
     let passes_technical_checks = |summary: &ScenarioSummary| {
         summary.complete
             && summary.restoration_exact_after_dictionary_reload == Some(true)
+            && summary.incorrect_restored_pairs == Some(0)
             && summary.independent_protections_covered == Some(true)
             && summary.identical_sources_in_confirmed_group_emit_same != Some(false)
     };
@@ -675,6 +694,13 @@ fn run_pair(
     } else {
         None
     };
+    let substitutions = with_trace.then(|| json!({
+        "schema": 1,
+        "scope": "c11_private_final_substitution_evidence",
+        "worksheet_token": study.worksheet_token,
+        "precedent": previous.as_ref().filter(|summary| summary.complete).map(ScenarioSummary::local_substitutions),
+        "prototype": prototype.as_ref().filter(|summary| summary.complete).map(ScenarioSummary::local_substitutions),
+    }));
     let view = |summary: Option<ScenarioSummary>| -> Outcome<Value> {
         match summary {
             Some(summary) => {
@@ -700,7 +726,7 @@ fn run_pair(
         "precedent": view(previous)?,
         "prototype": view(prototype)?,
     });
-    Ok((report, local))
+    Ok((report, local, substitutions))
 }
 
 pub(super) fn scenario(
@@ -716,14 +742,20 @@ pub(super) fn scenario(
     let private_trace = private_trace
         .map(|path| Destination::new(path, "trace-"))
         .transpose()?;
+    let private_substitutions = private_trace.as_ref().map(|trace| {
+        Destination::new(&trace.dir.join(trace.name.replacen("trace-", "evidence-", 1)), "evidence-")
+    }).transpose()?;
     let dir = private_dir(script.parent().ok_or("invalid scenario directory")?)?;
     let name = script.file_name().ok_or("invalid scenario filename")?;
     let bytes = read(&dir.join(name), MAX_SCRIPT_BYTES, true)?;
     let parsed = serde_json::from_slice(&bytes).map_err(|_| "invalid scenario schema or action")?;
     let study = load(source, capture, fixed_seed, build)?;
     let actions = translate(&study, parsed)?;
-    let (aggregate, trace) = run_pair(&study, &actions, build, private_trace.is_some())?;
+    let (aggregate, trace, substitutions) = run_pair(&study, &actions, build, private_trace.is_some())?;
     if let Some((path, value)) = private_trace.zip(trace) {
+        path.emit(&value)?;
+    }
+    if let Some((path, value)) = private_substitutions.zip(substitutions) {
         path.emit(&value)?;
     }
     publish_bound(
