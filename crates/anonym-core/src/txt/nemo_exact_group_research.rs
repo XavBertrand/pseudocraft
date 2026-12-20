@@ -1495,7 +1495,7 @@ pub fn draft_identity_groups(
         if !group.explicit_selection || group.titled_surname || !group.vetoes.is_empty() {
             continue;
         }
-        let members: Vec<_> = group
+        let mut members: Vec<_> = group
             .members
             .iter()
             .filter(|member| {
@@ -1516,6 +1516,40 @@ pub fn draft_identity_groups(
         if anchors.next().is_some() {
             continue;
         }
+        let Some((declared_key, _)) = nominal.declared_name_for_review(text, anchor) else { continue };
+        if report.entities.iter().any(|item| item.category == Category::Person
+            && nominal.declared_name_for_review(text, item.span).is_some_and(|(key, _)| key == declared_key)) {
+            continue;
+        }
+        // Candidate-free full-name variants of this same declaration can be
+        // selected explicitly. Inverted forms have the stronger birth-date
+        // check in declared_name_for_review. No member becomes an anchor.
+        let mut furthest = 0;
+        for (index, (item, row)) in pending.iter().zip(&plan.pending).enumerate() {
+            let span = item.span;
+            let overlap = span.start < furthest || pending.get(index + 1).is_some_and(|next| next.span.start < span.end);
+            furthest = furthest.max(span.end);
+            if item.category != Category::Person || item.source != DetectionSource::Nemo
+                || !raw.get(&span).is_some_and(|(_, _, label)| *label == "person_name")
+                || overlap || incompatible.contains(&span) || report.homonym_reviews.contains(&span)
+                || !matches!(row.reason, ReviewReason::AmbiguousIdentity) || !row.candidates.is_empty()
+                || protected.overlaps(span) || unresolved_given_family_context(text, span)
+                || report.guard_context_conflicts.iter().any(|guard| guard.start < span.end && span.start < guard.end)
+            {
+                continue;
+            }
+            if nominal.declared_name_for_review(text, span).is_some_and(|(key, form)| {
+                key == declared_key && matches!(form, Form::Full | Form::Reversed)
+            }) {
+                members.push(span);
+            }
+        }
+        members.sort_unstable();
+        members.dedup();
+        if members.windows(2).any(|pair| coordinated_mentions(text, pair[0], pair[1])
+            || directly_asserts_distinctness(text, pair[0], with_local_title(text, pair[1]))) {
+            continue;
+        }
         let mut candidates = Vec::new();
         let mut contradictory = false;
         for span in members {
@@ -1526,12 +1560,15 @@ pub fn draft_identity_groups(
                 .pending
                 .binary_search_by_key(&span, |row| row.span)
                 .map_err(|_| TxtError::StaleReport)?;
-            if by_span.contains_key(&span) || !matches!(decisions[index], ReviewDecision::Automatic)
-            {
+            if by_span.get(&span).is_some_and(|selected| *selected == target)
+                && matches!(decisions[index], ReviewDecision::Separate) {
+                continue;
+            }
+            if by_span.contains_key(&span) || !matches!(decisions[index], ReviewDecision::Automatic) {
                 contradictory = true;
                 break;
             }
-            if span.slice(text)? == anchor.slice(text)? {
+            if nominal.declared_name_for_review(text, span).is_some_and(|(key, _)| key == declared_key) {
                 candidates.push(span);
             }
         }

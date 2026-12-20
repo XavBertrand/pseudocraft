@@ -1804,6 +1804,7 @@ fn apply_edits(
     plan: &ReviewPlan,
     mut edits: ReviewEdits,
 ) -> Result<(DetectionReport, usize), Error> {
+    let c11_links = edits.iteration_proofs.clone();
     if !edits.iteration_proofs.is_empty() {
         if iteration_has_structural_edits(&edits) { return Err(Error::InvalidReview); }
         anonym_core::txt::nemo_exact_group_research::validate_draft_identity_links(
@@ -1875,6 +1876,7 @@ fn apply_edits(
     validate_unassigned(&report, &edits)?;
     canonical_labels::validate_canonical_labels(plan, &report, &edits)?;
     report.apply_mapping(plan, &edits.mapping)?;
+    report.apply_c11_declared_name_forms(draft.text(), draft.report(), &c11_links)?;
     Ok((report, automatic_masks))
 }
 

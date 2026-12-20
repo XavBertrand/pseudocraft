@@ -165,6 +165,45 @@ pub(super) fn mapping_category(category: Category) -> bool {
 }
 
 impl DetectionReport {
+    /// Apply role-specific rendering to already explicitly mapped C11 draft
+    /// continuations. The ordinary mapping is still responsible for owner
+    /// selection; this step cannot introduce a link or release a protection.
+    /// Earlier saved ordinary mappings retain their original rendering.
+    pub fn apply_c11_declared_name_forms(
+        &mut self, text: &str, original: &DetectionReport, links: &[MappingEdit],
+    ) -> Result<(), TxtError> {
+        if links.is_empty() { return Ok(()); }
+        if self.source_digest != original.source_digest || self.dictionary_digest != original.dictionary_digest
+            || !original.c11_functional_nominal().checked_for_source(text) {
+            return Err(TxtError::StaleReport);
+        }
+        let evidence = super::nemo_identity::DocumentNominalEvidence::from_report(text, original);
+        let mut forms = BTreeMap::new();
+        for edit in links {
+            let anchor = match edit.target {
+                MappingTarget::New { anchor } | MappingTarget::Replacement { anchor, .. } => anchor,
+                MappingTarget::Existing { .. } => continue,
+            };
+            let Some((anchor_key, anchor_form)) = evidence.declared_name_for_review(text, anchor) else { continue };
+            let Some((member_key, member_form)) = evidence.declared_name_for_review(text, edit.span) else { continue };
+            if anchor_key != member_key { continue; }
+            let owner = |span| self.review_choices.get(&span).map(IdentityChoice::owner_and_form).map(|(owner, _)| owner);
+            let Some(anchor_owner) = owner(anchor) else { return Err(TxtError::StaleReport) };
+            if owner(edit.span) != Some(anchor_owner) || masked_owner_id(anchor_owner).is_some() {
+                return Err(TxtError::StaleReport);
+            }
+            forms.insert(anchor, anchor_form);
+            forms.insert(edit.span, member_form);
+        }
+        for (span, form) in forms {
+            match self.review_choices.get_mut(&span) {
+                Some(IdentityChoice::Link(identity) | IdentityChoice::Custom { identity, .. }) => identity.form = form,
+                _ => return Err(TxtError::StaleReport),
+            }
+        }
+        Ok(())
+    }
+
     /// Apply one explicit choice per pending range, bound to the workspace's review plan.
     pub fn resolve_review(
         &mut self,

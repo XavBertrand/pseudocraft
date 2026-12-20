@@ -872,6 +872,49 @@ impl<'a> DocumentNominalEvidence<'a> {
             })
     }
 
+    /// A declaration can support a possible complete-name continuation, and
+    /// a reversed ordering only when the occurrence repeats the written birth
+    /// date. The result is a role hypothesis for explicit mapping.
+    pub(super) fn declared_name_for_review(
+        &self, text: &str, span: ByteSpan,
+    ) -> Option<((String, String), Form)> {
+        let surface = span.slice(text).ok()?;
+        if self.declared_given_for_review(text, span) {
+            let given = component_key(surface);
+            let (surname, _) = self.declared_given.get(&given)?.first()?;
+            return Some(((given, surname.clone()), Form::Given));
+        }
+        let native = self.native?;
+        let parsed = person_name(surface)?;
+        if !parsed.middle.is_empty()
+            || !parsed.given.starts_with(char::is_uppercase)
+            || !bounded_surname(parsed.surname)
+            || title_before(text, span.start).is_some()
+            || !restoration_boundary(text, span.start, span.end)
+            || !native.roles_at(span.start, span.end).iter().any(|row| matches!(row.role, NominalRole::Person | NominalRole::FullName))
+        {
+            return None;
+        }
+        let first = component_key(parsed.given);
+        let last = component_key(parsed.surname);
+        let declared = |given: &str, surname: &str| {
+            self.declared_given.get(given).filter(|holders| holders.len() == 1)?
+                .first().filter(|(known, _)| known == surname).map(|(_, date)| *date)
+        };
+        if declared(&first, &last).is_some() {
+            return Some(((first, last), Form::Full));
+        }
+        let birth = declared(&last, &first)?;
+        static BIRTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
+            r"^[\p{Zs}]+née?[\p{Zs}]+le[\p{Zs}]+(?P<birth>", super::date::date_value_pattern!(), r")(?:[\p{Zs},;.\r\n]|$)"
+        )).unwrap());
+        let tail = text.get(span.end..)?;
+        let actual = BIRTH.captures(&tail[..tail.floor_char_boundary(tail.len().min(128))])?
+            .name("birth")?;
+        (super::date::ParsedDate::parse(actual.as_str())?.date == birth)
+            .then_some(((last, first), Form::Reversed))
+    }
+
     fn note_document_role(&mut self, form: Form, surface: &str) {
         self.uncertain_document_roles
             .insert((form, component_key(surface)));
@@ -2748,7 +2791,9 @@ mod tests {
         }
         fixture.push("Mme ", "Claire", " témoigne.\r\n", "person_name");
         fixture.push("Nom de famille : ", "Claire", "\r\n", "last_name");
-        let (session, mut report) = inspect_with_c11_pool(&fixture);
+        fixture.push("Courrier de ", "Claire Varmont", ".\r\n", "person_name");
+        fixture.push("Identité : ", "Varmont Claire", " née le 12 janvier 2007.\r\n", "person_name");
+        let (mut session, mut report) = inspect_with_c11_pool(&fixture);
         let plan = session
             .prepare_review(fixture.text.as_bytes(), &mut report)
             .unwrap();
@@ -2802,6 +2847,25 @@ mod tests {
         .unwrap();
         let group = groups.iter().find(|group| group.target == target).unwrap();
         assert!(group.members.contains(&span(4)) && group.members.contains(&span(5)));
+        assert!(group.members.contains(&span(8)) && group.members.contains(&span(9)));
+        assert!(!group.members.contains(&span(2)), "unconfirmed reversal without the birth date");
+        let selected = [span(4), span(8), span(9)];
+        let links: Vec<_> = selected.iter().map(|&span| MappingEdit { span, target: target.clone() }).collect();
+        let mut choices = decisions.clone();
+        for selected in selected { choices[plan.pending.iter().position(|row| row.span == selected).unwrap()] = ReviewDecision::Separate; }
+        validate_draft_identity_links(&fixture.text, &report, &plan, &choices, &manual, &links, &Default::default()).unwrap();
+        let mut approved = report.clone();
+        approved.resolve_export_review(fixture.text.as_bytes(), &plan, &choices, &report).unwrap();
+        let mapping: Vec<_> = manual.iter().chain(&links).cloned().collect();
+        approved.apply_mapping(&plan, &mapping).unwrap();
+        approved.apply_c11_declared_name_forms(&fixture.text, &report, &links).unwrap();
+        use super::Form;
+        assert_eq!(approved.review_choices[&span(3)].owner_and_form().1, Form::Given);
+        assert_eq!(approved.review_choices[&span(8)].owner_and_form().1, Form::Full);
+        assert_eq!(approved.review_choices[&span(9)].owner_and_form().1, Form::Reversed);
+        let result = session.rewrite(fixture.text.as_bytes(), approved).unwrap();
+        let restored = TxtSession::from_snapshot(session.snapshot()).unwrap().restore(std::str::from_utf8(&result.bytes).unwrap());
+        assert_eq!(restored.plain_text.as_bytes(), fixture.text.as_bytes());
         let edit = MappingEdit {
             span: span(4),
             target,
