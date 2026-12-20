@@ -43,6 +43,9 @@ pub enum ScenarioAction {
     ConfirmExisting {
         spans: Vec<ByteSpan>,
     },
+    ConfirmNew {
+        spans: Vec<ByteSpan>,
+    },
     Create {
         anchor: ByteSpan,
     },
@@ -349,6 +352,23 @@ fn apply(
             }
             state.confirmed.push(spans.clone());
             Ok(("rust_existing_owner_confirmation", 1))
+        }
+        ScenarioAction::ConfirmNew { spans } => {
+            if spans.len() < 2 { return Err(TxtError::InvalidSpan); }
+            let indices = select(report, state, spans)?;
+            let groups = exact_person_groups_in_prepared_review(text, report, plan)?;
+            if !groups.iter().any(|group| group.vetoes.is_empty() && spans.iter().all(|span| {
+                group.members.iter().any(|member| member.span == *span && member.vetoes.is_empty())
+            })) {
+                return Err(TxtError::StaleReport);
+            }
+            let anchor = *spans.iter().min().ok_or(TxtError::InvalidSpan)?;
+            for (&index, &span) in indices.iter().zip(spans) {
+                state.decisions[index] = ReviewDecision::Separate;
+                state.manual.push(MappingEdit { span, target: MappingTarget::New { anchor } });
+            }
+            state.confirmed.push(spans.clone());
+            Ok(("rust_new_identity_group_confirmation", 1))
         }
         ScenarioAction::Create { anchor } => {
             let i = row(report, state, *anchor)?;

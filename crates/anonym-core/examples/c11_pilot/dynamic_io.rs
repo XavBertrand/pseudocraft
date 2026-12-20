@@ -498,6 +498,9 @@ enum LocalAction {
     ConfirmExisting {
         occurrences: Vec<String>,
     },
+    ConfirmNew {
+        occurrences: Vec<String>,
+    },
     Create {
         anchor: String,
     },
@@ -556,6 +559,9 @@ fn translate(study: &Study, draft: Scenario) -> Outcome<Vec<ScenarioAction>> {
         .map(|action| {
             Ok(match action {
                 LocalAction::ConfirmExisting { occurrences } => ScenarioAction::ConfirmExisting {
+                    spans: many(&occurrences, 2)?,
+                },
+                LocalAction::ConfirmNew { occurrences } => ScenarioAction::ConfirmNew {
                     spans: many(&occurrences, 2)?,
                 },
                 LocalAction::Create { anchor } => ScenarioAction::Create {
