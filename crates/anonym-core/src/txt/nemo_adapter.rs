@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 pub enum NemoDisposition {
     /// Deliberately preserved as business content, not a model rejection.
     PreservedByProfile,
-    /// A bounded nominal fallback is a generic role or an external civil title.
+    /// A bounded nominal fallback is a generic role, civil title, or document marker.
     PreservedGenericNominalRole,
     CoveredByIndependentRule,
     ReviewRequired,
@@ -461,6 +461,64 @@ fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool 
         )
 }
 
+// Reuse the exact existing role proof for every member; no one noun
+// can clear a mixed range. Document headings never cover the reference value.
+fn contextual_nominal_surface(text: &str, span: ByteSpan, category: Category) -> bool {
+    let Ok(surface) = span.slice(text) else {
+        return false;
+    };
+    if !restoration_boundary(text, span.start, span.end) {
+        return false;
+    }
+    let horizontal = |ch| matches!(ch, ' ' | '\u{00a0}' | '\u{202f}');
+    // Only the grammatical article at the beginning may be capitalized.
+    if let Some((article, tail)) = surface.split_once(horizontal)
+        && matches!(article, "Le" | "La" | "Les" | "Un" | "Une" | "Des")
+    {
+        let body = tail.trim_start_matches(horizontal);
+        let body_span = ByteSpan {
+            start: span.end - body.len(),
+            end: span.end,
+        };
+        if body.chars().all(|c| !c.is_uppercase())
+            && generic_role_surface(text, body_span, category)
+        {
+            return true;
+        }
+    }
+    if let Some((left, right)) = surface.split_once(" et ") {
+        let a = ByteSpan {
+            start: span.start,
+            end: span.start + left.len(),
+        };
+        let b = ByteSpan {
+            start: span.end - right.len(),
+            end: span.end,
+        };
+        if generic_role_surface(text, a, category) && generic_role_surface(text, b, category) {
+            return true;
+        }
+    }
+    if !matches!(surface, "Pièce" | "pièce" | "Annexe" | "annexe")
+        || !text[..span.start]
+            .rsplit(['\r', '\n'])
+            .next()
+            .is_some_and(|line| line.chars().all(horizontal))
+    {
+        return false;
+    }
+    let after = text[span.end..].trim_start_matches(horizontal);
+    let Some(value) = after.strip_prefix("n°") else {
+        return false;
+    };
+    let value = value.trim_start_matches(horizontal);
+    let digits = value.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && value[digits..]
+            .trim_start_matches(horizontal)
+            .starts_with([':', '—'])
+}
+
 fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
     let Some(next) = next else {
         return false;
@@ -689,6 +747,10 @@ pub(super) fn integrate(
                 && !output.llm_enabled
                 && raw.source == "fallback"
                 && (generic_role_surface(text, span, category)
+                    || (matches!(
+                        raw.label.as_str(),
+                        "person_name" | "organization_name" | "company_name"
+                    ) && contextual_nominal_surface(text, span, category))
                     || (category == Category::Person
                         && standalone_civil_title(
                             text,
@@ -1089,6 +1151,136 @@ mod tests {
         assert!(!rendered.contains("Alice Terval"));
         assert!(!rendered.contains("alice@example.invalid"));
         assert_eq!(result.restore(rendered).plain_text.as_bytes(), bytes);
+    }
+
+    #[test]
+    fn s2_contextual_nominal_proof_is_exact_and_preserves_numbers_in_review() {
+        for (text, value, label, expected) in [
+            ("La juge répond.", "La juge", "person_name", true),
+            (
+                "Le témoin cite le juge des enfants et la greffière.",
+                "le juge des enfants et la greffière",
+                "person_name",
+                true,
+            ),
+            (
+                "Il appelle les services sociaux et les services de police.",
+                "les services sociaux et les services de police",
+                "organization_name",
+                true,
+            ),
+            (
+                "Bordereau\r\nPièce n°\u{00a0}14 : attestation.",
+                "Pièce",
+                "person_name",
+                true,
+            ),
+            (
+                "Bordereau\r\nAnnexe n° 8 — attestation.",
+                "Annexe",
+                "organization_name",
+                true,
+            ),
+            (
+                "Bordereau\r\nPièce n° 14 : attestation.",
+                "Pièce n° 14",
+                "sensitive_account_id",
+                false,
+            ),
+            (
+                "Bordereau\r\nPièce n° 14 : attestation.",
+                "14",
+                "employee_id",
+                false,
+            ),
+            (
+                "Pièce n° 14-57 : attestation.",
+                "Pièce",
+                "person_name",
+                false,
+            ),
+            ("La Mère répond.", "La Mère", "person_name", false),
+            ("La juge répond.", "La juge", "first_name", false),
+            (
+                "Le témoin cite le juge des enfants et Mme Favier.",
+                "le juge des enfants et Mme Favier",
+                "person_name",
+                false,
+            ),
+            (
+                "Il appelle les services sociaux et les Héritiers Associés.",
+                "les services sociaux et les Héritiers Associés",
+                "organization_name",
+                false,
+            ),
+        ] {
+            let text = format!("{text} Courriel : preuve@example.invalid.");
+            let mut row = entity(&text, value, label);
+            row.source = "fallback".to_owned();
+            let mut session = TxtSession::with_seed([42; 32]);
+            let report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![row],
+                    })),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations[0].disposition
+                    == NemoDisposition::PreservedGenericNominalRole,
+                expected,
+                "{text} — {value}"
+            );
+            if expected {
+                assert!(report.identifier_reviews().is_empty());
+                let result = session.rewrite(text.as_bytes(), report).unwrap();
+                let rendered = std::str::from_utf8(&result.bytes).unwrap();
+                assert!(rendered.contains(value));
+                assert!(!rendered.contains("preuve@example.invalid"));
+                assert_eq!(
+                    result.restore(rendered).plain_text.as_bytes(),
+                    text.as_bytes()
+                );
+            } else {
+                assert!(!report.identifier_reviews().is_empty(), "{text} — {value}");
+                assert!(session.rewrite(text.as_bytes(), report).is_err());
+            }
+        }
+        let text = "Pièce n° 14 : attestation. Courriel : preuve@example.invalid.";
+        let mut marker = entity(text, "Pièce", "person_name");
+        marker.source = "fallback".to_owned();
+        let mut id = entity(text, "14", "employee_id");
+        id.source = "fallback".to_owned();
+        let mut session = TxtSession::with_seed([42; 32]);
+        let report = session
+            .detect(
+                text.as_bytes(),
+                &mut Replay(Some(NemoOutput {
+                    profile: NemoProfile::ExperimentalS2,
+                    llm_enabled: false,
+                    evidence: Default::default(),
+                    entities: vec![marker, id],
+                })),
+            )
+            .unwrap();
+        assert_eq!(
+            report.nemo_product_observations[0].disposition,
+            NemoDisposition::PreservedGenericNominalRole
+        );
+        assert!(
+            report
+                .identifier_reviews()
+                .iter()
+                .any(|row| row.span.slice(text).unwrap() == "14")
+        );
+        assert!(matches!(
+            session.rewrite(text.as_bytes(), report),
+            Err(TxtError::ReviewRequired)
+        ));
     }
 
     #[test]
