@@ -2,10 +2,10 @@
 //! Do not serialize Review, DetectionReport, or native evidence objects.
 mod aggregate;
 mod detail;
-use super::{Error, Selection, Workspace, grouped_review};
+use super::{Error, ReviewOperation, Selection, Workspace, grouped_review};
 use anonym_core::{
     inference::NemoProfile,
-    txt::{DetectionReport, NemoDisposition},
+    txt::{DetectionReport, NemoDisposition, ReviewEvidenceAvailability},
 };
 pub(super) use detail::ApprovedDiagnostic;
 use serde::Serialize;
@@ -90,6 +90,59 @@ fn c11_counts(ledger: &anonym_core::c11_trace::C11NominalLedger) -> C11Summary {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+struct EvidenceStatus {
+    review_origin: &'static str,
+    scope_of_proposals: &'static str,
+    c11_before_s2: ReviewEvidenceAvailability,
+    post_projection_native: ReviewEvidenceAvailability,
+    c11_functional_nominal: ReviewEvidenceAvailability,
+    product_and_automatic_family_proofs: ReviewEvidenceAvailability,
+}
+
+fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
+    use anonym_core::inference::nemo_evidence::{NemoEvidence, NemoEvidenceOmission};
+    use ReviewEvidenceAvailability::*;
+    let report = operation.draft.report();
+    let reopened = operation.historical_edits.is_some();
+    let product = if reopened {
+        operation.basis.persisted_functional_availability()
+    } else {
+        Complete
+    };
+    let nominal = if reopened {
+        operation.basis.persisted_functional_nominal_availability()
+    } else if report.c11_functional_nominal().is_available() {
+        Complete
+    } else {
+        Unavailable
+    };
+    let c11 = operation.basis.persisted_c11_diagnostic_availability();
+    #[cfg(feature = "s2-portable")]
+    let c11 = if operation.draft.c11_review_evidence().is_some() { Complete } else { c11 };
+    let native = match report.nemo_native_evidence() {
+        NemoEvidence::Unavailable => Unavailable,
+        NemoEvidence::Complete { .. } => Complete,
+        NemoEvidence::Omitted { reason } => match reason {
+            NemoEvidenceOmission::RowLimit => OmittedRowLimit,
+            NemoEvidenceOmission::SnapshotLimit => OmittedSnapshotLimit,
+            NemoEvidenceOmission::InvalidTrace => InvalidTrace,
+        },
+    };
+    EvidenceStatus {
+        review_origin: if reopened { "reopened" } else { "initial" },
+        scope_of_proposals: match (reopened, product) {
+            (false, _) => "initial_plan",
+            (true, Complete) => "recomputed_with_current_dictionary_and_restored_product_rows",
+            (true, _) => "recomputed_with_current_dictionary_and_incomplete_product_evidence",
+        },
+        c11_before_s2: c11,
+        post_projection_native: native,
+        c11_functional_nominal: nominal,
+        product_and_automatic_family_proofs: product,
+    }
+}
+
 #[derive(Serialize)]
 struct Summary<'a> {
     schema: u8,
@@ -99,11 +152,12 @@ struct Summary<'a> {
     nominal_workload: anonym_core::txt::NominalSummary,
     review_counts: aggregate::ReviewCounts<'a>,
     preview_guard_additions_count: Option<usize>,
+    evidence_status: EvidenceStatus,
     #[cfg(feature = "s2-portable")]
     #[serde(skip_serializing_if = "Option::is_none")]
     c11_before_s2: Option<C11Summary>,
     final_product_observations_by_label_and_disposition:
-        BTreeMap<&'a str, BTreeMap<&'static str, usize>>,
+        Option<BTreeMap<&'a str, BTreeMap<&'static str, usize>>>,
     rust_initial_review_rows: usize,
     rust_initial_automatic_rows: usize,
     rust_group_proposals: usize,
@@ -118,6 +172,7 @@ fn summary<'a>(
     plan: &anonym_core::txt::ReviewPlan,
     source: &str,
     preview_guard_additions_count: Option<usize>,
+    evidence_status: EvidenceStatus,
 ) -> Summary<'a> {
     let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
     for row in report.nemo_product_observations() {
@@ -137,7 +192,8 @@ fn summary<'a>(
         })
         .collect();
     Summary {
-        schema: 1,
+        schema: 2,
+        evidence_status,
         scope: "rust_initial_review_before_user_edits",
         aggregation_revision: 2,
         engine_package_version: env!("CARGO_PKG_VERSION"),
@@ -146,7 +202,9 @@ fn summary<'a>(
         preview_guard_additions_count,
         #[cfg(feature = "s2-portable")]
         c11_before_s2: None,
-        final_product_observations_by_label_and_disposition: counts,
+        final_product_observations_by_label_and_disposition:
+            (evidence_status.product_and_automatic_family_proofs == ReviewEvidenceAvailability::Complete)
+                .then_some(counts),
         rust_initial_review_rows: report.identifier_reviews().len(),
         rust_initial_automatic_rows: report.entities.len(),
         rust_group_proposals: groups.len(),
@@ -192,6 +250,7 @@ impl Workspace {
                 .approved
                 .as_ref()
                 .map(|draft| draft.report().guard_additions().1),
+            evidence_status(operation),
         );
         #[cfg(feature = "s2-portable")]
         let result = Summary {

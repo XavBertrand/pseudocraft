@@ -30,7 +30,7 @@ mod protected;
 mod pseudonyms;
 mod review;
 mod review_snapshot;
-pub use review_snapshot::ReviewBasis;
+pub use review_snapshot::{ReviewBasis, ReviewEvidenceAvailability};
 mod rules;
 mod surface;
 mod validation;
@@ -249,7 +249,7 @@ impl DetectionReport {
     }
 
     /// Initial documentary family links that actually produced an automatic assignment.
-    /// Memory-only geometry; not retained by historical review snapshots.
+    /// Exact pre-review geometry, retained by bounded protected snapshots.
     pub fn family_attribution_proofs(&self) -> &[FamilyAttributionProof] {
         &self.family_attribution_proofs
     }

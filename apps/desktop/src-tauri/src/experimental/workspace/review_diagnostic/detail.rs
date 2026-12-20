@@ -493,8 +493,12 @@ pub(super) fn detail(
                 })
             });
     let (overlaps, overlaps_truncated) = spans.overlaps();
+    let evidence_status = super::evidence_status(operation);
+    let known_product = evidence_status.product_and_automatic_family_proofs
+        == anonym_core::txt::ReviewEvidenceAvailability::Complete;
     json!({
-        "schema": 2,
+        "schema": 3,
+        "evidence_status": evidence_status,
         "kind": "advanced_local_review_trace",
         "scope": "one_current_review_not_published",
         "confidential": true,
@@ -504,8 +508,8 @@ pub(super) fn detail(
         "overlap_overflow": overlaps_truncated,
         "c11_before_s2": c11,
         "native_admission_after_s2_projection": native_evidence,
-        "product_rows_total": product.len(),
-        "product_rows": product_rows,
+        "product_rows_total": known_product.then_some(product.len()),
+        "product_rows": known_product.then_some(product_rows),
         "initial_pending_total": pending.len(),
         "initial_pending": pending_rows,
         "initial_automatic_total": report.entities.len(),

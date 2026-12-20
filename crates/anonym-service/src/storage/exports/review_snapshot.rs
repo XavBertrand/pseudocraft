@@ -71,6 +71,14 @@ impl TxtDraft {
         if self.input.len() > files::MAX_INPUT {
             return Err(StoreError::Integrity.into());
         }
+        #[cfg(feature = "c11-review-evidence")]
+        let basis = {
+            let mut basis = basis;
+            if self.c11_review_evidence.is_some() {
+                basis.record_c11_diagnostic_omission();
+            }
+            basis
+        };
         self.review_snapshot = Some(Arc::new(ReviewSnapshot {
             basis,
             inspection_revision: self.revision_id.clone(),
@@ -145,14 +153,22 @@ fn seal_with_evidence_fallback(
     if let Some(protected) = seal(basis)? {
         return Ok(Some(protected));
     }
-    // Preserve the pre-P1 availability boundary. An evidence ledger is not
-    // necessary to reopen, and must not turn a valid snapshot into an omission.
-    for record_omission in [true, false] {
-        let Some(smaller) = basis.without_large_nemo_evidence(record_omission) else {
-            break;
-        };
-        if let Some(protected) = seal(&smaller)? {
-            return Ok(Some(protected));
+    // Prefer exact product rows used by reopening over diagnostic ledgers.
+    // The exported document must not lose all historical mapping support
+    // because new optional metadata no longer fits the original limits.
+    let mut smallest = None;
+    let fallbacks: [fn(&ReviewBasis) -> Option<ReviewBasis>; 4] = [
+        |b: &ReviewBasis| b.without_large_nemo_evidence(true),
+        ReviewBasis::without_large_functional_nominal_evidence,
+        ReviewBasis::without_large_functional_evidence,
+        ReviewBasis::without_review_evidence_metadata,
+    ];
+    for drop in fallbacks {
+        if let Some(smaller) = drop(smallest.as_ref().unwrap_or(basis)) {
+            if let Some(protected) = seal(&smaller)? {
+                return Ok(Some(protected));
+            }
+            smallest = Some(smaller);
         }
     }
     Ok(None)

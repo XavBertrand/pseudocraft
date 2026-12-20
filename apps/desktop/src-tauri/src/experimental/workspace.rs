@@ -641,14 +641,18 @@ impl Workspace {
         }
         let store = self.store()?;
         let revision_id = store.case(&selection.case_id)?.active_revision;
-        let (mut draft, _, serialized) =
+        let (mut draft, historical_basis, serialized) =
             match store.reopen_review(&selection.case_id, &revision_id, id) {
                 Err(ExportError::OperationNotFound) => {
                     return Err(Error::HistoricalReviewUnavailable);
                 }
                 outcome => outcome?,
             };
-        let basis = ReviewBasis::capture(draft.report())?;
+        let basis = ReviewBasis::recapture_reopened(
+            draft.report(),
+            &historical_basis,
+            draft.text(),
+        )?;
         let plan = store.prepare_reopened_review(&selection.case_id, &revision_id, &mut draft)?;
         let stored: StoredReview =
             serde_json::from_str(&serialized).map_err(|_| Error::Integrity)?;

@@ -149,7 +149,8 @@ fn short_or_full_title(text: &str, span: ByteSpan) -> (Option<GivenNameGender>, 
 
 /// Surface-free, local compatibility result for one candidate occurrence.
 /// Counts describe observed documentary candidates, not an exhaustive roster.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct FamilyCompatibility {
     pub compatible: usize,
     pub incompatible: usize,
@@ -165,7 +166,8 @@ pub struct FamilyCompatibility {
 }
 
 /// A positive edge actually used for a shared-surname automatic assignment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct FamilyAttributionProof {
     pub span: ByteSpan,
     pub anchor: ByteSpan,

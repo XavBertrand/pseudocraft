@@ -17,7 +17,8 @@ use super::{
 use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProductFailure, NemoProfile};
 use sha2::{Digest, Sha256};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NemoDisposition {
     /// Deliberately preserved as business content, not a model rejection.
     PreservedByProfile,
@@ -43,7 +44,8 @@ pub enum NemoDisposition {
     PreservedDocumentaryField,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct NemoProductObservation {
     pub raw: NemoEntity,
     pub mapped_category: Option<Category>,

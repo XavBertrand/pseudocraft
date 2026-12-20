@@ -1743,6 +1743,86 @@ fn guarded_txt_preview_publishes_neutral_masks_and_restores_after_reopen() {
 }
 
 #[test]
+fn s2_restart_restores_product_evidence_and_group_proposals_without_inference() {
+    use anonym_core::{
+        inference::{EntitySpan, InferenceEngine, InferenceError, InferenceInput, NemoEntity, NemoOutput, NemoProfile},
+        txt::{ReviewBasis, ReviewDecision, ReviewEvidenceAvailability,
+        nemo_exact_group_research::exact_person_groups_in_prepared_review},
+    };
+    struct Replay;
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("S2 fixture must not call a model")
+        }
+        fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: text.match_indices("Éloïse Brumelle").map(|(start, name)| NemoEntity {
+                    start, end: start + name.len(), label: "person_name".into(),
+                    score: Some(0.91), source: "fallback".into(),
+                }).collect(),
+            }))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join(DB);
+    let source = root.path().join("short-names.txt");
+    let output = root.path().join("short-names.anon.txt");
+    let text = "\u{feff}Éloïse Brumelle signe. Éloïse Brumelle répond. Éloïse Brumelle confirme.\r\n";
+    fs::write(&source, text).unwrap();
+    let mut store = open(&database);
+    let case = store.create_case("Revue fictive").unwrap();
+    let base = &case.active_revision;
+    let mut draft = store.txt_inspection(&case.id, base).unwrap().inspect_txt(&source, &mut Replay).unwrap();
+    let basis = ReviewBasis::capture(draft.report()).unwrap();
+    let plan = store.prepare_txt_review(&case.id, base, &mut draft).unwrap();
+    let initial = exact_person_groups_in_prepared_review(draft.text(), draft.report(), &plan).unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].members.len(), 3);
+    assert!(initial[0].vetoes.is_empty());
+    assert_eq!(draft.report().nemo_product_observations().len(), 3);
+    let mut resolved = draft.report().clone();
+    draft.resolve_safe_export_review(&mut resolved, &plan, &vec![ReviewDecision::Separate; plan.pending.len()]).unwrap();
+    *draft.report_mut() = resolved;
+    let preview = store.preview_txt(&case.id, base, &mut draft).unwrap();
+    assert!(!preview.text.contains("Brumelle"));
+    draft.record_review(basis, Zeroizing::new("{\"synthetic\":true}".into())).unwrap();
+    let record = store.export_txt(&case.id, base, draft, &output).unwrap();
+    assert_eq!(fs::read_to_string(&output).unwrap(), preview.text);
+    drop(store);
+
+    let store = open(&database);
+    // Before the fix, reopened mappings retained the pending spans but lost
+    // the product rows used to assess group eligibility.
+    let historical = store.revision(&case.id, base).unwrap().dictionary;
+    let active = store.revision(&case.id, &record.revision_id).unwrap().dictionary;
+    let (mut reopened, saved, _) = store.reopen_review(&case.id, &record.revision_id, &record.id).unwrap();
+    assert_eq!(saved.persisted_functional_availability(), ReviewEvidenceAvailability::Complete);
+    assert_eq!(reopened.report().nemo_product_observations().len(), 3);
+    let current = store.prepare_reopened_review(&case.id, &record.revision_id, &mut reopened).unwrap();
+    let groups = exact_person_groups_in_prepared_review(reopened.text(), reopened.report(), &current).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].members, initial[0].members);
+    assert_eq!(groups[0].vetoes, initial[0].vetoes);
+    let old = saved.without_review_evidence_metadata().unwrap();
+    let mut without = old.restore(text.as_bytes(), &historical, &active).unwrap();
+    assert_eq!(without.identifier_reviews().len(), reopened.report().identifier_reviews().len());
+    assert!(without.nemo_product_observations().is_empty());
+    let old_plan = active.prepare_review(text.as_bytes(), &mut without).unwrap();
+    let old = exact_person_groups_in_prepared_review(reopened.text(), &without, &old_plan).unwrap();
+    use anonym_core::txt::nemo_exact_group_research::ExactPersonGroupVeto;
+    assert_eq!(old.len(), 1);
+    assert!(old[0].vetoes.contains(&ExactPersonGroupVeto::TooFewEligible));
+    assert!(old[0].members.iter().all(|member| member.vetoes.contains(&ExactPersonGroupVeto::NonExactNativeRange)));
+
+    let restored = store.revision(&case.id, &record.revision_id).unwrap().dictionary.restore(&preview.text);
+    assert_eq!(restored.plain_text.as_bytes(), text.as_bytes());
+}
+
+#[test]
 fn historical_review_restarts_and_does_not_depend_on_the_original_or_public_copy_to_open() {
     let setup = Setup::new();
     let mut store = setup.store();

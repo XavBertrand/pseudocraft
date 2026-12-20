@@ -77,7 +77,8 @@ pub enum NemoProfile {
     ExperimentalS2,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct NemoEntity {
     pub start: usize,
     pub end: usize,
