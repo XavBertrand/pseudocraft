@@ -1,0 +1,72 @@
+# C11: revue groupée et diagnostic local
+
+Base de comparaison : `d0ea6dcc924715f032ad3b1c06cc0aa1dff85310`
+sur `research/pr57-gliner25-c11-local`. Les poids C11 et N0, les
+54 requêtes et les seuils neuronaux ne changent pas. Le choix du modèle
+reste explicite, N0 par défaut.
+
+## Essai Windows
+
+Depuis le dépôt WSL, sur la branche C11 :
+`git pull --ff-only && bash scripts/build-portable-windows-from-wsl.sh`.
+Un pack C11 déjà installé et qualifié n'a pas besoin d'être régénéré.
+Sous Windows, sélectionner le profil S2 expérimental et le modèle choisi,
+puis lancer une **nouvelle** analyse (pas une réouverture de la revue
+historique). Comparer les modèles à historique identique.
+
+Dans la carte d'identités, une proposition plausible est visible près de
+ses occurrences, pas dans un panneau supplémentaire. Ouvrir ses contextes,
+retirer une occurrence et confirmer le sous-ensemble correct. La
+préparation d'un alias ne résout rien ; la confirmation revalide le token,
+la révision, le sous-ensemble et les vetos dans Rust. Les membres retirés
+restent en revue. Les cas de graphie courte restent à sélection explicite ;
+une contradiction globale n'est pas résolue par un clic de plus.
+
+**Diagnostic local de la revue → Enregistrer le diagnostic JSON** produit
+uniquement des compteurs : labels fixes et dispositions Rust, lignes
+initiales de revue, propositions et union de leurs membres. Pour C11, inclut
+aussi les compteurs d'hypothèses nominales effectivement émises avant S2,
+les dédoublonnages et les projections exactes. Le registre de diagnostic
+de C11 est borné, reste en mémoire et ne change ni le plan ni le coffre.
+Le fichier n'inclut ni texte, ni nom, ni valeur, ni chemin, ni offset, ni
+empreinte d'un mot. L'action est explicite et ne remplace jamais un fichier.
+Les compteurs sont des agrégats locaux ; vérifier leur pertinence avant
+tout partage.
+
+## Ce que les compteurs ne disent pas
+
+Les 496 lignes de revue du pilote ont été rapportées à l'état initial et
+les 546 masques comptés dans un export sont une autre population. Sans
+trace appariée, on ne peut pas attribuer leur écart aux ajouts du garde
+d'export. Le JSON v1 est un instantané **avant les actions de revue** :
+il ne mesure ni les gestes, ni les ajouts de sécurité à l'export et
+ne constitue pas une réconciliation ligne par ligne. N0 ne possède pas
+le registre brut C11 : champ absent, pas zéro.
+
+La reconstruction C11 ne réduit une plage trop large que si des noms
+internes exacts et une grammaire fermée suffisent à rendre compte de la
+séparation. Elle ne recompose pas toutes les paires prénom/patronyme
+disjointes. Un faux courriel de forme incohérente reste sous protection
+neutre obligatoire. Le contrôle final des vrais résidus conserve ses
+protections ; une civilité ou un rôle reconnu n'est pas une nouvelle
+preuve autonome d'identité.
+
+## Reproduire les témoins fictifs
+
+- Rust sans modèle :
+  `cargo test --locked -p anonym-core --features nemo-c11,nemo-replay,identity-diagnostics --lib`.
+- Frontend :
+  `cd apps/desktop && npm ci && npm test && npm run build`.
+- Windows, avec les prérequis Tauri de la branche :
+  `cargo test --locked -p anonymapp --features s2-portable exact_group_confirmation_uses_scoped_members_and_restores_after_reopening`.
+  Le témoin injecte des observations fictives ; pas de modèle, pas de
+  document de client. Refaire en WebView2 réel avant une qualification
+  produit : 1366×768 et 1920×1080, retrait, annulation, tentative
+  périmée, export, redémarrage et restauration octet par octet.
+
+Pour l'essai apparié local, conserver séparément : occurrences de revue,
+groupements reçus/affichés/confirmés, corrections et gestes, faux positifs
+et noms scindés, masques résiduels réellement exportés, durée et
+restauration exacte. Le rapport d'un essai ne doit contenir que des totaux
+et des témoins fictifs. Sans vérification réelle, n'annoncer ni gain
+utilisateur, ni qualification M7 ou WebView2. Ne pas ouvrir VAL/TEST.
