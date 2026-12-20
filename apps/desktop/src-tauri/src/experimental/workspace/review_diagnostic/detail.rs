@@ -362,14 +362,29 @@ pub(super) fn detail(
             })
         })
         .collect();
+    let family_proofs: BTreeMap<_, _> = report
+        .family_attribution_proofs()
+        .iter()
+        .take(ROWS_PER_STAGE)
+        .map(|p| (p.span, p))
+        .collect();
     let automatic_rows: Vec<_> = report
         .entities
         .iter()
         .zip(&operation.plan.proposed)
         .take(ROWS_PER_STAGE)
         .map(|(det, item)| {
+            let documentary_proof = family_proofs.get(&det.span()).map(|proof| {
+                json!({
+                    "origin": "documentary_unique_surname_owner",
+                    "nominal_form": "surname",
+                    "anchor_span_id": spans.id(proof.anchor),
+                    "candidate_compatibility": family_compatibility(proof.compatibility)
+                })
+            });
             json!({
                 "span_id": spans.id(det.span()),
+                "documentary_automatic_proof": documentary_proof,
                 "category": det.category(),
                 "source": source_key(det.source()),
                 "identity_group_id": item.group,
@@ -499,7 +514,7 @@ pub(super) fn detail(
             "identity_candidate_rows": MAX_IDENTITY_CANDIDATES,
             "geometric_overlap_pairs": MAX_LINKS
         },
-        "not_recorded": ["exact_reconstruction_causality", "all_automatic_resolver_proofs",
+        "not_recorded": ["untraced_reconstruction_branches", "all_automatic_resolver_proofs",
             "publication_or_restoration_success", "user_gestures"]
     })
 }
