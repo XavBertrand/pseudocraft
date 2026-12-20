@@ -10,6 +10,7 @@ use super::{
     protected::ProtectedRanges,
     pseudonyms::generator_accepts,
     review::identity_category,
+    rules::{self, ModelValidation},
     surface::restoration_boundary,
 };
 use crate::inference::{InferenceError, NemoEntity, NemoOutput, NemoProductFailure, NemoProfile};
@@ -761,7 +762,14 @@ pub(super) fn integrate(
                 // Keep the raw observation for audit. This does not discharge
                 // any independent mask or pending review.
                 NemoDisposition::PreservedGenericNominalRole
-            } else if !generator_accepts(category, span.slice(text)?) {
+            } else if !generator_accepts(category, span.slice(text)?)
+                || (output.profile == NemoProfile::ExperimentalS2
+                    && category == Category::Email
+                    && !matches!(
+                        rules::validate_model(Category::Email, span.slice(text)?, "", ""),
+                        ModelValidation::Accept
+                    ))
+            {
                 // Treat the label as unverified, but keep the exact range under
                 // the critical export guard. Use the same boundaries as other
                 // neutral NeMo reviews and keep the original label in evidence.
@@ -1505,6 +1513,70 @@ mod tests {
             second.output.slice(output).unwrap()
         );
         assert_eq!(result.restore(output).plain_text, text);
+    }
+
+    #[test]
+    fn s2_non_email_shape_is_not_exported_as_an_email_and_stays_protected() {
+        for surface in [
+            "RAR",
+            "sms",
+            "17/06/2026",
+            "zoe [arobase] courrier [point] invalid",
+            "zoe@courrier",
+        ] {
+            let input = format!("Mention : {surface} ; fin.\r\n");
+            let mut observed = entity(&input, surface, "email");
+            observed.source = "fallback".to_owned();
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session
+                .detect(
+                    input.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![observed],
+                    })),
+                )
+                .unwrap();
+            let plan = session
+                .prepare_review(input.as_bytes(), &mut report)
+                .unwrap();
+            assert_eq!(plan.pending.len(), 1, "{surface}");
+            assert_eq!(
+                report.identifier_reviews()[0].category(),
+                Category::SensitiveData,
+                "{surface}"
+            );
+            assert_eq!(
+                report.nemo_product_observations()[0].mapped_category,
+                Some(Category::Email)
+            );
+            assert_eq!(
+                report.nemo_product_observations()[0].disposition,
+                NemoDisposition::NeutralGeneratorReview
+            );
+            let known = report.clone();
+            assert!(report.clone().resolve_export_review(
+                input.as_bytes(), &plan, &[ReviewDecision::Keep], &known,
+            ).is_err());
+            report
+                .resolve_export_review(
+                    input.as_bytes(),
+                    &plan,
+                    &[ReviewDecision::Automatic],
+                    &known,
+                )
+                .unwrap();
+            let result = session.rewrite(input.as_bytes(), report).unwrap();
+            let output = std::str::from_utf8(&result.bytes).unwrap();
+            assert!(!output.contains(surface), "{surface}");
+            assert!(!output.contains('@'), "typed pseudonym for {surface}");
+            assert_eq!(
+                result.restore(output).plain_text.as_bytes(),
+                input.as_bytes()
+            );
+        }
     }
 
     #[test]
