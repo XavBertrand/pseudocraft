@@ -9,6 +9,8 @@ Diagnostic et fiche privée :
   bash scripts/c11-pilot-local.sh audit SOURCE_TXT CAPTURE_JSON RAPPORT_JSON [FICHE_PRIVEE_JSON] GRAINE_HEX_64
 Rejeu des décisions (aucun modèle ni inférence) :
   bash scripts/c11-pilot-local.sh scenario SOURCE_TXT CAPTURE_JSON SCENARIO_JSON RAPPORT_JSON [TRACE_PRIVEE_JSON] GRAINE_HEX_64
+Comparaison stricte avec un scénario scellé sur un autre SHA :
+  bash scripts/c11-pilot-local.sh scenario-from SOURCE_TXT CAPTURE_JSON SCENARIO_JSON RAPPORT_JSON GRAINE_HEX_64 SHA_REFERENCE
 Précontrôle de compilation seul (ni dossier, ni modèle) :
   bash scripts/c11-pilot-local.sh build
 HELP
@@ -17,7 +19,7 @@ HELP
 
 mode=${1:-}; shift || usage
 case "$mode:$#" in
-  build:0|audit:4|audit:5|scenario:5|scenario:6) ;;
+  build:0|audit:4|audit:5|scenario:5|scenario:6|scenario-from:6) ;;
   *) usage ;;
 esac
 repo=$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
@@ -47,5 +49,5 @@ flock -u 9
 exec 9>&-
 case "$mode" in
   build) printf 'Banc C11 seul compilé : %s\n' "$sha" ;;
-  audit|scenario) exec "$binary" "$mode" "$@" "$sha" ;;
+  audit|scenario|scenario-from) exec "$binary" "$mode" "$@" "$sha" ;;
 esac

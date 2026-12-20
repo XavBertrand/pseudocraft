@@ -79,6 +79,15 @@ fn group_id(token: &str, kind: &str, members: &[String]) -> String {
     format!("g_{}", &identity[..24])
 }
 
+fn worksheet_token(seal: &Seal, fixed_seed: &[u8; 32], build: &str) -> String {
+    sha(format!(
+        "c11-pilot-worksheet-v1:{}:{}:{}:{build}",
+        seal.source_sha256,
+        seal.capture_sha256,
+        sha(fixed_seed)
+    ).as_bytes())
+}
+
 fn load(source: &Path, capture: &Path, fixed_seed: &str, build: &str) -> Outcome<Study> {
     ensure(
         capture.file_name() == Some(OsStr::new(CAPTURE_FILE)),
@@ -99,13 +108,7 @@ fn load(source: &Path, capture: &Path, fixed_seed: &str, build: &str) -> Outcome
         report.identifier_reviews().len() == review.pending.len(),
         "review row accounting is inconsistent",
     )?;
-    let token = sha(format!(
-        "c11-pilot-worksheet-v1:{}:{}:{}:{build}",
-        seal.source_sha256,
-        seal.capture_sha256,
-        sha(&fixed_seed)
-    )
-    .as_bytes());
+    let token = worksheet_token(&seal, &fixed_seed, build);
     let mut row_uniqueness = BTreeMap::new();
     for row in report.identifier_reviews() {
         *row_uniqueness.entry(row.span()).or_insert(0) += 1;
@@ -526,18 +529,36 @@ struct LocalDecision {
 }
 
 fn translate(study: &Study, draft: Scenario) -> Outcome<Vec<ScenarioAction>> {
+    translate_against(study, draft, None)
+}
+
+fn translate_against(
+    study: &Study, draft: Scenario, exact_prior_build: Option<&str>,
+) -> Outcome<Vec<ScenarioAction>> {
+    let prior = exact_prior_build.map(|sha| {
+        ensure(is_lower_hex(sha, 40), "invalid reference build SHA")?;
+        Ok::<_, &'static str>(worksheet_token(&study.seal, &study.fixed_seed, sha))
+    }).transpose()?;
     ensure(
-        draft.schema == 1 && draft.worksheet_token == study.worksheet_token,
+        draft.schema == 1 && draft.worksheet_token == prior.as_deref().unwrap_or(&study.worksheet_token),
         "worksheet token mismatch",
     )?;
+    // Rebuild opaque ids only for exact, unique geometry still admitted by
+    // this build. Never trim, replace, skip, or infer a missing decision.
+    let mut matched = BTreeMap::new();
+    if let Some(token) = prior {
+        for &span in study.anchor_ids.values() {
+            ensure(study.row_uniqueness.get(&span) == Some(&1), "non-unique reference geometry")?;
+            ensure(matched.insert(occurrence_id(&token, span), span).is_none(), "worksheet ID collision")?;
+        }
+    }
+    let ids = if exact_prior_build.is_some() { &matched } else { &study.anchor_ids };
     ensure(
         !draft.actions.is_empty() && draft.actions.len() <= MAX_ACTIONS,
         "scenario action count outside limit",
     )?;
     let get = |key: &str| {
-        study
-            .anchor_ids
-            .get(key)
+        ids.get(key)
             .copied()
             .ok_or("unknown or non-selectable worksheet occurrence")
     };
@@ -773,6 +794,30 @@ pub(super) fn scenario(
     )
 }
 
+/// Strict replay of a scenario already sealed on another build. Intended
+/// for local comparisons only: the original scenario remains untouched.
+pub(super) fn scenario_from(
+    source: &Path,
+    capture: &Path,
+    script: &Path,
+    output: &Path,
+    fixed_seed: &str,
+    build: &str,
+    exact_prior_build: &str,
+) -> Outcome<()> {
+    let destination = Destination::new(output, "report-")?;
+    let dir = private_dir(script.parent().ok_or("invalid scenario directory")?)?;
+    let name = script.file_name().ok_or("invalid scenario filename")?;
+    let bytes = read(&dir.join(name), MAX_SCRIPT_BYTES, true)?;
+    let parsed = serde_json::from_slice(&bytes).map_err(|_| "invalid scenario schema or action")?;
+    let study = load(source, capture, fixed_seed, build)?;
+    let actions = translate_against(&study, parsed, Some(exact_prior_build))?;
+    let (mut aggregate, _, _) = run_pair(&study, &actions, build, false)?;
+    aggregate["reference_scenario_build_sha"] = json!(exact_prior_build);
+    aggregate["reference_scenario_geometry"] = json!("all_actions_exact_no_remapping");
+    publish_bound(&destination, &study, build, &aggregate, Some(("scenario_sha256", sha(&bytes))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Temp, frozen_archive};
@@ -855,6 +900,47 @@ mod tests {
         let unknown = json!({"schema":1,"worksheet_token":study.worksheet_token,
             "actions":[{"action":"create","anchor":"o_not_a_worksheet_occurrence"}]});
         assert!(translate(&study, serde_json::from_value(unknown).unwrap()).is_err());
+    }
+
+    #[test]
+    fn scenario_from_dispatch_keeps_exact_geometry_and_never_skips_an_action() {
+        let temp = Temp::new();
+        let (source, capture) = super::super::tests::frozen_archive_with_text(
+            &temp.0, "Élodie Varnel confirme.\r\n",
+        );
+        let seed = "2a".repeat(32);
+        let prior = "a".repeat(40);
+        let current = "b".repeat(40);
+        let old = load(&source, &capture, &seed, &prior).unwrap();
+        let first = old.anchor_ids.keys().next().unwrap();
+        let invoke = |script: &Path, report: &Path, original: &str| {
+            dispatch(&[
+                "scenario-from".into(), source.clone().into_os_string(), capture.clone().into_os_string(),
+                script.as_os_str().into(), report.as_os_str().into(), seed.clone().into(),
+                original.into(), current.clone().into(),
+            ], &current)
+        };
+        let script = temp.0.join("scenario-old.json");
+        let output = temp.0.join("report-comparison.json");
+        let data = json!({"schema":1,"worksheet_token":old.worksheet_token,
+            "actions":[{"action":"create","anchor":first}]});
+        write_once(&script, &json_bytes(&data).unwrap()).unwrap();
+        assert_eq!(invoke(&script, &output, &"c".repeat(40)), Err("worksheet token mismatch"));
+        assert!(!output.exists());
+        invoke(&script, &output, &prior).unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(report["reference_scenario_build_sha"], prior);
+        assert_eq!(report["inference_runs_in_replay"], 0);
+        assert_eq!(report["prescribed_actions"], 1);
+        assert!(!fs::read_to_string(&output).unwrap().contains(first));
+        let unknown = temp.0.join("scenario-unknown.json");
+        let rejected = temp.0.join("report-rejected.json");
+        let missing = json!({"schema":1,"worksheet_token":old.worksheet_token,"actions":[
+            {"action":"create","anchor":first},{"action":"decide","occurrence":"o_unknown","choice":"mask"}
+        ]});
+        write_once(&unknown, &json_bytes(&missing).unwrap()).unwrap();
+        assert!(invoke(&unknown, &rejected, &prior).is_err());
+        assert!(!rejected.exists());
     }
 
     #[test]

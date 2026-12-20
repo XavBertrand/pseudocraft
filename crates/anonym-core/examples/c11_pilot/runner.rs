@@ -673,6 +673,13 @@ fn dispatch(args: &[OsString], build: &str) -> Outcome<()> {
                 build,
             )
         }
+        [cmd, txt, capture, script, out, fixed_seed, prior_sha, expected_sha] if cmd == "scenario-from" => {
+            ensure(exact_text(expected_sha)? == build, "scenario executable build mismatch")?;
+            dynamic_io::scenario_from(
+                Path::new(txt), Path::new(capture), Path::new(script), Path::new(out),
+                exact_text(fixed_seed)?, build, exact_text(prior_sha)?,
+            )
+        }
         [cmd, txt, capture, script, out, fixed_seed, expected_sha] if cmd == "scenario" => {
             ensure(
                 exact_text(expected_sha)? == build,
@@ -713,7 +720,7 @@ fn dispatch(args: &[OsString], build: &str) -> Outcome<()> {
             )
         }
         _ => Err(
-            "usage: replay SOURCE CAPTURE REPORT SEED_HEX BUILD_SHA | audit SOURCE CAPTURE REPORT [WORKSHEET] SEED_HEX BUILD_SHA | scenario SOURCE CAPTURE SCENARIO REPORT [TRACE] SEED_HEX BUILD_SHA",
+            "usage: replay SOURCE CAPTURE REPORT SEED_HEX BUILD_SHA | audit SOURCE CAPTURE REPORT [WORKSHEET] SEED_HEX BUILD_SHA | scenario SOURCE CAPTURE SCENARIO REPORT [TRACE] SEED_HEX BUILD_SHA | scenario-from SOURCE CAPTURE SCENARIO REPORT SEED_HEX PRIOR_SHA BUILD_SHA",
         ),
     }
 }
@@ -759,7 +766,10 @@ mod tests {
     }
 
     pub(super) fn frozen_archive(root: &Path) -> (PathBuf, PathBuf) {
-        let input = "Mme Élodie Varnel confirme.\r\n";
+        frozen_archive_with_text(root, "Mme Élodie Varnel confirme.\r\n")
+    }
+
+    pub(super) fn frozen_archive_with_text(root: &Path, input: &str) -> (PathBuf, PathBuf) {
         let observations = [
             ("first_name", "Élodie"),
             ("last_name", "Varnel"),
