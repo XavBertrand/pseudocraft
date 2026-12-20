@@ -19,6 +19,10 @@ mod nemo_identity;
 pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
 mod nominal_context;
 #[cfg(feature = "identity-diagnostics")]
+mod nominal_summary;
+#[cfg(feature = "identity-diagnostics")]
+pub use nominal_summary::NominalSummary;
+#[cfg(feature = "identity-diagnostics")]
 pub mod nemo_organization_group_research;
 pub use nemo_adapter::{NemoDisposition, NemoProductObservation};
 pub mod observations;

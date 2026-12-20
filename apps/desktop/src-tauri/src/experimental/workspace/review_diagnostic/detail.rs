@@ -147,7 +147,7 @@ fn native_source(source: &str) -> &'static str {
     }
 }
 
-fn veto_key(value: &str) -> &'static str {
+pub(super) fn veto_key(value: &str) -> &'static str {
     match value {
         "NonExactNativeRange" => "non_exact_native_range",
         "BoundaryOrProtection" => "boundary_or_protection",

@@ -1,5 +1,6 @@
 //! An explicitly requested, allowlisted pre-export review snapshot.
 //! Do not serialize Review, DetectionReport, or native evidence objects.
+mod aggregate;
 mod detail;
 use super::{Error, Selection, Workspace, grouped_review};
 use anonym_core::{
@@ -93,6 +94,11 @@ fn c11_counts(ledger: &anonym_core::c11_trace::C11NominalLedger) -> C11Summary {
 struct Summary<'a> {
     schema: u8,
     scope: &'static str,
+    aggregation_revision: u8,
+    engine_package_version: &'static str,
+    nominal_workload: anonym_core::txt::NominalSummary,
+    review_counts: aggregate::ReviewCounts<'a>,
+    preview_guard_additions_count: Option<usize>,
     #[cfg(feature = "s2-portable")]
     #[serde(skip_serializing_if = "Option::is_none")]
     c11_before_s2: Option<C11Summary>,
@@ -109,6 +115,9 @@ fn summary<'a>(
     report: &DetectionReport,
     queries: &'a [String],
     groups: &[super::GroupedReview],
+    plan: &anonym_core::txt::ReviewPlan,
+    source: &str,
+    preview_guard_additions_count: Option<usize>,
 ) -> Summary<'a> {
     let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
     for row in report.nemo_product_observations() {
@@ -130,6 +139,11 @@ fn summary<'a>(
     Summary {
         schema: 1,
         scope: "rust_initial_review_before_user_edits",
+        aggregation_revision: 2,
+        engine_package_version: env!("CARGO_PKG_VERSION"),
+        nominal_workload: report.nominal_summary(source),
+        review_counts: aggregate::counts(report, plan, queries, groups),
+        preview_guard_additions_count,
         #[cfg(feature = "s2-portable")]
         c11_before_s2: None,
         final_product_observations_by_label_and_disposition: counts,
@@ -168,7 +182,17 @@ impl Workspace {
             return serde_json::to_vec_pretty(&detail::detail(operation, &queries, &groups))
                 .map_err(|_| Error::Integrity);
         }
-        let result = summary(report, &queries, &groups);
+        let result = summary(
+            report,
+            &queries,
+            &groups,
+            &operation.plan,
+            operation.draft.text(),
+            operation
+                .approved
+                .as_ref()
+                .map(|draft| draft.report().guard_additions().1),
+        );
         #[cfg(feature = "s2-portable")]
         let result = Summary {
             c11_before_s2: operation.draft.c11_review_evidence().map(c11_counts),
