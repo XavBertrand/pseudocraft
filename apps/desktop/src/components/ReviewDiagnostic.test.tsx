@@ -1,44 +1,91 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ApprovedReview } from "../types/workspace";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 
-afterEach(cleanup);
+const dialogMethods = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
+beforeEach(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute("open", ""); } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute("open"); } },
+  });
+});
+afterEach(() => {
+  cleanup();
+  for (const name of ["showModal", "close"] as const) {
+    const descriptor = dialogMethods[name];
+    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+  }
+});
 const noop = () => undefined;
+const aggregate = () => screen.getByRole("button", { name: "Exporter le diagnostic JSON" });
+const trace = () => screen.getByRole("button", { name: "Exporter la trace détaillée locale" });
+const approved: ApprovedReview = { token: "synthetic-token", filename: "synthetic.txt", substitutions: 1, text: "Aperçu fictif." };
 
-function setup(onSaveDiagnostic?: (advanced?: boolean) => Promise<boolean>) {
-  render(<ReviewWorkspace draft={{
-    token: "synthetic-token", filename: "synthetic.txt", text: "Témoin synthétique.", entities: [],
-    detectionEngine: "nemo", nemoProfile: "experimental_s2", nemoLlmEnabled: false,
-  }} approved={null} filename="synthetic.txt" busy={false} exporting={false}
-    previewRequested={false} exportCancelled={false} error={null} conflict={null}
-    language="fr" onLanguage={noop} onClose={noop} onApprove={noop} onBack={noop}
-    onFilename={noop} onExport={noop} onResolveIssue={noop} onSaveDiagnostic={onSaveDiagnostic} />);
+function setup(onSaveDiagnostic?: (advanced?: boolean) => Promise<boolean>, busy = false) {
+  function view(preview: ApprovedReview | null) {
+    return <ReviewWorkspace draft={{
+      token: "synthetic-token", filename: "synthetic.txt", text: "Témoin synthétique.", entities: [],
+      detectionEngine: "nemo", nemoProfile: "experimental_s2", nemoLlmEnabled: false,
+    }} approved={preview} filename="synthetic.txt" busy={busy} exporting={false}
+      previewRequested={Boolean(preview)} exportCancelled={false} error={null} conflict={null}
+      language="fr" onLanguage={noop} onClose={noop} onApprove={noop} onBack={noop}
+      onFilename={noop} onExport={noop} onResolveIssue={noop} onSaveDiagnostic={onSaveDiagnostic} />;
+  }
+  const result = render(view(null));
+  return () => result.rerender(view(approved));
 }
-it("does not export diagnostics until an explicit click", async () => {
+
+it("exports only aggregate counts when the aggregate button is clicked", async () => {
   const save = vi.fn(async () => true);
   setup(save);
   expect(save).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Diagnostic local de la revue"));
-  fireEvent.click(screen.getByRole("button", { name: "Enregistrer le diagnostic JSON" }));
+  expect(screen.getByRole("group", { name: "Exports du diagnostic" }).contains(aggregate())).toBe(true);
+  fireEvent.click(aggregate());
   expect(save).toHaveBeenCalledExactlyOnceWith();
   expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
 });
-it("does not expose the diagnostic outside the supported native action", () => {
+it("does not expose either export outside the supported native action", () => {
   setup();
-  expect(screen.queryByText("Diagnostic local de la revue")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Exports du diagnostic" })).toBeNull();
 });
-
-it("requires a separate opt-in for the position-bearing local trace", async () => {
+it("requires confirmation for the position-bearing trace, and cancellation never calls native", async () => {
   const save = vi.fn(async (_advanced?: boolean) => true);
   setup(save);
-  fireEvent.click(screen.getByText("Diagnostic local de la revue"));
-  const detailed = screen.getByRole("checkbox", { name: "Inclure la trace détaillée locale" }) as HTMLInputElement;
-  expect(detailed.checked).toBe(false);
-  fireEvent.click(detailed);
+  fireEvent.click(trace());
+  const warning = screen.getByRole("dialog", { name: "Trace détaillée locale" });
+  expect(within(warning).getByText(/Trace confidentielle/)).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
-  expect(screen.getByText(/Trace confidentielle/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Enregistrer le diagnostic JSON" }));
+  fireEvent.click(within(warning).getByRole("button", { name: "Annuler l’export" }));
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(trace());
+  fireEvent.click(screen.getByRole("button", { name: "Continuer vers l’enregistrement" }));
   expect(save).toHaveBeenCalledExactlyOnceWith(true);
   expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
+});
+it("keeps both action-bar exports available after preview approval", async () => {
+  const save = vi.fn(async (_advanced?: boolean) => false);
+  setup(save)();
+  fireEvent.click(aggregate());
+  await vi.waitFor(() => expect((trace() as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(trace());
+  expect(screen.getByText(/L’aperçu validé et les ajouts de sécurité sont inclus/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Continuer vers l’enregistrement" }));
+  await vi.waitFor(() => expect((aggregate() as HTMLButtonElement).disabled).toBe(false));
+  expect(save.mock.calls).toEqual([[], [true]]);
+});
+it("serializes the two native save actions while one dialogue is pending", async () => {
+  let finish!: (value: boolean) => void;
+  const save = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+  setup(save);
+  fireEvent.click(aggregate());
+  expect((aggregate() as HTMLButtonElement).disabled).toBe(true);
+  expect((trace() as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(trace());
+  expect(save).toHaveBeenCalledTimes(1);
+  finish(false);
+  await vi.waitFor(() => expect((trace() as HTMLButtonElement).disabled).toBe(false));
 });

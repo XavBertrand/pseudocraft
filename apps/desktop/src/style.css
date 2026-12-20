@@ -207,7 +207,9 @@ dialog p { margin: 7px 0 17px; overflow-wrap: anywhere; }
 
 .review-workspace {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "header" "actions" "document" "footer";
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   height: 100dvh;
   background: #f4f6f9;
   --review-muted: #526379;
@@ -248,6 +250,10 @@ dialog p { margin: 7px 0 17px; overflow-wrap: anywhere; }
 .review-tabs { align-self: stretch; }
 .review-tabs button { padding: .5rem .65rem; border-bottom: 3px solid transparent; }
 .review-tabs button[aria-pressed="true"] { border-color: var(--review-brand); color: var(--review-brand); font-weight: 650; }
+.review-workspace > .review-header { grid-area: header; }
+.review-workspace > .review-action-bar { grid-area: actions; }
+.review-workspace > .review-scroll { grid-area: document; min-height: 0; min-width: 0; }
+.review-workspace > .review-footer { grid-area: footer; }
 .review-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .review-content { display: grid; align-content: start; gap: .85rem; padding-block: 18px 26px; }
 .review-navigator { scroll-margin-block-start: 12px; }

@@ -239,15 +239,19 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [diagnosticState, setDiagnosticState] = useState<"saving" | "saved" | "failed">();
-  const [diagnosticAdvanced, setDiagnosticAdvanced] = useState(false);
-  async function saveDiagnostic() {
-    if (!onSaveDiagnostic || diagnosticState === "saving") return;
+  const diagnosticDialog = useRef<HTMLDialogElement>(null);
+  const diagnosticSaving = useRef(false);
+  async function saveDiagnostic(advanced: boolean) {
+    if (!onSaveDiagnostic || busy || diagnosticSaving.current) return;
+    diagnosticSaving.current = true;
     setDiagnosticState("saving");
     try {
-      const saved = await (diagnosticAdvanced ? onSaveDiagnostic(true) : onSaveDiagnostic());
+      const saved = await (advanced ? onSaveDiagnostic(true) : onSaveDiagnostic());
       setDiagnosticState(saved ? "saved" : undefined);
     } catch {
       setDiagnosticState("failed");
+    } finally {
+      diagnosticSaving.current = false;
     }
   }
 
@@ -1231,116 +1235,124 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       </div>
     </header>
 
-    {!approved && <div className="review-action-bar">
+    {(!approved || onSaveDiagnostic) && <div className="review-action-bar">
       <div className="review-frame">
-        <p role="status">{unmapped > 0
-          ? (language === "fr" ? `${unmapped} mention(s) à associer avant export.` : `Link ${unmapped} mention(s) before export.`)
-          : waitingForChecks > 0 ? tr("Vérification des décisions par Rust…", "Checking the decisions in Rust…")
-          : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
-          : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
-            : copy.needSubstitution}</p>
-        {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
-          <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
-            language === "fr" ? messageFor(preparationError, "", true)
-              : englishReviewErrors[preparationError as ServiceError] ?? ""
-          }</p>
-          <button type="button" className="button" disabled={busy}
-            onClick={() => { setPreparation(undefined); setPreparationRetry(attempt => attempt + 1); }}>
-            {tr("Réessayer", "Retry")}
-          </button>
-        </div>}
-        {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
-        <div className="review-controls">
-          {occurrences.length > 0 && <button className="button" type="button" disabled={busy}
-            onClick={openDecisions}>{copy.decisions} ({unresolved.length})</button>}
-          <button ref={previewButton} className="button" type="button" disabled={previewDisabled} onClick={() => submit(false)}>
-            {copy.preview}
-          </button>
-          <button ref={directButton} className="button primary review-preview-action" type="button"
-            disabled={directDisabled} onClick={() => submit(true)}>
-            {draft.ocrReviewed ? copy.exportMarkdown : copy.export}<ArrowRight size={17} aria-hidden="true" />
-          </button>
-        </div>
+        {!approved && <>
+          <p role="status">{unmapped > 0
+            ? (language === "fr" ? `${unmapped} mention(s) à associer avant export.` : `Link ${unmapped} mention(s) before export.`)
+            : waitingForChecks > 0 ? tr("Vérification des décisions par Rust…", "Checking the decisions in Rust…")
+            : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
+            : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
+              : copy.needSubstitution}</p>
+          {(preparationError != null || conflict && !showIssue) && !approved && <div role="alert">
+            <p>{tr("Impossible de préparer des remplacements fiables.", "The replacements could not be verified.")} {
+              language === "fr" ? messageFor(preparationError, "", true)
+                : englishReviewErrors[preparationError as ServiceError] ?? ""
+            }</p>
+            <button type="button" className="button" disabled={busy}
+              onClick={() => { setPreparation(undefined); setPreparationRetry(attempt => attempt + 1); }}>
+              {tr("Réessayer", "Retry")}
+            </button>
+          </div>}
+          {unresolved.length > 0 && <p>{copy.automaticPending}</p>}
+          <div className="review-controls">
+            {occurrences.length > 0 && <button className="button" type="button" disabled={busy}
+              onClick={openDecisions}>{copy.decisions} ({unresolved.length})</button>}
+            <button ref={previewButton} className="button" type="button" disabled={previewDisabled} onClick={() => submit(false)}>
+              {copy.preview}
+            </button>
+            <button ref={directButton} className="button primary review-preview-action" type="button"
+              disabled={directDisabled} onClick={() => submit(true)}>
+              {draft.ocrReviewed ? copy.exportMarkdown : copy.export}<ArrowRight size={17} aria-hidden="true" />
+            </button>
+          </div>
+        </>}
+        {onSaveDiagnostic && <>
+          <div className="review-controls review-diagnostic-actions" role="group"
+            aria-label={tr("Exports du diagnostic", "Diagnostic exports")}>
+            <button type="button" className="button" disabled={busy || diagnosticState === "saving"}
+              onClick={() => void saveDiagnostic(false)}>{tr("Exporter le diagnostic JSON", "Export JSON diagnostic")}</button>
+            <button type="button" className="button" disabled={busy || diagnosticState === "saving"}
+              onClick={() => diagnosticDialog.current?.showModal()}>
+              {tr("Exporter la trace détaillée locale", "Export detailed local trace")}
+            </button>
+          </div>
+          {diagnosticState === "saved" && <p role="status">{tr("Diagnostic enregistré.", "Diagnostic saved.")}</p>}
+          {diagnosticState === "failed" && <p role="alert">{tr("Le diagnostic n’a pas été enregistré. Choisissez un nouveau fichier JSON local.",
+            "The diagnostic was not saved. Choose a new local JSON file.")}</p>}
+          <dialog ref={diagnosticDialog} className="review-diagnostic-dialog"
+            aria-labelledby="review-trace-title" aria-describedby="review-trace-privacy review-trace-stage">
+            <h2 id="review-trace-title">{tr("Trace détaillée locale", "Detailed local trace")}</h2>
+            <p id="review-trace-privacy">{tr(
+              "Trace confidentielle : positions et scores inclus, sans texte. Gardez cette trace sur cet appareil ; pour un partage, utilisez seulement le diagnostic agrégé.",
+              "Confidential trace: contains positions and scores, not source text. Keep this trace on this device; for sharing, use only the aggregate diagnostic.",
+            )}</p>
+            <p id="review-trace-stage">{tr(
+              approved
+                ? "L’aperçu validé et les ajouts de sécurité sont inclus, pas la preuve de publication."
+                : "Après validation de l’aperçu, enregistrez la trace de nouveau pour comparer au plan final.",
+              approved
+                ? "Includes the approved preview and safety additions, not proof of publication."
+                : "Save the trace again after preview approval to compare with the final plan.",
+            )}</p>
+            <div className="review-controls">
+              <button type="button" className="button" autoFocus onClick={() => diagnosticDialog.current?.close()}>
+                {tr("Annuler l’export", "Cancel export")}
+              </button>
+              <button type="button" className="button primary"
+                onClick={() => { diagnosticDialog.current?.close(); void saveDiagnostic(true); }}>
+                {tr("Continuer vers l’enregistrement", "Continue to save")}
+              </button>
+            </div>
+          </dialog>
+        </>}
       </div>
     </div>}
 
-    {onSaveDiagnostic && <details className="review-frame review-meta">
-      <summary>{tr("Diagnostic local de la revue", "Local review diagnostic")}</summary>
-      <p>{tr("Compteurs du plan initial uniquement, sans texte ni correspondances.",
-        "Initial-plan counts only, without source text or mappings.")}</p>
-      <label>
-        <input type="checkbox" checked={diagnosticAdvanced} disabled={busy || diagnosticState === "saving"}
-          onChange={event => {
-            setDiagnosticAdvanced(event.currentTarget.checked);
-            setDiagnosticState(undefined);
-          }} />
-        {tr("Inclure la trace détaillée locale", "Include the detailed local trace")}
-      </label>
-      {diagnosticAdvanced && <>
-        <p>{tr(
-          "Trace confidentielle : positions et scores inclus, sans texte. Gardez cette trace sur cet appareil ; pour un partage, utilisez seulement le diagnostic agrégé.",
-          "Confidential trace: contains positions and scores, not source text. Keep this trace on this device; for sharing, use only the aggregate diagnostic.",
-        )}</p>
-        <p>{tr(
-          approved
-            ? "L’aperçu validé et les ajouts de sécurité sont inclus, pas la preuve de publication."
-            : "Après validation de l’aperçu, enregistrez la trace de nouveau pour comparer au plan final.",
-          approved
-            ? "Includes the approved preview and safety additions, not proof of publication."
-            : "Save the trace again after preview approval to compare with the final plan.",
-        )}</p>
-      </>}
-      <button className="button" type="button" disabled={busy || diagnosticState === "saving"}
-        onClick={() => void saveDiagnostic()}>{tr("Enregistrer le diagnostic JSON", "Save JSON diagnostic")}</button>
-      {diagnosticState === "saved" && <p role="status">{tr("Diagnostic enregistré.", "Diagnostic saved.")}</p>}
-      {diagnosticState === "failed" && <p role="alert">{tr("Le diagnostic n’a pas été enregistré. Choisissez un nouveau fichier JSON local.",
-        "The diagnostic was not saved. Choose a new local JSON file.")}</p>}
-    </details>}
-
-    {!approved && augmentationEnabled && <details className="review-frame review-meta review-augmentation"
-      data-state={!assistance ? "failed" : augmentation.status}
-      data-source-bytes={scanProgress?.sourceBytes} data-covered-bytes={scanProgress?.coveredBytes}
-      data-total-windows={scanProgress?.totalWindows} data-examined-windows={scanProgress?.examinedWindows}
-      data-failed-windows={scanProgress?.failedWindows} data-unexamined-windows={scanProgress?.unexaminedWindows}>
-      <summary>{tr("Pistes du modèle local à vérifier", "Local model suggestions to review")} ({localSuggestions.length})
-        {scanActive && tr(" · En cours", " · Running")}
-      </summary>
-      <p role="status">{!assistance || augmentation.status === "failed"
-        ? tr("Recherche locale indisponible. La revue déterministe reste disponible.", "Local search unavailable. The deterministic review is available.")
-        : augmentation.status === "cancelling" ? tr("Arrêt de la recherche locale…", "Stopping local search…")
-          : augmentation.status === "cancelled" ? tr("Recherche locale arrêtée. Aucune modification appliquée.", "Local search stopped. No changes were applied.")
-          : augmentation.status === "complete" ? scanComplete
-            ? tr("Recherche locale terminée : document parcouru.", "Local search finished: document scanned.")
-            : tr("Recherche locale terminée avec couverture partielle.", "Local search finished with partial coverage.")
-          : augmentation.waitingForModel ? tr("Recherche en attente du modèle local. Vous pouvez continuer la revue.", "Search waiting for the local model. You can continue reviewing.")
-            : tr("Recherche locale en cours. Vous pouvez continuer la revue.", "Local search running. You can continue reviewing.")}</p>
-      {scanProgress && <p>{tr(
-        `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} octets couverts ; fenêtres : ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examinées, ${scanProgress.failedWindows} en échec, ${scanProgress.unexaminedWindows} non examinées.`,
-        `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} bytes covered; windows: ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examined, ${scanProgress.failedWindows} failed, ${scanProgress.unexaminedWindows} not examined.`)}</p>}
-      {scanActive && <button type="button" className="text-button" onClick={augmentation.cancel}>{tr("Arrêter la recherche locale", "Stop local search")}</button>}
-      {assistance && ["failed", "cancelled", "complete"].includes(augmentation.status) && <>
-        <AssistanceBudget label={tr("Fenêtres maximum (facultatif)", "Maximum windows (optional)")}
-          all={tr("Toutes les fenêtres", "All windows")} value={scanBudget} onChange={setScanBudget} />
-        <button type="button" className="text-button" disabled={readScanBudget === null}
-          onClick={() => augmentation.start(readScanBudget ?? undefined)}>{tr("Relancer la recherche locale", "Restart local search")}</button>
-      </>}
-      {augmentation.augmentation?.windowLimitReached && <p>{tr(
-        "Limite atteinte : le document n’a pas été entièrement parcouru.",
-        "Limit reached: the entire document was not scanned.")}</p>}
-      {Boolean(augmentation.augmentation?.withheldConflicts) && <p>{tr(
-        "Les pistes qui chevauchent des détections ont été écartées.",
-        "Suggestions overlapping detections were withheld.")}</p>}
-      {localSuggestions.length > 0 && <>
-        <p>{tr("Aucune substitution n’a été ajoutée. Vérifiez la piste dans le texte avant de l’ajouter.",
-          "No substitutions were added. Check the suggestion in the source before adding it.")}</p>
-        <ul>{localSuggestions.map(({ span, category }) => <li key={spanKey(span)}>
-          <bdi>{textAt(span)}</bdi> · {copy.categories[category]} · {copy.line(locateLine(lines, offsets.units[span.start]))}
-          {" "}<button type="button" className="text-button" disabled={busy}
-            onClick={() => inspectSuggestion({ ...span, category })}>{tr("Voir et vérifier", "Locate and verify")}</button>
-        </li>)}</ul>
-      </>}
-    </details>}
     <div className="review-scroll" ref={body}>
+      {!approved && augmentationEnabled && <details className="review-frame review-meta review-augmentation"
+        data-state={!assistance ? "failed" : augmentation.status}
+        data-source-bytes={scanProgress?.sourceBytes} data-covered-bytes={scanProgress?.coveredBytes}
+        data-total-windows={scanProgress?.totalWindows} data-examined-windows={scanProgress?.examinedWindows}
+        data-failed-windows={scanProgress?.failedWindows} data-unexamined-windows={scanProgress?.unexaminedWindows}>
+        <summary>{tr("Pistes du modèle local à vérifier", "Local model suggestions to review")} ({localSuggestions.length})
+          {scanActive && tr(" · En cours", " · Running")}
+        </summary>
+        <p role="status">{!assistance || augmentation.status === "failed"
+          ? tr("Recherche locale indisponible. La revue déterministe reste disponible.", "Local search unavailable. The deterministic review is available.")
+          : augmentation.status === "cancelling" ? tr("Arrêt de la recherche locale…", "Stopping local search…")
+            : augmentation.status === "cancelled" ? tr("Recherche locale arrêtée. Aucune modification appliquée.", "Local search stopped. No changes were applied.")
+            : augmentation.status === "complete" ? scanComplete
+              ? tr("Recherche locale terminée : document parcouru.", "Local search finished: document scanned.")
+              : tr("Recherche locale terminée avec couverture partielle.", "Local search finished with partial coverage.")
+            : augmentation.waitingForModel ? tr("Recherche en attente du modèle local. Vous pouvez continuer la revue.", "Search waiting for the local model. You can continue reviewing.")
+              : tr("Recherche locale en cours. Vous pouvez continuer la revue.", "Local search running. You can continue reviewing.")}</p>
+        {scanProgress && <p>{tr(
+          `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} octets couverts ; fenêtres : ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examinées, ${scanProgress.failedWindows} en échec, ${scanProgress.unexaminedWindows} non examinées.`,
+          `${scanProgress.coveredBytes} / ${scanProgress.sourceBytes} bytes covered; windows: ${scanProgress.examinedWindows} / ${scanProgress.totalWindows} examined, ${scanProgress.failedWindows} failed, ${scanProgress.unexaminedWindows} not examined.`)}</p>}
+        {scanActive && <button type="button" className="text-button" onClick={augmentation.cancel}>{tr("Arrêter la recherche locale", "Stop local search")}</button>}
+        {assistance && ["failed", "cancelled", "complete"].includes(augmentation.status) && <>
+          <AssistanceBudget label={tr("Fenêtres maximum (facultatif)", "Maximum windows (optional)")}
+            all={tr("Toutes les fenêtres", "All windows")} value={scanBudget} onChange={setScanBudget} />
+          <button type="button" className="text-button" disabled={readScanBudget === null}
+            onClick={() => augmentation.start(readScanBudget ?? undefined)}>{tr("Relancer la recherche locale", "Restart local search")}</button>
+        </>}
+        {augmentation.augmentation?.windowLimitReached && <p>{tr(
+          "Limite atteinte : le document n’a pas été entièrement parcouru.",
+          "Limit reached: the entire document was not scanned.")}</p>}
+        {Boolean(augmentation.augmentation?.withheldConflicts) && <p>{tr(
+          "Les pistes qui chevauchent des détections ont été écartées.",
+          "Suggestions overlapping detections were withheld.")}</p>}
+        {localSuggestions.length > 0 && <>
+          <p>{tr("Aucune substitution n’a été ajoutée. Vérifiez la piste dans le texte avant de l’ajouter.",
+            "No substitutions were added. Check the suggestion in the source before adding it.")}</p>
+          <ul>{localSuggestions.map(({ span, category }) => <li key={spanKey(span)}>
+            <bdi>{textAt(span)}</bdi> · {copy.categories[category]} · {copy.line(locateLine(lines, offsets.units[span.start]))}
+            {" "}<button type="button" className="text-button" disabled={busy}
+              onClick={() => inspectSuggestion({ ...span, category })}>{tr("Voir et vérifier", "Locate and verify")}</button>
+          </li>)}</ul>
+        </>}
+      </details>}
       <div className="review-frame review-content">
         {approved ? <>
           <form id="review-export" className="review-export" onSubmit={(event) => { event.preventDefault(); onExport(); }}>
