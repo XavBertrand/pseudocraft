@@ -1,4 +1,4 @@
-import type { FrontendGroupProjection, GroupedReview } from "../types/workspace";
+import type { FrontendGroupProjection, FrontendGroupWorkload, GroupedReview } from "../types/workspace";
 
 export type GroupSpan = GroupedReview["members"][number]["span"];
 export type GroupKind = GroupedReview["kind"];
@@ -70,6 +70,7 @@ export function groupEligibility(groups: readonly GroupedReview[],
   }
   return {
     entries,
+    proposedKeys: new Set(membersBySpan.keys()),
     totals: {
       proposedGroups: groups.length,
       proposedDistinct: membersBySpan.size,
@@ -91,9 +92,10 @@ const UI_BLOCKS = [
   "structural_replacement", "structural_category", "category_mismatch", "not_in_workload",
   "group_action_unavailable", "fewer_than_two_eligible",
 ] as const;
-export function diagnosticGroupProjection({ totals }: GroupEligibility, reviewEditingView: boolean): FrontendGroupProjection {
+export function diagnosticGroupProjection({ totals }: GroupEligibility, reviewEditingView: boolean, workload?: FrontendGroupWorkload): FrontendGroupProjection {
   return {
     reviewEditingView,
+    ...(workload && { workload }),
     proposedGroups: totals.proposedGroups,
     proposedDistinct: totals.proposedDistinct,
     actionableGroups: totals.actionableGroups,

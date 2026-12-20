@@ -1117,7 +1117,7 @@ describe("persistent TXT desktop workspace", () => {
           const start = new TextEncoder().encode(text.slice(0, match.index)).length;
           return {
             start, end: start + 5, category: "person" as const, reason: "identity_conflict" as const,
-            candidates: index === 2 ? [b] : [a, b],
+            candidates: index === 2 ? [b] : [a],
           };
         }),
       ],
@@ -2352,6 +2352,32 @@ describe("Rust-proposed identity groups in the production review map", () => {
     expect(await screen.findByText("Diagnostic enregistré.")).toBeTruthy();
   });
 
+  it("offers multiple compatible holders as an explicit per-occurrence decision", async () => {
+    const candidates = [
+      { id: 1, original: "Édith Verna", pseudonym: "Agnès Martin", saved: false, compatible: true },
+      { id: 2, original: "Édith Verna-Lume", pseudonym: "Hélène Colomb", saved: false, compatible: true },
+      { id: 3, original: "Édith Verrin", pseudonym: "Élodie Moreau", saved: false, compatible: false },
+    ];
+    const { service, map } = await setup({
+      ...groupedDraft, groupedReview: [],
+      identifierReviews: groupedDraft.identifierReviews!.map(review => ({ ...review, candidates })),
+    });
+    const first = map.getAllByRole("button").find(button => button.hasAttribute("data-decision-key"))!;
+    fireEvent.click(first);
+    expect(screen.getByText(/Plusieurs titulaires possibles/)).toBeTruthy();
+    expect(map.queryByRole("button", { name: /Associer les .* occurrences/ })).toBeNull();
+    expect(map.getByRole("button", { name: /Associer à Édith Verrin/ })).toHaveProperty("disabled", true);
+    expect(map.getByRole("button", { name: /Associer à Édith Verna-Lume/ }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(map.getByRole("button", { name: /Associer à Édith Verna-Lume/ }));
+    await waitFor(() => {
+      const decisions = vi.mocked(service.prepareReview!).mock.lastCall?.[2].decisions;
+      expect(decisions?.filter(decision => decision.action === "link")).toEqual([{ action: "link", candidate: 1 }]);
+      expect(decisions?.filter(decision => decision.action === "automatic")).toHaveLength(2);
+    });
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("reports competing proposal mentions once and never proposes a globally-vetoed group", async () => {
     const group = groupedDraft.groupedReview![0];
     const { service, map } = await setup({ ...groupedDraft, groupedReview: [
@@ -2360,7 +2386,7 @@ describe("Rust-proposed identity groups in the production review map", () => {
       { ...group, id: 10, vetoes: ["ExplicitCoordination"] },
     ] });
     expect(map.getByText(/2 groupes à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();
-    expect(screen.getByText("Mentions proposées (sans doublon) : 3")).toBeTruthy();
+    expect(screen.getByText("En attente : jamais proposées en groupe : 0")).toBeTruthy();
     expect(screen.getByText("Décisions restantes (estimation prudente) : 3")).toBeTruthy();
     expect(screen.getByText("Mentions sans groupe utilisable : 0")).toBeTruthy();
     const card = map.getAllByRole("article").find(item => item.getAttribute("data-identity-group") === "10")!;

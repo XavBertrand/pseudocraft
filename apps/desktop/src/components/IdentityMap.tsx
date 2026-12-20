@@ -45,7 +45,7 @@ const rowHeight = 34;
 
 export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo, onUndo, onRedo,
   onLink, onExclude, onRestore, onAdd, onAddBatch, onOriginal, onAlias,
-  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending, proposals }: {
+  focused, reveal, picked: externalPicked, setPicked: setExternalPicked, onFocusMention, onDecisions, onRemove, onDecision, decisionKey, decisionCard, showCompetingDecision, decisionAdvice, categoryLabels, onDetach, onReclassify, onMergeFragments, onCanonical, onRemoveAlias, neutralCount = 0, onMaskNeutral, onResolvePending, onReclassifyPending, proposals }: {
   proposals?: Omit<InlineProposalActions, "disabled" | "english"> & { groups: GroupedReview[]; assessment?: GroupEligibility };
   rows: MapRow[]; aliases: MapAlias[]; text: string; disabled: boolean; english: boolean;
   undo: boolean; redo: boolean; onUndo(): void; onRedo(): void;
@@ -68,6 +68,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
   onDecision?(row: MapRow): void;
   decisionKey?: string;
   decisionCard?: ReactNode;
+  showCompetingDecision?: boolean;
   decisionAdvice?: ReactNode;
   categoryLabels?: Readonly<Record<ManualSpan["category"], string>>;
   onAdd(value: string, category: ManualSpan["category"], start: number, end: number): void;
@@ -805,7 +806,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           setPendingPickerKey(row.key);
           setChoosingTarget(true); setTargetSearch(""); setTargetLimit(20);
         }
-        return <div id="review-inline-decision" className="identity-pending-actions review-controls"
+        return <div id={showCompetingDecision ? undefined : "review-inline-decision"} className="identity-pending-actions review-controls"
           role="group" aria-label={tr("Décision pour cette mention", "Decision for this mention")}>
           {excluded.length > 0 && <button type="button" className="button" disabled={disabled}
             onClick={() => onResolvePending(excluded, "exclude")}>{tr("Écarter le faux positif", "Exclude false positive")}{amount(excluded)}</button>}
@@ -829,6 +830,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
             </select>
           </label>}
           {choosingTarget && pendingPickerKey === row.key && destinationPicker()}
+          {showCompetingDecision && decisionCard}
           {decisionAdvice}
         </div>;
       })()}</Fragment>;

@@ -1,4 +1,4 @@
-import type { GroupedReview } from "../types/workspace";
+import type { FrontendGroupWorkload, GroupedReview } from "../types/workspace";
 
 import { groupEligibility, groupSpanKey, type GroupEligibility, type GroupSpan } from "./groupEligibility";
 
@@ -53,11 +53,20 @@ export function eligibleReviewEffort(assessment: GroupEligibility, unresolved: S
     minimum += Math.ceil(queue.length / capacity);
   }
   const explicit = scopes.filter(group => group.explicit).length;
+  const contested = scopes.filter(isContested).length;
+  const pendingInUsableGroup = [...unresolved].filter(key => frequencies.has(key)).length;
+  const pendingNeverProposed = [...unresolved].filter(key => !assessment.proposedKeys.has(key)).length;
+  const workload: FrontendGroupWorkload = {
+    pendingDistinct: unresolved.size, pendingInUsableGroup, pendingNeverProposed,
+    pendingProposedButUnavailable: unresolved.size - pendingInUsableGroup - pendingNeverProposed,
+    collectiveGroups: clean.length, selectionGroups: explicit, overlappingGroups: contested,
+  };
   return {
     pending: unresolved.size,
     collective: clean.length,
     explicit,
-    contested: scopes.filter(isContested).length,
+    contested,
+    workload,
     proposed: frequencies.size,
     covered,
     isolated: unresolved.size - frequencies.size,

@@ -60,10 +60,30 @@ const CUMULATIVE: [&str; 48] = [
     "ui:fewer_than_two_eligible",
 ];
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct FrontendGroupWorkload {
+    #[serde(rename(deserialize = "pendingDistinct"))]
+    pending_distinct: u32,
+    #[serde(rename(deserialize = "pendingInUsableGroup"))]
+    pending_in_usable_group: u32,
+    #[serde(rename(deserialize = "pendingProposedButUnavailable"))]
+    pending_proposed_but_unavailable: u32,
+    #[serde(rename(deserialize = "pendingNeverProposed"))]
+    pending_never_proposed: u32,
+    #[serde(rename(deserialize = "collectiveGroups"))]
+    collective_groups: u32,
+    #[serde(rename(deserialize = "selectionGroups"))]
+    selection_groups: u32,
+    #[serde(rename(deserialize = "overlappingGroups"))]
+    overlapping_groups: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct FrontendGroupProjection {
     review_editing_view: bool,
+    workload: Option<FrontendGroupWorkload>,
     proposed_groups: u32,
     proposed_distinct: u32,
     actionable_groups: u32,
@@ -99,6 +119,22 @@ impl FrontendGroupProjection {
         {
             return None;
         }
+        if let Some(workload) = &self.workload {
+            if !self.review_editing_view
+                || workload.pending_distinct > MAX_COUNT
+                || workload.pending_in_usable_group > self.covered_distinct
+                || workload.pending_proposed_but_unavailable > self.not_covered_distinct
+                || u64::from(workload.pending_in_usable_group)
+                    + u64::from(workload.pending_proposed_but_unavailable)
+                    + u64::from(workload.pending_never_proposed)
+                    != u64::from(workload.pending_distinct)
+                || u64::from(workload.collective_groups) + u64::from(workload.selection_groups)
+                    > u64::from(self.actionable_groups)
+                || workload.overlapping_groups > self.actionable_groups
+            {
+                return None;
+            }
+        }
         let exclusive: BTreeMap<_, _> = EXCLUSIVE.into_iter().zip(self.exclusive).collect();
         let cumulative: BTreeMap<_, _> = CUMULATIVE
             .into_iter()
@@ -106,7 +142,8 @@ impl FrontendGroupProjection {
             .filter(|(_, count)| *count != 0)
             .collect();
         Some(serde_json::json!({
-            "schema": 1,
+            "schema": 2,
+            "current_pending_workload": self.workload,
             "review_editing_view": self.review_editing_view,
             "source": "frontend_snapshot_not_a_rust_authorization",
             "rust_proposal_groups_visible_to_frontend": self.proposed_groups,
@@ -149,6 +186,10 @@ mod tests {
             "reviewEditingView": true, "proposedGroups": 5, "proposedDistinct": 73, "actionableGroups": 3,
             "coveredDistinct": 28, "notCoveredDistinct": 45,
             "exclusive": [28, 19, 13, 7, 6],
+            "workload": { "pendingDistinct": 100, "pendingInUsableGroup": 28,
+                "pendingProposedButUnavailable": 40, "pendingNeverProposed": 32,
+                "collectiveGroups": 2, "selectionGroups": 1, "overlappingGroups": 0 },
+
             "globalReasons": vec![0; 18], "memberReasons": vec![0; 18], "uiReasons": vec![0; 12],
         })
     }
@@ -164,6 +205,14 @@ mod tests {
             output["frontend_group_projection"]["ui_not_covered_distinct_spans"],
             45
         );
+    }
+
+    #[test]
+    fn rejects_unreconciled_pending_partitions() {
+        let mut bad = witness();
+        bad["workload"]["pendingNeverProposed"] = 273.into();
+        let parsed: FrontendGroupProjection = serde_json::from_value(bad).unwrap();
+        assert!(parsed.validated().is_none());
     }
 
     #[test]

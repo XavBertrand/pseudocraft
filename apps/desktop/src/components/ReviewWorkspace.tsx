@@ -124,7 +124,7 @@ function identifierGroup(item: Occurrence) {
 }
 
 function matchingPassages(current: Occurrence, occurrences: Occurrence[], decisions: Record<number, ReviewDecision>) {
-  if (!current.candidates.length || !current.candidates.every((candidate) => candidate.compatible)) return [];
+  if (current.candidates.length !== 1 || !current.candidates[0].compatible) return [];
   return occurrences.filter((item) =>
     item.index !== current.index && !decisions[item.index] && item.reason === current.reason
       && item.category === current.category && item.value === current.value
@@ -136,7 +136,7 @@ function ReviewError({ text }: { text: string | null }) {
   return text && <p className="feedback error" role="alert">{text}</p>;
 }
 
-function DecisionCard({ item, choices, decision, text, units, copy, busy, identifierCopies, heading, onChoose, onLinkAll }: {
+function DecisionCard({ item, choices, decision, text, units, copy, busy, identifierCopies, heading, onChoose, onLinkAll, competingHint, incompatibleHint }: {
   item: Occurrence;
   choices: Occurrence[];
   decision?: ReviewDecision;
@@ -148,6 +148,8 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
   heading: RefObject<HTMLHeadingElement | null>;
   onChoose(decision: ReviewDecision): void;
   onLinkAll(id: number): void;
+  competingHint: string;
+  incompatibleHint: string;
 }) {
   const isIdentifier = item.reason === "identifier";
   const reason = isIdentifier ? copy.identifier : item.reason === "identity_conflict" ? copy.conflict : copy.ambiguous;
@@ -159,13 +161,15 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
     <h2 ref={heading} id="review-decision-heading" tabIndex={-1}>{isIdentifier ? copy.replaceQuestion : copy.who}</h2>
     <Excerpt text={text} start={units[item.start]} end={units[item.end]} />
     {identifierCopies > 1 && <p>{copy.identifierCopies(identifierCopies)}</p>}
+    {item.candidates.filter(candidate => candidate.compatible).length > 1 && <p>{competingHint}</p>}
     <div className="review-candidates">
       {item.candidates.map((candidate, index) => <button key={candidate.id} type="button" className="review-choice"
-        aria-pressed={decision?.action === "link" && decision.candidate === index} disabled={busy}
+        aria-pressed={decision?.action === "link" && decision.candidate === index} disabled={busy || !candidate.compatible}
         onClick={() => onChoose({ action: "link", candidate: index })}>
         <strong>{copy.link(candidate.original)}</strong>
         <span>{copy.pseudonym(candidate.pseudonym)}</span>
         {candidate.saved && <small>{copy.saved}</small>}
+        {!candidate.compatible && <small>{incompatibleHint}</small>}
       </button>)}
       <button type="button" className="review-choice" disabled={busy}
         aria-pressed={decision?.action === (isIdentifier ? "substitute" : "separate")}
@@ -249,7 +253,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setDiagnosticState("saving");
     try {
       const saved = await (advanced ? onSaveDiagnostic(true)
-        : onSaveDiagnostic(false, diagnosticGroupProjection(groupAssessment, !approved)));
+        : onSaveDiagnostic(false, diagnosticGroupProjection(groupAssessment, !approved, effort?.workload)));
       setDiagnosticState(saved ? "saved" : undefined);
     } catch {
       setDiagnosticState("failed");
@@ -1235,7 +1239,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 `Proposals requiring selection: ${effort.explicit} · overlapping: ${effort.contested}`)}</span>
               <span>{tr(`Couvertes par un groupe utilisable (sélection incluse, sans doublon) : ${groupAssessment.totals.coveredDistinct} / ${groupAssessment.totals.proposedDistinct}`,
                 `Covered by a usable proposal (selection included, distinct): ${groupAssessment.totals.coveredDistinct} / ${groupAssessment.totals.proposedDistinct}`)}</span>
-              <span>{tr(`Mentions proposées (sans doublon) : ${effort.proposed}`, `Distinct proposed mentions: ${effort.proposed}`)}</span>
+              <span>{tr(`En attente : proposées mais inutilisables en groupe : ${effort.workload.pendingProposedButUnavailable}`,
+                `Pending: proposed but unavailable for grouping: ${effort.workload.pendingProposedButUnavailable}`)}</span>
+              <span>{tr(`En attente : jamais proposées en groupe : ${effort.workload.pendingNeverProposed}`,
+                `Pending: never proposed in a group: ${effort.workload.pendingNeverProposed}`)}</span>
               <span>{tr(`Mentions en attente de décision : ${effort.pending}`, `Mentions awaiting a decision: ${effort.pending}`)}</span>
               <span>{tr(`Mentions sans groupe utilisable : ${effort.isolated}`, `Mentions without a usable group: ${effort.isolated}`)}</span>
               <span>{tr(`Décisions (borne basse si les groupes sont acceptés) : ${effort.minimum}`,
@@ -1511,23 +1518,30 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }
               }}
               decisionKey={current && spanKey(current)}
+              showCompetingDecision={Boolean(current && current.candidates.length > 1)}
               decisionAdvice={contextualAdvice}
               decisionCard={current && <>
-                {onPrepare && current.reason !== "identifier" && <div className="review-controls">
+                {onPrepare && current.reason !== "identifier" && current.candidates.length <= 1 && <div className="review-controls">
                   <button type="button" className="text-button" aria-expanded={showSuggestions}
                     onClick={() => setShowSuggestions(!showSuggestions)}>{tr("Suggestions facultatives", "Optional suggestions")}</button>
                 </div>}
-                {(!onPrepare || current.reason === "identifier" || showSuggestions) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
+                {(!onPrepare || current.reason === "identifier" || showSuggestions
+                  || current.candidates.length > 1) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
                 text={draft.text} units={offsets.units} copy={copy} busy={busy}
                 identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
                 onChoose={(decision) => {
+                  if (decision.action === "link" && !current.candidates[decision.candidate]?.compatible) return;
                   saveMapEdit();
                   setMapping(mapReanchor(mapping.filter(edit => spanKey(edit.span) !== spanKey(current))));
                   const next = { ...decisions, [current.index]: decision };
                   for (const item of sameIdentifier) next[item.index] = decision;
                   resolve(next);
                 }}
+                competingHint={tr("Plusieurs titulaires possibles. Consultez le contexte et choisissez pour cette occurrence seulement.",
+                  "Multiple possible holders. Check the context and choose for this occurrence only.")}
+                incompatibleHint={tr("Rattachement non autorisé par Rust", "Link not allowed by Rust")}
                 onLinkAll={(id) => {
+                  if (!compatible.length || current.candidates.length !== 1 || current.candidates[0].id !== id) return;
                   saveMapEdit();
                   const next = { ...decisions };
                   const affectedKeys = new Set([current, ...compatible].map(spanKey));

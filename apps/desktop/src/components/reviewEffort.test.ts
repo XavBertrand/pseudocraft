@@ -20,7 +20,7 @@ test("50 standard occurrences need one confirmation in both scenarios", () => {
 });
 
 test("overlapping groups neither cover an occurrence twice nor promise a joint confirmation", () => {
-  expect(reviewEffort([group(1, [0,1,2]), group(2, [1,2,3], true)], pending(5), () => true)).toEqual({
+  expect(reviewEffort([group(1, [0,1,2]), group(2, [1,2,3], true)], pending(5), () => true)).toMatchObject({
     pending: 5, collective: 0, explicit: 1, contested: 2, proposed: 4, covered: 0,
     isolated: 1, minimum: 3, conservative: 5,
   });
@@ -51,5 +51,14 @@ test("distinct proposed span output reconciles vetoes, category, and incompatibl
       "global:CompetingSurnameOwners": 2, "member:CompetingDecision": 2,
       "member:NonExactNativeRange": 1, "ui:category_mismatch": 1, "ui:fewer_than_two_eligible": 2,
     },
+  });
+});
+
+
+test("separates pending exclusions from genuinely isolated spans", () => {
+  const vetoed = { ...group(2, [1, 2, 4]), vetoes: ["CompetingSurnameOwners"] };
+  expect(reviewEffort([group(1, [0, 1]), vetoed], pending(4), () => true).workload).toEqual({
+    pendingDistinct: 4, pendingInUsableGroup: 2, pendingProposedButUnavailable: 1,
+    pendingNeverProposed: 1, collectiveGroups: 1, selectionGroups: 0, overlappingGroups: 0,
   });
 });

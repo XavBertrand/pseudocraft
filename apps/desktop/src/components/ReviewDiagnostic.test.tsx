@@ -45,7 +45,8 @@ it("exports only aggregate counts when the aggregate button is clicked", async (
   expect(screen.getByRole("group", { name: "Exports du diagnostic" }).contains(aggregate())).toBe(true);
   fireEvent.click(aggregate());
   expect(save).toHaveBeenCalledExactlyOnceWith(false, {
-    reviewEditingView: true, proposedGroups: 0, proposedDistinct: 0, actionableGroups: 0, coveredDistinct: 0,
+    reviewEditingView: true, workload: { pendingDistinct: 0, pendingInUsableGroup: 0, pendingNeverProposed: 0,
+      pendingProposedButUnavailable: 0, collectiveGroups: 0, selectionGroups: 0, overlappingGroups: 0 }, proposedGroups: 0, proposedDistinct: 0, actionableGroups: 0, coveredDistinct: 0,
     notCoveredDistinct: 0, exclusive: Array(5).fill(0), globalReasons: Array(18).fill(0),
     memberReasons: Array(18).fill(0), uiReasons: Array(12).fill(0),
   });

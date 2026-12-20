@@ -167,8 +167,18 @@ export interface ReviewAssistance {
 }
 // Advisory React snapshot only. Numeric positions are versioned in the
 // native diagnostic serializer; there are no document spans or free strings.
+export interface FrontendGroupWorkload {
+  pendingDistinct: number;
+  pendingInUsableGroup: number;
+  pendingProposedButUnavailable: number;
+  pendingNeverProposed: number;
+  collectiveGroups: number;
+  selectionGroups: number;
+  overlappingGroups: number;
+}
 export interface FrontendGroupProjection {
   reviewEditingView: boolean;
+  workload?: FrontendGroupWorkload;
   proposedGroups: number;
   proposedDistinct: number;
   actionableGroups: number;
