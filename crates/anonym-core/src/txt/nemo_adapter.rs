@@ -142,58 +142,212 @@ fn product_category(label: &str, profile: NemoProfile) -> Option<Category> {
     })
 }
 
-// Only an exact, complete field with an explicit documentary heading is a
-// preservation proof. A malformed address, a date merely near a marker, or a
-// mixed value never qualifies. Existing independent masks take precedence.
-fn documentary_field_proof(text: &str, span: ByteSpan, label: &str) -> bool {
-    if !matches!(label, "email" | "date_of_birth") {
-        return false;
+/// Semantic evidence for high-confusion S2 labels. This annotation and the
+/// export disposition are separate: an age or duration is still protected.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NemoObservationMeaning {
+    TransmissionMedium,
+    DatedCorrespondenceReference,
+    ProceduralDate,
+    DocumentaryDate,
+    BirthDate,
+    Age,
+    Duration,
+    UncertainTemporalValue,
+    EmailAddress,
+    UncertainEmailValue,
+    DocumentedMiddleGivenName,
+    GenericNominalRole,
+    UncertainMiddleNameValue,
+}
+
+impl NemoObservationMeaning {
+    fn permits_documentary_preservation(self) -> bool {
+        matches!(
+            self,
+            Self::TransmissionMedium
+                | Self::DatedCorrespondenceReference
+                | Self::ProceduralDate
+                | Self::DocumentaryDate
+        )
     }
-    let Ok(value) = span.slice(text) else {
-        return false;
-    };
-    if value.len() > 64 || value.trim() != value || value.contains(['\n', '\r', '\t']) {
-        return false;
+}
+
+impl NemoProductObservation {
+    /// Recompute local meaning using the source-bound bytes. Returns a fixed
+    /// code only; it is not an edit, authority, or identity proposal.
+    pub fn semantic_meaning(&self, source: &str) -> Option<NemoObservationMeaning> {
+        semantic_meaning(source, interval(&self.raw), &self.raw.label)
     }
-    let prefix = text[..span.start].rsplit(['\r', '\n']).next().unwrap_or("");
-    let suffix = text[span.end..].split(['\r', '\n']).next().unwrap_or("");
+}
+
+// Only exact, complete fields with an explicit documentary heading are
+// preservation proofs. A malformed address, a date merely near a marker, or
+// a mixed value never qualifies. Existing independent masks take precedence.
+fn document_field(text: &str, span: ByteSpan) -> Option<String> {
+    let value = span.slice(text).ok()?;
+    if value.len() > 96 || value.trim() != value || value.contains(['\n', '\r', '\t']) {
+        return None;
+    }
+    let prefix = text[..span.start].rsplit(['\r', '\n']).next()?;
+    let suffix = text[span.end..].split(['\r', '\n']).next()?;
     if prefix.len() > 96 || !suffix.trim().is_empty() {
-        return false;
+        return None;
     }
-    let Some(heading) = prefix.trim().strip_suffix(':') else {
-        return false;
-    };
-    let heading = super::surface::canonical(heading.trim());
-    match label {
+    let heading = prefix.trim().strip_suffix(':')?;
+    Some(
+        super::surface::canonical(heading)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn numbered_piece_field(heading: &str) -> bool {
+    let mut words = heading.split_whitespace();
+    matches!(words.next(), Some("pièce" | "piece"))
+        && matches!(words.next(), Some("n°" | "no" | "nº"))
+        && words
+            .next()
+            .is_some_and(|id| (1..=6).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()))
+        && words.next().is_none()
+}
+
+fn typed_count(value: &str, age: bool) -> bool {
+    let mut words = value.split_whitespace();
+    words
+        .next()
+        .and_then(|amount| amount.parse::<u16>().ok())
+        .is_some_and(|amount| !age || amount <= 130)
+        && words.next().is_some_and(|unit| {
+            if age {
+                matches!(unit, "an" | "ans" | "mois")
+            } else {
+                matches!(
+                    unit,
+                    "jour"
+                        | "jours"
+                        | "semaine"
+                        | "semaines"
+                        | "mois"
+                        | "an"
+                        | "ans"
+                        | "heure"
+                        | "heures"
+                )
+            }
+        })
+        && words.next().is_none()
+}
+
+fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObservationMeaning> {
+    use NemoObservationMeaning::*;
+    if !matches!(label, "email" | "date_of_birth" | "middle_name") {
+        return None;
+    }
+    let value = span.slice(text).ok()?;
+    let heading = document_field(text, span);
+    let heading = heading.as_deref().unwrap_or("");
+    let surface = super::surface::canonical(value);
+    Some(match label {
         "email" => {
-            matches!(
-                heading.as_str(),
+            if matches!(
+                rules::validate_model(Category::Email, value, "", ""),
+                ModelValidation::Accept
+            ) {
+                EmailAddress
+            } else if (matches!(
+                heading,
                 "mode de transmission"
                     | "mode d'envoi"
                     | "mode de correspondance"
                     | "type de pièce"
-            ) && matches!(
-                super::surface::canonical(value).as_str(),
-                "courriel"
-                    | "mail"
-                    | "sms"
-                    | "rar"
-                    | "lettre recommandée"
-                    | "lettre recommandée avec accusé de réception"
-            )
+            ) || numbered_piece_field(heading))
+                && matches!(
+                    surface.as_str(),
+                    "courriel"
+                        | "mail"
+                        | "sms"
+                        | "rar"
+                        | "lettre recommandée"
+                        | "lettre recommandée avec accusé de réception"
+                )
+            {
+                TransmissionMedium
+            } else if (matches!(
+                heading,
+                "type de pièce" | "référence du courrier" | "référence de la correspondance"
+            ) || numbered_piece_field(heading))
+                && surface.split_once(' ').is_some_and(|(medium, tail)| {
+                    matches!(
+                        medium,
+                        "mail" | "courriel" | "courrier" | "sms" | "rar" | "lettre"
+                    ) && if let Some(date) = tail.strip_prefix("du ") {
+                        super::date::ParsedDate::parse(date).is_some()
+                    } else {
+                        // Accept month + year only with a documented heading
+                        // and a valid month, never a partial name or address.
+                        tail.split_whitespace().count() == 2
+                            && tail.starts_with(char::is_alphabetic)
+                            && super::date::ParsedDate::parse(&format!("1 {tail}")).is_some()
+                    }
+                })
+            {
+                DatedCorrespondenceReference
+            } else {
+                UncertainEmailValue
+            }
         }
         "date_of_birth" => {
-            matches!(
-                heading.as_str(),
-                "date du jugement"
-                    | "date de l'audience"
-                    | "date du courrier"
-                    | "date de la décision"
-                    | "date d'envoi"
-            ) && super::date::ParsedDate::parse(value).is_some()
+            if super::date::ParsedDate::parse(value).is_some() {
+                match heading {
+                    "date du jugement" | "date de l'audience" | "date de la décision" => {
+                        ProceduralDate
+                    }
+                    "date du courrier" | "date d'envoi" | "date de réception" => DocumentaryDate,
+                    "date de naissance" | "date de naissance de l'enfant" => BirthDate,
+                    _ => UncertainTemporalValue,
+                }
+            } else if matches!(
+                heading,
+                "âge" | "age" | "âge de l'enfant" | "age de l'enfant"
+            ) && typed_count(&surface, true)
+            {
+                Age
+            } else if matches!(
+                heading,
+                "durée" | "durée du délai" | "durée de la mesure" | "durée de la procédure"
+            ) && typed_count(&surface, false)
+            {
+                Duration
+            } else {
+                UncertainTemporalValue
+            }
         }
-        _ => false,
-    }
+        "middle_name" => {
+            if generic_role_surface(text, span, Category::Person) {
+                GenericNominalRole
+            } else if matches!(
+                heading,
+                "second prénom" | "deuxième prénom" | "prénom intermédiaire"
+            ) && name_component(value)
+                && value.starts_with(char::is_uppercase)
+            {
+                // A documented middle name is evidence, not a given-name
+                // alias slot. The existing protective review stays mandatory.
+                DocumentedMiddleGivenName
+            } else {
+                UncertainMiddleNameValue
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn documentary_field_proof(text: &str, span: ByteSpan, label: &str) -> bool {
+    semantic_meaning(text, span, label)
+        .is_some_and(NemoObservationMeaning::permits_documentary_preservation)
 }
 
 fn intersects(left: ByteSpan, right: ByteSpan) -> bool {
@@ -970,7 +1124,21 @@ pub(super) fn integrate(
     let categories: Vec<_> = output
         .entities
         .iter()
-        .map(|raw| product_category(&raw.label, output.profile))
+        .map(|raw| {
+            if output.profile == NemoProfile::ExperimentalS2
+                && !output.llm_enabled
+                && raw.source == "fallback"
+                && raw.label == "middle_name"
+                && semantic_meaning(text, interval(raw), &raw.label)
+                    == Some(NemoObservationMeaning::DocumentedMiddleGivenName)
+            {
+                // A proven nominal field needs a nominal review, but it does
+                // not grant a claim or reuse another alias slot.
+                Some(Category::Person)
+            } else {
+                product_category(&raw.label, output.profile)
+            }
+        })
         .collect();
     let critical: Vec<_> = independent
         .iter()
@@ -2247,6 +2415,162 @@ mod tests {
             second.output.slice(output).unwrap()
         );
         assert_eq!(result.restore(output).plain_text, text);
+    }
+
+    #[test]
+    fn semantic_evidence_distinguishes_documentary_refs_from_sensitive_or_mixed_values() {
+        use NemoObservationMeaning::*;
+        let cases = [
+            (
+                "Pièce n° 12 : Mail du 04 août 2022\r\n",
+                "Mail du 04 août 2022",
+                "email",
+                DatedCorrespondenceReference,
+                true,
+            ),
+            (
+                "Type de pièce : courriel juillet 2022\n",
+                "courriel juillet 2022",
+                "email",
+                DatedCorrespondenceReference,
+                true,
+            ),
+            (
+                "Pièce n° 12 : Mail du 04 août 2022 de Léa Martin\n",
+                "Mail du 04 août 2022 de Léa Martin",
+                "email",
+                UncertainEmailValue,
+                false,
+            ),
+            (
+                "Pièce n° 12 : Mail du 04 août 2022 de Léa Martin\n",
+                "Mail du 04 août 2022",
+                "email",
+                UncertainEmailValue,
+                false,
+            ),
+            (
+                "Pièce n° 12 : mail nom [arobase] dossier.invalid\n",
+                "mail nom [arobase] dossier.invalid",
+                "email",
+                UncertainEmailValue,
+                false,
+            ),
+            (
+                "Pièce n° 12 : personne@dossier.invalid\n",
+                "personne@dossier.invalid",
+                "email",
+                EmailAddress,
+                false,
+            ),
+            (
+                "Date de naissance : 04 août 2022\n",
+                "04 août 2022",
+                "date_of_birth",
+                BirthDate,
+                false,
+            ),
+            (
+                "Date du courrier : 04 août 2022\n",
+                "04 août 2022",
+                "date_of_birth",
+                DocumentaryDate,
+                true,
+            ),
+            (
+                "Date du jugement : 04 août 2022\n",
+                "04 août 2022",
+                "date_of_birth",
+                ProceduralDate,
+                true,
+            ),
+            (
+                "Âge de l’enfant : 14 ans\n",
+                "14 ans",
+                "date_of_birth",
+                Age,
+                false,
+            ),
+            (
+                "Durée de la mesure : 3 mois\n",
+                "3 mois",
+                "date_of_birth",
+                Duration,
+                false,
+            ),
+            (
+                "Contexte : 3 mois\n",
+                "3 mois",
+                "date_of_birth",
+                UncertainTemporalValue,
+                false,
+            ),
+            (
+                "Second prénom : Émilie\n",
+                "Émilie",
+                "middle_name",
+                DocumentedMiddleGivenName,
+                false,
+            ),
+            (
+                "Son père a transmis le courrier.\n",
+                "père",
+                "middle_name",
+                GenericNominalRole,
+                true,
+            ),
+        ];
+        for (text, value, label, meaning, preserved) in cases {
+            let mut observed = entity(text, value, label);
+            observed.source = "fallback".to_owned();
+            let raw = interval(&observed);
+            let mut session = TxtSession::with_seed([42; 32]);
+            let mut report = session
+                .detect(
+                    text.as_bytes(),
+                    &mut Replay(Some(NemoOutput {
+                        profile: NemoProfile::ExperimentalS2,
+                        llm_enabled: false,
+                        evidence: Default::default(),
+                        entities: vec![observed],
+                    })),
+                )
+                .unwrap();
+            assert_eq!(
+                report.nemo_product_observations()[0].semantic_meaning(text),
+                Some(meaning),
+                "{text}"
+            );
+            if meaning == DocumentedMiddleGivenName {
+                assert_eq!(report.identifier_reviews()[0].category(), Category::Person);
+            }
+            let plan = session
+                .prepare_review(text.as_bytes(), &mut report)
+                .unwrap();
+            let original = report.clone();
+            report
+                .resolve_export_review(
+                    text.as_bytes(),
+                    &plan,
+                    &vec![ReviewDecision::Automatic; plan.pending.len()],
+                    &original,
+                )
+                .unwrap();
+            let output = session.rewrite(text.as_bytes(), report).unwrap();
+            assert_eq!(
+                output
+                    .replacement_spans()
+                    .iter()
+                    .any(|replacement| contains(replacement.source, raw)),
+                !preserved,
+                "{text}"
+            );
+            let rendered = std::str::from_utf8(&output.bytes).unwrap();
+            assert_eq!(
+                output.restore(rendered).plain_text.as_bytes(),
+                text.as_bytes()
+            );
+        }
     }
 
     #[test]
