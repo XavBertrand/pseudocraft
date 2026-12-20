@@ -141,6 +141,7 @@ pub struct Review {
 #[serde(rename_all = "camelCase")]
 struct GroupedReview {
     explicit_selection: bool,
+    titled_surname: bool,
     id: usize,
     kind: &'static str,
     vetoes: Vec<String>,
@@ -160,6 +161,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
         id,
         kind: "person",
         explicit_selection: group.explicit_selection,
+        titled_surname: group.titled_surname,
         vetoes: group.vetoes.iter().map(|item| format!("{item:?}")).collect(),
         members: group.members.into_iter().map(|item| GroupedReviewMember {
             span: item.span, vetoes: item.vetoes.iter().map(|item| format!("{item:?}")).collect(),
@@ -174,6 +176,7 @@ fn grouped_review(draft: &TxtDraft, plan: &ReviewPlan) -> Result<Vec<GroupedRevi
             id: first + index,
             kind: "organization",
             explicit_selection: false,
+            titled_surname: false,
             vetoes: candidate.vetoes.iter().map(|item| format!("{item:?}")).collect(),
             members: candidate.members.into_iter().map(|span| GroupedReviewMember { span, vetoes: Vec::new() }).collect(),
         }));

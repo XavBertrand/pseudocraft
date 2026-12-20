@@ -69,3 +69,23 @@ test("short names start unchecked and only an explicit chosen subset can be conf
   expect(prepare).toHaveBeenLastCalledWith(2,spans.slice(1),false,"Alias");
   expect(items[0].checked).toBe(false);
 });
+
+test("titled surname proposals stay unchecked, with one explicit bulk selection and separate confirmation", async () => {
+  const members = Array.from({length: 50}, (_, i) => ({span: {start: 20 * i + 1, end: 20 * i + 11}, vetoes: []}));
+  const prepare = vi.fn(async () => ({ alias: "Alias", rendered: "Alias proposé" }));
+  render(<GroupedIdentityReview groups={[{...group, members, explicitSelection:true, titledSurname:true}]} disabled={false}
+    canUse={() => true} context={context} focus={() => {}} prepare={prepare} english={false} />);
+  fireEvent.click(screen.getByRole("button", { name: /Jeanne Test/ }));
+  const items = screen.getAllByRole("checkbox") as HTMLInputElement[];
+  expect(items.filter(item => item.checked)).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Sélectionner toutes les occurrences vérifiées" }));
+  expect(items.filter(item => item.checked)).toHaveLength(50);
+  expect(prepare).not.toHaveBeenCalled();
+  fireEvent.click(items[49]);
+  fireEvent.click(screen.getByRole("button", { name: "Voir le pseudonyme proposé" }));
+  await screen.findByText("Alias proposé");
+  fireEvent.click(screen.getByRole("button", { name: "Confirmer les occurrences sélectionnées" }));
+  await screen.findByText(/Aucun export effectué/);
+  expect(prepare).toHaveBeenLastCalledWith(2, members.slice(0,49).map(member => member.span), false, "Alias");
+  expect(items[49].checked).toBe(false);
+});

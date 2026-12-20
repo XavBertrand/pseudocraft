@@ -28,6 +28,7 @@ const messages: Record<string, [string, string]> = {
   CompetingDecision: ["Décision d’identité concurrente", "Competing identity decision"],
   ConflictingCivilTitles: ["Civilités contradictoires", "Conflicting honorifics"],
   ExplicitCoordination: ["Coordination explicite de mentions", "Explicit mention coordination"],
+  CompetingSurnameOwners: ["Plusieurs noms complets portent ce patronyme", "Multiple full names share this surname"],
   ActivePeerSameGraphy: ["Une mention identique est déjà active", "A matching spelling is already active"],
   TooFewEligible: ["Pas assez de mentions éligibles", "Not enough eligible mentions"],
 };
@@ -114,7 +115,10 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
     </button>
     <p>{eligible ? tr("Identité plausible, à confirmer", "Plausible identity, confirmation required")
       : tr("Identité ambiguë : traiter les occurrences séparément", "Ambiguous identity: review occurrences separately")}</p>
-    {group.explicitSelection && (open || !inline) && <p>{tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
+    {group.explicitSelection && (open || !inline) && <p>{group.titledSurname
+      ? tr("Même patronyme et civilités compatibles ne prouvent pas le titulaire. Vérifiez les contextes avant toute sélection.",
+        "A shared surname and compatible titles do not prove the holder. Check the contexts before selecting.")
+      : tr("Prénoms identiques, titulaires non établis. Sélectionnez seulement les occurrences qui désignent la même personne.", "Identical given names, owners not established. Select only occurrences of the same person.")}</p>}
     {group.vetoes.length > 0 && (open || !inline) && <p role="status">{reasons(group.vetoes)}</p>}
     {open && <>
       <p data-group-count={group.members.length}>{possible.length} {tr("encore en attente", "still pending")} · {kept.length} {tr("sélectionnées", "selected")}</p>
@@ -144,6 +148,11 @@ function Candidate({ group, disabled, canUse, context, focus, prepare, english, 
           </li>;
         })}
       </ol>
+      {group.titledSurname && group.explicitSelection && eligible && possible.length >= 2 &&
+        <button type="button" className="button" disabled={disabled || pending} onClick={() => {
+          setIncluded(possible.map(member => key(member.span)));
+          setAlias(undefined); setConfirmed(false); setError(undefined);
+        }}>{tr("Sélectionner toutes les occurrences vérifiées", "Select all reviewed occurrences")}</button>}
       {confirmed && <p role="status">{tr("Choix ajouté à la revue. Aucun export effectué.", "Choice staged for review. No export was made.")}</p>}
       {actions.filter(action => action.allowed && eligible).map(action => {
         const scope = action.rows.map(key).join(",");
