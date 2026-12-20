@@ -1104,6 +1104,7 @@ impl Workspace {
             }
         }
         operation.approved_diagnostic = Some(review_diagnostic::ApprovedDiagnostic::new(
+            &operation.plan,
             &saved.edits.decisions,
             &saved.edits.mapping,
             preview.substitutions,

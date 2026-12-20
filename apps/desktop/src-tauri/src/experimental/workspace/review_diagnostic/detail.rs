@@ -4,6 +4,7 @@ use super::{disposition_key, label_key};
 use crate::experimental::workspace::{GroupedReview, ReviewOperation};
 use anonym_core::txt::{
     ByteSpan, DetectionReport, DetectionSource, MappingEdit, MappingTarget, ReviewDecision,
+    ReviewPlan,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -34,7 +35,42 @@ struct Decision {
     #[serde(skip_serializing_if = "Option::is_none")]
     reclassified_category: Option<anonym_core::txt::Category>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    chosen_candidate_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     chosen_candidate_id: Option<usize>,
+}
+
+impl Decision {
+    fn from_choice(
+        choice: &ReviewDecision,
+        candidate_id_at: impl FnOnce(usize) -> Option<usize>,
+    ) -> Self {
+        use ReviewDecision::*;
+        let action = match choice {
+            Automatic => DecisionCode::Automatic,
+            Substitute => DecisionCode::Substitute,
+            Keep => DecisionCode::Keep,
+            Mask => DecisionCode::NeutralMask,
+            MaskAmbiguousPerson => DecisionCode::AmbiguousPersonMask,
+            ExcludeFalsePositive => DecisionCode::ExcludeFalsePositive,
+            ReclassifyIdentity { .. } => DecisionCode::ReclassifyIdentity,
+            Separate => DecisionCode::Separate,
+            Link { .. } => DecisionCode::Link,
+        };
+        let chosen_candidate_index = match choice {
+            Link { candidate } => Some(*candidate),
+            _ => None,
+        };
+        Self {
+            action,
+            reclassified_category: match choice {
+                ReclassifyIdentity { category } => Some(*category),
+                _ => None,
+            },
+            chosen_candidate_index,
+            chosen_candidate_id: chosen_candidate_index.and_then(candidate_id_at),
+        }
+    }
 }
 
 pub(in crate::experimental::workspace) struct ApprovedDiagnostic {
@@ -53,6 +89,7 @@ enum Mapping {
 
 impl ApprovedDiagnostic {
     pub(in crate::experimental::workspace) fn new(
+        plan: &ReviewPlan,
         choices: &[ReviewDecision],
         edits: &[MappingEdit],
         substitutions: usize,
@@ -60,31 +97,11 @@ impl ApprovedDiagnostic {
     ) -> Self {
         let decisions = choices
             .iter()
+            .zip(&plan.pending)
             .take(ROWS_PER_STAGE)
-            .map(|d| {
-                use ReviewDecision::*;
-                let action = match d {
-                    Automatic => DecisionCode::Automatic,
-                    Substitute => DecisionCode::Substitute,
-                    Keep => DecisionCode::Keep,
-                    Mask => DecisionCode::NeutralMask,
-                    MaskAmbiguousPerson => DecisionCode::AmbiguousPersonMask,
-                    ExcludeFalsePositive => DecisionCode::ExcludeFalsePositive,
-                    ReclassifyIdentity { .. } => DecisionCode::ReclassifyIdentity,
-                    Separate => DecisionCode::Separate,
-                    Link { .. } => DecisionCode::Link,
-                };
-                Decision {
-                    action,
-                    reclassified_category: match d {
-                        ReclassifyIdentity { category } => Some(*category),
-                        _ => None,
-                    },
-                    chosen_candidate_id: match d {
-                        Link { candidate } => Some(*candidate),
-                        _ => None,
-                    },
-                }
+            .map(|(choice, row)| {
+                // ReviewDecision::Link carries a row-local position, not IdentityCandidate.id.
+                Decision::from_choice(choice, |index| row.candidates.get(index).map(|c| c.id))
             })
             .collect();
         let mappings = edits
@@ -306,8 +323,10 @@ pub(super) fn detail(
                 .candidates
                 .iter()
                 .take(remaining_candidates)
-                .map(|c| {
+                .enumerate()
+                .map(|(index, c)| {
                     json!({
+                        "candidate_index": index,
                         "candidate_id": c.id,
                         "saved": c.saved,
                         "compatible": c.compatible
@@ -436,7 +455,7 @@ pub(super) fn detail(
             });
     let (overlaps, overlaps_truncated) = spans.overlaps();
     json!({
-        "schema": 1,
+        "schema": 2,
         "kind": "advanced_local_review_trace",
         "scope": "one_current_review_not_published",
         "confidential": true,
@@ -477,6 +496,37 @@ mod tests {
         let b = spans.id(ByteSpan { start: 3, end: 9 });
         spans.id(ByteSpan { start: 9, end: 13 });
         assert_eq!(spans.overlaps(), (vec![[b, a]], false));
+    }
+    #[test]
+    fn selected_candidate_index_is_not_the_identity_candidate_id() {
+        let candidate_ids = [12, 37, 54];
+        let choice = ReviewDecision::Link { candidate: 1 };
+        let selected = serde_json::to_value(Decision::from_choice(&choice, |index| {
+            candidate_ids.get(index).copied()
+        }))
+        .unwrap();
+        assert_eq!(selected["action"], "link");
+        assert_eq!(selected["chosen_candidate_index"], 1);
+        assert_eq!(selected["chosen_candidate_id"], 37);
+        let index = selected["chosen_candidate_index"].as_u64().unwrap() as usize;
+        assert_eq!(selected["chosen_candidate_id"], candidate_ids[index]);
+
+        // A missing link is not reported as a successful cross-reference.
+        let missing = serde_json::to_value(Decision::from_choice(
+            &ReviewDecision::Link { candidate: 4 },
+            |index| candidate_ids.get(index).copied(),
+        ))
+        .unwrap();
+        assert_eq!(missing["chosen_candidate_index"], 4);
+        assert!(missing.get("chosen_candidate_id").is_none());
+
+        let separate =
+            serde_json::to_value(Decision::from_choice(&ReviewDecision::Separate, |_| {
+                panic!("no lookup for a non-link decision")
+            }))
+            .unwrap();
+        assert!(separate.get("chosen_candidate_index").is_none());
+        assert!(separate.get("chosen_candidate_id").is_none());
     }
     #[test]
     fn privacy_codes_fail_closed_to_other_and_never_serialize_input_string() {
