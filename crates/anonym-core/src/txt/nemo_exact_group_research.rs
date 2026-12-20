@@ -1,5 +1,6 @@
 //! Explicit-review-only groups for full names and corroborated short forms.
 //! The evidence is a UI hypothesis, not a proof of identity.
+pub use super::nemo_identity::FamilyCompatibility;
 use super::{
     ByteSpan, Category, DetectionReport, DetectionSource, MappingEdit, MappingTarget,
     NemoDisposition, ProcessingResult, ReviewDecision, ReviewPlan, ReviewReason, TxtError,
@@ -8,6 +9,7 @@ use super::{
         bounded_surname_shape, incompatible_full_names, person_name, person_title_end,
         surname_particle,
     },
+    nemo_identity::FamilyOwners,
     protected::ProtectedRanges,
     pseudonyms::{GivenNameGender, explicit_person_gender},
     surface::{canonical, restoration_boundary},
@@ -34,6 +36,7 @@ pub enum ExactPersonGroupVeto {
 pub struct ExactPersonGroupMember {
     pub span: ByteSpan,
     pub vetoes: Vec<ExactPersonGroupVeto>,
+    pub family_compatibility: Option<FamilyCompatibility>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -120,48 +123,16 @@ pub fn exact_person_groups_in_prepared_review(
         .filter(|item| item.category == Category::Person)
         .filter_map(|item| item.span.slice(text).ok())
         .collect();
-    // Distinct full-name anchors sharing a surname make short occurrences
-    // ambiguous even if the same civil title happens to be used. Do not rank
-    // family members by distance, frequency or model score.
-    let mut owners = BTreeMap::<String, BTreeMap<String, Vec<ByteSpan>>>::new();
-    let mut contradicted_anchors = BTreeSet::new();
-    for item in pending
+    let typed_surnames = report
+        .nemo_product_observations
         .iter()
-        .chain(&report.entities)
-        .filter(|item| item.category == Category::Person)
-    {
-        let Ok(raw) = item.span.slice(text) else {
-            continue;
-        };
-        let spelling = person_title_end(raw).map_or(raw, |end| &raw[end..]);
-        if native.get(&item.span) != Some(&"last_name")
-            && bounded_full_name(spelling)
-            && let Some(parts) = person_name(spelling)
-        {
-            let surname = surname_key(parts.surname);
-            if contradictions.contains(&item.span) {
-                contradicted_anchors.insert(surname.clone());
-            }
-            owners
-                .entry(surname)
-                .or_default()
-                .entry(surname_key(spelling))
-                .or_default()
-                .push(item.span);
-        }
-    }
-    for (surname, by_spelling) in &mut owners {
-        for spans in by_spelling.values_mut() {
-            spans.sort_unstable();
-            spans.dedup();
-            if spans.windows(2).any(|p| {
-                coordinated_mentions(text, p[0], p[1])
-                    || directly_asserts_distinctness(text, p[0], with_local_title(text, p[1]))
-            }) {
-                contradicted_anchors.insert(surname.clone());
-            }
-        }
-    }
+        .filter(|row| row.raw.label == "last_name")
+        .map(|row| ByteSpan {
+            start: row.raw.start,
+            end: row.raw.end,
+        })
+        .collect();
+    let family = FamilyOwners::build(text, report, &BTreeMap::new(), &typed_surnames);
     #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
     enum Role {
         Full,
@@ -233,6 +204,20 @@ pub fn exact_person_groups_in_prepared_review(
         if !matches!(role, Role::TitledSurname(_)) && contradictions.contains(&span) {
             vetoes.push(ConflictingCivilTitles);
         }
+        let family_compatibility = if let Role::TitledSurname(title) = role {
+            Some(
+                family
+                    .assess(
+                        text,
+                        spelling,
+                        Some(title),
+                        with_local_title(text, span).start,
+                    )
+                    .0,
+            )
+        } else {
+            None
+        };
         let spelling = if matches!(role, Role::TitledSurname(_)) {
             surname_key(spelling)
         } else {
@@ -241,7 +226,11 @@ pub fn exact_person_groups_in_prepared_review(
         groups
             .entry((spelling, role))
             .or_default()
-            .push(ExactPersonGroupMember { span, vetoes });
+            .push(ExactPersonGroupMember {
+                span,
+                vetoes,
+                family_compatibility,
+            });
     }
     // Bind positional decisions and candidate indices to the whole prepared
     // review, not only the selected hypothesis. This private digest is never
@@ -271,10 +260,10 @@ pub fn exact_person_groups_in_prepared_review(
             {
                 vetoes.push(ConflictingCivilTitles);
             }
-            if members
-                .iter()
-                .any(|member| member.vetoes.contains(&CompetingDecision))
-            {
+            if members.iter().any(|member| {
+                report.homonym_reviews.contains(&member.span)
+                    || (role == Role::Full && member.vetoes.contains(&CompetingDecision))
+            }) {
                 vetoes.push(CompetingDecision);
             }
             if members
@@ -304,9 +293,18 @@ pub fn exact_person_groups_in_prepared_review(
             {
                 vetoes.push(TooFewEligible);
             }
-            if titled_surname
-                && (owners.get(&spelling).is_some_and(|known| known.len() > 1)
-                    || contradicted_anchors.contains(&spelling))
+            if (titled_surname
+                && members
+                    .iter()
+                    .filter_map(|m| m.family_compatibility)
+                    .any(|proof| {
+                        proof.anchor_conflict
+                            || proof.role_conflict
+                            || proof.compatible > 1
+                            || (proof.indeterminate != 0
+                                && proof.compatible + proof.incompatible + proof.indeterminate > 1)
+                    }))
+                || (role == Role::Given && family.known_surname(&spelling))
             {
                 vetoes.push(CompetingSurnameOwners);
             }
@@ -845,5 +843,74 @@ mod tests {
                 .vetoes
                 .contains(&ExactPersonGroupVeto::CompetingSurnameOwners)
         );
+    }
+    #[test]
+    fn two_explicit_titles_can_form_review_partitions_without_sharing_a_reversible_alias() {
+        let session = TxtSession::with_seed([42; 32]);
+        let source = "Monsieur Abel Varmont conclut. Madame Alice Varmont écrit. Mr Varmont répond. Monsieur Varmont signe. Mme Varmont intervient. Madame Varmont réplique.";
+        let report = repeated_replay(
+            source,
+            &[
+                ("Abel Varmont", "person_name"),
+                ("Alice Varmont", "person_name"),
+                ("Mr Varmont", "person_name"),
+                ("Monsieur Varmont", "person_name"),
+                ("Mme Varmont", "person_name"),
+                ("Madame Varmont", "person_name"),
+            ],
+            &session,
+        );
+        assert_eq!(report.identifier_reviews().len(), 4);
+        let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+        let short: Vec<_> = groups.iter().filter(|group| group.titled_surname).collect();
+        assert_eq!(short.len(), 2);
+        for group in short {
+            assert!(group.vetoes.is_empty(), "{:?}", group.vetoes);
+            assert_eq!(group.members.len(), 2);
+            assert!(group.explicit_selection);
+            for row in &group.members {
+                assert!(row.vetoes.is_empty());
+                let known = row.family_compatibility.unwrap();
+                assert_eq!(
+                    (known.compatible, known.incompatible, known.indeterminate),
+                    (1, 1, 0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_same_title_and_an_unknown_title_owner_are_not_excluded_by_a_role_field_alone() {
+        let session = TxtSession::with_seed([42; 32]);
+        for (full, expected) in [("M. Hugo Varmont", (2, 0, 0)), ("Hugo Varmont", (1, 0, 1))] {
+            let source = format!(
+                "Père : M. Abel Varmont.\nFils : {full}.\nPère : Mme Lupin parle.\nPère : M. Varmont parle.\nPère : Monsieur Varmont répond."
+            );
+            let report = repeated_replay(
+                &source,
+                &[
+                    ("Abel Varmont", "person_name"),
+                    ("Hugo Varmont", "person_name"),
+                    ("M. Varmont", "person_name"),
+                    ("Monsieur Varmont", "person_name"),
+                ],
+                &session,
+            );
+            let groups = inspect_exact_person_groups(&session, source.as_bytes(), &report).unwrap();
+            let short = groups.iter().find(|g| g.titled_surname).unwrap();
+            assert!(
+                short
+                    .vetoes
+                    .contains(&ExactPersonGroupVeto::CompetingSurnameOwners)
+            );
+            for row in &short.members {
+                let proof = row.family_compatibility.unwrap();
+                assert_eq!(
+                    (proof.compatible, proof.incompatible, proof.indeterminate),
+                    expected
+                );
+                assert!(proof.explicit_family_role && proof.role_corroborated);
+            }
+        }
     }
 }

@@ -170,6 +170,190 @@ fn short_or_full_title(text: &str, span: ByteSpan) -> (Option<GivenNameGender>, 
     )
 }
 
+/// Surface-free, local compatibility result for one candidate occurrence.
+/// Counts describe observed documentary candidates, not an exhaustive roster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FamilyCompatibility {
+    pub compatible: usize,
+    pub incompatible: usize,
+    pub indeterminate: usize,
+    pub established_compatible: usize,
+    pub explicit_civil_title: bool,
+    pub explicit_family_role: bool,
+    pub role_corroborated: bool,
+    pub role_conflict: bool,
+    pub anchor_conflict: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
+enum FamilyField {
+    Father,
+    Mother,
+    Son,
+    Daughter,
+}
+
+fn family_field(text: &str, phrase_start: usize) -> Option<FamilyField> {
+    let prefix = &text[..phrase_start];
+    let start = prefix.ceil_char_boundary(prefix.len().saturating_sub(96));
+    let recent = &prefix[start..];
+    let line = match recent.rsplit_once(['\r', '\n']) {
+        Some((_, line)) => line,
+        None if start == 0 => recent,
+        None => return None,
+    };
+    let heading = line.trim_end_matches(horizontal).strip_suffix(':')?;
+    match canonical(heading.trim_matches(horizontal)).as_str() {
+        "père" | "le père" | "père de l'enfant" => Some(FamilyField::Father),
+        "mère" | "la mère" | "mère de l'enfant" => Some(FamilyField::Mother),
+        "fils" | "le fils" => Some(FamilyField::Son),
+        "fille" | "la fille" => Some(FamilyField::Daughter),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct FamilyAnchor {
+    spans: Vec<(usize, usize)>,
+    titles: BTreeSet<GivenNameGender>,
+    fields: BTreeSet<FamilyField>,
+    established: bool,
+    contradicted: bool,
+}
+
+/// An index shared by initial product attribution and review grouping.
+/// IDs/strings stay only in the source-bound calculation.
+#[derive(Default)]
+pub(super) struct FamilyOwners {
+    surnames: BTreeMap<String, BTreeMap<String, FamilyAnchor>>,
+    given_names: BTreeSet<String>,
+}
+
+impl FamilyOwners {
+    pub(super) fn build(
+        text: &str,
+        report: &DetectionReport,
+        assigned: &BTreeMap<ByteSpan, Detection>,
+        typed_surnames: &BTreeSet<ByteSpan>,
+    ) -> Self {
+        let mut index = Self::default();
+        for candidate in report.identifier_reviews.iter().chain(&report.entities) {
+            if candidate.category != Category::Person || typed_surnames.contains(&candidate.span) {
+                continue;
+            }
+            let item = assigned.get(&candidate.span).unwrap_or(candidate);
+            if item
+                .identity
+                .as_ref()
+                .is_some_and(|id| id.form != Form::Full)
+            {
+                continue;
+            }
+            let Some(name) = name(text, item) else {
+                continue;
+            };
+            let Ok(surface) = name.detection.span.slice(text) else {
+                continue;
+            };
+            let Some(parts) = person_name(surface) else {
+                continue;
+            };
+            if !parts.given.starts_with(char::is_uppercase) || !bounded_surname(parts.surname) {
+                continue;
+            }
+            let owner = item
+                .identity
+                .as_ref()
+                .map(|id| id.canonical.clone())
+                .unwrap_or_else(|| canonical(surface));
+            index.given_names.insert(component_key(parts.given));
+            let slot = index
+                .surnames
+                .entry(component_key(parts.surname))
+                .or_default()
+                .entry(owner)
+                .or_default();
+            slot.spans.push((name.title_start, candidate.span.end));
+            slot.titles.extend(name.title);
+            slot.fields.extend(family_field(text, name.title_start));
+            slot.established |= item.identity.is_some();
+            slot.contradicted |= report.homonym_reviews.contains(&candidate.span);
+        }
+        for same_surname in index.surnames.values_mut() {
+            for anchor in same_surname.values_mut() {
+                anchor.spans.sort_unstable();
+                anchor.spans.dedup();
+                anchor.contradicted |= anchor.spans.windows(2).any(|p| {
+                    text.get(p[0].1..p[1].0)
+                        .is_some_and(documentary_distinctness_gap)
+                });
+            }
+        }
+        index
+    }
+
+    pub(super) fn contains_owner(&self, surname: &str, owner: &str) -> bool {
+        self.surnames
+            .get(surname)
+            .is_some_and(|owners| owners.contains_key(owner))
+    }
+
+    pub(super) fn known_surname(&self, spelling: &str) -> bool {
+        self.surnames.contains_key(&component_key(spelling))
+    }
+
+    pub(super) fn assess(
+        &self,
+        text: &str,
+        spelling: &str,
+        title: Option<GivenNameGender>,
+        title_start: usize,
+    ) -> (FamilyCompatibility, Option<&str>) {
+        let key = component_key(spelling);
+        let role = family_field(text, title_start);
+        let mut evidence = FamilyCompatibility {
+            explicit_civil_title: title.is_some(),
+            explicit_family_role: role.is_some(),
+            role_conflict: self.given_names.contains(&key),
+            ..FamilyCompatibility::default()
+        };
+        let mut unique = None;
+        for (owner, anchor) in self.surnames.get(&key).into_iter().flatten() {
+            match (
+                title,
+                anchor.titles.first().filter(|_| anchor.titles.len() == 1),
+            ) {
+                // Both gender values are from written civil titles, never a
+                // lexical inference from the given name. A same-title homonym
+                // cannot identify a holder, even if a different title can
+                // explicitly exclude the whole (contradicted) bucket.
+                (Some(local), Some(remote)) if local != *remote => evidence.incompatible += 1,
+                (Some(_), Some(_)) if !anchor.contradicted => {
+                    evidence.compatible += 1;
+                    evidence.role_corroborated |=
+                        role.is_some_and(|role| anchor.fields.contains(&role));
+                    if anchor.established {
+                        evidence.established_compatible += 1;
+                        unique = Some(owner.as_str());
+                    }
+                }
+                _ => {
+                    evidence.indeterminate += 1;
+                    evidence.anchor_conflict |= anchor.contradicted || anchor.titles.len() > 1;
+                }
+            }
+        }
+        if evidence.compatible != 1
+            || evidence.indeterminate != 0
+            || evidence.established_compatible != 1
+            || evidence.role_conflict
+        {
+            unique = None;
+        }
+        (evidence, unique)
+    }
+}
+
 pub(super) fn assign_established_people(
     text: &str,
     protected: &ProtectedRanges,
@@ -398,19 +582,22 @@ pub(super) fn assign_established_people(
             }
         }
 
-        fn unique_owner(&self, form: Form, spelling: &str) -> Option<&str> {
-            let (own, opposite) = match form {
-                Form::Given => (Form::Given, Form::Surname),
-                Form::Surname => (Form::Surname, Form::Given),
-                _ => return None,
+        fn has_opposite_role(&self, form: Form, spelling: &str) -> bool {
+            let opposite = match form {
+                Form::Given => Form::Surname,
+                Form::Surname => Form::Given,
+                _ => return true,
             };
-            let own = (own, spelling.to_owned());
-            let opposite = (opposite, spelling.to_owned());
-            if self.other_roles.contains(&opposite) || self.owners.contains_key(&opposite) {
+            let key = (opposite, spelling.to_owned());
+            self.other_roles.contains(&key) || self.owners.contains_key(&key)
+        }
+
+        fn unique_owner(&self, form: Form, spelling: &str) -> Option<&str> {
+            if self.has_opposite_role(form, spelling) {
                 return None;
             }
             self.owners
-                .get(&own)
+                .get(&(form, spelling.to_owned()))
                 .filter(|owners| owners.len() == 1)?
                 .first()?
                 .as_deref()
@@ -434,8 +621,18 @@ pub(super) fn assign_established_people(
             );
         }
     }
+    let mut historical_surname_competition = BTreeSet::new();
+    let typed_surnames = rows
+        .iter()
+        .filter(|(_, (_, _, label))| *label == "last_name")
+        .map(|(span, _)| *span)
+        .collect();
+    let family = FamilyOwners::build(text, report, &assigned, &typed_surnames);
     if let Some(history) = history {
         for surface in history.separated_person_surfaces() {
+            if let Some(parts) = person_name(surface) {
+                historical_surname_competition.insert(component_key(parts.surname));
+            }
             components.name(surface, None);
         }
         for (_, surface, owner, form) in history
@@ -443,7 +640,15 @@ pub(super) fn assign_established_people(
             .filter(|(category, _, _, _)| *category == Category::Person)
         {
             match form {
-                Some(Form::Full) => components.name(surface, Some(owner)),
+                Some(Form::Full) => {
+                    if let Some(parts) = person_name(surface) {
+                        let surname = component_key(parts.surname);
+                        if !family.contains_owner(&surname, owner) {
+                            historical_surname_competition.insert(surname);
+                        }
+                    }
+                    components.name(surface, Some(owner));
+                }
                 Some(form @ (Form::Given | Form::Surname)) => components.note_role(form, surface),
                 _ => {}
             }
@@ -486,21 +691,56 @@ pub(super) fn assign_established_people(
             .push((item, surface, title, title_start));
     }
     for ((form, spelling), members) in short {
-        let Some(owner) = components.unique_owner(form, &spelling) else {
+        if components.has_opposite_role(form, &spelling) {
             continue;
-        };
-        let Some((gender, full_spans)) = established.get(owner) else {
+        }
+        let legacy_owner = components.unique_owner(form, &spelling);
+        let written_titles: BTreeSet<_> = members.iter().filter_map(|row| row.2).collect();
+        let mut candidates = BTreeMap::<&str, Vec<_>>::new();
+        for (item, surface, title, title_start) in &members {
+            let owner = if form == Form::Surname
+                && title.is_some()
+                && !historical_surname_competition.contains(&spelling)
+            {
+                let (proof, compatible) = family.assess(text, surface, *title, *title_start);
+                if proof.compatible + proof.incompatible + proof.indeterminate > 1 {
+                    compatible
+                } else {
+                    legacy_owner
+                }
+            } else {
+                legacy_owner
+            };
+            let Some(owner) = owner else {
+                continue;
+            };
+            let Some((gender, _)) = established.get(owner) else {
+                continue;
+            };
+            // A wrapped title is evidence for review only. The local auto
+            // title accessor supplies only independently bounded same-line titles.
+            if (form == Form::Given && title.is_some())
+                || title.is_some_and(|title| title != *gender)
+                || (title.is_none() && written_titles.iter().any(|title| title != gender))
+            {
+                continue;
+            }
+            candidates.entry(owner).or_default().push((*item, *surface));
+        }
+        // The reversible dictionary keys a component by its surface. Do not
+        // choose one of several established holders by score or frequency;
+        // review must handle partitions where exact short strings would collide.
+        if candidates.len() != 1 {
             continue;
-        };
+        }
+        let (owner, rows) = candidates.into_iter().next().unwrap();
+        let (_, full_spans) = established.get(owner).unwrap();
         let identity = Identity {
             canonical: owner.to_owned(),
             form,
         };
-        let contradictory_title = members
-            .iter()
-            .any(|(_, _, title, _)| title.is_some_and(|title| title != *gender));
-        // A coordination / explicit denial provides evidence of another
-        // possible holder; do not generalize a one-word alias anywhere.
+        // Include all proposed and unqualified short occurrences in the
+        // documentary contradiction check, even cases excluded from promotion.
         let mut spans = full_spans.clone();
         spans.extend(
             members
@@ -514,15 +754,9 @@ pub(super) fn assign_established_people(
         }) {
             continue;
         }
-        // Do not make several exact spellings compete for the same reversible
-        // short pseudonym. A locally unqualified row is not a veto for exact
-        // matching peers; materially different renderings stay in review.
         let mut exact = BTreeMap::<&str, Vec<&Detection>>::new();
-        for (item, surface, title, _) in members {
-            if (form == Form::Given && title.is_some())
-                || title.is_some_and(|title| title != *gender)
-                || (contradictory_title && title.is_none())
-                || (form == Form::Given && !surface.starts_with(char::is_uppercase))
+        for (item, surface) in rows {
+            if (form == Form::Given && !surface.starts_with(char::is_uppercase))
                 || surface.chars().filter(|ch| ch.is_alphabetic()).count() < 2
                 || item.source != DetectionSource::Nemo
                 || !isolated.contains(&item.span)
@@ -785,5 +1019,94 @@ mod tests {
         assert_eq!(count_automatic(&report), 2);
         assert_eq!(report.identifier_reviews().len(), 1);
         assert_round_trip(&fixture, &mut session, report);
+    }
+    #[test]
+    fn father_and_two_daughters_allocate_only_the_explicitly_disambiguated_hundred() {
+        let mut fixture = Fixture::default();
+        fixture.push("Père : Monsieur ", "Abel Varmont", ".\r\n", "person_name");
+        fixture.push(
+            "Fille : Mademoiselle ",
+            "Anaïs Varmont",
+            ".\r\n",
+            "person_name",
+        );
+        fixture.push(
+            "Fille : Mademoiselle ",
+            "Léonie Varmont",
+            ".\r\n",
+            "person_name",
+        );
+        for i in 0..100 {
+            fixture.push(
+                if i % 2 == 0 {
+                    "Monsieur "
+                } else {
+                    "M.\u{202f}"
+                },
+                "Varmont",
+                " confirme.\r\n",
+                "last_name",
+            );
+        }
+        for i in 0..5 {
+            fixture.push(
+                if i % 2 == 0 { "" } else { "Mme " },
+                "Varmont",
+                " répond.\r\n",
+                "last_name",
+            );
+        }
+        let (mut session, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 103);
+        assert_eq!(report.identifier_reviews().len(), 5);
+        let short_owners = report
+            .entities
+            .iter()
+            .filter_map(|row| row.identity.as_ref())
+            .filter(|id| id.form == super::Form::Surname)
+            .map(|id| id.canonical.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(short_owners, ["abel varmont"].into_iter().collect());
+        assert_round_trip(&fixture, &mut session, report);
+    }
+
+    #[test]
+    fn same_title_father_and_son_or_unknown_title_owner_remain_actual_competitors() {
+        for (other_title, role) in [("M. ", "Fils : "), ("", "Autre personne : ")] {
+            let mut fixture = Fixture::default();
+            fixture.push("Père : Monsieur ", "Abel Varmont", ".\n", "person_name");
+            fixture.push(
+                &format!("{role}{other_title}"),
+                "Hugo Varmont",
+                ".\n",
+                "person_name",
+            );
+            for _ in 0..2 {
+                fixture.push("Père : M. ", "Varmont", ".\n", "last_name");
+            }
+            let (_, report) = fixture.inspect();
+            assert!(report.entities.iter().all(|row| {
+                row.identity
+                    .as_ref()
+                    .is_none_or(|id| id.form != super::Form::Surname)
+            }));
+            assert_eq!(
+                report.identifier_reviews().len(),
+                if other_title.is_empty() { 3 } else { 2 }
+            );
+        }
+    }
+
+    #[test]
+    fn first_and_last_role_conflict_cannot_be_removed_by_shared_surname_title() {
+        let mut fixture = Fixture::default();
+        fixture.push("Monsieur ", "Abel Martin", " s’exprime.\n", "person_name");
+        fixture.push("Madame ", "Léonie Martin", " confirme.\n", "person_name");
+        fixture.push("Monsieur ", "Martin Dorval", " répond.\n", "person_name");
+        fixture.push("Monsieur ", "Martin", " signe.\n", "last_name");
+        fixture.push("", "Martin", " ajoute un mot.\n", "first_name");
+        let (_, report) = fixture.inspect();
+        assert_eq!(count_automatic(&report), 3);
+        assert_eq!(report.identifier_reviews().len(), 2);
     }
 }
