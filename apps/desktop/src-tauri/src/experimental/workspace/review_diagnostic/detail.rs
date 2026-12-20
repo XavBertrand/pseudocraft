@@ -136,6 +136,7 @@ fn veto_key(value: &str) -> &'static str {
         "BoundaryOrProtection" => "boundary_or_protection",
         "OverlappingReview" => "overlapping_review",
         "CompetingDecision" => "competing_decision",
+        "CompetingSurnameOwners" => "competing_surname_owners",
         "ConflictingCivilTitles" => "conflicting_civil_titles",
         "ExplicitCoordination" => "explicit_coordination",
         "DocumentaryDistinctness" => "documentary_distinctness",
@@ -257,6 +258,25 @@ pub(super) fn detail(
             })
         })
         .collect();
+
+    // Native evidence after C11's S2 projection includes admission/veto and
+    // arbitration. Never export its vendor reference or source-instance text.
+    let native_evidence =
+        report.nemo_native_evidence().observations().map(|rows| {
+            let detail: Vec<_> = rows.iter().take(ROWS_PER_STAGE).enumerate().map(|(id, r)| json!({
+            "observation_id": id,
+            "span_id": spans.id(ByteSpan { start: r.start, end: r.end }),
+            "proposed_label": label_key(&r.proposed_label, queries),
+            "effective_label": r.effective_label.as_deref().map(|l| label_key(l, queries)),
+            "score": r.native_score,
+            "source": r.source,
+            "route": r.route,
+            "admission": r.admission,
+            "reason": r.reason,
+            "arbitration": r.arbitration,
+        })).collect();
+            json!({ "rows_total": rows.len(), "rows": detail })
+        });
 
     let mut remaining_candidates = MAX_IDENTITY_CANDIDATES;
     let pending = report.identifier_reviews();
@@ -409,6 +429,7 @@ pub(super) fn detail(
         "overlapping_span_pairs_not_causal": overlaps,
         "overlap_overflow": overlaps_truncated,
         "c11_before_s2": c11,
+        "native_admission_after_s2_projection": native_evidence,
         "product_rows_total": product.len(),
         "product_rows": product_rows,
         "initial_pending_total": pending.len(),
