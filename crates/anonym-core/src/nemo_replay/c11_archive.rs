@@ -206,6 +206,15 @@ fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11,usize),
     Ok((engine,native.final_entities.entities.len()))
 }
 
+/// The exact injected engine used by the replays above, for benches that drive
+/// their own detection path. No detector or ONNX runtime is initialized.
+pub fn c11_replay_engine(
+    input: &[u8],
+    archive: &[u8],
+) -> Result<impl InferenceEngine, ReplayError> {
+    injected_archive(input, archive).map(|(engine, _)| engine)
+}
+
 /// Build an immutable B inspection from the same exact capture. This does
 /// not prepare identity proposals or allocate names in the A engine.
 #[cfg(feature = "lexical-components-v1")]
