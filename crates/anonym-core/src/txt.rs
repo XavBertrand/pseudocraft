@@ -395,6 +395,27 @@ pub enum TxtError {
     UnmaskedSensitive,
     UnmaskedCritical,
 }
+impl TxtError {
+    /// Stable variant name for diagnostics; never carries document content.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidEncoding => "invalid_encoding",
+            Self::InvalidSpan => "invalid_span",
+            Self::StaleReport => "stale_report",
+            Self::Inference(_) => "inference",
+            Self::RandomnessUnavailable => "randomness_unavailable",
+            Self::InvalidPseudonymSurface => "invalid_pseudonym_surface",
+            Self::PseudonymExhausted => "pseudonym_exhausted",
+            Self::PseudonymCollision => "pseudonym_collision",
+            Self::IdentityConflict => "identity_conflict",
+            Self::Integrity => "integrity",
+            Self::UnsupportedDictionaryVersion => "unsupported_dictionary_version",
+            Self::ReviewRequired => "review_required",
+            Self::UnmaskedSensitive => "unmasked_sensitive",
+            Self::UnmaskedCritical => "unmasked_critical",
+        }
+    }
+}
 
 impl std::fmt::Display for TxtError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
