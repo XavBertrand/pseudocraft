@@ -63,8 +63,19 @@ fn saved_detector<'de, D: serde::Deserializer<'de>>(
     )
 }
 
-fn is_n0(model: &NemoDetector) -> bool {
-    *model == NemoDetector::N0
+/// The detector a profile without a saved choice uses: the names dictionary
+/// in a build which offers it, N0 otherwise.
+fn default_detector() -> NemoDetector {
+    #[cfg(feature = "names-dictionary")]
+    return NemoDetector::Gliner25C11Names;
+    #[cfg(not(feature = "names-dictionary"))]
+    NemoDetector::N0
+}
+
+/// Only the default is left out of the file, so an explicit N0 survives a
+/// build whose default is another detector.
+fn is_default_detector(model: &NemoDetector) -> bool {
+    *model == default_detector()
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -85,9 +96,9 @@ pub(super) struct ModelPreferences {
     #[serde(default)]
     pub nemo_profile: NemoProfile,
     #[serde(
-        default,
+        default = "default_detector",
         deserialize_with = "saved_detector",
-        skip_serializing_if = "is_n0"
+        skip_serializing_if = "is_default_detector"
     )]
     pub nemo_detector: NemoDetector,
     #[serde(default)]
@@ -124,7 +135,7 @@ impl Default for ModelPreferences {
             nemo_profile: NemoProfile::Reference,
             #[cfg(feature = "s2-portable")]
             nemo_profile: NemoProfile::ExperimentalS2,
-            nemo_detector: NemoDetector::N0,
+            nemo_detector: default_detector(),
             nemo_llm: NemoLlm::Qwen2515b,
             nemo_llm_enabled: true,
             nemo_prompt_profile: NemoPromptProfile::Reference,
@@ -404,5 +415,28 @@ mod tests {
             ModelPreferences::read_at(dir.path()),
             Err(Error::ModelCache)
         ));
+    }
+
+    #[test]
+    fn the_default_detector_is_the_names_one_only_where_the_build_offers_it() {
+        let saved: ModelPreferences = serde_json::from_slice(
+            br#"{"contextual_enabled":false,"automatic_downloads":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            saved.nemo_detector == NemoDetector::Gliner25C11Names,
+            cfg!(feature = "names-dictionary")
+        );
+        assert_eq!(saved.nemo_detector, ModelPreferences::default().nemo_detector);
+    }
+
+    #[cfg(feature = "s2-portable")]
+    #[test]
+    fn an_explicit_n0_choice_is_written_and_read_back_whatever_the_default() {
+        let mut chosen = ModelPreferences::default();
+        chosen.nemo_detector = NemoDetector::N0;
+        let bytes = serde_json::to_vec(&chosen).unwrap();
+        let reopened: ModelPreferences = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reopened.nemo_detector, NemoDetector::N0);
     }
 }
