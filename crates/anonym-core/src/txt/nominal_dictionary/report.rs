@@ -398,7 +398,7 @@ impl Computed {
                     role: match self.roles.get(k) {
                         Some(Role::Given(_)) => "given",
                         Some(Role::Surname) => "surname",
-                        Some(Role::Ambivalent) | None => "ambivalent",
+                        Some(Role::Ambivalent(_)) | None => "ambivalent",
                     },
                     question: self.statuses[k] == Status::Ask
                         && self
@@ -687,7 +687,16 @@ mod tests {
         let changes: [Change; 4] = [
             |plan| drop(plan.slots.pop()),
             |plan| drop(plan.residual.pop_first()),
-            |plan| plan.roles.values_mut().for_each(|r| *r = Role::Surname),
+            |plan| {
+                // Whatever the role was, the altered plan holds another one.
+                plan.roles.values_mut().for_each(|r| {
+                    *r = if *r == Role::Surname {
+                        Role::Given(crate::txt::nominal_dictionary::Gender::Feminine)
+                    } else {
+                        Role::Surname
+                    }
+                })
+            },
             |plan| {
                 plan.attached.insert("xyzor".into(), "qorvex".into());
             },

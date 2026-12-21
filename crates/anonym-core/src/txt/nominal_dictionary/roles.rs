@@ -24,21 +24,49 @@ pub(in crate::txt) enum Gender {
 pub(in crate::txt) enum Role {
     Given(Gender),
     Surname,
-    Ambivalent,
+    /// A real tie between given name and surname; the gender is kept.
+    Ambivalent(Gender),
 }
 
+/// What the written names say about a key, counted occurrence by occurrence.
 #[derive(Default)]
-struct Positions {
-    first: bool,
-    last: bool,
-    in_name: bool,
+struct Votes {
+    given: u32,
+    surname: u32,
 }
 
-fn positions(text: &str, admission: &Admission) -> BTreeMap<String, Positions> {
-    let mut found = BTreeMap::<String, Positions>::new();
+/// A word written in capitals, two letters or more: "HENRI".
+fn upper_case(word: &str) -> bool {
+    let letters: Vec<char> = word.chars().filter(|c| c.is_alphabetic()).collect();
+    letters.len() >= 2 && letters.iter().all(|c| c.is_uppercase())
+}
+
+/// The surname positions of a written name of two words or more, by general
+/// rules in this order: a word in capitals against words which are not; a word
+/// outside the given names against listed ones; otherwise the last word.
+fn surname_flags(text: &str, name: &[(crate::txt::ByteSpan, Vec<String>)]) -> Vec<bool> {
+    let upper: Vec<bool> = name
+        .iter()
+        .map(|(word, _)| upper_case(&text[word.start..word.end]))
+        .collect();
+    if upper.iter().any(|&u| u) && upper.iter().any(|&u| !u) {
+        return upper;
+    }
+    let listed: Vec<bool> = name
+        .iter()
+        .map(|(_, keys)| keys.iter().all(|k| lexicon::female_share(k).is_some()))
+        .collect();
+    if listed.iter().any(|&l| l) && listed.iter().any(|&l| !l) {
+        return listed.iter().map(|&l| !l).collect();
+    }
+    (0..name.len()).map(|i| i + 1 == name.len()).collect()
+}
+
+fn votes(text: &str, admission: &Admission) -> BTreeMap<String, Votes> {
+    let mut found = BTreeMap::<String, Votes>::new();
     for seed in &admission.seeds {
         // Refused words (titles, legal terms) are not part of the written name.
-        let name: Vec<Vec<String>> = seed
+        let name: Vec<(crate::txt::ByteSpan, Vec<String>)> = seed
             .words
             .iter()
             .filter_map(|&word| {
@@ -47,18 +75,24 @@ fn positions(text: &str, admission: &Admission) -> BTreeMap<String, Positions> {
                     .map(|span| key(&text[span.start..span.end]))
                     .filter(|k| admission.keys.contains_key(k))
                     .collect();
-                (!keys.is_empty()).then_some(keys)
+                (!keys.is_empty()).then_some((word, keys))
             })
             .collect();
-        if name.len() < 2 {
-            continue;
-        }
-        for (i, keys) in name.iter().enumerate() {
+        let flags = match name.len() {
+            0 => continue,
+            // A single word written after a civil title is the surname.
+            1 if seed.source == super::seeds::SeedSource::Title => vec![true],
+            1 => continue,
+            _ => surname_flags(text, &name),
+        };
+        for ((_, keys), surname) in name.iter().zip(flags) {
             for k in keys {
                 let at = found.entry(k.clone()).or_default();
-                at.first |= i == 0;
-                at.last |= i + 1 == name.len();
-                at.in_name = true;
+                if surname {
+                    at.surname += 1;
+                } else {
+                    at.given += 1;
+                }
             }
         }
     }
@@ -96,29 +130,29 @@ fn gender(text: &str, key: &str, occurrences: &[ByteSpan]) -> Gender {
     }
 }
 
-/// `occurrences` lists the written spans of each key.
+/// `occurrences` lists the written spans of each key. A key outside the given
+/// names is a surname. A listed one follows the votes of its written positions;
+/// it is ambivalent only on a real tie, and keeps the gender it is known to have.
 pub(super) fn roles(
     text: &str,
     admission: &Admission,
     occurrences: &BTreeMap<String, Vec<ByteSpan>>,
 ) -> BTreeMap<String, Role> {
-    let positions = positions(text, admission);
+    let votes = votes(text, admission);
     admission
         .keys
         .keys()
         .map(|k: &String| {
-            let listed = lexicon::female_share(k).is_some();
-            let at = positions.get(k);
-            let first = at.is_some_and(|p| p.first);
-            let last = at.is_some_and(|p| p.last);
             let written = occurrences.get(k).map_or(&[][..], Vec::as_slice);
-            let given = || Role::Given(gender(text, k, written));
-            let role = match (first, last) {
-                (true, false) => given(),
-                // A listed given name written last may be either.
-                (false, true) if !listed => Role::Surname,
-                (false, false) if listed && !at.is_some_and(|p| p.in_name) => given(),
-                _ => Role::Ambivalent,
+            let (given, surname) = votes.get(k).map_or((0, 0), |v| (v.given, v.surname));
+            let role = if lexicon::female_share(k).is_none() {
+                Role::Surname
+            } else if given > surname || given == surname && given == 0 {
+                Role::Given(gender(text, k, written))
+            } else if surname > given {
+                Role::Surname
+            } else {
+                Role::Ambivalent(gender(text, k, written))
             };
             (k.clone(), role)
         })
@@ -235,31 +269,61 @@ mod tests {
     #[test]
     fn positions_in_written_names_choose_the_reservoir() {
         let text = "Pauline Xyzor a signé. M. Zentil répond.";
-        assert_eq!(
-            role(text, &[], "Pauline"),
-            Role::Given(Gender::Feminine)
-        );
+        assert_eq!(role(text, &[], "Pauline"), Role::Given(Gender::Feminine));
+        // Outside the given names: a surname, with or without a position.
         assert_eq!(role(text, &[], "Xyzor"), Role::Surname);
-        assert_eq!(role(text, &[], "Zentil"), Role::Ambivalent);
+        assert_eq!(role(text, &[], "Zentil"), Role::Surname);
     }
 
     #[test]
-    fn a_listed_given_name_written_as_surname_is_ambivalent() {
-        let text = "Mme Pauline Martin et M. Martin Xyzor signent. Zyra Pauline aussi.";
-        let admission = admit(text, &evidence(text, &[("Zyra Pauline", 0.9)]), &[]).unwrap();
-        assert_eq!(admission.keys[&key("Martin")], Status::Auto);
-        let roles = roles(text, &admission, &BTreeMap::new());
-        assert_eq!(roles[&key("Martin")], Role::Ambivalent);
-        // Written last even once, a listed given name is never only a surname.
-        assert_eq!(roles[&key("Pauline")], Role::Ambivalent);
-        let text = "Qorvex Martin signe.";
-        assert_eq!(role(text, &[("Qorvex Martin", 0.9)], "Martin"), Role::Ambivalent);
+    fn a_word_in_capitals_is_the_surname_whatever_its_position() {
+        // "HENRI" is a listed given name, written as the surname twice.
+        let text = "Pauline HENRI signe. HENRI Pauline répond. Mme Pauline conteste.";
+        let admission = admit(text, &evidence(text, &[]), &[]).unwrap();
+        let map = roles(text, &admission, &BTreeMap::new());
+        assert_eq!(map[&key("Henri")], Role::Surname);
+        assert_eq!(map[&key("Pauline")], Role::Given(Gender::Feminine));
+        // Capitals everywhere say nothing: positions decide.
+        let text = "PAULINE XYZOR signe.";
+        assert_eq!(role(text, &[("PAULINE XYZOR", 0.9)], "Pauline"), Role::Given(Gender::Feminine));
+        assert_eq!(role(text, &[("PAULINE XYZOR", 0.9)], "Xyzor"), Role::Surname);
+    }
+
+    #[test]
+    fn a_word_outside_the_given_names_makes_its_neighbour_a_given_name() {
+        let text = "Qorvex Martin signe. M. Martin Xyzor répond.";
+        let admission = admit(text, &evidence(text, &[("Qorvex Martin", 0.9)]), &[]).unwrap();
+        let map = roles(text, &admission, &BTreeMap::new());
+        assert_eq!(map[&key("Qorvex")], Role::Surname);
+        // Given once after an unlisted surname, and once before another: both given.
+        assert_eq!(map[&key("Martin")], Role::Given(Gender::Masculine));
+    }
+
+    #[test]
+    fn an_unknown_word_alone_after_a_title_or_a_particle_is_a_surname() {
+        for text in ["Mme Le Xxxx signe.", "Me Xxxx plaide.", "M. Xxxx répond."] {
+            assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_real_tie_is_ambivalent_and_it_keeps_the_known_gender() {
+        // Martin: surname after "Pauline", given before "Xyzor": a tie.
+        let text = "Mme Pauline Martin et Martin Xyzor signent.";
+        let admission = admit(text, &evidence(text, &[]), &[]).unwrap();
+        let map = roles(text, &admission, &BTreeMap::new());
+        assert_eq!(map[&key("Martin")], Role::Ambivalent(Gender::Masculine));
+        // A feminine given name written in both positions stays feminine.
+        let text = "Mme Rose Pauline et Pauline Gaillard signent.";
+        let admission = admit(text, &evidence(text, &[]), &[]).unwrap();
+        let map = roles(text, &admission, &BTreeMap::new());
+        assert_eq!(map[&key("Pauline")], Role::Ambivalent(Gender::Feminine));
     }
 
     #[test]
     fn a_family_takes_a_base_able_to_render_every_spelling() {
         const POOL: &[&str] = &["Martin", "Gérard", "Benoît"];
-        let roles: BTreeMap<_, _> = [("hervé", Role::Ambivalent), ("herve", Role::Ambivalent)]
+        let roles: BTreeMap<_, _> = [("hervé", Role::Ambivalent(Gender::Masculine)), ("herve", Role::Ambivalent(Gender::Masculine))]
             .map(|(k, r)| (k.to_owned(), r))
             .into();
         let attached: BTreeMap<_, _> = [("herve".to_owned(), "hervé".to_owned())].into();

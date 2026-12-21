@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// reached by a family which needs one.
 fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
     let fallback: &[&str] = match role {
-        Role::Ambivalent => PERSON_SURNAMES,
+        Role::Ambivalent(_) => PERSON_SURNAMES,
         _ => &[],
     };
     let pool = match role {
@@ -29,7 +29,10 @@ fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
         Role::Given(Gender::Masculine) => MASCULINE_NAMES,
         Role::Given(Gender::Unknown) => EPICENE,
         Role::Surname => PERSON_SURNAMES,
-        Role::Ambivalent => AMBIVALENT_NAMES,
+        // A tie keeps the gender the list knows: never a name of the other one.
+        Role::Ambivalent(Gender::Feminine) => FEMININE_NAMES,
+        Role::Ambivalent(Gender::Masculine) => AMBIVALENT_NAMES,
+        Role::Ambivalent(Gender::Unknown) => EPICENE,
     };
     [pool, fallback, LIGATURE_NAMES]
 }
