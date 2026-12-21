@@ -118,6 +118,12 @@ impl Gold {
         Self { components, shared }
     }
 
+    /// Folded components, for aggregate counting only: never print them.
+    #[allow(dead_code)]
+    pub fn component_keys(&self) -> impl Iterator<Item = String> + '_ {
+        self.components.iter().map(|parts| parts.join("-"))
+    }
+
     /// Capitalized (initial or all caps) occurrences of reference components.
     fn occurrences(&self, source: &str) -> Vec<(ByteSpan, &Component)> {
         let all = words(source);

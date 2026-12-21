@@ -41,8 +41,25 @@ fn write_detail(path: &Path, detail: &metric::Detail) -> Result<(), String> {
     file.write_all(&bytes).map_err(|_| refused())
 }
 
+/// How many reference components the embedded lists already know.
+fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
+    use anonym_core::txt::nominal_dictionary::lexicon;
+    let keys: Vec<String> = gold.component_keys().collect();
+    serde_json::json!({
+        "gold_components": keys.len(),
+        "in_common_words": keys.iter().filter(|k| lexicon::is_common_word(k)).count(),
+        "in_given_names": keys.iter().filter(|k| lexicon::female_share(k).is_some()).count(),
+    })
+}
+
 fn run() -> Result<(), String> {
-    let usage = "usage: names_bench --arm cp4 [--local-detail <path>]";
+    let usage = "usage: names_bench --arm cp4 [--local-detail <path>] | --lexicon-coverage";
+    if std::env::args_os().skip(1).eq(["--lexicon-coverage"]) {
+        let list = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_NAMES_GOLD")?)
+            .map_err(|_| "reference list is not UTF-8".to_owned())?;
+        println!("{}", lexicon_coverage(&metric::Gold::parse(&list)));
+        return Ok(());
+    }
     let mut args = std::env::args_os().skip(1);
     let (mut selected, mut detail_path) = (None, None::<PathBuf>);
     while let Some(flag) = args.next() {

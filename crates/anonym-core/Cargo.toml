@@ -52,4 +52,4 @@ required-features = ["native"]
 
 [[example]]
 name = "names_bench"
-required-features = ["lexical-temporal-hybrid", "nemo-replay", "identity-diagnostics"]
+required-features = ["lexical-temporal-hybrid", "nemo-replay", "identity-diagnostics", "nominal-dictionary"]
