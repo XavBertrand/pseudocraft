@@ -232,6 +232,8 @@ def main():
     for name in ("WINDOWS-REDISTRIBUTION.md", "windows-redistribution.json", "HAYRO-ASSET-ATTRIBUTION.txt",
                  "WINDOWS-NATIVE-SOURCES.md", "NSIS-System-x86-MIT.txt"):
         shutil.copyfile(ROOT / "tools/m3b/licenses" / name, out / name)
+    # Open-data name lists embedded by the name dictionary feature.
+    shutil.copyfile(ROOT / "crates/anonym-core/data/names/LICENSES.md", out / "NAME-LISTS-LICENSES.md")
     (out / "index.json").write_text(json.dumps({"packages": rows, "without_notice_file": missing},
                                               indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"Collected {len(rows)} dependency records; {len(missing)} require separate review")

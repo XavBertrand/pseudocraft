@@ -1,0 +1,45 @@
+# Listes de noms : sources et licences
+
+Ces fichiers sont embarqués dans PseudoCraft à la compilation. Aucun n’est
+téléchargé à l’exécution. `tools/names-lexicon/build.py` régénère les deux
+listes dérivées à partir des sources épinglées (URL, SHA-256, date de
+téléchargement : 21 décembre 2026).
+
+## given_names.tsv
+
+Source : **Insee, Fichier des prénoms (état civil), édition 2025**, publiée le
+16 juillet 2026.
+<https://www.insee.fr/fr/statistiques/fichier/8595130/prenoms-2025-nat_csv.zip>
+
+Licence : **Licence Ouverte / Open Licence 2.0** (Etalab).
+<https://www.etalab.gouv.fr/licence-ouverte-open-licence/>
+
+Modifications : effectifs cumulés sur toutes les années et les deux sexes après
+mise en minuscule et normalisation NFC ; prénoms d’effectif cumulé d’au moins
+50 ; entrées techniques et initiales exclues ; civilités et particules exclues ;
+ajout de la part de porteuses. L’Insee arrondit les effectifs publiés. L’Insee
+n’approuve ni ne garantit cette liste dérivée.
+
+## common_words.txt
+
+Source : **Lexique 3.83**, New, B., Pallier, C., et al.
+<http://www.lexique.org> —
+<https://www.lexique.org/databases/Lexique383/Lexique383.tsv>
+
+Référence : New, B., Pallier, C., Brysbaert, M., Ferrand, L. (2004). Lexique 2:
+A new French lexical database. *Behavior Research Methods, Instruments, &
+Computers*, 36 (3), 516-524.
+
+Licence de la source **et de ce fichier dérivé** : `common_words.txt` est
+distribué sous **Creative Commons Attribution - Partage dans les mêmes
+conditions 4.0 International (CC BY-SA 4.0)**.
+<https://creativecommons.org/licenses/by-sa/4.0/legalcode.fr>
+
+Modifications : seules les formes orthographiques entièrement en minuscules
+dont la fréquence cumulée `freqlivres + freqfilms2` atteint 1 par million sont
+conservées, sans autre information ; normalisation NFC, tri, dédoublonnage. Les
+auteurs de Lexique n’approuvent pas cette liste dérivée.
+
+## civil_titles.txt, particles.txt, legal_stoplist.txt
+
+Listes rédigées à la main pour PseudoCraft, sans source tierce.
