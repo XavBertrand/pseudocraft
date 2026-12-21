@@ -159,7 +159,7 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
     for fixture in FIXTURES {
         let gold = Gold::parse(fixture.gold);
         let (report, _) =
-            arm::names(fixture.text.as_bytes(), &capture(fixture), &gold).expect(fixture.name);
+            arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None).expect(fixture.name);
         all.push(serde_json::json!({ "fixture": fixture.name, "report": report }));
     }
     println!("{}", serde_json::to_string(&all).unwrap());
@@ -197,7 +197,7 @@ fn replaced_words_outside_the_reference_are_numbered_with_their_motive() {
     };
     let gold = Gold::parse(fixture.gold);
     let (_, detail) =
-        arm::names(fixture.text.as_bytes(), &capture(fixture), &gold).expect("synthetic export");
+        arm::names(fixture.text.as_bytes(), &capture(fixture), &gold, None).expect("synthetic export");
     let rows: Vec<_> = detail
         .off_list
         .iter()
