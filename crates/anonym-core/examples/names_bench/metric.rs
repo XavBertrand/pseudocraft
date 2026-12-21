@@ -228,6 +228,8 @@ pub struct Exported<'a> {
 pub struct Metrics {
     pub gold_components: usize,
     pub gold_capitalized_occurrences: usize,
+    /// Occurrences lying in a rule detection, left out of consistency.
+    pub gold_inside_independent_protection: usize,
     /// Null when nothing was exported: an absent output proves nothing.
     pub replaced: Option<usize>,
     pub residual_in_output: Option<usize>,
@@ -306,11 +308,16 @@ pub fn measure(
     gold: &Gold,
     exported: Option<Exported<'_>>,
     person: &[ByteSpan],
+    independent: &[ByteSpan],
 ) -> (Metrics, Detail) {
     let occurrences = gold.occurrences(source);
     let mut metrics = Metrics {
         gold_components: gold.components.len(),
         gold_capitalized_occurrences: occurrences.len(),
+        gold_inside_independent_protection: occurrences
+            .iter()
+            .filter(|(span, _)| independent.iter().any(|&p| overlaps(p, *span)))
+            .count(),
         ..Metrics::default()
     };
     let mut detail = Detail {
@@ -328,10 +335,13 @@ pub fn measure(
         if covered(span, exported.edits) {
             replaced += 1;
             row.0 += 1;
-            renderings
-                .entry(component)
-                .or_default()
-                .insert(rendering(source, &exported, span));
+            // An independent protection renders its whole range its own way.
+            if !independent.iter().any(|&p| overlaps(p, span)) {
+                renderings
+                    .entry(component)
+                    .or_default()
+                    .insert(rendering(source, &exported, span));
+            }
         } else {
             row.2 += 1;
             let from = source.floor_char_boundary(span.start.saturating_sub(40));

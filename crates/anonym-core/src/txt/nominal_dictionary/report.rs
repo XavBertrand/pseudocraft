@@ -13,7 +13,7 @@ use super::{
     roles::{Role, roles},
     tokens,
 };
-use crate::txt::surface::name_hyphen;
+use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -74,6 +74,8 @@ pub struct NominalPlan {
     /// The non-nominal report and the review it still requires.
     pub standard: DetectionReport,
     pub review: ReviewPlan,
+    /// Model-only rows cut around a name; `standard` holds their remainders.
+    pub split: Vec<ByteSpan>,
     /// Model-proposed keys refused by the lists.
     pub filtered: usize,
 }
@@ -83,12 +85,86 @@ struct Computed {
     occurrences: Vec<Occurrence>,
     roles: BTreeMap<String, Role>,
     standard: DetectionReport,
+    split: Vec<ByteSpan>,
     candidates: Vec<Candidate>,
     filtered: usize,
 }
 
 fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
     a.start < b.end && b.start < a.end
+}
+
+/// Ranges found by rules that do not depend on the model.
+fn independent_spans(
+    text: &str,
+    standard: &DetectionReport,
+) -> Result<Vec<ByteSpan>, TxtError> {
+    let iban = rules::iban_amount_boundaries(text)?;
+    let (verified, suspicious) = rules::account_identifiers(text, &iban);
+    Ok(rules::detections_observed(text, None)
+        .iter()
+        .chain(&verified)
+        .chain(&suspicious)
+        .chain(
+            standard
+                .entities
+                .iter()
+                .chain(&standard.identifier_reviews)
+                .filter(|d| d.source == DetectionSource::Rule),
+        )
+        .filter(|d| d.category != Category::Person)
+        .map(|d| d.span)
+        .collect())
+}
+
+/// Digits, an address sign or a domain make an identifier, never split.
+fn identifier_shaped(surface: &str) -> bool {
+    let domain = || {
+        !surface.contains(char::is_whitespace)
+            && surface
+                .split('.')
+                .collect::<Vec<_>>()
+                .windows(2)
+                .any(|w| {
+                    w[0].ends_with(char::is_alphanumeric) && w[1].starts_with(char::is_lowercase)
+                })
+    };
+    surface.chars().any(|c| c.is_numeric() || c == '@')
+        || surface.contains("://")
+        || surface.starts_with("www.")
+        || domain()
+}
+
+/// What is left of a split row around the names, as neutral rows.
+fn remainder(text: &str, row: &Detection, occurrences: &[Occurrence]) -> Vec<Detection> {
+    let mut gaps = Vec::new();
+    let mut at = row.span.start;
+    for occurrence in occurrences.iter().filter(|o| overlaps(o.span, row.span)) {
+        gaps.push((at, occurrence.span.start));
+        at = occurrence.span.end;
+    }
+    gaps.push((at, row.span.end));
+    gaps.into_iter()
+        .filter(|(start, end)| start < end)
+        .filter_map(|(start, end)| {
+            let gap = &text[start..end];
+            let kept = gap.trim();
+            if !kept.chars().any(char::is_alphanumeric) {
+                return None;
+            }
+            let start = start + gap.len() - gap.trim_start().len();
+            Some(Detection {
+                span: ByteSpan {
+                    start,
+                    end: start + kept.len(),
+                },
+                category: Category::SensitiveData,
+                confidence: row.confidence,
+                source: row.source,
+                identity: None,
+            })
+        })
+        .collect()
 }
 
 /// Written words of `span` that could name someone.
@@ -127,41 +203,39 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         }
     }
 
-    // A middle name observation is a name: its standard row moves to the
-    // dictionary, but only when the dictionary covers all of it.
-    let middle: BTreeSet<ByteSpan> = report
-        .nemo_product_observations()
-        .iter()
-        .filter(|row| row.raw.label == "middle_name")
-        .map(|row| ByteSpan {
-            start: row.raw.start,
-            end: row.raw.end,
-        })
-        .collect();
-    let absorbable = |d: &Detection| {
-        d.source == DetectionSource::Nemo
-            && matches!(d.category, Category::SensitiveData | Category::Person)
-            && middle.contains(&d.span)
-    };
+    // A range only the model proposed is no identifier: a name found in it
+    // gets its dictionary pseudonym and the rest keeps a neutral mask.
     let mut standard = standard_unprepared(report);
+    let independent = independent_spans(text, &standard)?;
+    let splittable = |d: &Detection| {
+        d.source == DetectionSource::Nemo
+            && !identifier_shaped(&text[d.span.start..d.span.end])
+            && !independent.iter().any(|&s| overlaps(s, d.span))
+    };
     let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
-    let protected: Vec<ByteSpan> = rows().filter(|d| !absorbable(d)).map(|d| d.span).collect();
-    let mut occurrences = find(text, &admission.keys, &protected)?;
-    let words = tokens::words(text);
-    let (absorbed, kept): (Vec<_>, Vec<_>) = rows()
-        .filter(|d| absorbable(d))
+    let protected: Vec<ByteSpan> = rows().filter(|d| !splittable(d)).map(|d| d.span).collect();
+    let occurrences = find(text, &admission.keys, &protected)?;
+    let split: BTreeSet<ByteSpan> = rows()
+        .filter(|d| splittable(d) && occurrences.iter().any(|o| overlaps(o.span, d.span)))
         .map(|d| d.span)
-        .partition(|&span| {
-            let named = name_words(text, &words, span);
-            !named.is_empty() && named.into_iter().all(|w| replaced(&occurrences, w))
-        });
-    occurrences.retain(|o| !kept.iter().any(|&span| overlaps(span, o.span)));
-    let moved = |d: &Detection| absorbable(d) && absorbed.contains(&d.span);
-    standard.entities.retain(|d| !moved(d));
-    standard.identifier_reviews.retain(|d| !moved(d));
+        .collect();
+    for list in [&mut standard.entities, &mut standard.identifier_reviews] {
+        *list = list
+            .iter()
+            .flat_map(|d| {
+                if split.contains(&d.span) {
+                    remainder(text, d, &occurrences)
+                } else {
+                    vec![d.clone()]
+                }
+            })
+            .collect();
+        list.sort_by_key(Detection::span);
+        list.dedup_by_key(|d| d.span);
+    }
     standard
         .identity_claims
-        .retain(|span, _| !absorbed.contains(span));
+        .retain(|span, _| !split.contains(span));
 
     let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
     for part in occurrences.iter().flat_map(|o| &o.parts) {
@@ -170,6 +244,7 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
     let roles = roles(text, &admission, &written);
 
     // Nothing the model called a person disappears without a trace.
+    let words = tokens::words(text);
     let mut candidates = BTreeMap::new();
     let outside = |word: ByteSpan| {
         !replaced(&occurrences, word) && !protected.iter().any(|&p| overlaps(p, word))
@@ -196,6 +271,7 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         occurrences,
         roles,
         standard,
+        split: split.into_iter().collect(),
         candidates: candidates
             .into_iter()
             .map(|(span, reason)| Candidate { span, reason })
@@ -292,6 +368,7 @@ pub fn inspect(
         pending: spans(true),
         standard,
         review,
+        split: computed.split.clone(),
         filtered: computed.filtered,
     })
 }

@@ -27,6 +27,12 @@ struct Fixture {
 
 const FIXTURES: &[Fixture] = &[
     Fixture {
+        name: "mislabelled_email",
+        text: "M. Varnel signe.\nJoindre Varnel bureau pour suite.\n",
+        gold: "Varnel\n",
+        seen: &[("person", "Varnel", 0), ("email", "Varnel bureau", 0)],
+    },
+    Fixture {
         name: "shared_surname_and_given_name",
         text: "Mme Pauline Varnel assigne M. Bertrand Varnel.\r\n\
                Pauline Oddrel témoigne. Varnel conteste et Pauline confirme.\r\n",
@@ -212,6 +218,7 @@ fn metric_counts_misses_splits_titles_and_false_positives() {
             edits: &edits,
         }),
         &person,
+        &[],
     );
     // "de" is never a component; the last "Anne" and "Paul" stay in clear.
     assert_eq!(m.gold_components, 3);
@@ -234,7 +241,7 @@ fn metric_counts_misses_splits_titles_and_false_positives() {
 #[test]
 fn metric_claims_nothing_without_an_export() {
     let gold = Gold::parse("Paul Varnel\n");
-    let (m, _) = metric::measure("Paul Varnel", &gold, None, &[]);
+    let (m, _) = metric::measure("Paul Varnel", &gold, None, &[], &[]);
     assert_eq!(m.gold_capitalized_occurrences, 2);
     assert_eq!((m.replaced, m.recall, m.residual_in_output), (None, None, None));
 }

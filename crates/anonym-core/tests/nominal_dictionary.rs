@@ -9,7 +9,7 @@
 use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
-        ByteSpan, DetectionReport, ReviewDecision, TxtError, TxtSession,
+        ByteSpan, Category, DetectionReport, DetectionSource, ReviewDecision, TxtError, TxtSession,
         nominal_dictionary::{
             CandidateReason, Decision, KeyId, NameDecision, NominalPlan, inspect, prepare_export,
         },
@@ -75,7 +75,15 @@ impl Run {
                 name,
             })
             .collect();
-        let other = vec![ReviewDecision::Mask; plan.standard.identifier_reviews().len()];
+        let other: Vec<_> = plan
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|d| match d.category() {
+                Category::Person | Category::Organization => ReviewDecision::Mask,
+                _ => ReviewDecision::Substitute,
+            })
+            .collect();
         let report = prepare_export(
             &self.session,
             &self.input,
@@ -388,4 +396,39 @@ fn replay_report(session: &TxtSession, text: &str, surface: &str) -> DetectionRe
     }))
     .unwrap();
     replay_c11_hybrid_before_s2(text.as_bytes(), &archive, session, &[]).unwrap()
+}
+
+#[test]
+fn a_model_row_that_is_no_identifier_is_cut_around_the_name() {
+    let mut run = Run::new(
+        "M. Varnel signe.\nJoindre Varnel bureau pour suite.\n",
+        &[("person", "Varnel"), ("email", "Varnel bureau")],
+    );
+    let plan = run.plan();
+    assert_eq!(plan.split.len(), 1);
+    let output = run.export(&[]).unwrap();
+    let name = between(&output, "M. ", " signe");
+    assert!(output.contains(&format!("Joindre {name} ")), "one rendering");
+    assert!(!output.contains("bureau"), "the remainder stays masked");
+}
+
+#[test]
+fn an_address_found_by_a_rule_is_never_cut() {
+    let email = "prenom.varnel@exemple.test";
+    let text = format!("M. Varnel signe depuis {email} hier.");
+    let mut run = Run::new(&text, &[("person", "Varnel"), ("email", email)]);
+    let at = text.find(email).unwrap();
+    let span = ByteSpan {
+        start: at,
+        end: at + email.len(),
+    };
+    let plan = run.plan();
+    assert!(plan.split.is_empty());
+    assert!(
+        plan.standard
+            .entities
+            .iter()
+            .any(|d| d.span() == span && d.source() == DetectionSource::Rule)
+    );
+    assert!(!run.export(&[]).unwrap().contains(email));
 }

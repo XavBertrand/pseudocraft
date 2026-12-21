@@ -5,7 +5,7 @@ use super::metric::{self, Coverage, Detail, Edit, Exported, Gold, Metrics};
 use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
-        ByteSpan, Category, DetectionReport, ReviewDecision, TxtError, TxtSession,
+        ByteSpan, Category, DetectionReport, DetectionSource, ReviewDecision, TxtError, TxtSession,
         lexical_components::{
             inspect_revision, inspect_standard_review, prepare_export_with_protections,
         },
@@ -45,6 +45,16 @@ fn careful(standard: &DetectionReport) -> Vec<ReviewDecision> {
             Category::Person | Category::Organization => ReviewDecision::Mask,
             _ => ReviewDecision::Substitute,
         })
+        .collect()
+}
+
+fn independent(report: &DetectionReport) -> Vec<ByteSpan> {
+    report
+        .entities
+        .iter()
+        .chain(report.identifier_reviews())
+        .filter(|d| d.source() == DetectionSource::Rule && d.category() != Category::Person)
+        .map(|d| d.span())
         .collect()
 }
 
@@ -99,6 +109,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
             automatic_occurrences,
             automatic,
             pending,
+            independent: independent(&report),
         },
         input,
         gold,
@@ -165,6 +176,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
             automatic_occurrences: plan.automatic.len() + others,
             automatic,
             pending,
+            independent: independent(&report),
         },
         input,
         gold,
@@ -180,6 +192,8 @@ struct Planned {
     automatic_occurrences: usize,
     automatic: Vec<ByteSpan>,
     pending: Vec<ByteSpan>,
+    /// Non-nominal rule detections.
+    independent: Vec<ByteSpan>,
 }
 
 /// Export, restoration and metrics, identical for every arm.
@@ -197,6 +211,7 @@ fn measured(
         automatic_occurrences,
         automatic,
         pending,
+        independent,
     } = planned;
     let offset = usize::from(input.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
     let source = std::str::from_utf8(&input[offset..]).map_err(|_| "invalid UTF-8".to_owned())?;
@@ -249,6 +264,7 @@ fn measured(
             edits: &edits,
         }),
         &person,
+        &independent,
     );
     Ok((
         Report {
