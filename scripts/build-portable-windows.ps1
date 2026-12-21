@@ -3,11 +3,15 @@ param(
     [switch] $AllowPythonLauncherFallback,
     [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu",
     [switch] $S2,
-    [switch] $Hybrid
+    [switch] $Hybrid,
+    [switch] $Names
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Hybrid -and !$S2) { throw 'Le profil hybride expérimental nécessite -S2.' }
+if ($Names -and !$S2) { throw 'Le dictionnaire des noms nécessite -S2.' }
+if ($Names -and $Hybrid) { throw '-Names et -Hybrid sont exclusifs.' }
+if ($Names -and $Backend -ne 'cpu') { throw 'Le dictionnaire des noms nécessite le backend CPU.' }
 if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
 $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -172,7 +176,7 @@ try {
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
     $cudaWorker = $null
-    $features = if ($Hybrid) { 'lexical-temporal-hybrid' } elseif ($S2) { 's2-portable' } else { 'experimental' }
+    $features = if ($Names) { 'names-dictionary' } elseif ($Hybrid) { 'lexical-temporal-hybrid' } elseif ($S2) { 's2-portable' } else { 'experimental' }
     $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {
