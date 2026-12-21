@@ -3,6 +3,8 @@ use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
 #[cfg(feature = "lexical-temporal-hybrid")]
 mod lexical_hybrid;
+#[cfg(feature = "names-dictionary")]
+pub(super) mod names;
 pub(super) mod review_diagnostic;
 use anonym_core::{
     DeanonymizeResult,
@@ -122,6 +124,12 @@ pub struct Review {
     nemo_llm_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nemo_mapping: Option<NemoMappingSummary>,
+    /// Which pipeline produced this review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    analysis_route: Option<&'static str>,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    names: Option<anonym_service::NameMap>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     grouped_review: Vec<GroupedReview>,
     #[cfg(feature = "lexical-temporal-hybrid")]
@@ -329,6 +337,9 @@ pub struct ReviewEdits {
     #[cfg(feature = "lexical-temporal-hybrid")]
     #[serde(default, rename = "lexicalChoices", skip_serializing_if = "Vec::is_empty")]
     lexical_choices: Vec<lexical_hybrid::Choice>,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(default, rename = "nameDecisions", skip_serializing_if = "Vec::is_empty")]
+    name_decisions: Vec<anonym_service::NameAction>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -464,7 +475,11 @@ struct ReviewOperation {
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
     legacy_basis: Option<ReviewBasis>,
+    /// The non-lexical projection a sealed hybrid or names review shows.
     hybrid_display_report: Option<DetectionReport>,
+    /// The name decisions that projection was computed with.
+    #[cfg(feature = "names-dictionary")]
+    name_decisions: Vec<anonym_service::NameAction>,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
     grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
@@ -712,9 +727,9 @@ impl Workspace {
             let cause = export_cause(&error);
             review_step_error(is_nemo, stage, cause, error.into())
         };
-        // A hybrid draft carries its own sealed report. The legacy snapshot
-        // rejects it intentionally and is only needed for historical reopen.
-        let legacy_basis = if draft.is_hybrid() {
+        // Hybrid and names drafts carry their own sealed report. The legacy
+        // snapshot rejects it and is only needed for historical reopen.
+        let legacy_basis = if draft.is_hybrid() || draft.is_names() {
             None
         } else {
             Some(
@@ -732,6 +747,16 @@ impl Workspace {
         } else { None };
         #[cfg(not(feature = "lexical-temporal-hybrid"))]
         let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
+        #[cfg(feature = "names-dictionary")]
+        let (hybrid_review, name_map) = if draft.is_names() {
+            let review = self
+                .store()?
+                .names_review(&draft, &[])
+                .map_err(|error| failed(ReviewStage::NamesReview, error))?;
+            (Some((review.standard, review.plan)), Some(review.map))
+        } else {
+            (hybrid_review, None)
+        };
         let (plan, display_report) = match hybrid_review {
             Some((report,plan)) => (plan,Some(report)),
             None => (
@@ -741,7 +766,8 @@ impl Workspace {
                 None,
             ),
         };
-        let review = review_view_with_report(
+        #[cfg_attr(not(feature = "names-dictionary"), allow(unused_mut))]
+        let mut review = review_view_with_report(
             selection,
             &revision_id,
             &draft,
@@ -756,6 +782,10 @@ impl Workspace {
             };
             review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
         })?;
+        #[cfg(feature = "names-dictionary")]
+        {
+            review.names = name_map;
+        }
         self.operation = Some(ReviewOperation {
             revision_id,
             draft,
@@ -766,6 +796,8 @@ impl Workspace {
             assistance_epoch: 0,
             legacy_basis,
             hybrid_display_report: display_report,
+            #[cfg(feature = "names-dictionary")]
+            name_decisions: Vec::new(),
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
             grouped_alias_scopes: BTreeSet::new(),
@@ -910,6 +942,8 @@ impl Workspace {
             plan,
             legacy_basis: Some(basis),
             hybrid_display_report: None,
+            #[cfg(feature = "names-dictionary")]
+            name_decisions: Vec::new(),
             approved: None,
             approved_diagnostic: None,
             #[cfg(feature = "local-llm")]
@@ -945,9 +979,17 @@ impl Workspace {
                         .as_ref()
                         .unwrap_or(operation.draft.report()),
                 )
-                .map(|mut view| {
+                .and_then(|mut view| {
                     view.historical_edits = operation.historical_edits.clone();
-                    Some(view)
+                    #[cfg(feature = "names-dictionary")]
+                    if operation.draft.is_names() {
+                        view.names = Some(
+                            self.store()?
+                                .names_review(&operation.draft, &operation.name_decisions)?
+                                .map,
+                        );
+                    }
+                    Ok(Some(view))
                 })
             }
             (_, Some(_)) => Err(Error::ReviewExpired),
@@ -1235,7 +1277,19 @@ impl Workspace {
             keys: operation.plan.historical_keys(),
             automatic: automatic_keys(&draft),
         };
-        let (edited, automatic_masks) = if draft.is_hybrid() {
+        let (edited, automatic_masks) = if draft.is_names() {
+            #[cfg(feature = "names-dictionary")]
+            {
+                (
+                    names::prepare(self.store()?, &draft, &operation.name_decisions, edits)?,
+                    0,
+                )
+            }
+            #[cfg(not(feature = "names-dictionary"))]
+            {
+                return Err(Error::InvalidReview);
+            }
+        } else if draft.is_hybrid() {
             #[cfg(feature = "lexical-temporal-hybrid")]
             { (lexical_hybrid::prepare(self.store()?, &draft, edits)?, 0) }
             #[cfg(not(feature = "lexical-temporal-hybrid"))]
@@ -1249,7 +1303,7 @@ impl Workspace {
                 return Err(Error::ReviewPending);
             }
             // Historical map reopen lacks a sealed lexical inspection; do not record a potentially unusable legacy snapshot.
-            if !draft.is_hybrid() {
+            if !draft.is_hybrid() && !draft.is_names() {
                 draft.record_review(
                     operation.legacy_basis.clone().ok_or(Error::Integrity)?,
                     zeroize::Zeroizing::new(
@@ -1354,7 +1408,7 @@ impl Workspace {
                 return Ok(Approval::Prepared {
                     prepared: PreparedReview {
                         stamp,
-                        grouped_review: (!operation.draft.is_hybrid() && operation.draft.report().c11_functional_nominal()
+                        grouped_review: (!operation.draft.is_hybrid() && !operation.draft.is_names() && operation.draft.report().c11_functional_nominal()
                             .is_available())
                             .then(|| grouped_review_with_edits(&operation.draft, &operation.plan, Some(&saved.edits)))
                             .transpose()?,
@@ -1674,7 +1728,14 @@ fn review_view_with_report(
         nemo_profile: draft.report().nemo_profile(),
         nemo_llm_enabled: draft.report().nemo_llm_enabled(),
         nemo_mapping,
-        grouped_review: if draft.is_hybrid() { Vec::new() } else { grouped_review(draft, plan)? },
+        analysis_route: analysis_route(draft),
+        #[cfg(feature = "names-dictionary")]
+        names: None,
+        grouped_review: if draft.is_hybrid() || draft.is_names() {
+            Vec::new()
+        } else {
+            grouped_review(draft, plan)?
+        },
         #[cfg(feature = "lexical-temporal-hybrid")]
         lexical_scopes,
         #[cfg(feature = "lexical-temporal-hybrid")]
@@ -1704,6 +1765,19 @@ fn review_view_with_report(
                 pending: pending.clone(),
             })
             .collect(),
+    })
+}
+
+fn analysis_route(draft: &TxtDraft) -> Option<&'static str> {
+    draft.report().nemo_profile()?;
+    Some(if draft.is_names() {
+        "c11_names"
+    } else if draft.is_hybrid() {
+        "c11_hybrid_cp4"
+    } else if draft.report().c11_functional_nominal().is_available() {
+        "c11_standard"
+    } else {
+        "n0_standard"
     })
 }
 
@@ -1907,7 +1981,7 @@ fn apply_edits(
     plan: &ReviewPlan,
     mut edits: ReviewEdits,
 ) -> Result<(DetectionReport, usize), Error> {
-    if draft.is_hybrid() { return Err(Error::InvalidReview); }
+    if draft.is_hybrid() || draft.is_names() { return Err(Error::InvalidReview); }
     #[cfg(feature = "lexical-temporal-hybrid")]
     if !edits.lexical_choices.is_empty() { return Err(Error::InvalidReview); }
     let c11_links = edits.iteration_proofs.clone();

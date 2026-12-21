@@ -43,6 +43,24 @@ pub(super) enum NemoDetector {
     #[cfg(feature = "lexical-temporal-hybrid")]
     #[serde(rename = "gliner25_c11_hybrid")]
     Gliner25C11Hybrid,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(rename = "gliner25_c11_names")]
+    Gliner25C11Names,
+    /// A saved detector this build does not provide. It blocks analysis: it
+    /// never silently becomes N0 or standard C11.
+    Unavailable,
+}
+
+/// Read a detector name, keeping an unknown one visible as unavailable.
+fn saved_detector<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<NemoDetector, D::Error> {
+    use serde::de::value::{Error as NameError, StringDeserializer};
+    let name = String::deserialize(deserializer)?;
+    Ok(
+        NemoDetector::deserialize(StringDeserializer::<NameError>::new(name))
+            .unwrap_or(NemoDetector::Unavailable),
+    )
 }
 
 fn is_n0(model: &NemoDetector) -> bool {
@@ -66,7 +84,11 @@ pub(super) struct ModelPreferences {
     pub detection_engine: DetectionEngine,
     #[serde(default)]
     pub nemo_profile: NemoProfile,
-    #[serde(default, skip_serializing_if = "is_n0")]
+    #[serde(
+        default,
+        deserialize_with = "saved_detector",
+        skip_serializing_if = "is_n0"
+    )]
     pub nemo_detector: NemoDetector,
     #[serde(default)]
     pub nemo_llm: NemoLlm,
@@ -123,19 +145,39 @@ impl ModelPreferences {
             self.nemo_profile = NemoProfile::ExperimentalS2;
         }
         if self.nemo_profile != NemoProfile::ExperimentalS2 {
-            self.nemo_detector = NemoDetector::N0;
+            #[cfg(feature = "names-dictionary")]
+            if self.nemo_detector == NemoDetector::Gliner25C11Names {
+                self.nemo_detector = NemoDetector::Unavailable;
+            }
+            if self.nemo_detector != NemoDetector::Unavailable {
+                self.nemo_detector = NemoDetector::N0;
+            }
         }
         self
     }
 
     #[cfg(not(feature = "s2-portable"))]
     pub(super) fn for_distribution(mut self) -> Self {
-        self.nemo_detector = NemoDetector::N0;
+        if self.nemo_detector != NemoDetector::Unavailable {
+            self.nemo_detector = NemoDetector::N0;
+        }
         self
     }
 
     pub(super) fn uses_c11(self) -> bool {
-        self.nemo_detector == NemoDetector::C11 || self.uses_hybrid()
+        self.nemo_detector == NemoDetector::C11 || self.uses_hybrid() || self.uses_names()
+    }
+
+    pub(super) fn uses_names(self) -> bool {
+        #[cfg(feature = "names-dictionary")]
+        {
+            self.nemo_detector == NemoDetector::Gliner25C11Names
+                && self.nemo_profile == NemoProfile::ExperimentalS2
+        }
+        #[cfg(not(feature = "names-dictionary"))]
+        {
+            false
+        }
     }
 
     pub(super) fn uses_hybrid(self) -> bool {
@@ -290,6 +332,43 @@ mod tests {
             reopened.needs_contextual_model(),
             "preserve explicit M8 settings"
         );
+    }
+
+    #[test]
+    fn an_unknown_saved_detector_stays_unavailable_instead_of_becoming_n0() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("models.json"),
+            br#"{"contextual_enabled":false,"automatic_downloads":false,"nemo_detector":"not_in_this_build"}"#,
+        )
+        .unwrap();
+        let saved = ModelPreferences::read_at(dir.path())
+            .unwrap()
+            .for_distribution();
+        assert_eq!(saved.nemo_detector, NemoDetector::Unavailable);
+        assert!(!saved.uses_c11() && !saved.uses_hybrid() && !saved.uses_names());
+    }
+
+    #[cfg(feature = "names-dictionary")]
+    #[test]
+    fn the_names_detector_is_saved_and_needs_its_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        ModelPreferences {
+            nemo_detector: NemoDetector::Gliner25C11Names,
+            ..ModelPreferences::default()
+        }
+        .write_at(dir.path())
+        .unwrap();
+        let saved = ModelPreferences::read_at(dir.path())
+            .unwrap()
+            .for_distribution();
+        assert!(saved.uses_names() && saved.uses_c11() && !saved.uses_hybrid());
+        let other = ModelPreferences {
+            nemo_profile: NemoProfile::LegalFr,
+            ..saved
+        }
+        .for_distribution();
+        assert_eq!(other.nemo_detector, NemoDetector::Unavailable);
     }
 
     #[test]

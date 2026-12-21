@@ -20,6 +20,7 @@ fn main() {
             "approve_ocr_review",
             "get_txt_review",
             "approve_txt_review",
+            "decide_txt_names",
             "advise_txt_review",
             "start_txt_assistance",
             "poll_txt_assistance",

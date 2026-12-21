@@ -388,6 +388,12 @@ pub(super) struct ContextualStatus {
     #[cfg(feature = "lexical-temporal-hybrid")]
     #[serde(rename = "lexicalHybridAvailable")]
     lexical_hybrid_available: bool,
+    #[cfg(feature = "names-dictionary")]
+    #[serde(rename = "namesDictionaryAvailable")]
+    names_dictionary_available: bool,
+    /// The saved detector is not part of this build.
+    #[serde(rename = "detectorUnavailable", skip_serializing_if = "std::ops::Not::not")]
+    detector_unavailable: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
     runtime_available: bool,
@@ -433,6 +439,12 @@ impl State {
             .contextual_model
             .lock()
             .expect("contextual model mutex");
+        if model.preferences.needs_nemo_model()
+            && model.preferences.nemo_detector
+                == super::model_preferences::NemoDetector::Unavailable
+        {
+            return Err(Error::DetectorUnavailable);
+        }
         if !model.preferences.needs_nemo_model()
             || (model.preferences.needs_nemo_llm() && !contextual_runtime_available())
         {
@@ -467,6 +479,10 @@ impl State {
             s2_portable: true,
             #[cfg(feature = "lexical-temporal-hybrid")]
             lexical_hybrid_available: true,
+            #[cfg(feature = "names-dictionary")]
+            names_dictionary_available: true,
+            detector_unavailable: model.preferences.nemo_detector
+                == super::model_preferences::NemoDetector::Unavailable,
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,

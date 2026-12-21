@@ -79,6 +79,7 @@ enum Error {
     ModelCache,
     InferenceFailed,
     NemoAnalysisIncomplete,
+    DetectorUnavailable,
     NemoFailure(nemo_engine::Diagnostic),
     NemoModelMissing,
     InputLimit,
@@ -704,6 +705,35 @@ async fn approve_txt_review(
     .await
 }
 
+/// One response carries the name map and the standard review it implies.
+#[cfg(feature = "names-dictionary")]
+#[tauri::command]
+async fn decide_txt_names(
+    app: AppHandle,
+    selection: Selection,
+    token: String,
+    revision: String,
+    name_decisions: Vec<anonym_service::NameAction>,
+    decisions: Vec<anonym_core::txt::ReviewDecision>,
+) -> Result<workspace::names::Decided, Error> {
+    exclusive(app, move |state| {
+        state.workspace()?.decide_names(
+            &selection,
+            &token,
+            &revision,
+            name_decisions,
+            &decisions,
+        )
+    })
+    .await
+}
+
+#[cfg(not(feature = "names-dictionary"))]
+#[tauri::command]
+async fn decide_txt_names() -> Result<(), Error> {
+    Err(Error::OperationUnavailable)
+}
+
 #[tauri::command]
 async fn resume_txt_review(
     app: AppHandle,
@@ -1043,6 +1073,7 @@ pub fn run() {
             ocr_review::approve_ocr_review,
             get_txt_review,
             approve_txt_review,
+            decide_txt_names,
             advise_txt_review,
             llm_assistance::start_txt_assistance,
             llm_assistance::poll_txt_assistance,
@@ -1144,6 +1175,10 @@ mod tests {
                     serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
                 }
             });
+        #[cfg(feature = "names-dictionary")]
+        {
+            expected["contextual"]["namesDictionaryAvailable"] = true.into();
+        }
         // The hybrid build also reports that its review is available.
         #[cfg(feature = "lexical-temporal-hybrid")]
         {

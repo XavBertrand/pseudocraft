@@ -14,12 +14,20 @@ use anonym_service::{ExportError, TxtDraft};
 use serde::Serialize;
 use std::{cell::Cell, sync::atomic::AtomicBool};
 
+/// Which inspection entry point the selected detector needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InspectRoute {
+    Standard,
+    Hybrid,
+    Names,
+}
+
 pub(super) fn inspect(
     state: &State,
     window: &tauri::Window,
     job: Option<&Job<'_>>,
     revision: &str,
-    inspect: impl FnOnce(&mut dyn InferenceEngine, bool) -> Result<TxtDraft, ExportError>,
+    inspect: impl FnOnce(&mut dyn InferenceEngine, InspectRoute) -> Result<TxtDraft, ExportError>,
 ) -> Result<TxtDraft, Error> {
     let selected_generation = state.model_generation();
     let preferences = state.model_preferences();
@@ -81,7 +89,13 @@ pub(super) fn inspect(
             },
             last_progress: &last_progress,
             diagnostic: &diagnostic,
-        }, preferences.uses_hybrid())
+        }, if preferences.uses_names() {
+            InspectRoute::Names
+        } else if preferences.uses_hybrid() {
+            InspectRoute::Hybrid
+        } else {
+            InspectRoute::Standard
+        })
         .map_err(|error| {
             if matches!(
                 error,
@@ -131,7 +145,7 @@ pub(super) fn inspect(
         }
         let model = state.model.get().ok_or(Error::ModelLoading)?;
         let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-        let draft = inspect(&mut *model, false)?;
+        let draft = inspect(&mut *model, InspectRoute::Standard)?;
         if state.model_preferences().detection_engine != model_preferences::DetectionEngine::M8 {
             return Err(Error::NemoAnalysisIncomplete);
         }
@@ -315,8 +329,9 @@ pub(super) struct Diagnostic {
 /// The review preparation step which failed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(not(feature = "lexical-temporal-hybrid"), allow(dead_code))]
+#[allow(dead_code)]
 pub(super) enum ReviewStage {
+    NamesReview,
     HybridStandardReview,
     LexicalPlan,
     StandardReview,

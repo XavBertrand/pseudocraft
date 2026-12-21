@@ -14,6 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window, async_runtime};
 use tauri_plugin_dialog::DialogExt;
 
+use super::nemo_engine::InspectRoute;
 use super::workspace::{Review, Selection};
 use super::{Error, ModelStatus, OcrSession, State, binary_assets, exclusive, files, runtime_path};
 
@@ -251,28 +252,40 @@ fn open_review(
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
     let loaded = document::load(path)?;
-    // The hybrid route accepts admitted TXT content only, whatever the name says.
-    if state.model_preferences().uses_hybrid()
+    // These routes accept admitted TXT content only, whatever the name says.
+    if (state.model_preferences().uses_hybrid() || state.model_preferences().uses_names())
         && !matches!(&loaded, document::Loaded::Review(input) if input.is_txt())
     {
         return Err(Error::NemoAnalysisIncomplete);
     }
     match loaded {
         document::Loaded::Review(input) => {
-            #[cfg(feature = "lexical-temporal-hybrid")]
+            #[cfg_attr(
+                not(any(feature = "lexical-temporal-hybrid", feature = "names-dictionary")),
+                allow(unused_variables)
+            )]
             let is_txt = input.is_txt();
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
             let draft =
-                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model, hybrid| {
-                    if hybrid {
-                        #[cfg(feature = "lexical-temporal-hybrid")]
-                        if is_txt {
-                            return inspection.inspect_loaded_hybrid(input, model);
+                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model, route| {
+                    match route {
+                        InspectRoute::Standard => inspection.inspect_loaded(input, model),
+                        InspectRoute::Hybrid => {
+                            #[cfg(feature = "lexical-temporal-hybrid")]
+                            if is_txt {
+                                return inspection.inspect_loaded_hybrid(input, model);
+                            }
+                            Err(anonym_service::ExportError::InterventionRequired)
                         }
-                        return Err(anonym_service::ExportError::InterventionRequired);
+                        InspectRoute::Names => {
+                            #[cfg(feature = "names-dictionary")]
+                            if is_txt {
+                                return inspection.inspect_loaded_names(input, model);
+                            }
+                            Err(anonym_service::ExportError::InterventionRequired)
+                        }
                     }
-                    inspection.inspect_loaded(input, model)
                 })?;
             job.finish()?;
             let is_nemo = draft.report().nemo_profile().is_some();

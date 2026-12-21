@@ -24,6 +24,7 @@
     "allow-approve-ocr-review",
     "allow-get-txt-review",
     "allow-approve-txt-review",
+    "allow-decide-txt-names",
     "allow-advise-txt-review",
     "allow-start-txt-assistance",
     "allow-poll-txt-assistance",
