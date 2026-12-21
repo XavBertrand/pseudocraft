@@ -103,4 +103,7 @@ cp -- "$source_zip" "$run/.zip-en-cours" &&
     mv -- "$run/.zip-en-cours" "$zip" || fail "Impossible de copier le ZIP dans $run."
 size=$(stat -c %s -- "$zip") || fail "Impossible de lire la taille du ZIP."
 hash=$(sha256sum < "$zip") || fail "Impossible de calculer le SHA-256 du ZIP."
-printf '\nVariante : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$zip" "$size" "${hash%% *}"
+profile=S2
+"$hybrid" && profile='S2 + hybride CP4 (lexical-temporal-hybrid)'
+"$names" && profile='S2 + dictionnaire des noms (names-dictionary)'
+printf '\nVariante : %s\nProfil : %s\nZIP : %s\nTaille : %s octets\nSHA-256 : %s\n' "$backend" "$profile" "$zip" "$size" "${hash%% *}"
