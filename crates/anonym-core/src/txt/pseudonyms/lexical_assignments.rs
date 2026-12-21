@@ -9,11 +9,30 @@ use crate::txt::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+// Small neutral list for documentary ambiguity. A true exhausted pool
+// blocks rather than using a real source token or alias of another key.
+pub(super) const EPICENE: &[&str] = &[
+    "Camille",
+    "Claude",
+    "Dominique",
+    "Sacha",
+    "Morgan",
+    "Alix",
+    "Charlie",
+    "Lou",
+    "Noa",
+    "Eden",
+    "Marion",
+    "Maël",
+    "Ariel",
+    "Andréa",
+    "Céleste",
+];
+
 /// Names borne both as given names and as surnames, for a nominal dictionary key
 /// whose role the document leaves open. The historical mixed and epicene pools
 /// keep serving the lexical component profiles unchanged.
 #[cfg(feature = "nominal-dictionary")]
-#[allow(dead_code)]
 pub(super) const AMBIVALENT_NAMES: &[&str] = &[
     "Alexandre",
     "André",
@@ -73,25 +92,6 @@ pub(super) fn assign(
     used.extend(dict.reserved_names.iter().cloned());
     used.extend(dict.person_surnames.iter().cloned());
     let mut bases: BTreeSet<_> = dict.lexical_bases.values().map(|s| canonical(s)).collect();
-    // Small neutral list for documentary ambiguity. A true exhausted pool
-    // blocks rather than using a real source token or alias of another key.
-    const EPICENE: &[&str] = &[
-        "Camille",
-        "Claude",
-        "Dominique",
-        "Sacha",
-        "Morgan",
-        "Alix",
-        "Charlie",
-        "Lou",
-        "Noa",
-        "Eden",
-        "Marion",
-        "Maël",
-        "Ariel",
-        "Andréa",
-        "Céleste",
-    ];
     const MIXED_MASCULINE: &[&str] = &[
         "Alexis", "Martin", "Laurent", "Claude", "André", "Michel", "Thomas", "Rémi", "Robin",
         "Olivier", "Marin", "Valentin", "Romain", "Noël", "Germain", "Julien", "Gaël",
@@ -214,7 +214,7 @@ pub(super) fn assign(
     Ok(emitted)
 }
 
-fn can_emit(dict: &Dictionary, key: &Key, value: &str) -> bool {
+pub(super) fn can_emit(dict: &Dictionary, key: &Key, value: &str) -> bool {
     !value.is_empty()
         && dict.reverse.iter().all(|(emitted, orig)| {
             canonical(emitted) != canonical(value)
@@ -223,7 +223,7 @@ fn can_emit(dict: &Dictionary, key: &Key, value: &str) -> bool {
                     && orig.0 == Category::Person)
         })
 }
-fn matches_base(rendered: &str, base: &str) -> bool {
+pub(super) fn matches_base(rendered: &str, base: &str) -> bool {
     let literal = lexical_canonical(rendered.trim_end());
     let base = lexical_canonical(base);
     literal == base
@@ -232,7 +232,7 @@ fn matches_base(rendered: &str, base: &str) -> bool {
             .and_then(|tail| tail.strip_prefix('-'))
             .is_some_and(|s| s.parse::<u16>().is_ok_and(|n| (1..=512).contains(&n)))
 }
-fn generator_surface(surface: &str) -> bool {
+pub(super) fn generator_surface(surface: &str) -> bool {
     !surface.contains(['\n', '\r', '\t'])
         && surface.chars().any(|c| c.is_alphabetic())
         && surface
