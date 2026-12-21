@@ -712,6 +712,8 @@ pub use plan::{
 mod export;
 pub use export::{inspect_standard_review,prepare_export,prepare_export_with_protections};
 pub(super) use export::{ExportStaging, seal as export_state_seal};
+#[cfg(feature = "nominal-dictionary")]
+pub(super) use export::standard_unprepared;
 pub(super) use plan::key as component_key;
 
 mod residual_audit;

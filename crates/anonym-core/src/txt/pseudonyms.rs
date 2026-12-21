@@ -30,6 +30,8 @@ pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
 #[cfg(feature = "lexical-components-v1")]
 mod lexical_assignments;
+#[cfg(feature = "nominal-dictionary")]
+mod nominal_assignments;
 pub use snapshot::DictionarySnapshot;
 
 pub(super) type Key = (Category, String);
@@ -379,6 +381,25 @@ impl TxtSession {
             return Err(TxtError::UnmaskedSensitive);
         }
 
+        #[cfg(feature = "nominal-dictionary")]
+        if let Some(super::lexical_components::ExportStaging::Nominal { plan, state }) =
+            &report.lexical_staging
+        {
+            if *state != super::nominal_dictionary::staging_seal(&report, plan)?
+                || plan.slots.iter().any(|(span, _)| {
+                    !report.entities.iter().any(|entity| {
+                        entity.span == *span
+                            && entity.category == Category::Person
+                            && entity.identity.is_none()
+                            && !report.review_choices.contains_key(span)
+                    })
+                })
+            {
+                return Err(TxtError::UnmaskedSensitive);
+            }
+            super::export_guard::verify_name_residual(text, &report.entities, &plan.residual)?;
+        }
+
         report.verify_export_coverage()?;
         // Direct rewrite (including an old report) must not bypass the new
         // ambiguity guard or omit a checksum-proven independent IBAN.
@@ -644,7 +665,21 @@ fn assign_report(
     };
     #[cfg(not(feature = "lexical-components-v1"))]
     let lexical: Option<&BTreeMap<super::ByteSpan, ()>> = None;
-    if report.review_choices.is_empty() && lexical.is_none() {
+    #[cfg(feature = "nominal-dictionary")]
+    let nominal = match report.lexical_staging.as_ref() {
+        Some(super::lexical_components::ExportStaging::Nominal { plan, .. }) => Some(plan),
+        _ => None,
+    };
+    #[cfg(not(feature = "nominal-dictionary"))]
+    let nominal: Option<()> = None;
+    #[cfg(feature = "nominal-dictionary")]
+    let nominal_spans: BTreeSet<super::ByteSpan> = nominal
+        .iter()
+        .flat_map(|plan| plan.slots.iter().map(|(span, _)| *span))
+        .collect();
+    #[cfg(not(feature = "nominal-dictionary"))]
+    let nominal_spans: BTreeSet<super::ByteSpan> = BTreeSet::new();
+    if report.review_choices.is_empty() && lexical.is_none() && nominal.is_none() {
         return assign(
             seed,
             dictionary,
@@ -658,17 +693,25 @@ fn assign_report(
         .entities
         .iter()
         .filter(|item| !report.review_choices.contains_key(&item.span)
-                && lexical.is_none_or(|slots| !slots.contains_key(&item.span)))
+                && lexical.is_none_or(|slots| !slots.contains_key(&item.span))
+                && !nominal_spans.contains(&item.span))
         .cloned()
         .collect();
     let replacements = assign(seed, dictionary, text, original, &automatic, conflicts)?;
     let mut automatic = replacements.into_iter();
     #[cfg(feature = "lexical-components-v1")]
-    let lexical_emitted = if let Some(slots) = lexical {
+    #[cfg_attr(not(feature = "nominal-dictionary"), allow(unused_mut))]
+    let mut lexical_emitted = if let Some(slots) = lexical {
         lexical_assignments::assign(seed,dictionary,text,original,slots)?
     } else {
         BTreeMap::new()
     };
+    #[cfg(feature = "nominal-dictionary")]
+    if let Some(plan) = nominal {
+        lexical_emitted.extend(nominal_assignments::assign(
+            seed, dictionary, text, original, plan,
+        )?);
+    }
     let mut reserved: BTreeSet<_> = dictionary
         .reverse
         .keys()

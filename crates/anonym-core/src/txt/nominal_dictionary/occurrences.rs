@@ -13,13 +13,13 @@ use crate::txt::{
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct Part {
+pub(in crate::txt) struct Part {
     pub span: ByteSpan,
     pub key: String,
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct Occurrence {
+pub(in crate::txt) struct Occurrence {
     /// The whole written word or compound.
     pub span: ByteSpan,
     /// Its replaced name parts, in order. Other bytes of `span` are kept.
@@ -80,7 +80,7 @@ fn compound(text: &str, hit: ByteSpan) -> ByteSpan {
 }
 
 /// `protected` holds the non-nominal detections: they always win.
-pub(super) fn find(
+pub(in crate::txt) fn find(
     text: &str,
     keys: &BTreeMap<String, Status>,
     protected: &[ByteSpan],

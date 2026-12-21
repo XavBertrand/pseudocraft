@@ -14,6 +14,11 @@ pub(in crate::txt) enum ExportStaging {
         slots: BTreeMap<ByteSpan, LexicalKey>,
         state: [u8; 32],
     },
+    #[cfg(feature = "nominal-dictionary")]
+    Nominal {
+        plan: std::sync::Arc<crate::txt::nominal_dictionary::NominalStaging>,
+        state: [u8; 32],
+    },
 }
 
 /// Bind the actual report payload to the detection or final guard step.
@@ -64,7 +69,7 @@ fn explain(whole: ByteSpan, evidence: &[(ByteSpan, bool)]) -> bool {
     false
 }
 
-fn standard_unprepared(report: &DetectionReport) -> DetectionReport {
+pub(in crate::txt) fn standard_unprepared(report: &DetectionReport) -> DetectionReport {
     let mut staged = report.clone();
     staged.entities.retain(|d| d.category() != Category::Person);
     staged

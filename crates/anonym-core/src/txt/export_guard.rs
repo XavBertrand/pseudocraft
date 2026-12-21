@@ -447,6 +447,25 @@ impl DetectionReport {
     }
 }
 
+/// Every occurrence of an exported nominal key must lie inside a replaced
+/// range. Pseudonym ranges are excluded by comparing source spans.
+#[cfg(feature = "nominal-dictionary")]
+pub(super) fn verify_name_residual(
+    text: &str,
+    replaced: &[Detection],
+    keys: &BTreeMap<String, super::nominal_dictionary::Status>,
+) -> Result<(), TxtError> {
+    let occurrences = super::nominal_dictionary::find(text, keys, &[])?;
+    if occurrences
+        .iter()
+        .flat_map(|occurrence| &occurrence.parts)
+        .any(|part| !covers(replaced, part.span))
+    {
+        return Err(TxtError::NameResidual);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

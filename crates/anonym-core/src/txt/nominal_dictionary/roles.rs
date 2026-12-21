@@ -12,15 +12,15 @@ use std::collections::{BTreeMap, BTreeSet};
 /// INSEE share from which a given name is treated as one gender.
 const GENDER_SHARE: f32 = 0.9;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Gender {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(in crate::txt) enum Gender {
     Feminine,
     Masculine,
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Role {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(in crate::txt) enum Role {
     Given(Gender),
     Surname,
     Ambivalent,
@@ -128,7 +128,7 @@ pub(super) fn roles(
 /// base and render it with and without its accents. `reservoir` lists the pool
 /// of a role, `start` seeds the walk through it, and `free` accepts a base whose
 /// canonical form collides with nothing.
-pub(super) fn bases(
+pub(in crate::txt) fn bases(
     roles: &BTreeMap<String, Role>,
     reservoir: impl Fn(Role) -> &'static [&'static str],
     start: impl Fn(&str) -> usize,
@@ -154,12 +154,12 @@ pub(super) fn bases(
         let bare = members.iter().position(|&k| *k == plain);
         if let (Some(accented), Some(bare)) = (accented, bare) {
             let shared = walk().find(|base| {
-                let stripped = strip(base);
+                let stripped = strip_accents(base);
                 stripped != *base && open(base, &taken) && open(&stripped, &taken)
             });
             if let Some(base) = shared {
                 let (accented, bare) = (members[accented], members[bare]);
-                for (k, value) in [(accented, base.to_owned()), (bare, strip(base))] {
+                for (k, value) in [(accented, base.to_owned()), (bare, strip_accents(base))] {
                     taken.insert(lexical_canonical(&value));
                     bases.insert(k.clone(), value);
                 }
@@ -176,7 +176,7 @@ pub(super) fn bases(
 }
 
 /// The same name without its diacritics, case kept.
-fn strip(name: &str) -> String {
+pub(in crate::txt) fn strip_accents(name: &str) -> String {
     use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
     name.nfd()
         .filter_map(|(c, _)| (!is_combining_mark(c)).then_some(c))
@@ -192,7 +192,7 @@ mod tests {
     };
 
     fn role(text: &str, seen: &[(&str, f32)], name: &str) -> Role {
-        let admission = admit(text, &evidence(text, seen)).unwrap();
+        let admission = admit(text, &evidence(text, seen), &[]).unwrap();
         roles(text, &admission, &BTreeMap::new())[&key(name)]
     }
 
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn a_listed_given_name_written_as_surname_is_ambivalent() {
         let text = "Mme Pauline Martin et M. Martin Xyzor signent. Zyra Pauline aussi.";
-        let admission = admit(text, &evidence(text, &[("Zyra Pauline", 0.9)])).unwrap();
+        let admission = admit(text, &evidence(text, &[("Zyra Pauline", 0.9)]), &[]).unwrap();
         assert_eq!(admission.keys[&key("Martin")], Status::Auto);
         let roles = roles(text, &admission, &BTreeMap::new());
         assert_eq!(roles[&key("Martin")], Role::Ambivalent);

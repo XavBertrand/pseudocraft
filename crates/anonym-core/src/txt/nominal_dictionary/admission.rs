@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const ADJACENCY_ROUNDS: usize = 3;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Status {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(in crate::txt) enum Status {
     /// Replaced everywhere, lowercase included.
     Auto,
     /// A common word proven to be a name here: capitalized occurrences only.
@@ -54,11 +54,14 @@ fn classify(
     seeds: &[Seed],
     written: &BTreeSet<String>,
 ) -> (BTreeMap<String, Status>, BTreeSet<String>) {
-    let mut proposed = BTreeMap::<String, (bool, bool)>::new();
+    // (deterministic, model proposed, added by the user)
+    let mut proposed = BTreeMap::<String, (bool, bool, bool)>::new();
     for seed in seeds {
         for &word in &seed.words {
             for entry in entries(text, word) {
-                let (proven, modelled) = proposed.entry(word_key(text, entry)).or_default();
+                let (proven, modelled, added) =
+                    proposed.entry(word_key(text, entry)).or_default();
+                *added |= seed.source == SeedSource::Added;
                 *proven |= seed.deterministic();
                 *modelled |= seed.source == SeedSource::Model;
             }
@@ -66,8 +69,14 @@ fn classify(
     }
     let mut keys = BTreeMap::new();
     let mut filtered = BTreeSet::new();
-    for (key, (proven, modelled)) in proposed {
-        if refused(&key) || !written.contains(&key) {
+    for (key, (proven, modelled, added)) in proposed {
+        // The user may add a listed legal word, never a title or particle.
+        let barred = if added {
+            lexicon::is_civil_title(&key) || lexicon::is_particle(&key) || !name_component(&key)
+        } else {
+            refused(&key) || !written.contains(&key)
+        };
+        if barred {
             if modelled {
                 filtered.insert(key);
             }
@@ -139,7 +148,12 @@ fn sentence_initial(text: &str, at: usize) -> bool {
         .is_none_or(|c| matches!(c, '.' | '!' | '?' | ':' | '\n' | '\t'))
 }
 
-pub(super) fn admit(text: &str, evidence: &NominalEvidence) -> Result<Admission, TxtError> {
+/// `added` lists the source ranges the user declared to be names.
+pub(super) fn admit(
+    text: &str,
+    evidence: &NominalEvidence,
+    added: &[ByteSpan],
+) -> Result<Admission, TxtError> {
     let words = tokens::words(text);
     let written: BTreeSet<String> = words
         .iter()
@@ -149,6 +163,9 @@ pub(super) fn admit(text: &str, evidence: &NominalEvidence) -> Result<Admission,
         .collect();
     let mut seeds = seeds::model(text, &words, evidence)?;
     seeds.extend(seeds::deterministic(text, &words));
+    for &span in added {
+        seeds.push(seeds::added(text, &words, span)?);
+    }
     let (mut keys, mut filtered) = classify(text, &seeds, &written);
     for _ in 0..ADJACENCY_ROUNDS {
         let found = adjacent(text, &words, &keys);
@@ -191,7 +208,7 @@ mod tests {
     fn a_common_word_is_replaced_only_with_proof_and_asked_otherwise() {
         let text = "Mme Rose est là. La rose fane. Elle voit Pierre.";
         let seen = evidence(text, &[("Rose", 0.9), ("Pierre", 0.9)]);
-        let admission = admit(text, &seen).unwrap();
+        let admission = admit(text, &seen, &[]).unwrap();
         assert_eq!(status(&admission, "Rose"), Some(Status::AutoHomograph));
         assert_eq!(status(&admission, "Pierre"), Some(Status::Ask));
     }
@@ -209,7 +226,7 @@ mod tests {
                 ("père", 0.9),
             ],
         );
-        let admission = admit(text, &seen).unwrap();
+        let admission = admit(text, &seen, &[]).unwrap();
         assert_eq!(
             admission.keys.keys().collect::<Vec<_>>(),
             [&key("Xyzor")]
@@ -223,7 +240,7 @@ mod tests {
     fn adjacency_adds_the_neighbour_of_an_admitted_name() {
         let text = "Vu par Pauline Xyzor. Puis XYZOR Qorvex signe, avec Zentil.";
         let seen = evidence(text, &[("Pauline", 0.9)]);
-        let admission = admit(text, &seen).unwrap();
+        let admission = admit(text, &seen, &[]).unwrap();
         for name in ["Pauline", "Xyzor", "Qorvex"] {
             assert_eq!(status(&admission, name), Some(Status::Auto), "{name}");
         }
@@ -241,7 +258,7 @@ mod tests {
     #[test]
     fn a_compound_proposes_itself_and_its_parts() {
         let text = "Mme Zyra-Qorvex écrit.";
-        let admission = admit(text, &NominalEvidence::default()).unwrap();
+        let admission = admit(text, &NominalEvidence::default(), &[]).unwrap();
         for name in ["Zyra-Qorvex", "Zyra", "Qorvex"] {
             assert_eq!(status(&admission, name), Some(Status::Auto), "{name}");
         }

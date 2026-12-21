@@ -396,6 +396,9 @@ pub enum TxtError {
     ReviewRequired,
     UnmaskedSensitive,
     UnmaskedCritical,
+    /// An exported nominal key is still written in clear.
+    #[cfg(feature = "nominal-dictionary")]
+    NameResidual,
 }
 impl TxtError {
     /// Stable variant name for diagnostics; never carries document content.
@@ -415,6 +418,8 @@ impl TxtError {
             Self::ReviewRequired => "review_required",
             Self::UnmaskedSensitive => "unmasked_sensitive",
             Self::UnmaskedCritical => "unmasked_critical",
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => "name_residual",
         }
     }
 }
@@ -422,6 +427,8 @@ impl TxtError {
 impl std::fmt::Display for TxtError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            #[cfg(feature = "nominal-dictionary")]
+            Self::NameResidual => f.write_str("a dictionary name is still written in clear"),
             Self::InvalidEncoding => {
                 f.write_str("TXT requires UTF-8 with an optional UTF-8 BOM and no NUL bytes")
             }

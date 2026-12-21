@@ -20,6 +20,7 @@ pub(super) enum SeedSource {
     GivenName,
     Field,
     Adjacent,
+    Added,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -136,6 +137,25 @@ fn given_name(text: &str, word: ByteSpan) -> bool {
     };
     let parts = tokens::parts(text, word);
     !structural(text, word) && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))
+}
+
+/// The name the user selected, without its titles and particles.
+pub(super) fn added(text: &str, words: &[ByteSpan], span: ByteSpan) -> Result<Seed, TxtError> {
+    span.slice(text)?;
+    let from = words.partition_point(|w| w.end <= span.start);
+    let selected: Vec<ByteSpan> = words[from..]
+        .iter()
+        .take_while(|w| w.start < span.end)
+        .copied()
+        .filter(|&w| !structural(text, w))
+        .collect();
+    if selected.is_empty() {
+        return Err(TxtError::InvalidSpan);
+    }
+    Ok(Seed {
+        words: selected,
+        source: SeedSource::Added,
+    })
 }
 
 /// One seed per written line fragment of each sufficiently scored observation.

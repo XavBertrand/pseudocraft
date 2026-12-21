@@ -1,0 +1,451 @@
+//! From a sealed C11 report to an export plan: the model's person rows are
+//! replaced by dictionary occurrences, every other row keeps its standard
+//! review, and the result is bound to a new seal.
+use super::{
+    super::{
+        ByteSpan, Category, Confidence, Detection, DetectionReport, DetectionSource,
+        ReviewDecision, ReviewPlan, TxtError, TxtSession, decode,
+        lexical_components::{ExportStaging, export_state_seal, standard_unprepared},
+    },
+    admission::{Status, admit},
+    decisions::{Applied, Decision, resolve},
+    occurrences::{Occurrence, find},
+    roles::{Role, roles},
+    tokens,
+};
+use crate::txt::surface::name_hyphen;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Everything besides the report that shapes the output.
+#[derive(Clone, Serialize)]
+pub(in crate::txt) struct NominalStaging {
+    /// Each replaced occurrence with its `(part, key)` pairs.
+    pub slots: Vec<(ByteSpan, Vec<(ByteSpan, String)>)>,
+    pub roles: BTreeMap<String, Role>,
+    pub attached: BTreeMap<String, String>,
+    /// Keys that must not remain anywhere in the output.
+    pub residual: BTreeMap<String, Status>,
+    pub decisions: Vec<Decision>,
+}
+
+pub(in crate::txt) fn staging_seal(
+    report: &DetectionReport,
+    plan: &NominalStaging,
+) -> Result<[u8; 32], TxtError> {
+    let mut sha = Sha256::new();
+    sha.update(export_state_seal(report)?);
+    serde_json::to_writer(&mut sha, plan).map_err(|_| TxtError::Integrity)?;
+    Ok(sha.finalize().into())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CandidateReason {
+    /// A capitalized word outside every list, seen by neither model nor rule.
+    Unlisted,
+    ModelPersonNotAdmitted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct Candidate {
+    pub span: ByteSpan,
+    pub reason: CandidateReason,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlanKey {
+    pub key: String,
+    /// "Is this a person's name here?" must be answered before export.
+    pub question: bool,
+    pub occurrences: Vec<ByteSpan>,
+}
+
+/// The inspected plan. It holds document text: never log or persist it.
+#[derive(Clone)]
+pub struct NominalPlan {
+    pub revision: [u8; 32],
+    pub keys: Vec<PlanKey>,
+    pub candidates: Vec<Candidate>,
+    /// Occurrences replaced without any question.
+    pub automatic: Vec<ByteSpan>,
+    /// Occurrences waiting for an answer.
+    pub pending: Vec<ByteSpan>,
+    /// The non-nominal report and the review it still requires.
+    pub standard: DetectionReport,
+    pub review: ReviewPlan,
+    /// Model-proposed keys refused by the lists.
+    pub filtered: usize,
+}
+
+struct Computed {
+    statuses: BTreeMap<String, Status>,
+    occurrences: Vec<Occurrence>,
+    roles: BTreeMap<String, Role>,
+    standard: DetectionReport,
+    candidates: Vec<Candidate>,
+    filtered: usize,
+}
+
+fn overlaps(a: ByteSpan, b: ByteSpan) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+/// Written words of `span` that could name someone.
+fn name_words(text: &str, words: &[ByteSpan], span: ByteSpan) -> Vec<ByteSpan> {
+    let from = words.partition_point(|w| w.end <= span.start);
+    words[from..]
+        .iter()
+        .take_while(|w| w.start < span.end)
+        .copied()
+        .filter(|&w| {
+            !super::lexicon::is_particle(&tokens::key(&text[w.start..w.end]))
+                && tokens::title_end(text, w).is_none()
+        })
+        .collect()
+}
+
+fn replaced(occurrences: &[Occurrence], word: ByteSpan) -> bool {
+    let parts = occurrences
+        .iter()
+        .flat_map(|o| &o.parts)
+        .filter(|p| overlaps(p.span, word));
+    parts.map(|p| p.span.end - p.span.start).sum::<usize>() > 0
+}
+
+fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<Computed, TxtError> {
+    let (text, _) = decode(input)?;
+    let evidence = report.c11_functional_nominal();
+    if !evidence.is_available() {
+        return Err(crate::inference::InferenceError::IncompleteAnalysis.into());
+    }
+    let mut admission = admit(text, evidence, &applied.added)?;
+    admission.keys.retain(|k, _| !applied.rejected.contains(k));
+    for (k, status) in &mut admission.keys {
+        if *status == Status::Ask && applied.accepted.contains(k) {
+            *status = Status::AutoHomograph;
+        }
+    }
+
+    // A middle name observation is a name: its standard row moves to the
+    // dictionary, but only when the dictionary covers all of it.
+    let middle: BTreeSet<ByteSpan> = report
+        .nemo_product_observations()
+        .iter()
+        .filter(|row| row.raw.label == "middle_name")
+        .map(|row| ByteSpan {
+            start: row.raw.start,
+            end: row.raw.end,
+        })
+        .collect();
+    let absorbable = |d: &Detection| {
+        d.source == DetectionSource::Nemo
+            && matches!(d.category, Category::SensitiveData | Category::Person)
+            && middle.contains(&d.span)
+    };
+    let mut standard = standard_unprepared(report);
+    let rows = || standard.entities.iter().chain(&standard.identifier_reviews);
+    let protected: Vec<ByteSpan> = rows().filter(|d| !absorbable(d)).map(|d| d.span).collect();
+    let mut occurrences = find(text, &admission.keys, &protected)?;
+    let words = tokens::words(text);
+    let (absorbed, kept): (Vec<_>, Vec<_>) = rows()
+        .filter(|d| absorbable(d))
+        .map(|d| d.span)
+        .partition(|&span| {
+            let named = name_words(text, &words, span);
+            !named.is_empty() && named.into_iter().all(|w| replaced(&occurrences, w))
+        });
+    occurrences.retain(|o| !kept.iter().any(|&span| overlaps(span, o.span)));
+    let moved = |d: &Detection| absorbable(d) && absorbed.contains(&d.span);
+    standard.entities.retain(|d| !moved(d));
+    standard.identifier_reviews.retain(|d| !moved(d));
+    standard
+        .identity_claims
+        .retain(|span, _| !absorbed.contains(span));
+
+    let mut written = BTreeMap::<String, Vec<ByteSpan>>::new();
+    for part in occurrences.iter().flat_map(|o| &o.parts) {
+        written.entry(part.key.clone()).or_default().push(part.span);
+    }
+    let roles = roles(text, &admission, &written);
+
+    // Nothing the model called a person disappears without a trace.
+    let mut candidates = BTreeMap::new();
+    let outside = |word: ByteSpan| {
+        !replaced(&occurrences, word) && !protected.iter().any(|&p| overlaps(p, word))
+    };
+    for &span in &admission.candidates {
+        if outside(span) {
+            candidates.insert(span, CandidateReason::Unlisted);
+        }
+    }
+    for person in report
+        .entities
+        .iter()
+        .chain(&report.identifier_reviews)
+        .filter(|d| d.category == Category::Person)
+    {
+        for word in name_words(text, &words, person.span) {
+            if outside(word) {
+                candidates.insert(word, CandidateReason::ModelPersonNotAdmitted);
+            }
+        }
+    }
+    Ok(Computed {
+        statuses: admission.keys,
+        occurrences,
+        roles,
+        standard,
+        candidates: candidates
+            .into_iter()
+            .map(|(span, reason)| Candidate { span, reason })
+            .collect(),
+        filtered: admission.filtered.len(),
+    })
+}
+
+impl Computed {
+    fn pending(&self, occurrence: &Occurrence) -> bool {
+        !occurrence.proven_compound
+            && occurrence
+                .parts
+                .iter()
+                .any(|p| self.statuses.get(&p.key) == Some(&Status::Ask))
+    }
+
+    fn keys(&self) -> Vec<PlanKey> {
+        self.statuses
+            .keys()
+            .filter(|k| !k.chars().any(name_hyphen))
+            .map(|k| {
+                let holds = |o: &&Occurrence| o.parts.iter().any(|p| p.key == *k);
+                PlanKey {
+                    key: k.clone(),
+                    question: self.statuses[k] == Status::Ask
+                        && self
+                            .occurrences
+                            .iter()
+                            .filter(holds)
+                            .any(|o| !o.proven_compound),
+                    occurrences: self.occurrences.iter().filter(holds).map(|o| o.span).collect(),
+                }
+            })
+            .collect()
+    }
+
+    fn staging(&self, applied: &Applied, decisions: &[Decision]) -> NominalStaging {
+        NominalStaging {
+            slots: self
+                .occurrences
+                .iter()
+                .map(|o| {
+                    let parts = o.parts.iter().map(|p| (p.span, p.key.clone())).collect();
+                    (o.span, parts)
+                })
+                .collect(),
+            roles: self.roles.clone(),
+            attached: applied.attached.clone(),
+            residual: self.statuses.clone(),
+            decisions: decisions.to_vec(),
+        }
+    }
+
+    fn revision(&self, report: &DetectionReport) -> Result<[u8; 32], TxtError> {
+        staging_seal(report, &self.staging(&Applied::default(), &[]))
+    }
+}
+
+/// Only an untouched C11 inspection of this session may be planned.
+fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError> {
+    session.check_inspection(report)?;
+    let seal = export_state_seal(report)?;
+    if !matches!(report.lexical_staging, Some(ExportStaging::Unprepared(state)) if state == seal) {
+        return Err(TxtError::StaleReport);
+    }
+    Ok(())
+}
+
+/// Displays the plan and its obligations; nothing is approved.
+pub fn inspect(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+) -> Result<NominalPlan, TxtError> {
+    check(session, report)?;
+    let computed = compute(input, report, &Applied::default())?;
+    let keys = computed.keys();
+    let spans = |pending: bool| {
+        computed
+            .occurrences
+            .iter()
+            .filter(|o| computed.pending(o) == pending)
+            .map(|o| o.span)
+            .collect()
+    };
+    let mut standard = computed.standard.clone();
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok(NominalPlan {
+        revision: computed.revision(report)?,
+        keys,
+        candidates: computed.candidates.clone(),
+        automatic: spans(false),
+        pending: spans(true),
+        standard,
+        review,
+        filtered: computed.filtered,
+    })
+}
+
+/// Recomputes the plan from the sealed report with `decisions`, applies the
+/// standard decisions `other` and every existing guard, and seals the result
+/// for `TxtSession::rewrite`.
+pub fn prepare_export(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+    other: &[ReviewDecision],
+) -> Result<DetectionReport, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let base = compute(input, report, &Applied::default())?;
+    let keys = base.keys();
+    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+    let applied = resolve(decisions, base.revision(report)?, &names)?;
+    for &span in &applied.added {
+        span.slice(text)?;
+    }
+    let computed = compute(input, report, &applied)?;
+    if computed.occurrences.iter().any(|o| computed.pending(o)) {
+        return Err(TxtError::ReviewRequired);
+    }
+    let slot = |span| Detection {
+        span,
+        category: Category::Person,
+        confidence: Confidence(1.0),
+        source: DetectionSource::Nemo,
+        identity: None,
+    };
+    let mut staged = computed.standard.clone();
+    let mut source = staged.clone();
+    let normal_plan = session.prepare_review(input, &mut staged)?;
+    for occurrence in &computed.occurrences {
+        let span = occurrence.span;
+        if staged
+            .entities
+            .iter()
+            .chain(&staged.identifier_reviews)
+            .any(|r| overlaps(r.span, span))
+        {
+            return Err(TxtError::UnmaskedCritical);
+        }
+        source.entities.push(slot(span));
+    }
+    staged
+        .entities
+        .extend(computed.occurrences.iter().map(|o| slot(o.span)));
+    staged.entities.sort_by_key(Detection::span);
+    source.entities.sort_by_key(Detection::span);
+    staged.resolve_export_review(input, &normal_plan, other, &source)?;
+    // A temporal certificate is not an export-guard exemption.
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    for proof in report.nemo_product_observations().iter().filter(|row| {
+        row.disposition == crate::txt::NemoDisposition::PreservedHybridTemporal
+    }) {
+        let span = ByteSpan {
+            start: proof.raw.start,
+            end: proof.raw.end,
+        };
+        if !crate::txt::nemo_adapter::hybrid_temporal_proof(text, span, &proof.raw.label)
+            || staged.entities.iter().any(|d| overlaps(span, d.span))
+        {
+            return Err(TxtError::UnmaskedCritical);
+        }
+    }
+    let plan = computed.staging(&applied, decisions);
+    let state = staging_seal(&staged, &plan)?;
+    staged.lexical_staging = Some(ExportStaging::Nominal {
+        plan: std::sync::Arc::new(plan),
+        state,
+    });
+    Ok(staged)
+}
+
+#[cfg(all(
+    test,
+    feature = "lexical-temporal-hybrid",
+    feature = "nemo-replay",
+    feature = "identity-diagnostics"
+))]
+mod tests {
+    use super::*;
+    use crate::nemo_replay::c11_archive::replay_c11_hybrid_before_s2;
+
+    const TEXT: &str = "M. Xyzor Qorvex signe. Xyzor paie.";
+
+    fn prepared() -> (TxtSession, DetectionReport) {
+        let archive = serde_json::to_vec(&serde_json::json!({
+            "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
+            "source_sha256": format!("{:x}", Sha256::digest(TEXT)),
+            "complete": true, "window_count": 1, "decoded_unique_rows": 0, "rows": [],
+        }))
+        .unwrap();
+        let session = TxtSession::with_seed([7; 32]);
+        let report =
+            replay_c11_hybrid_before_s2(TEXT.as_bytes(), &archive, &session, &[]).unwrap();
+        let report = prepare_export(&session, TEXT.as_bytes(), &report, &[], &[]).unwrap();
+        (session, report)
+    }
+
+    fn plan(report: &DetectionReport) -> NominalStaging {
+        let Some(ExportStaging::Nominal { plan, .. }) = &report.lexical_staging else {
+            panic!("a prepared nominal report")
+        };
+        plan.as_ref().clone()
+    }
+
+    #[test]
+    fn a_plan_changed_after_its_seal_blocks_the_export() {
+        type Change = fn(&mut NominalStaging);
+        let changes: [Change; 4] = [
+            |plan| drop(plan.slots.pop()),
+            |plan| drop(plan.residual.pop_first()),
+            |plan| plan.roles.values_mut().for_each(|r| *r = Role::Surname),
+            |plan| {
+                plan.attached.insert("xyzor".into(), "qorvex".into());
+            },
+        ];
+        for change in changes {
+            let (mut session, mut report) = prepared();
+            let mut altered = plan(&report);
+            change(&mut altered);
+            let Some(ExportStaging::Nominal { plan, .. }) = &mut report.lexical_staging else {
+                unreachable!()
+            };
+            *plan = std::sync::Arc::new(altered);
+            assert_eq!(
+                session.rewrite(TEXT.as_bytes(), report).map(|_| ()),
+                Err(TxtError::UnmaskedSensitive)
+            );
+        }
+    }
+
+    /// Even a correctly sealed plan that forgot one occurrence is refused.
+    #[test]
+    fn a_name_left_in_clear_blocks_the_export() {
+        let (mut session, mut report) = prepared();
+        let mut altered = plan(&report);
+        let (span, _) = altered.slots.pop().unwrap();
+        report.entities.retain(|d| d.span != span);
+        report.export_guard.retain(|&s| s != span);
+        report.lexical_staging = None;
+        let state = staging_seal(&report, &altered).unwrap();
+        report.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(altered),
+            state,
+        });
+        let error = session.rewrite(TEXT.as_bytes(), report).map(|_| ()).unwrap_err();
+        assert_eq!(error, TxtError::NameResidual);
+        assert_eq!(error.code(), "name_residual");
+    }
+}
