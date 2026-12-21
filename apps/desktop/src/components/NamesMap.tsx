@@ -114,8 +114,8 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
   }
   return <section className="review-frame review-meta names-map" aria-label={tr("Carte des noms", "Name map")}>
     <h2>{tr("Carte des noms", "Name map")}</h2>
-    <p>{tr("Chaque nom reçoit un pseudonyme prévisualisé, identique partout où il apparaît. Rust revérifie tout avant l’export.",
-      "Each name gets a previewed pseudonym, identical wherever it appears. Rust rechecks everything before export.")}</p>
+    <p>{tr("Chaque nom reçoit un pseudonyme prévisualisé, identique partout où il apparaît. Tout est revérifié avant l’export.",
+      "Each name gets a previewed pseudonym, identical wherever it appears. Everything is rechecked before export.")}</p>
     <p role="status" className={asking.length > 0 ? "names-ask" : undefined}>
       {asking.length > 0
         ? tr(`Noms à confirmer avant l’export : ${asking.length}`, `Names to confirm before export: ${asking.length}`)

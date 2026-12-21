@@ -534,9 +534,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         replacementReason: detached ? undefined : needsDecision
           ? tr("Une décision est nécessaire pour finaliser ce remplacement.", "A decision is required to finalize this replacement.")
           : awaitingGuard
-            ? tr("Association à vérifier par Rust.", "Rust still needs to verify this assignment.")
+            ? tr("Vérification de l’association en cours.", "Checking this assignment.")
           : !actual && status !== "excluded" ? (currentPreparation
-            ? tr("Non finalisé : le contrôle Rust n’a pas validé cette valeur.", "Not finalized: Rust could not verify this replacement.")
+            ? tr("Remplacement non vérifié : choisissez une action.", "Replacement not verified: choose an action.")
             : tr("Vérification du remplacement…", "Checking the replacement…")) : undefined,
       } : { replacement: proposal ?? undefined }),
       manual: "source" in item && item.source === "manual" || added.some(entry => spanKey(entry) === key),
@@ -1480,7 +1480,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 `Decisions (lower bound if groups are accepted): ${effort.minimum}`)}</span>
               <span>{tr(`Mentions protégées dans l’aperçu sans attribution : ${protectedWithoutOwner}`,
                 `Protected mentions in preview without assignment: ${protectedWithoutOwner}`)}</span>
-              <span>{tr(`Vérifications Rust en attente : ${waitingForChecks}`, `Pending Rust checks: ${waitingForChecks}`)}</span>
+              <span>{tr(`Vérifications en attente : ${waitingForChecks}`, `Pending checks: ${waitingForChecks}`)}</span>
               <span>{tr("La borne basse suppose des sélections compatibles ; elle peut être inatteignable si des groupes se concurrencent. Les sélections, lectures et corrections ne sont pas des gestes mesurés.",
                 "The lower bound assumes compatible selections and may be unattainable when proposals overlap. Selection, reading and corrections are not measured gestures.")}</span>
             </>}
@@ -1499,7 +1499,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
         {!approved && <>
           <p role="status">{unmapped > 0
             ? (language === "fr" ? `${unmapped} mention(s) à associer avant export.` : `Link ${unmapped} mention(s) before export.`)
-            : waitingForChecks > 0 ? tr("Vérification des décisions par Rust…", "Checking the decisions in Rust…")
+            : waitingForChecks > 0 ? tr("Vérification des décisions…", "Checking the decisions…")
             : unresolved.length > 0 ? copy.reviewProgress(occurrences.length - unresolved.length, occurrences.length)
             : active.length > 0 ? (occurrences.length > 0 ? copy.allResolved : copy.noDecisions)
               : copy.needSubstitution}</p>
@@ -1774,7 +1774,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }}
                 competingHint={tr("Plusieurs titulaires possibles. Consultez le contexte et choisissez pour cette occurrence seulement.",
                   "Multiple possible holders. Check the context and choose for this occurrence only.")}
-                incompatibleHint={tr("Rattachement non autorisé par Rust", "Link not allowed by Rust")}
+                incompatibleHint={tr("Rattachement non autorisé", "Link not allowed")}
                 onLinkAll={(id) => {
                   if (!compatible.length || current.candidates.length !== 1 || current.candidates[0].id !== id) return;
                   saveMapEdit();
@@ -1815,8 +1815,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
           onDecide={actions => void decideNames(actions)} />}
         {!approved && lexicalScopes.length > 0 && <section className="review-frame review-meta" aria-label={tr("Groupes lexicaux CP4", "CP4 lexical groups")}>
           <h2>{tr("Groupes lexicaux CP4", "CP4 lexical groups")}</h2>
-          <p>{tr("Ces choix n’attribuent aucun titulaire. Rust vérifie les protections avant tout export.",
-            "These choices do not assign a holder. Rust verifies protection before export.")}</p>
+          <p>{tr("Ces choix n’attribuent aucun titulaire. Les protections sont vérifiées avant tout export.",
+            "These choices do not assign a holder. Protection is verified before any export.")}</p>
           {lexicalScopes.map((scope, index) => <details key={scope.index}>
             <summary>{tr(`Groupe ${index + 1} : ${scope.members.length} occurrence(s)`, `Group ${index + 1}: ${scope.members.length} occurrence(s)`)}</summary>
             <ol>{scope.members.map(span => <li key={spanKey(span)}>
