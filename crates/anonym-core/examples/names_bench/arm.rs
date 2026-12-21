@@ -232,7 +232,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         session,
         |session| prepare_export(session, input, &report, &answers, &other),
     )?;
-    let (attached, unattached) = variants(gold, &keys, &mut detail.false_positive_keys);
+    let (attached, unattached) = metric::variants(gold, &keys, &mut detail.false_positive_keys);
     row.metrics.fp_keys = row.metrics.fp_keys.map(|_| detail.false_positive_keys.len());
     row.gold_variants_attached = Some(attached);
     row.gold_variants_unattached = Some(unattached);
@@ -246,38 +246,6 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
             .count(),
     );
     Ok((row, detail))
-}
-
-/// A replaced word outside the reference is no false positive when the plan
-/// attached it to a family holding a reference word. Returns how many were, and
-/// how many spellings of a reference word were not.
-#[cfg(feature = "nominal-dictionary")]
-fn variants(
-    gold: &Gold,
-    keys: &[anonym_core::txt::nominal_dictionary::PlanKey],
-    off: &mut Vec<String>,
-) -> (usize, usize) {
-    let (mut attached, mut unattached) = (0, 0);
-    off.retain(|word| {
-        let Some(at) = keys.iter().position(|k| metric::fold(&k.key) == *word) else {
-            return true;
-        };
-        let root = keys[at].attached_to.map_or(at, |id| id.0);
-        let family = keys
-            .iter()
-            .enumerate()
-            .filter(|(i, k)| *i == root || k.attached_to.is_some_and(|id| id.0 == root));
-        if family
-            .into_iter()
-            .any(|(i, k)| i != at && gold.holds(&k.key))
-        {
-            attached += 1;
-            return false;
-        }
-        unattached += usize::from(gold.varies(word));
-        true
-    });
-    (attached, unattached)
 }
 
 /// Replaced words absent from the reference, numbered in order of appearance.

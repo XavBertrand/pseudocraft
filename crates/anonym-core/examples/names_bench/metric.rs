@@ -11,10 +11,7 @@ const PARTICLES: &[&str] = &[
     "della", "dos", "das", "ben", "ibn", "mac", "mc", "saint", "sainte",
 ];
 /// The engine's own list, read here so that the metric follows its updates.
-const CIVIL_TITLES: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/data/names/civil_titles.txt"
-));
+const CIVIL_TITLES: &str = include_str!("../../data/names/civil_titles.txt");
 
 /// Listed bare or as a dotted abbreviation.
 fn title_word(folded: &str) -> bool {
@@ -186,6 +183,38 @@ impl Gold {
         out.sort_unstable_by_key(|(span, _)| (span.start, span.end));
         out
     }
+}
+
+/// A replaced word outside the reference is no false positive when the plan
+/// attached it to a family holding a reference word. Returns how many were, and
+/// how many spellings of a reference word were not.
+#[cfg(feature = "nominal-dictionary")]
+pub fn variants(
+    gold: &Gold,
+    keys: &[anonym_core::txt::nominal_dictionary::PlanKey],
+    off: &mut Vec<String>,
+) -> (usize, usize) {
+    let (mut attached, mut unattached) = (0, 0);
+    off.retain(|word| {
+        let Some(at) = keys.iter().position(|k| fold(&k.key) == *word) else {
+            return true;
+        };
+        let root = keys[at].attached_to.map_or(at, |id| id.0);
+        let family = keys
+            .iter()
+            .enumerate()
+            .filter(|(i, k)| *i == root || k.attached_to.is_some_and(|id| id.0 == root));
+        if family
+            .into_iter()
+            .any(|(i, k)| i != at && gold.holds(&k.key))
+        {
+            attached += 1;
+            return false;
+        }
+        unattached += usize::from(gold.varies(word));
+        true
+    });
+    (attached, unattached)
 }
 
 /// Where each reference occurrence stands before any answer is given. Unlike
