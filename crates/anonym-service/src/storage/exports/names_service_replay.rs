@@ -252,6 +252,11 @@ fn private_reference_through_the_store() {
     fs::write(&path, &input).unwrap();
     let draft = import(&store, &case, &path, &archive);
     let plan = draft.names_plan().unwrap();
+    let gaps = gap_report(
+        &store.names_review(&draft, &[]).unwrap().map.candidates,
+        &gold,
+        input.split(|b| b.is_ascii_whitespace()).filter(|w| !w.is_empty()).count(),
+    );
     let independent: Vec<ByteSpan> = draft
         .report()
         .entities
@@ -286,13 +291,75 @@ fn private_reference_through_the_store() {
             "questions_other": exported.other_questions,
             "gold_variants_attached": attached,
             "gold_variants_unattached": unattached,
+            "possible_gaps": gaps.0,
         })
     );
+    if let Some(path) = std::env::var_os("PSEUDOCRAFT_PRIVATE_NAMES_GAPS") {
+        write_outside_repository(path.as_ref(), &gaps.1);
+    }
     assert_eq!(metrics.residual_in_output, Some(0));
     assert_eq!(metrics.recall, Some(1.0));
     assert_eq!(metrics.inconsistent_components, Some(0));
     assert_eq!(metrics.civil_titles_replaced, Some(0));
     assert_eq!(metrics.fp_keys, Some(0));
+}
+
+/// What the review screen lists under "Manques possibles", in aggregate: its
+/// size, its split by sorting category, how many entries are reference
+/// components (a missed name) or spell one, and how it is spread by frequency.
+/// The second value lists the entries and goes only to an explicit file.
+fn gap_report(
+    candidates: &[names::NameCandidate],
+    gold: &metric::Gold,
+    words: usize,
+) -> (serde_json::Value, serde_json::Value) {
+    let count = |keep: &dyn Fn(&names::NameCandidate) -> bool| candidates.iter().filter(|c| keep(c)).count();
+    let parts_hold = |c: &names::NameCandidate| c.key.split('-').any(|part| gold.holds(part));
+    let occurrences: usize = candidates.iter().map(|c| c.occurrences.len()).sum();
+    let aggregate = serde_json::json!({
+        "entries": candidates.len(),
+        "occurrences": occurrences,
+        "by_category": {
+            "model_person_not_admitted": count(&|c| c.reason == "model_person_not_admitted"),
+            "near_variant": count(&|c| c.reason == "near_variant"),
+            "capitalized_unknown": count(&|c| c.reason == "capitalized_unknown"),
+        },
+        "reference_components": count(&parts_hold),
+        "reference_spelling_variants": count(&|c| !parts_hold(c) && gold.varies(&c.key)),
+        "by_frequency": {
+            "once": count(&|c| c.occurrences.len() == 1),
+            "twice_to_four": count(&|c| (2..=4).contains(&c.occurrences.len())),
+            "five_or_more": count(&|c| c.occurrences.len() >= 5),
+        },
+        "document_words": words,
+    });
+    let detail = serde_json::Value::Array(
+        candidates
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "surface": c.surface, "reason": c.reason, "near": c.near,
+                    "occurrences": c.occurrences.len(), "reference_component": parts_hold(c),
+                })
+            })
+            .collect(),
+    );
+    (aggregate, detail)
+}
+
+/// A new, owner-only file outside the working tree, or no file at all.
+fn write_outside_repository(path: &std::path::Path, value: &serde_json::Value) {
+    use std::io::Write;
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    assert!(
+        !parent.canonicalize().unwrap().starts_with(repository),
+        "the detail file must be outside the repository"
+    );
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).unwrap().write_all(&serde_json::to_vec_pretty(value).unwrap()).unwrap();
 }
 
 /// Stands in for the native C11 engine: every `(surface, label, role)` is one
@@ -384,6 +451,16 @@ fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
     };
 
     let first = store.names_review(&draft, &[]).unwrap();
+    // The screen counts these: each occurrence is one `{start, end}` range.
+    let wire = serde_json::to_value(&first.map).unwrap();
+    let armand = wire["names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["key"] == "armand")
+        .unwrap();
+    assert!(armand["occurrences"][0]["start"].is_u64() && armand["occurrences"][0]["end"].is_u64());
+    assert_eq!(armand["status"], "auto");
     assert_eq!(asked(&first), ["cabinet", "Brumelle Conseil"]);
     assert!(first.map.names.iter().all(|n| n.status == "auto"));
     let surname = first.map.names.iter().find(|n| n.key == "solvaret").unwrap();
