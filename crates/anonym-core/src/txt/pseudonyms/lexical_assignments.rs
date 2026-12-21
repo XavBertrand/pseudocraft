@@ -9,6 +9,59 @@ use crate::txt::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Names borne both as given names and as surnames, for a nominal dictionary key
+/// whose role the document leaves open. The historical mixed and epicene pools
+/// keep serving the lexical component profiles unchanged.
+#[cfg(feature = "nominal-dictionary")]
+#[allow(dead_code)]
+pub(super) const AMBIVALENT_NAMES: &[&str] = &[
+    "Alexandre",
+    "André",
+    "Armand",
+    "Arnaud",
+    "Benoît",
+    "Bernard",
+    "Clément",
+    "Colin",
+    "Daniel",
+    "David",
+    "Denis",
+    "François",
+    "Gérard",
+    "Georges",
+    "Germain",
+    "Gilbert",
+    "Gilles",
+    "Guillaume",
+    "Henri",
+    "Hubert",
+    "Jacob",
+    "Jérôme",
+    "Julien",
+    "Lambert",
+    "Laurent",
+    "Louis",
+    "Lucas",
+    "Martin",
+    "Mathieu",
+    "Maurice",
+    "Michel",
+    "Nicolas",
+    "Noël",
+    "Olivier",
+    "Paul",
+    "Philippe",
+    "Raymond",
+    "Rémy",
+    "René",
+    "Richard",
+    "Robert",
+    "Roger",
+    "Simon",
+    "Thomas",
+    "Vincent",
+];
+
 pub(super) fn assign(
     seed: &[u8; 32],
     dict: &mut Dictionary,
@@ -203,4 +256,23 @@ fn separators(value: &str) -> Vec<&str> {
         }
     }
     result
+}
+
+#[cfg(all(test, feature = "nominal-dictionary"))]
+mod tests {
+    use super::*;
+    use crate::txt::nominal_dictionary::lexicon;
+
+    /// The surname side rests on review; the lists hold no surname register.
+    #[test]
+    fn ambivalent_names_are_listed_given_names_without_structural_words() {
+        let mut seen = BTreeSet::new();
+        for name in AMBIVALENT_NAMES {
+            let key = lexical_canonical(name);
+            assert!(lexicon::female_share(&key).is_some(), "{name}");
+            assert!(!lexicon::is_particle(&key) && !lexicon::is_civil_title(&key));
+            assert!(!lexicon::is_legal_stopword(&key), "{name}");
+            assert!(seen.insert(key), "{name}");
+        }
+    }
 }
