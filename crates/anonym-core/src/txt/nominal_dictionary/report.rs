@@ -525,4 +525,24 @@ mod tests {
         assert_eq!(error, TxtError::NameResidual);
         assert_eq!(error.code(), "name_residual");
     }
+
+    /// The word scan of the output catches what a blind finder lets through.
+    #[test]
+    fn the_second_control_blocks_a_residual_the_finder_misses() {
+        let (mut session, mut report) = prepared();
+        let mut altered = plan(&report);
+        let (span, _) = altered.slots.pop().unwrap();
+        report.entities.retain(|d| d.span != span);
+        report.export_guard.retain(|&s| s != span);
+        report.lexical_staging = None;
+        let state = staging_seal(&report, &altered).unwrap();
+        report.lexical_staging = Some(ExportStaging::Nominal {
+            plan: std::sync::Arc::new(altered),
+            state,
+        });
+        crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(true);
+        let result = session.rewrite(TEXT.as_bytes(), report).map(|_| ());
+        crate::txt::export_guard::PRIMARY_RESIDUAL_DISABLED.set(false);
+        assert_eq!(result, Err(TxtError::NameResidual));
+    }
 }

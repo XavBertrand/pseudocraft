@@ -528,6 +528,22 @@ impl TxtSession {
                         start = entity.span.end;
                     }
                     output.push_str(&text[start..]);
+                    #[cfg(feature = "nominal-dictionary")]
+                    if let Some(super::lexical_components::ExportStaging::Nominal {
+                        plan, ..
+                    }) = &report.lexical_staging
+                    {
+                        let spans: Vec<_> = replacement_spans
+                            .iter()
+                            .map(|r| (r.source, r.output))
+                            .collect();
+                        super::export_guard::verify_residual_scan(
+                            text,
+                            &output,
+                            &spans,
+                            &plan.residual,
+                        )?;
+                    }
                     let matcher = if staged.reverse.is_empty() {
                         None
                     } else {

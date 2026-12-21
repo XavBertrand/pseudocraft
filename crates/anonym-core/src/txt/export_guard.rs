@@ -455,6 +455,10 @@ pub(super) fn verify_name_residual(
     replaced: &[Detection],
     keys: &BTreeMap<String, super::nominal_dictionary::Status>,
 ) -> Result<(), TxtError> {
+    #[cfg(test)]
+    if PRIMARY_RESIDUAL_DISABLED.get() {
+        return Ok(());
+    }
     let occurrences = super::nominal_dictionary::find(text, keys, &[])?;
     if occurrences
         .iter()
@@ -464,6 +468,79 @@ pub(super) fn verify_name_residual(
         return Err(TxtError::NameResidual);
     }
     Ok(())
+}
+
+// Lets a test prove that the second control stands on its own.
+#[cfg(all(test, feature = "nominal-dictionary"))]
+std::thread_local! {
+    pub(super) static PRIMARY_RESIDUAL_DISABLED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Second, independent control of the same rule. It reads the emitted text
+/// word by word and shares neither the matcher, the tokens nor the folding of
+/// the replacement finder. A key found inside a replacement counts only when
+/// the replaced source already held that word, that is, when it was kept.
+#[cfg(feature = "nominal-dictionary")]
+pub(super) fn verify_residual_scan(
+    source: &str,
+    output: &str,
+    replacements: &[(ByteSpan, ByteSpan)],
+    keys: &BTreeMap<String, super::nominal_dictionary::Status>,
+) -> Result<(), TxtError> {
+    for (at, word) in scanned_words(output) {
+        let folded = casefold(word);
+        let lowercase = !word.chars().next().is_some_and(char::is_uppercase);
+        if !keys.contains_key(&folded)
+            || (lowercase && super::nominal_dictionary::lexicon::is_common_word(&folded))
+        {
+            continue;
+        }
+        let introduced = replacements.iter().any(|&(before, after)| {
+            after.start <= at
+                && at + word.len() <= after.end
+                && !scanned_words(&source[before.start..before.end])
+                    .any(|(_, kept)| casefold(kept) == folded)
+        });
+        if !introduced {
+            return Err(TxtError::NameResidual);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "nominal-dictionary")]
+fn casefold(word: &str) -> String {
+    unicode_normalization_alignments::UnicodeNormalization::nfc(word)
+        .map(|(c, _)| if c == '’' { '\'' } else { c })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Runs of letters, digits and apostrophes, elisions removed. Hyphens separate.
+/// A word with a trailing apostrophe part also yields its head, as in "X's".
+#[cfg(feature = "nominal-dictionary")]
+fn scanned_words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    const ELIDED: [&str; 8] = [
+        "d", "l", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu",
+    ];
+    let apostrophe = |c: char| c == '\'' || c == '’';
+    text.split(move |c: char| {
+        !(c.is_alphanumeric() || is_combining_mark(c) || c == '_' || apostrophe(c))
+    })
+    .flat_map(move |run| {
+        let mut word = run.trim_matches(apostrophe);
+        while let Some((head, tail)) = word.split_once(apostrophe) {
+            if !ELIDED.contains(&casefold(head).as_str()) {
+                break;
+            }
+            word = tail.trim_start_matches(apostrophe);
+        }
+        let head = word.split_once(apostrophe).map(|(head, _)| head);
+        std::iter::once(word).chain(head)
+    })
+    .filter(|word| !word.is_empty())
+    .map(move |word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
 }
 
 #[cfg(test)]
@@ -476,6 +553,39 @@ mod tests {
             start,
             end: start + surface.len(),
         }
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    #[test]
+    fn the_word_scan_reads_elisions_compounds_case_and_kept_parts() {
+        use crate::txt::nominal_dictionary::Status;
+        let keys: BTreeMap<String, Status> = ["xyzor", "rose"]
+            .map(|k| (k.to_owned(), Status::Auto))
+            .into();
+        let scan = |text: &str| verify_residual_scan(text, text, &[], &keys);
+        for text in [
+            "d'Xyzor",
+            "qu’XYZOR",
+            "Jean-Xyzor",
+            "Xyzor's",
+            "voici xyzor.",
+            "Mme Rose",
+        ] {
+            assert_eq!(scan(text), Err(TxtError::NameResidual), "{text}");
+        }
+        for text in ["une rose", "O'Xyzor", "Xyzorine", "Xyzor_2"] {
+            assert_eq!(scan(text), Ok(()), "{text}");
+        }
+        // A pseudonym spelled like a key is introduced; a kept part is not.
+        let span = |text: &str| ByteSpan {
+            start: 0,
+            end: text.len(),
+        };
+        let check = |source: &str, output: &str| {
+            verify_residual_scan(source, output, &[(span(source), span(output))], &keys)
+        };
+        assert_eq!(check("Zorv", "Xyzor"), Ok(()));
+        assert_eq!(check("Zorv-Xyzor", "Qa-Xyzor"), Err(TxtError::NameResidual));
     }
 
     #[test]
