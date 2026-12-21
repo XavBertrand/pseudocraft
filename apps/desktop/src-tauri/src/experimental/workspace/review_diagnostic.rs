@@ -176,6 +176,16 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
     }
 }
 
+/// Counts only. In particular, lexical keys, text and spans never enter the
+/// shareable diagnostic, and automatic rows are plans, not verified exports.
+#[derive(Serialize)]
+struct HybridLexicalCounts {
+    planned_automatic_occurrences: usize,
+    propagated_automatic_occurrences: usize,
+    pending_groups: usize,
+    pending_occurrences: usize,
+}
+
 #[derive(Serialize)]
 struct Summary<'a> {
     schema: u8,
@@ -184,6 +194,8 @@ struct Summary<'a> {
     engine_package_version: &'static str,
     identity_engine_revision: &'static str,
     nominal_workload: anonym_core::txt::NominalSummary,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hybrid_lexical: Option<HybridLexicalCounts>,
     initial_no_group_reasons: Option<BTreeMap<&'static str, usize>>,
     review_counts: aggregate::ReviewCounts<'a>,
     preview_guard_additions_count: Option<usize>,
@@ -209,6 +221,7 @@ fn summary<'a>(
     source: &str,
     preview_guard_additions_count: Option<usize>,
     evidence_status: EvidenceStatus,
+    hybrid_lexical: Option<HybridLexicalCounts>,
 ) -> Summary<'a> {
     let mut counts = BTreeMap::<_, BTreeMap<_, usize>>::new();
     let mut meanings = BTreeMap::new();
@@ -224,12 +237,7 @@ fn summary<'a>(
     }
     let members: BTreeSet<_> = groups
         .iter()
-        .flat_map(|group| {
-            group
-                .members
-                .iter()
-                .map(|member| member.span)
-        })
+        .flat_map(|group| group.members.iter().map(|member| member.span))
         .collect();
     Summary {
         schema: 2,
@@ -239,9 +247,15 @@ fn summary<'a>(
         engine_package_version: env!("CARGO_PKG_VERSION"),
         identity_engine_revision: "c11_documentary_v4_experimental",
         nominal_workload: report.nominal_summary(source),
-        initial_no_group_reasons: anonym_core::txt::nemo_exact_group_research::exact_group_entry_census(
-            source, report, plan, &members,
-        ).ok(),
+        initial_no_group_reasons: if hybrid_lexical.is_some() {
+            None
+        } else {
+            anonym_core::txt::nemo_exact_group_research::exact_group_entry_census(
+                source, report, plan, &members,
+            )
+            .ok()
+        },
+        hybrid_lexical,
         review_counts: aggregate::counts(report, plan, queries, groups),
         preview_guard_additions_count,
         product_semantic_meanings: (evidence_status.product_and_automatic_family_proofs
@@ -281,12 +295,42 @@ impl Workspace {
         {
             return Err(Error::OperationUnavailable);
         }
-        let groups = grouped_review(&operation.draft, &operation.plan)?;
+        // The sealed hybrid draft contains all source observations. The standard
+        // review plan instead indexes its filtered projection. A legacy group
+        // builder must never pair one with the other.
+        let (report, groups) = match &operation.hybrid_display_report {
+            Some(projected) => (projected, Vec::new()),
+            None => (report, grouped_review(&operation.draft, &operation.plan)?),
+        };
+        #[cfg(feature = "lexical-temporal-hybrid")]
+        let hybrid_lexical = if operation.draft.is_hybrid() {
+            let (plan, _) = operation.draft.hybrid_lexical_plan()?;
+            Some(HybridLexicalCounts {
+                planned_automatic_occurrences: plan.occurrences.len(),
+                propagated_automatic_occurrences: plan
+                    .occurrences
+                    .iter()
+                    .filter(|row| row.propagated)
+                    .count(),
+                pending_groups: plan.review_scopes.len(),
+                pending_occurrences: plan.residual.len(),
+            })
+        } else {
+            None
+        };
+        #[cfg(not(feature = "lexical-temporal-hybrid"))]
+        let hybrid_lexical = None;
         let queries =
             serde_json::from_str::<Vec<String>>(QUERY_LABELS).map_err(|_| Error::Integrity)?;
         if advanced {
-            return serde_json::to_vec_pretty(&detail::detail(operation, &queries, &groups))
-                .map_err(|_| Error::Integrity);
+            return serde_json::to_vec_pretty(&detail::detail(
+                operation,
+                report,
+                &queries,
+                &groups,
+                hybrid_lexical.as_ref(),
+            ))
+            .map_err(|_| Error::Integrity);
         }
         let result = summary(
             report,
@@ -299,6 +343,7 @@ impl Workspace {
                 .as_ref()
                 .map(|draft| draft.report().guard_additions().1),
             evidence_status(operation),
+            hybrid_lexical,
         );
         #[cfg(feature = "s2-portable")]
         let result = Summary {

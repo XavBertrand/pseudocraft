@@ -1,6 +1,6 @@
 //! Allowlisted stage trace. In particular, never serialize an entire native observation,
 //! group/member, review proposal, or processing result.
-use super::{disposition_key, label_key};
+use super::{HybridLexicalCounts, disposition_key, label_key};
 use crate::experimental::workspace::{GroupedReview, ReviewOperation};
 use anonym_core::txt::{
     ByteSpan, DetectionReport, DetectionSource, MappingEdit, MappingTarget, ReviewDecision,
@@ -294,10 +294,11 @@ fn c11_rows(operation: &ReviewOperation, spans: &mut Spans) -> Option<Value> {
 
 pub(super) fn detail(
     operation: &ReviewOperation,
+    report: &DetectionReport,
     queries: &[String],
     groups: &[GroupedReview],
+    hybrid_lexical: Option<&HybridLexicalCounts>,
 ) -> Value {
-    let report = operation.draft.report();
     let mut spans = Spans::default();
     // Initial geometry goes first so IDs are stable when later approval data is added.
     let product = report.nemo_product_observations();
@@ -500,7 +501,7 @@ pub(super) fn detail(
     let evidence_status = super::evidence_status(operation);
     let known_product = evidence_status.product_and_automatic_family_proofs
         == anonym_core::txt::ReviewEvidenceAvailability::Complete;
-    json!({
+    let mut trace = json!({
         "schema": 3,
         "evidence_status": evidence_status,
         "kind": "advanced_local_review_trace",
@@ -529,7 +530,11 @@ pub(super) fn detail(
         },
         "not_recorded": ["untraced_reconstruction_branches", "all_automatic_resolver_proofs",
             "publication_or_restoration_success", "user_gestures"]
-    })
+    });
+    if let Some(counts) = hybrid_lexical {
+        trace["hybrid_lexical"] = json!(counts);
+    }
+    trace
 }
 
 #[cfg(test)]

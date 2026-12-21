@@ -2298,7 +2298,9 @@ fn desktop_opens_hybrid_review_without_a_legacy_snapshot() {
                 llm_enabled: false,
                 evidence: Default::default(),
                 entities: vec![NemoEntity {
-                    start,
+                    // This native span includes the title. The legacy report
+                    // keeps a nominal review row; the hybrid plan does not.
+                    start: 0,
                     end,
                     label: "person_name".into(),
                     score: Some(0.91),
@@ -2333,7 +2335,9 @@ fn desktop_opens_hybrid_review_without_a_legacy_snapshot() {
         Err(anonym_core::txt::TxtError::StaleReport)
     ));
 
+    let unprojected_reviews = draft.report().identifier_reviews().len();
     let opened = workspace.begin(&selection, revision, draft).unwrap();
+    assert!(unprojected_reviews > opened.identifier_reviews.len());
     let refreshed = workspace
         .review(&selection, Some(&opened.token))
         .unwrap()
@@ -2354,11 +2358,48 @@ fn desktop_opens_hybrid_review_without_a_legacy_snapshot() {
         Err(Error::ReviewPending)
     ));
     assert!(!root.path().join("unsafe.txt").exists());
+    let verify_diagnostics = |workspace: &Workspace, approved: bool| {
+        for advanced in [false, true] {
+            let bytes = workspace
+                .review_diagnostic(&selection, &opened.token, advanced)
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let serialized = String::from_utf8(bytes.clone()).unwrap();
+            assert!(!serialized.contains(NAME));
+            assert!(!serialized.contains("premier@bureau.invalid"));
+            assert!(!serialized.contains("synthetic.txt"));
+            assert!(!serialized.contains("Solvaret"));
+            assert_eq!(json["hybrid_lexical"]["planned_automatic_occurrences"], 2);
+            assert_eq!(json["hybrid_lexical"]["pending_groups"], 0);
+            if advanced {
+                assert_eq!(json["initial_pending_total"], 0);
+                assert_eq!(json["initial_automatic_total"], 1);
+                assert_eq!(json["initial_automatic"][0]["category"], "email");
+                assert_eq!(!json["approved_preview"].is_null(), approved);
+            } else {
+                assert_eq!(json["rust_initial_review_rows"], 0);
+                assert_eq!(json["rust_initial_automatic_rows"], 1);
+                assert!(json.get("geometry").is_none());
+                assert!(json["initial_no_group_reasons"].is_null());
+            }
+            let path = root
+                .path()
+                .join(format!("diagnostic-{advanced}-{approved}.json"));
+            review_diagnostic::write_new(&path, &bytes).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(matches!(
+                review_diagnostic::write_new(&path, b"{}"),
+                Err(Error::DestinationOccupied)
+            ));
+        }
+    };
+    verify_diagnostics(&workspace, false);
     let approved = workspace
         .approve(&selection, &opened.token, ReviewEdits::default())
         .unwrap();
     assert!(!approved.text.contains(NAME));
     assert!(!approved.text.contains("premier@bureau.invalid"));
+    verify_diagnostics(&workspace, true);
     let exported = workspace
         .export(&selection, &opened.token, root.path(), "safe.txt")
         .unwrap();
