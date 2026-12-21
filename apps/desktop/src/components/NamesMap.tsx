@@ -8,7 +8,7 @@ const rank: Record<NameCandidate["reason"], number> = {
 
 export function sortCandidates(candidates: NameCandidate[]): NameCandidate[] {
   return [...candidates].sort((a, b) => rank[a.reason] - rank[b.reason]
-    || b.occurrences - a.occurrences || a.surface.localeCompare(b.surface));
+    || b.occurrences.length - a.occurrences.length || a.surface.localeCompare(b.surface));
 }
 
 const roles = {
@@ -57,7 +57,7 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
     return <tr key={entry.key} className={attached ? "names-attached" : undefined}>
       <td>{attached && <span aria-hidden="true">↳ </span>}{entry.original}{" → "}<strong>{entry.pseudonym}</strong></td>
       <td>{pick(roles[entry.role])}</td>
-      <td>{entry.occurrences}</td>
+      <td>{entry.occurrences.length}</td>
       <td>{entry.status === "ask"
         ? <span className="names-ask">{tr("À confirmer", "To confirm")}</span>
         : attached
@@ -110,7 +110,7 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
         return <li key={`${candidate.key}:${candidate.reason}`}>
           <strong>{candidate.surface}</strong>{" "}
           <span>{pick(reasons[candidate.reason])}{candidate.near !== undefined && ` (« ${label(candidate.near)} »)`}
-            {" · "}{tr(`${candidate.occurrences} occurrence(s)`, `${candidate.occurrences} occurrence(s)`)}</span>{" "}
+            {" · "}{candidate.occurrences.length} occurrence(s)</span>{" "}
           <button type="button" className="button" disabled={busy}
             onClick={() => decide({ action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>
           {bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}

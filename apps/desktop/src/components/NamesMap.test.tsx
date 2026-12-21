@@ -10,22 +10,24 @@ const reviewStringsAdd = reviewStrings.fr.add;
 
 afterEach(cleanup);
 const noop = () => undefined;
+/** The wire form: one range per written occurrence. */
+const spans = (count: number) => Array.from({ length: count }, (_, i) => ({ start: i * 10, end: i * 10 + 5 }));
 
 // Synthetic names only.
 const map: NameMap = {
   revision: "r1",
   names: [
-    { key: "armand", original: "Armand", pseudonym: "Lucien", role: "given", status: "auto", occurrences: 3, attachedAutomatically: false },
-    { key: "solvaret", original: "Solvaret", pseudonym: "Marbier", role: "surname", status: "auto", occurrences: 2, attachedAutomatically: false },
-    { key: "solvare", original: "Solvare", pseudonym: "Marbiere", role: "surname", status: "auto", occurrences: 1,
+    { key: "armand", original: "Armand", pseudonym: "Lucien", role: "given", status: "auto", occurrences: spans(3), attachedAutomatically: false },
+    { key: "solvaret", original: "Solvaret", pseudonym: "Marbier", role: "surname", status: "auto", occurrences: spans(2), attachedAutomatically: false },
+    { key: "solvare", original: "Solvare", pseudonym: "Marbiere", role: "surname", status: "auto", occurrences: spans(1),
       attachedTo: "solvaret", attachedAutomatically: true },
-    { key: "rose", original: "Rose", pseudonym: "Iris", role: "ambivalent", status: "ask", occurrences: 1, attachedAutomatically: false },
+    { key: "rose", original: "Rose", pseudonym: "Iris", role: "ambivalent", status: "ask", occurrences: spans(1), attachedAutomatically: false },
   ],
   candidates: [
-    { key: "brumelle", surface: "Brumelle", reason: "capitalized_unknown", occurrences: 9 },
-    { key: "armond", surface: "Armond", reason: "near_variant", near: "armand", occurrences: 1 },
-    { key: "vidal", surface: "Vidal", reason: "model_person_not_admitted", occurrences: 1 },
-    { key: "cormin", surface: "Cormin", reason: "capitalized_unknown", occurrences: 2 },
+    { key: "brumelle", surface: "Brumelle", reason: "capitalized_unknown", occurrences: spans(9) },
+    { key: "armond", surface: "Armond", reason: "near_variant", near: "armand", occurrences: spans(1) },
+    { key: "vidal", surface: "Vidal", reason: "model_person_not_admitted", occurrences: spans(1) },
+    { key: "cormin", surface: "Cormin", reason: "capitalized_unknown", occurrences: spans(2) },
   ],
 };
 
@@ -41,7 +43,7 @@ it("shows one row per component with form, previewed pseudonym, role, occurrence
   expect(within(rows[0]).getByText("Lucien").tagName).toBe("STRONG");
   expect(rows[0].textContent).toContain("Armand → Lucien");
   expect(rows[0].textContent).toContain("prénom");
-  expect(rows[0].textContent).toContain("3");
+  expect(rows[0].textContent).toContain("prénom3");
   expect(rows[1].textContent).toContain("nom");
   expect(rows[2].textContent).toContain("Rattaché automatiquement à « Solvaret »");
   expect(within(rows[2]).getByRole("button", { name: "Détacher" })).toBeTruthy();

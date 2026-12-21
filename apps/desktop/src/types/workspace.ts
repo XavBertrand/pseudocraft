@@ -213,7 +213,8 @@ export interface NameEntry {
   pseudonym: string;
   role: "given" | "surname" | "ambivalent";
   status: "auto" | "ask";
-  occurrences: number;
+  /** Where the name is written: UTF-8 byte ranges of the document body. */
+  occurrences: { start: number; end: number }[];
   attachedTo?: string;
   attachedAutomatically: boolean;
 }
@@ -223,7 +224,7 @@ export interface NameCandidate {
   surface: string;
   reason: "capitalized_unknown" | "model_person_not_admitted" | "near_variant";
   near?: string;
-  occurrences: number;
+  occurrences: { start: number; end: number }[];
 }
 
 export interface NameMap { names: NameEntry[]; candidates: NameCandidate[]; revision: string; }
