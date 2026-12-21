@@ -34,6 +34,20 @@ pub struct Report {
     pub restore_exact: Option<bool>,
 }
 
+/// A careful user: the most protective answer `resolve_review` accepts for each
+/// standard review. Only identities and organizations admit a neutral mask;
+/// every other category is replaced by its pseudonym.
+fn careful(standard: &DetectionReport) -> Vec<ReviewDecision> {
+    standard
+        .identifier_reviews()
+        .iter()
+        .map(|item| match item.category() {
+            Category::Person | Category::Organization => ReviewDecision::Mask,
+            _ => ReviewDecision::Substitute,
+        })
+        .collect()
+}
+
 fn refusal(step: &str, error: TxtError) -> String {
     format!("{step}:{error:?}")
 }
@@ -57,7 +71,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
     let protections: Vec<_> = (0..questions_nominal)
         .map(|scope| revision.protect(scope))
         .collect();
-    let decisions = vec![ReviewDecision::Mask; questions_other];
+    let decisions = careful(&standard);
     let automatic: Vec<ByteSpan> = plan
         .occurrences
         .iter()
@@ -123,7 +137,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         })
         .collect();
     let questions_other = plan.standard.identifier_reviews().len();
-    let other = vec![ReviewDecision::Mask; questions_other];
+    let other = careful(&plan.standard);
     let masked = plan
         .standard
         .entities
