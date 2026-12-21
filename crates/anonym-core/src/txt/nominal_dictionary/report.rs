@@ -8,10 +8,11 @@ use super::{
         lexical_components::{ExportStaging, export_state_seal, standard_unprepared},
     },
     admission::{Status, admit},
-    decisions::{Applied, Decision, resolve},
+    decisions::{Applied, Decision, KeyId, resolve},
     occurrences::{Occurrence, find},
     roles::{Role, roles},
     tokens,
+    variants,
 };
 use crate::txt::{rules, surface::name_hyphen};
 use serde::Serialize;
@@ -45,6 +46,8 @@ pub enum CandidateReason {
     /// A capitalized word outside every list, seen by neither model nor rule.
     Unlisted,
     ModelPersonNotAdmitted,
+    /// One edit away from another key, not attached to it.
+    NearVariant,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -63,6 +66,9 @@ pub struct PlanKey {
     pub origins: Vec<&'static str>,
     pub common_word: bool,
     pub listed_given_name: bool,
+    /// The key whose pseudonym this spelling shares.
+    pub attached_to: Option<KeyId>,
+    pub attached_automatically: bool,
 }
 
 /// The inspected plan. It holds document text: never log or persist it.
@@ -71,6 +77,8 @@ pub struct NominalPlan {
     pub revision: [u8; 32],
     pub keys: Vec<PlanKey>,
     pub candidates: Vec<Candidate>,
+    /// `(variant, base)` pairs the user may attach.
+    pub near_variants: Vec<(KeyId, KeyId)>,
     /// Occurrences replaced without any question.
     pub automatic: Vec<ByteSpan>,
     /// Occurrences waiting for an answer.
@@ -85,6 +93,9 @@ pub struct NominalPlan {
 }
 
 struct Computed {
+    attached: BTreeMap<String, String>,
+    automatic_attachments: BTreeSet<String>,
+    near: Vec<(String, String)>,
     origins: BTreeMap<String, BTreeSet<&'static str>>,
     statuses: BTreeMap<String, Status>,
     occurrences: Vec<Occurrence>,
@@ -248,6 +259,34 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
     }
     let roles = roles(text, &admission, &written);
 
+    let counts: BTreeMap<String, usize> = written
+        .iter()
+        .filter(|(k, _)| admission.keys.get(*k) != Some(&Status::Ask))
+        .map(|(k, spans)| (k.clone(), spans.len()))
+        .collect();
+    let families = variants::families(&counts);
+    let mut attached = families.automatic;
+    attached.retain(|variant, _| !applied.detached.contains(variant));
+    let mut automatic_attachments: BTreeSet<String> = attached.keys().cloned().collect();
+    for (variant, base) in &applied.attached {
+        let root = attached.get(base).unwrap_or(base).clone();
+        if root == *variant {
+            return Err(TxtError::InvalidSpan);
+        }
+        for other in attached.values_mut() {
+            if other == variant {
+                other.clone_from(&root);
+            }
+        }
+        attached.insert(variant.clone(), root);
+        automatic_attachments.remove(variant);
+    }
+    let near: Vec<_> = families
+        .near
+        .into_iter()
+        .filter(|(variant, base)| attached.get(variant) != Some(base))
+        .collect();
+
     // Nothing the model called a person disappears without a trace.
     let words = tokens::words(text);
     let mut candidates = BTreeMap::new();
@@ -271,6 +310,11 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
             }
         }
     }
+    for (variant, _) in &near {
+        if let Some(&span) = written.get(variant).and_then(|spans| spans.first()) {
+            candidates.insert(span, CandidateReason::NearVariant);
+        }
+    }
     let mut origins = BTreeMap::<String, BTreeSet<&'static str>>::new();
     for seed in &admission.seeds {
         for &word in &seed.words {
@@ -283,6 +327,9 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         }
     }
     Ok(Computed {
+        attached,
+        automatic_attachments,
+        near,
         origins,
         statuses: admission.keys,
         occurrences,
@@ -304,6 +351,14 @@ impl Computed {
                 .parts
                 .iter()
                 .any(|p| self.statuses.get(&p.key) == Some(&Status::Ask))
+    }
+
+    fn id(&self, key: &str) -> Option<KeyId> {
+        self.statuses
+            .keys()
+            .filter(|k| !k.chars().any(name_hyphen))
+            .position(|k| k == key)
+            .map(KeyId)
     }
 
     fn keys(&self) -> Vec<PlanKey> {
@@ -330,12 +385,14 @@ impl Computed {
                         .collect(),
                     common_word: super::lexicon::is_common_word(k),
                     listed_given_name: super::lexicon::female_share(k).is_some(),
+                    attached_to: self.attached.get(k).and_then(|root| self.id(root)),
+                    attached_automatically: self.automatic_attachments.contains(k),
                 }
             })
             .collect()
     }
 
-    fn staging(&self, applied: &Applied, decisions: &[Decision]) -> NominalStaging {
+    fn staging(&self, decisions: &[Decision]) -> NominalStaging {
         NominalStaging {
             slots: self
                 .occurrences
@@ -346,14 +403,14 @@ impl Computed {
                 })
                 .collect(),
             roles: self.roles.clone(),
-            attached: applied.attached.clone(),
+            attached: self.attached.clone(),
             residual: self.statuses.clone(),
             decisions: decisions.to_vec(),
         }
     }
 
     fn revision(&self, report: &DetectionReport) -> Result<[u8; 32], TxtError> {
-        staging_seal(report, &self.staging(&Applied::default(), &[]))
+        staging_seal(report, &self.staging(&[]))
     }
 }
 
@@ -390,6 +447,11 @@ pub fn inspect(
         revision: computed.revision(report)?,
         keys,
         candidates: computed.candidates.clone(),
+        near_variants: computed
+            .near
+            .iter()
+            .filter_map(|(v, b)| Some((computed.id(v)?, computed.id(b)?)))
+            .collect(),
         automatic: spans(false),
         pending: spans(true),
         standard,
@@ -465,7 +527,7 @@ pub fn prepare_export(
             return Err(TxtError::UnmaskedCritical);
         }
     }
-    let plan = computed.staging(&applied, decisions);
+    let plan = computed.staging(decisions);
     let state = staging_seal(&staged, &plan)?;
     staged.lexical_staging = Some(ExportStaging::Nominal {
         plan: std::sync::Arc::new(plan),

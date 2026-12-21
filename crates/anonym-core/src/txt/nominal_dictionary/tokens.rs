@@ -18,7 +18,7 @@ pub(super) fn key(surface: &str) -> String {
 }
 
 /// Only used to share a pseudonym base between accent variants of a key.
-pub(in crate::txt) fn accent_key(key: &str) -> String {
+pub(super) fn accent_key(key: &str) -> String {
     key.nfd()
         .filter_map(|(c, _)| (!is_combining_mark(c)).then_some(c))
         .collect()

@@ -3,18 +3,23 @@
 use super::{
     Category, Dictionary, FEMININE_NAMES, Key, MASCULINE_NAMES, PERSON_SURNAMES, TxtError,
     canonical,
-    lexical_assignments::{AMBIVALENT_NAMES, EPICENE, can_emit, generator_surface, matches_base},
+    lexical_assignments::{
+        AMBIVALENT_NAMES, EPICENE, LIGATURE_NAMES, can_emit, generator_surface, matches_base,
+    },
     random, style,
 };
 use crate::txt::{
     ByteSpan,
-    nominal_dictionary::{Gender, NominalStaging, Role, accent_key, bases, strip_accents},
+    nominal_dictionary::{
+        Gender, NominalStaging, Role, bases, derive, related, typographic_key,
+    },
     surface::{lexical_canonical, name_hyphen},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The pool of a role, then the one it falls back to when spent.
-fn reservoir(role: Role) -> [&'static [&'static str]; 2] {
+/// The pool of a role, its fallback when spent, then ligatured surnames, only
+/// reached by a family which needs one.
+fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
     let fallback: &[&str] = match role {
         Role::Ambivalent => PERSON_SURNAMES,
         _ => &[],
@@ -26,7 +31,7 @@ fn reservoir(role: Role) -> [&'static [&'static str]; 2] {
         Role::Surname => PERSON_SURNAMES,
         Role::Ambivalent => AMBIVALENT_NAMES,
     };
-    [pool, fallback]
+    [pool, fallback, LIGATURE_NAMES]
 }
 
 /// Bases already bound in this session, parts of bound compounds included.
@@ -64,35 +69,47 @@ fn allocate(
         .flat_map(|(_, parts)| parts.iter().map(|(_, key)| key))
         .collect();
     let free = |word: &str, used: &BTreeSet<String>| !original.contains(word) && !used.contains(word);
+    // A base key without an occurrence of its own still anchors its variants.
+    let mut wanted = BTreeSet::new();
+    for &key in &needed {
+        wanted.insert(key);
+        wanted.extend(plan.attached.get(key));
+    }
     let mut roles = BTreeMap::new();
-    for key in needed
-        .iter()
-        .map(|&key| plan.attached.get(key).unwrap_or(key))
-    {
-        if chosen.contains_key(key) {
+    for key in wanted {
+        if chosen.contains_key(key) && !plan.attached.values().any(|root| root == key) {
             continue;
         }
-        // A plain spelling met after its accented one keeps the same base.
+        // A spelling met after another of the session keeps its pseudonym.
         let sibling = chosen
             .iter()
-            .find(|(k, _)| *k != key && accent_key(k) == *key)
-            .map(|(_, base)| strip_accents(base))
-            .filter(|base| free(&canonical(base), &used));
+            .filter(|(k, _)| *k != key && typographic_key(k) == typographic_key(key))
+            .find_map(|(k, base)| derive(base, k, key))
+            .filter(|base| !chosen.contains_key(key) && free(&canonical(base), &used));
         if let Some(base) = sibling {
             used.insert(canonical(&base));
             chosen.insert(key.clone(), base);
-        } else {
-            let role = plan.roles.get(key).ok_or(TxtError::Integrity)?;
+        } else if let Some(role) = plan.roles.get(key) {
             roles.insert(key.clone(), *role);
+        } else {
+            return Err(TxtError::Integrity);
         }
     }
     let start = |key: &str| random(seed, Category::Person, key, 0) as usize;
-    let new = bases(&roles, reservoir, start, |word| free(word, &used))
-        .ok_or(TxtError::PseudonymExhausted)?;
+    let new = bases(&roles, &plan.attached, &chosen, reservoir, start, |word| {
+        free(word, &used)
+    })
+    .ok_or(TxtError::PseudonymExhausted)?;
     used.extend(new.values().map(|s| canonical(s)));
-    chosen.extend(new);
+    for (key, value) in new {
+        chosen.entry(key).or_insert(value);
+    }
+    // A user may attach unrelated names: they share a numbered base.
     for (variant, base) in &plan.attached {
-        if !needed.contains(variant) || dict.lexical_bases.contains_key(variant) {
+        if !needed.contains(variant)
+            || related(base, variant)
+            || dict.lexical_bases.contains_key(variant)
+        {
             continue;
         }
         let base = chosen.get(base).ok_or(TxtError::Integrity)?;

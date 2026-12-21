@@ -29,6 +29,17 @@ pub(super) const EPICENE: &[&str] = &[
     "Céleste",
 ];
 
+/// Surnames spelled with a ligature, so that a spelling without it can differ.
+#[cfg(feature = "nominal-dictionary")]
+pub(super) const LIGATURE_NAMES: &[&str] = &[
+    "Lebœuf",
+    "Cœuret",
+    "Bœglin",
+    "Belœil",
+    "Mainsœur",
+    "Lebœuvre",
+];
+
 /// Names borne both as given names and as surnames, for a nominal dictionary key
 /// whose role the document leaves open. The historical mixed and epicene pools
 /// keep serving the lexical component profiles unchanged.

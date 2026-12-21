@@ -15,6 +15,8 @@ pub enum NameDecision {
     AddName { span: ByteSpan },
     /// Another spelling of `base`: same pseudonym base, its own rendering.
     Attach { variant: KeyId, base: KeyId },
+    /// Gives an attached spelling a pseudonym of its own.
+    Detach { key: KeyId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -29,6 +31,7 @@ pub(super) struct Applied {
     pub rejected: BTreeSet<String>,
     pub added: Vec<ByteSpan>,
     pub attached: BTreeMap<String, String>,
+    pub detached: BTreeSet<String>,
 }
 
 /// A stale revision is `StaleReport`; an unknown key, a second decision on the
@@ -64,6 +67,10 @@ pub(super) fn resolve(
                     .attached
                     .insert(key(variant)?.to_owned(), key(base)?.to_owned());
                 variant != base && subjects.insert(variant)
+            }
+            NameDecision::Detach { key: id } => {
+                applied.detached.insert(key(id)?.to_owned());
+                subjects.insert(id)
             }
         };
         if !fresh {

@@ -330,19 +330,81 @@ fn stale_unknown_and_repeated_decisions_are_refused() {
 }
 
 #[test]
-fn an_attached_spelling_keeps_the_base_with_its_own_rendering() {
+fn rare_typos_share_the_base_with_the_same_difference() {
     let mut run = Run::new(
-        "M. Daubrel signe. M. Daubrell paie.",
-        &[("person", "Daubrel"), ("person", "Daubrell")],
+        "M. Varnel signe. M. Varnel paie. M. Varnel part. M. Varnell note. M. Varnl date.",
+        &[("person", "Varnel")],
     );
     let plan = run.plan();
+    let base = run.key(&plan, "varnel");
+    for typo in ["varnell", "varnl"] {
+        let key = &plan.keys[run.key(&plan, typo).0];
+        assert!(key.attached_automatically && key.attached_to == Some(base), "{typo}");
+    }
+    let output = run.export(&[]).unwrap();
+    let root = between(&output, "M. ", " signe");
+    let doubled = between(&output, "part. M. ", " note");
+    let missing = between(&output, "note. M. ", " date");
+    assert_eq!(doubled.chars().count(), root.chars().count() + 1, "{doubled}");
+    assert_eq!(missing.chars().count(), root.chars().count() - 1, "{missing}");
+}
+
+#[test]
+fn a_ligature_spelling_is_attached_and_restores_exactly() {
+    let mut run = Run::new(
+        "M. Schœnberg signe. M. Schoenberg paie.",
+        &[("person", "Schœnberg"), ("person", "Schoenberg")],
+    );
+    let output = run.export(&[]).unwrap();
+    let ligature = between(&output, "M. ", " signe");
+    let plain = between(&output, "signe. M. ", " paie");
+    assert!(ligature.contains('œ'), "{ligature}");
+    assert_eq!(plain, ligature.replace('œ', "oe"));
+}
+
+#[test]
+fn an_attached_spelling_can_be_detached_and_a_candidate_attached() {
+    let text = "M. Daubrel signe. M. Daubrell paie.";
+    let seen: Seen = &[("person", "Daubrel"), ("person", "Daubrell")];
+    let mut run = Run::new(text, seen);
+    let plan = run.plan();
     let (base, variant) = (run.key(&plan, "Daubrel"), run.key(&plan, "Daubrell"));
+    // Equal counts: proposed, not applied.
+    assert_eq!(plan.keys[variant.0].attached_to, None);
+    assert_eq!(plan.near_variants.len(), 1);
+    assert!(
+        plan.candidates
+            .iter()
+            .any(|c| c.reason == CandidateReason::NearVariant)
+    );
     let output = run
         .export(&[NameDecision::Attach { variant, base }])
         .unwrap();
     let first = between(&output, "M. ", " signe");
     let second = between(&output, "signe. M. ", " paie");
-    assert_eq!(second, format!("{first}-2"));
+    assert!(second.starts_with(first) && second.len() == first.len() + 1);
+
+    let mut run = Run::new(
+        "M. Hervé signe. M. Herve paie.",
+        &[("person", "Hervé"), ("person", "Herve")],
+    );
+    let plan = run.plan();
+    let key = run.key(&plan, "herve");
+    assert!(plan.keys[key.0].attached_automatically);
+    run.export(&[NameDecision::Detach { key }]).unwrap();
+
+    // Unrelated names attached by hand share a numbered base.
+    let mut run = Run::new(
+        "M. Daubrel signe. M. Zorvik paie.",
+        &[("person", "Daubrel"), ("person", "Zorvik")],
+    );
+    let plan = run.plan();
+    let (base, variant) = (run.key(&plan, "Daubrel"), run.key(&plan, "Zorvik"));
+    let output = run
+        .export(&[NameDecision::Attach { variant, base }])
+        .unwrap();
+    let first = between(&output, "M. ", " signe");
+    assert_eq!(between(&output, "signe. M. ", " paie"), format!("{first}-2"));
 }
 
 #[test]

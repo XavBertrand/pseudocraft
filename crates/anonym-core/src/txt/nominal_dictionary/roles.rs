@@ -4,7 +4,8 @@ use super::{
     super::ByteSpan,
     admission::Admission,
     lexicon,
-    tokens::{self, accent_key, key},
+    tokens::{self, key},
+    variants::{derive, related, typographic_key},
 };
 use crate::txt::surface::lexical_canonical;
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,63 +125,94 @@ pub(super) fn roles(
         .collect()
 }
 
-/// The pseudonym base of every new key. Accent variants of one spelling share a
-/// base and render it with and without its accents. `reservoir` lists the pools
-/// of a role, the second one used once the first is spent, `start` seeds the walk through it, and `free` accepts a base whose
-/// canonical form collides with nothing.
+/// The pseudonym base of every new key. Keys attached to a root share its base
+/// and render it with their own difference. `known` holds the bases already
+/// bound, `reservoir` lists the pools of a role, used in order, `start` seeds
+/// the walk through them, and `free` accepts a base whose canonical form
+/// collides with nothing. A variant no base can render gets its own.
 pub(in crate::txt) fn bases(
     roles: &BTreeMap<String, Role>,
-    reservoir: impl Fn(Role) -> [&'static [&'static str]; 2],
+    attached: &BTreeMap<String, String>,
+    known: &BTreeMap<String, String>,
+    reservoir: impl Fn(Role) -> [&'static [&'static str]; 3],
     start: impl Fn(&str) -> usize,
     free: impl Fn(&str) -> bool,
 ) -> Option<BTreeMap<String, String>> {
-    let mut groups = BTreeMap::<String, Vec<&String>>::new();
+    let mut families = BTreeMap::<&str, Vec<&String>>::new();
     for k in roles.keys() {
-        groups.entry(accent_key(k)).or_default().push(k);
+        let root = attached.get(k).filter(|root| related(root, k));
+        let members = families.entry(root.unwrap_or(k)).or_default();
+        if root.is_some() {
+            members.push(k);
+        }
     }
     let mut taken = BTreeSet::new();
-    let mut bases = BTreeMap::new();
-    for (plain, mut members) in groups {
-        let role = roles[members[0]];
-        let seed = start(&plain);
-        let walk = || {
-            reservoir(role).into_iter().flat_map(|pool| {
-                let from = seed % pool.len().max(1);
-                (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
-            })
-        };
-        let open = |base: &str, taken: &BTreeSet<String>| {
-            let canonical = lexical_canonical(base);
-            !taken.contains(&canonical) && free(&canonical)
-        };
-        // One accented and one plain spelling can share a base reversibly.
-        let accented = members.iter().position(|&k| *k != plain);
-        let bare = members.iter().position(|&k| *k == plain);
-        if let (Some(accented), Some(bare)) = (accented, bare) {
-            let shared = walk().find(|base| {
-                let stripped = strip_accents(base);
-                stripped != *base && open(base, &taken) && open(&stripped, &taken)
-            });
-            if let Some(base) = shared {
-                let (accented, bare) = (members[accented], members[bare]);
-                for (k, value) in [(accented, base.to_owned()), (bare, strip_accents(base))] {
-                    taken.insert(lexical_canonical(&value));
-                    bases.insert(k.clone(), value);
+    let mut chosen = BTreeMap::new();
+    let mut alone = Vec::new();
+    let open = |base: &str, taken: &BTreeSet<String>| {
+        let canonical = lexical_canonical(base);
+        !taken.contains(&canonical) && free(&canonical)
+    };
+    let walk = |key: &str, role: Role| {
+        let seed = start(&typographic_key(key));
+        reservoir(role).into_iter().flat_map(move |pool| {
+            let from = seed % pool.len().max(1);
+            (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
+        })
+    };
+    for (root, mut members) in families {
+        if let Some(base) = known.get(root) {
+            for k in members.into_iter().filter(|&k| !known.contains_key(k)) {
+                match derive(base, root, k).filter(|value| open(value, &taken)) {
+                    Some(value) => {
+                        taken.insert(lexical_canonical(&value));
+                        chosen.insert(k.clone(), value);
+                    }
+                    None => alone.push(k),
                 }
-                members.retain(|&k| k != accented && k != bare);
+            }
+            continue;
+        }
+        // A root bound in no document but listed as a variant only.
+        let Some(&role) = roles.get(root) else {
+            alone.extend(members);
+            continue;
+        };
+        loop {
+            let found = walk(root, role).find_map(|base| {
+                let mut values = vec![base.to_owned()];
+                for k in &members {
+                    values.push(derive(base, root, k)?);
+                }
+                let distinct: BTreeSet<_> =
+                    values.iter().map(|v| lexical_canonical(v)).collect();
+                (distinct.len() == values.len() && values.iter().all(|v| open(v, &taken)))
+                    .then_some(values)
+            });
+            match found {
+                Some(values) => {
+                    let keys = std::iter::once(root).chain(members.iter().map(|k| k.as_str()));
+                    for (k, value) in keys.zip(values) {
+                        taken.insert(lexical_canonical(&value));
+                        chosen.insert(k.to_owned(), value);
+                    }
+                    break;
+                }
+                // Give up sharing for one spelling at a time.
+                None => alone.push(members.pop()?),
             }
         }
-        for k in members {
-            let base = walk().find(|base| open(base, &taken))?;
-            taken.insert(lexical_canonical(base));
-            bases.insert(k.clone(), base.to_owned());
-        }
     }
-    Some(bases)
+    for k in alone {
+        let base = walk(k, roles[k]).find(|base| open(base, &taken))?;
+        taken.insert(lexical_canonical(base));
+        chosen.insert(k.clone(), base.to_owned());
+    }
+    Some(chosen)
 }
 
 /// The same name without its diacritics, case kept.
-pub(in crate::txt) fn strip_accents(name: &str) -> String {
+pub(super) fn strip_accents(name: &str) -> String {
     use unicode_normalization_alignments::{UnicodeNormalization, char::is_combining_mark};
     name.nfd()
         .filter_map(|(c, _)| (!is_combining_mark(c)).then_some(c))
@@ -225,17 +257,24 @@ mod tests {
     }
 
     #[test]
-    fn accent_variants_share_a_base_with_distinct_renderings() {
+    fn a_family_takes_a_base_able_to_render_every_spelling() {
         const POOL: &[&str] = &["Martin", "Gérard", "Benoît"];
         let roles: BTreeMap<_, _> = [("hervé", Role::Ambivalent), ("herve", Role::Ambivalent)]
             .map(|(k, r)| (k.to_owned(), r))
             .into();
-        let chosen = bases(&roles, |_| [POOL, &[]], |_| 0, |_| true).unwrap();
-        assert_eq!(chosen["hervé"], "Gérard");
-        assert_eq!(chosen["herve"], "Gerard");
+        let attached: BTreeMap<_, _> = [("herve".to_owned(), "hervé".to_owned())].into();
+        let choose = |free: fn(&str) -> bool| {
+            let none = BTreeMap::new();
+            bases(&roles, &attached, &none, |_| [POOL, &[], &[]], |_| 0, free)
+        };
+        let chosen = choose(|_| true).unwrap();
+        assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Gérard", "Gerard"));
         // A collision of either spelling moves both to another base.
-        let chosen = bases(&roles, |_| [POOL, &[]], |_| 0, |word| word != "gerard").unwrap();
+        let chosen = choose(|word| word != "gerard").unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Benoît", "Benoit"));
-        assert!(bases(&roles, |_| [POOL, &[]], |_| 0, |_| false).is_none());
+        // No base renders both: the variant gets its own, nothing blocks.
+        let chosen = choose(|word| word != "gerard" && word != "benoit").unwrap();
+        assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Martin", "Gérard"));
+        assert!(choose(|_| false).is_none());
     }
 }
