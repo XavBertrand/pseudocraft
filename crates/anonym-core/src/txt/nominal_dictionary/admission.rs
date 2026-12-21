@@ -1,0 +1,249 @@
+//! Which seeded keys become dictionary entries, which need one question, and
+//! which capitalized words are only reported.
+use super::{
+    super::ByteSpan,
+    lexicon,
+    seeds::{self, Seed, SeedSource},
+    tokens::{self, key, upper_initial},
+};
+use crate::inference::nominal_evidence::NominalEvidence;
+use crate::txt::{TxtError, identity::name_component};
+use std::collections::{BTreeMap, BTreeSet};
+
+const ADJACENCY_ROUNDS: usize = 3;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Status {
+    /// Replaced everywhere, lowercase included.
+    Auto,
+    /// A common word proven to be a name here: capitalized occurrences only.
+    AutoHomograph,
+    /// A common word only the model proposes: one question, pending by default.
+    Ask,
+}
+
+#[derive(Debug)]
+pub(super) struct Admission {
+    pub keys: BTreeMap<String, Status>,
+    /// Model-proposed keys refused by the lists.
+    pub filtered: BTreeSet<String>,
+    pub seeds: Vec<Seed>,
+    /// Capitalized words outside every list and seed, shown as possible misses.
+    pub candidates: Vec<ByteSpan>,
+}
+
+/// A word and, for a hyphen compound, each of its parts.
+fn entries(text: &str, word: ByteSpan) -> impl Iterator<Item = ByteSpan> {
+    std::iter::once(word).chain(tokens::parts(text, word))
+}
+
+fn word_key(text: &str, word: ByteSpan) -> String {
+    key(&text[word.start..word.end])
+}
+
+fn refused(key: &str) -> bool {
+    lexicon::is_civil_title(key)
+        || lexicon::is_particle(key)
+        || lexicon::is_legal_stopword(key)
+        || key.chars().filter(|c| c.is_alphabetic()).count() < 2
+        || !name_component(key)
+}
+
+fn classify(
+    text: &str,
+    seeds: &[Seed],
+    written: &BTreeSet<String>,
+) -> (BTreeMap<String, Status>, BTreeSet<String>) {
+    let mut proposed = BTreeMap::<String, (bool, bool)>::new();
+    for seed in seeds {
+        for &word in &seed.words {
+            for entry in entries(text, word) {
+                let (proven, modelled) = proposed.entry(word_key(text, entry)).or_default();
+                *proven |= seed.deterministic();
+                *modelled |= seed.source == SeedSource::Model;
+            }
+        }
+    }
+    let mut keys = BTreeMap::new();
+    let mut filtered = BTreeSet::new();
+    for (key, (proven, modelled)) in proposed {
+        if refused(&key) || !written.contains(&key) {
+            if modelled {
+                filtered.insert(key);
+            }
+            continue;
+        }
+        let status = match (lexicon::is_common_word(&key), proven) {
+            (false, _) => Status::Auto,
+            (true, true) => Status::AutoHomograph,
+            (true, false) => Status::Ask,
+        };
+        keys.insert(key, status);
+    }
+    (keys, filtered)
+}
+
+/// New names written right against an admitted one.
+fn adjacent(text: &str, words: &[ByteSpan], keys: &BTreeMap<String, Status>) -> Vec<Seed> {
+    let capital = |i: usize| upper_initial(&text[words[i].start..words[i].end]);
+    let known = |i: usize| {
+        capital(i)
+            && entries(text, words[i]).any(|entry| {
+                matches!(
+                    keys.get(&word_key(text, entry)),
+                    Some(Status::Auto | Status::AutoHomograph)
+                )
+            })
+    };
+    let fresh = |i: usize| {
+        let key = word_key(text, words[i]);
+        capital(i)
+            && !known(i)
+            && !keys.contains_key(&key)
+            && !refused(&key)
+            && !lexicon::is_common_word(&key)
+            && tokens::title_end(text, words[i]).is_none()
+    };
+    let touching = |left: usize| {
+        tokens::only_horizontal(&text[words[left].end..words[left + 1].start])
+    };
+    let mut seeds = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        // The maximal written chain of admitted and new names.
+        let mut end = i;
+        let (mut anchored, mut new) = (false, false);
+        while end < words.len() && (end == i || touching(end - 1)) && (known(end) || fresh(end)) {
+            anchored |= known(end);
+            new |= fresh(end);
+            end += 1;
+        }
+        if anchored && new {
+            seeds.push(Seed {
+                words: words[i..end].to_vec(),
+                source: SeedSource::Adjacent,
+            });
+        }
+        i = end.max(i + 1);
+    }
+    seeds
+}
+
+fn sentence_initial(text: &str, at: usize) -> bool {
+    text[..at]
+        .trim_end_matches(|c: char| {
+            (c.is_whitespace() && c != '\n') || matches!(c, '"' | '«' | '(' | '-' | '•')
+        })
+        .chars()
+        .next_back()
+        .is_none_or(|c| matches!(c, '.' | '!' | '?' | ':' | '\n' | '\t'))
+}
+
+pub(super) fn admit(text: &str, evidence: &NominalEvidence) -> Result<Admission, TxtError> {
+    let words = tokens::words(text);
+    let written: BTreeSet<String> = words
+        .iter()
+        .flat_map(|&word| entries(text, word))
+        .filter(|entry| upper_initial(&text[entry.start..entry.end]))
+        .map(|entry| word_key(text, entry))
+        .collect();
+    let mut seeds = seeds::model(text, &words, evidence)?;
+    seeds.extend(seeds::deterministic(text, &words));
+    let (mut keys, mut filtered) = classify(text, &seeds, &written);
+    for _ in 0..ADJACENCY_ROUNDS {
+        let found = adjacent(text, &words, &keys);
+        if found.is_empty() {
+            break;
+        }
+        seeds.extend(found);
+        (keys, filtered) = classify(text, &seeds, &written);
+    }
+    let candidates = words
+        .iter()
+        .copied()
+        .filter(|&word| {
+            let surface = &text[word.start..word.end];
+            let key = key(surface);
+            upper_initial(surface)
+                && !sentence_initial(text, word.start)
+                && !refused(&key)
+                && !lexicon::is_common_word(&key)
+                && entries(text, word).all(|e| !keys.contains_key(&word_key(text, e)))
+        })
+        .collect();
+    Ok(Admission {
+        keys,
+        filtered,
+        seeds,
+        candidates,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::seeds::tests::evidence, *};
+
+    fn status(admission: &Admission, surface: &str) -> Option<Status> {
+        admission.keys.get(&key(surface)).copied()
+    }
+
+    #[test]
+    fn a_common_word_is_replaced_only_with_proof_and_asked_otherwise() {
+        let text = "Mme Rose est là. La rose fane. Elle voit Pierre.";
+        let seen = evidence(text, &[("Rose", 0.9), ("Pierre", 0.9)]);
+        let admission = admit(text, &seen).unwrap();
+        assert_eq!(status(&admission, "Rose"), Some(Status::AutoHomograph));
+        assert_eq!(status(&admission, "Pierre"), Some(Status::Ask));
+    }
+
+    #[test]
+    fn titles_particles_and_legal_words_never_become_keys() {
+        let text = "Monsieur DE Xyzor saisit la Cour. De plus, le Conseil cite la Pièce du père.";
+        let seen = evidence(
+            text,
+            &[
+                ("Monsieur DE Xyzor", 0.9),
+                ("Cour", 0.9),
+                ("Conseil", 0.9),
+                ("De plus", 0.9),
+                ("père", 0.9),
+            ],
+        );
+        let admission = admit(text, &seen).unwrap();
+        assert_eq!(
+            admission.keys.keys().collect::<Vec<_>>(),
+            [&key("Xyzor")]
+        );
+        assert!(admission.filtered.contains("cour"));
+        assert!(admission.filtered.contains("père"));
+        assert!(!admission.keys.contains_key("de"));
+    }
+
+    #[test]
+    fn adjacency_adds_the_neighbour_of_an_admitted_name() {
+        let text = "Vu par Pauline Xyzor. Puis XYZOR Qorvex signe, avec Zentil.";
+        let seen = evidence(text, &[("Pauline", 0.9)]);
+        let admission = admit(text, &seen).unwrap();
+        for name in ["Pauline", "Xyzor", "Qorvex"] {
+            assert_eq!(status(&admission, name), Some(Status::Auto), "{name}");
+        }
+        assert_eq!(status(&admission, "Zentil"), None);
+        assert_eq!(
+            admission
+                .candidates
+                .iter()
+                .map(|s| &text[s.start..s.end])
+                .collect::<Vec<_>>(),
+            ["Zentil"]
+        );
+    }
+
+    #[test]
+    fn a_compound_proposes_itself_and_its_parts() {
+        let text = "Mme Zyra-Qorvex écrit.";
+        let admission = admit(text, &NominalEvidence::default()).unwrap();
+        for name in ["Zyra-Qorvex", "Zyra", "Qorvex"] {
+            assert_eq!(status(&admission, name), Some(Status::Auto), "{name}");
+        }
+    }
+}
