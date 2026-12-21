@@ -462,7 +462,8 @@ struct ReviewOperation {
     approved_diagnostic: Option<review_diagnostic::ApprovedDiagnostic>,
     #[cfg(feature = "local-llm")]
     assistance_epoch: u64,
-    basis: ReviewBasis,
+    legacy_basis: Option<ReviewBasis>,
+    hybrid_display_report: Option<DetectionReport>,
     historical_edits: Option<HistoricalEdits>,
     suggested_spellings: BTreeMap<(ByteSpan, String), String>,
     grouped_alias_scopes: BTreeSet<(usize, Vec<ByteSpan>, bool, String)>,
@@ -705,7 +706,13 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
-        let basis = ReviewBasis::capture(draft.report())?;
+        // A hybrid draft carries its own sealed report. The legacy snapshot
+        // rejects it intentionally and is only needed for historical reopen.
+        let legacy_basis = if draft.is_hybrid() {
+            None
+        } else {
+            Some(ReviewBasis::capture(draft.report())?)
+        };
         #[cfg(feature = "lexical-temporal-hybrid")]
         let hybrid_review = if draft.is_hybrid() {
             Some(self.store()?.inspect_hybrid_standard_review(&draft)?)
@@ -725,7 +732,8 @@ impl Workspace {
             approved_diagnostic: None,
             #[cfg(feature = "local-llm")]
             assistance_epoch: 0,
-            basis,
+            legacy_basis,
+            hybrid_display_report: display_report,
             historical_edits: None,
             suggested_spellings: BTreeMap::new(),
             grouped_alias_scopes: BTreeSet::new(),
@@ -868,7 +876,8 @@ impl Workspace {
             revision_id,
             draft,
             plan,
-            basis,
+            legacy_basis: Some(basis),
+            hybrid_display_report: None,
             approved: None,
             approved_diagnostic: None,
             #[cfg(feature = "local-llm")]
@@ -894,11 +903,15 @@ impl Workspace {
             (Some(operation), token)
                 if token.is_none_or(|token| operation.draft.operation_id() == token) =>
             {
-                review_view(
+                review_view_with_report(
                     selection,
                     &operation.revision_id,
                     &operation.draft,
                     &operation.plan,
+                    operation
+                        .hybrid_display_report
+                        .as_ref()
+                        .unwrap_or(operation.draft.report()),
                 )
                 .map(|mut view| {
                     view.historical_edits = operation.historical_edits.clone();
@@ -1204,12 +1217,14 @@ impl Workspace {
                 return Err(Error::ReviewPending);
             }
             // Historical map reopen lacks a sealed lexical inspection; do not record a potentially unusable legacy snapshot.
-            if !draft.is_hybrid() { draft.record_review(
-                operation.basis.clone(),
-                zeroize::Zeroizing::new(
-                    serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
-                ),
-            )?; }
+            if !draft.is_hybrid() {
+                draft.record_review(
+                    operation.legacy_basis.clone().ok_or(Error::Integrity)?,
+                    zeroize::Zeroizing::new(
+                        serde_json::to_string(&saved).map_err(|_| Error::Integrity)?,
+                    ),
+                )?;
+            }
         }
         *draft.report_mut() = edited;
         let filename = export_name(&draft)?;

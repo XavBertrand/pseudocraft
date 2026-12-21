@@ -2261,3 +2261,113 @@ fn exact_group_confirmation_uses_scoped_members_and_restores_after_reopening() {
         b"verified",
     );
 }
+
+#[cfg(feature = "lexical-temporal-hybrid")]
+#[test]
+fn desktop_opens_hybrid_review_without_a_legacy_snapshot() {
+    use anonym_core::inference::{
+        NemoEntity, NemoOutput, NemoProfile, nominal_evidence::NominalEvidence,
+    };
+    use sha2::{Digest, Sha256};
+
+    const NAME: &str = "Armand Solvaret";
+    const SOURCE: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n";
+    struct Replay(Option<NominalEvidence>);
+
+    impl InferenceEngine for Replay {
+        fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+            panic!("hybrid review must use the injected NeMo output")
+        }
+
+        fn final_nemo_entities(
+            &mut self,
+            text: &str,
+        ) -> Result<Option<NemoOutput>, InferenceError> {
+            let start = text.find(NAME).unwrap();
+            let end = start + NAME.len();
+            let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+            self.0 = Some(
+                serde_json::from_value(serde_json::json!({
+                    "source_sha256": digest,
+                    "rows": [{ "start": start, "end": end, "role": "full_name", "score": 0.91 }]
+                }))
+                .unwrap(),
+            );
+            Ok(Some(NemoOutput {
+                profile: NemoProfile::ExperimentalS2,
+                llm_enabled: false,
+                evidence: Default::default(),
+                entities: vec![NemoEntity {
+                    start,
+                    end,
+                    label: "person_name".into(),
+                    score: Some(0.91),
+                    source: "fallback".into(),
+                }],
+            }))
+        }
+
+        fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+            self.0.take().unwrap()
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut workspace = open(&root.path().join("cases.sqlite3"));
+    let selection = workspace.create("Dossier fictif").unwrap().selection;
+    let source = root.path().join("synthetic.txt");
+    fs::write(&source, SOURCE).unwrap();
+    let anonym_service::document::Loaded::Review(input) =
+        anonym_service::document::load(&source).unwrap()
+    else {
+        panic!("this fixture must enter the TXT import path")
+    };
+    let inspection = workspace.import_revision(&selection).unwrap();
+    let revision = inspection.revision_id().to_owned();
+    let draft = inspection
+        .inspect_loaded_hybrid(input, &mut Replay(None))
+        .unwrap();
+    // The security restriction itself must remain intact.
+    assert!(matches!(
+        ReviewBasis::capture(draft.report()),
+        Err(anonym_core::txt::TxtError::StaleReport)
+    ));
+
+    let opened = workspace.begin(&selection, revision, draft).unwrap();
+    let refreshed = workspace
+        .review(&selection, Some(&opened.token))
+        .unwrap()
+        .unwrap();
+    assert!(opened.lexical_scopes.is_some());
+    assert!(opened.lexical_automatic.unwrap() > 0);
+    assert!(opened.grouped_review.is_empty());
+    assert_eq!(opened.entities.len(), 1);
+    let entity = &opened.entities[0];
+    assert_eq!(entity.category, Category::Email);
+    assert_eq!(&SOURCE[entity.start..entity.end], "premier@bureau.invalid");
+    assert_eq!(
+        serde_json::to_value(&opened).unwrap(),
+        serde_json::to_value(&refreshed).unwrap()
+    );
+    assert!(matches!(
+        workspace.export(&selection, &opened.token, root.path(), "unsafe.txt"),
+        Err(Error::ReviewPending)
+    ));
+    assert!(!root.path().join("unsafe.txt").exists());
+    let approved = workspace
+        .approve(&selection, &opened.token, ReviewEdits::default())
+        .unwrap();
+    assert!(!approved.text.contains(NAME));
+    assert!(!approved.text.contains("premier@bureau.invalid"));
+    let exported = workspace
+        .export(&selection, &opened.token, root.path(), "safe.txt")
+        .unwrap();
+    let restored = workspace
+        .restore(
+            &selection,
+            &active_target(&exported.details.unwrap().revision_id),
+            &fs::read_to_string(root.path().join("safe.txt")).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(restored.plain_text.as_bytes(), SOURCE.as_bytes());
+}

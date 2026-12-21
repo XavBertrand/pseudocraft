@@ -124,18 +124,27 @@ fn evidence_status(operation: &ReviewOperation) -> EvidenceStatus {
     let report = operation.draft.report();
     let reopened = operation.historical_edits.is_some();
     let product = if reopened {
-        operation.basis.persisted_functional_availability()
+        operation
+            .legacy_basis
+            .as_ref()
+            .map_or(Unavailable, |basis| basis.persisted_functional_availability())
     } else {
         Complete
     };
     let nominal = if reopened {
-        operation.basis.persisted_functional_nominal_availability()
+        operation
+            .legacy_basis
+            .as_ref()
+            .map_or(Unavailable, |basis| basis.persisted_functional_nominal_availability())
     } else if report.c11_functional_nominal().is_available() {
         Complete
     } else {
         Unavailable
     };
-    let c11 = operation.basis.persisted_c11_diagnostic_availability();
+    let c11 = operation
+        .legacy_basis
+        .as_ref()
+        .map_or(Unavailable, |basis| basis.persisted_c11_diagnostic_availability());
     #[cfg(feature = "s2-portable")]
     let c11 = c11_diagnostic_availability(
         operation
