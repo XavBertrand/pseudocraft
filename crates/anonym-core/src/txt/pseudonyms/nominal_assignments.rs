@@ -11,17 +11,29 @@ use super::{
 use crate::txt::{
     ByteSpan,
     nominal_dictionary::{
-        Gender, NominalStaging, Role, bases, derive, related, typographic_key,
+        Gender, NominalStaging, Particle, Role, bases, derive, related, typographic_key,
     },
     surface::{lexical_canonical, name_hyphen},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Surnames written after "Le": Le Goff, Le Bihan, Le Gall…
+const LE_NAMES: &[&str] = &[
+    "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux", "Brun",
+    "Bras", "Du", "Henaff", "Lay", "Quéré",
+];
+
+/// Surnames written after "La": La Fontaine, La Roche, La Porte…
+const LA_NAMES: &[&str] = &[
+    "Fontaine", "Roche", "Porte", "Croix", "Salle", "Motte", "Borde", "Barre", "Rivière",
+    "Forge",
+];
+
 /// The pool of a role, its fallback when spent, then ligatured surnames, only
 /// reached by a family which needs one.
 fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
     let fallback: &[&str] = match role {
-        Role::Ambivalent(_) => PERSON_SURNAMES,
+        Role::Ambivalent(_) | Role::Bound(_) => PERSON_SURNAMES,
         _ => &[],
     };
     let pool = match role {
@@ -29,6 +41,10 @@ fn reservoir(role: Role) -> [&'static [&'static str]; 3] {
         Role::Given(Gender::Masculine) => MASCULINE_NAMES,
         Role::Given(Gender::Unknown) => EPICENE,
         Role::Surname => PERSON_SURNAMES,
+        // Names which read with the particle written before them; the normal
+        // surname pool follows once these are spent.
+        Role::Bound(Particle::Le) => LE_NAMES,
+        Role::Bound(Particle::La) => LA_NAMES,
         // A tie keeps the gender the list knows: never a name of the other one.
         Role::Ambivalent(Gender::Feminine) => FEMININE_NAMES,
         Role::Ambivalent(Gender::Masculine) => AMBIVALENT_NAMES,

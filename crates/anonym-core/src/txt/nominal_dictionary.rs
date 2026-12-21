@@ -23,5 +23,5 @@ pub use report::{
 pub fn name_key(surface: &str) -> String {
     tokens::key(surface)
 }
-pub(in crate::txt) use roles::{Gender, Role, bases};
+pub(in crate::txt) use roles::{Gender, Particle, Role, bases};
 pub(in crate::txt) use variants::{derive, related, typographic_key};

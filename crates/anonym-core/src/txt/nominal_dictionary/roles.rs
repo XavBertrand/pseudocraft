@@ -20,10 +20,20 @@ pub(in crate::txt) enum Gender {
     Unknown,
 }
 
+/// A capitalized particle which reads with the surname after it. It stays in
+/// the text; only the surname is replaced, by one that reads with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub(in crate::txt) enum Particle {
+    Le,
+    La,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub(in crate::txt) enum Role {
     Given(Gender),
     Surname,
+    /// A surname mostly written right after a capitalized particle.
+    Bound(Particle),
     /// A real tie between given name and surname; the gender is kept.
     Ambivalent(Gender),
 }
@@ -130,6 +140,42 @@ fn gender(text: &str, key: &str, occurrences: &[ByteSpan]) -> Gender {
     }
 }
 
+/// The capitalized particle written right before most occurrences, if any.
+/// A lowercase "le" or "la" is an article and never counts.
+fn bound(text: &str, written: &[ByteSpan]) -> Option<Particle> {
+    let (mut le, mut la) = (0usize, 0usize);
+    for span in written {
+        let before = text[..span.start].trim_end_matches([' ', '\u{a0}', '\t']);
+        // Only whitespace separates them: no hyphen, apostrophe or line break.
+        if before.len() == text[..span.start].len() {
+            continue;
+        }
+        let word_start = before
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_alphabetic())
+            .last()
+            .map_or(before.len(), |(i, _)| i);
+        let word = &before[word_start..];
+        if !word.chars().next().is_some_and(char::is_uppercase) {
+            continue;
+        }
+        match key(word).as_str() {
+            "le" => le += 1,
+            "la" => la += 1,
+            _ => {}
+        }
+    }
+    let half = written.len();
+    if le * 2 > half {
+        Some(Particle::Le)
+    } else if la * 2 > half {
+        Some(Particle::La)
+    } else {
+        None
+    }
+}
+
 /// `occurrences` lists the written spans of each key. A key outside the given
 /// names is a surname. A listed one follows the votes of its written positions;
 /// it is ambivalent only on a real tie, and keeps the gender it is known to have.
@@ -146,11 +192,11 @@ pub(super) fn roles(
             let written = occurrences.get(k).map_or(&[][..], Vec::as_slice);
             let (given, surname) = votes.get(k).map_or((0, 0), |v| (v.given, v.surname));
             let role = if lexicon::female_share(k).is_none() {
-                Role::Surname
+                bound(text, written).map_or(Role::Surname, Role::Bound)
             } else if given > surname || given == surname && given == 0 {
                 Role::Given(gender(text, k, written))
             } else if surname > given {
-                Role::Surname
+                bound(text, written).map_or(Role::Surname, Role::Bound)
             } else {
                 Role::Ambivalent(gender(text, k, written))
             };
@@ -263,7 +309,15 @@ mod tests {
 
     fn role(text: &str, seen: &[(&str, f32)], name: &str) -> Role {
         let admission = admit(text, &evidence(text, seen), &[]).unwrap();
-        roles(text, &admission, &BTreeMap::new())[&key(name)]
+        // The written spans of the word, as the occurrence finder reports them.
+        let (lower, word) = (text.to_lowercase(), name.to_lowercase());
+        assert_eq!(lower.len(), text.len());
+        let spans: Vec<ByteSpan> = lower
+            .match_indices(&word)
+            .map(|(start, found)| ByteSpan { start, end: start + found.len() })
+            .collect();
+        let written = BTreeMap::from([(key(name), spans)]);
+        roles(text, &admission, &written)[&key(name)]
     }
 
     #[test]
@@ -301,9 +355,28 @@ mod tests {
 
     #[test]
     fn an_unknown_word_alone_after_a_title_or_a_particle_is_a_surname() {
-        for text in ["Mme Le Xxxx signe.", "Me Xxxx plaide.", "M. Xxxx répond."] {
+        for text in ["Me Xxxx plaide.", "M. Xxxx répond.", "M. le Xxxx répond."] {
             assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
         }
+        // After a capitalized particle it is still a surname, drawn from a bound pool.
+        assert_eq!(role("Mme Le Xxxx signe.", &[], "Xxxx"), Role::Bound(Particle::Le));
+    }
+
+    #[test]
+    fn a_surname_mostly_written_after_a_capitalized_particle_is_bound_to_it() {
+        for text in ["Mme Le Xxxx signe.", "Mme LE XXXX signe.", "Mme Le Xxxx signe. Mme Le Xxxx répond. M. Xxxx."] {
+            assert_eq!(role(text, &[], "Xxxx"), Role::Bound(Particle::Le), "{text}");
+        }
+        assert_eq!(role("Mme La Xxxx signe.", &[], "Xxxx"), Role::Bound(Particle::La));
+        // Half is not a majority.
+        assert_eq!(role("Mme Le Xxxx signe. M. Xxxx répond.", &[], "Xxxx"), Role::Surname);
+        // Not a majority: the plain reservoir.
+        assert_eq!(role("Mme Le Xxxx signe. M. Xxxx et Mme Xxxx.", &[], "Xxxx"), Role::Surname);
+        // An article is never a particle: lowercase, or not right before the name.
+        for text in ["M. le Xxxx signe.", "Mme Xxxx signe. Le juge Xxxx statue.", "Le\nXxxx a signé. M. Xxxx."] {
+            assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
+        }
+        assert_eq!(role("Le juge Xxxx statue.", &[("Xxxx", 0.9)], "Xxxx"), Role::Surname);
     }
 
     #[test]

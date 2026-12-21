@@ -397,7 +397,7 @@ impl Computed {
                     original: self.originals.get(k).cloned().unwrap_or_else(|| k.clone()),
                     role: match self.roles.get(k) {
                         Some(Role::Given(_)) => "given",
-                        Some(Role::Surname) => "surname",
+                        Some(Role::Surname | Role::Bound(_)) => "surname",
                         Some(Role::Ambivalent(_)) | None => "ambivalent",
                     },
                     question: self.statuses[k] == Status::Ask
@@ -661,17 +661,58 @@ mod tests {
     const TEXT: &str = "M. Xyzor Qorvex signe. Xyzor paie.";
 
     fn prepared() -> (TxtSession, DetectionReport) {
+        prepared_for(TEXT)
+    }
+
+    fn prepared_for(text: &str) -> (TxtSession, DetectionReport) {
         let archive = serde_json::to_vec(&serde_json::json!({
             "schema": 1, "contract": "c11-decoded-pre-s2-exact-v1",
-            "source_sha256": format!("{:x}", Sha256::digest(TEXT)),
+            "source_sha256": format!("{:x}", Sha256::digest(text)),
             "complete": true, "window_count": 1, "decoded_unique_rows": 0, "rows": [],
         }))
         .unwrap();
         let session = TxtSession::with_seed([7; 32]);
         let report =
-            replay_c11_hybrid_before_s2(TEXT.as_bytes(), &archive, &session, &[]).unwrap();
-        let report = prepare_export(&session, TEXT.as_bytes(), &report, &[], &[]).unwrap();
+            replay_c11_hybrid_before_s2(text.as_bytes(), &archive, &session, &[]).unwrap();
+        let report = prepare_export(&session, text.as_bytes(), &report, &[], &[]).unwrap();
         (session, report)
+    }
+
+    /// The particle stays, the surname after it reads with it, and the
+    /// original comes back exactly.
+    #[test]
+    fn a_surname_bound_to_a_particle_is_replaced_by_one_which_reads_with_it() {
+        const LE: &[&str] = &[
+            "Goff", "Bihan", "Gall", "Floch", "Guen", "Corre", "Moal", "Meur", "Gouil", "Roux",
+            "Brun", "Bras", "Du", "Henaff", "Lay", "Quéré",
+        ];
+        for text in [
+            "Mme Le Xzarvec signe. Mme Le Xzarvec conteste. Le juge statue.\n",
+            "Mme LE XZARVEC signe. Mme Le Xzarvec conteste. Le juge statue.\n",
+            // Not bound: the article stays an article, the plain reservoir serves.
+            "Mme Xzarvec signe. Le juge statue. M. le Xzarvec répond.\n",
+        ] {
+            let (mut session, report) = prepared_for(text);
+            let result = session.rewrite(text.as_bytes(), report).unwrap();
+            let output = String::from_utf8(result.bytes.clone()).unwrap();
+            assert!(!output.to_lowercase().contains("xzarvec"), "{text}");
+            assert!(output.contains("Le juge statue."), "{text}");
+            let bound = text.matches("Le Xzarvec").count() + text.matches("LE XZARVEC").count() > text.matches("Xzarvec").count() / 2;
+            let after: Vec<&str> = output
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|pair| pair[0].eq_ignore_ascii_case("le") && pair[0] != "le" && pair[1] != "juge")
+                .map(|pair| pair[1].trim_end_matches(['.', ',']))
+                .collect();
+            if bound {
+                assert!(!after.is_empty(), "{text}");
+                for word in &after {
+                    assert!(LE.iter().any(|n| n.eq_ignore_ascii_case(word)), "{text}: {word}");
+                }
+            }
+            assert_eq!(result.restore(&output).plain_text, text, "{text}");
+        }
     }
 
     fn plan(report: &DetectionReport) -> NominalStaging {
