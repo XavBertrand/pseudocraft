@@ -253,6 +253,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const title = useRef<HTMLHeadingElement>(null);
   const suggestActive = useRef(false);
   const [suggesting, setSuggesting] = useState(false);
+  const [groupConfirm, setGroupConfirm] = useState<{ category: ManualSpan["category"]; kind: "propose" | "keep" } | null>(null);
   const [namesBusy, setNamesBusy] = useState(false);
   const [droppedDecisions, setDroppedDecisions] = useState(0);
   const [namesError, setNamesError] = useState<string | null>(null);
@@ -303,6 +304,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const [added, setAdded] = useState<ReviewEdits["added"]>(() => draft.historicalEdits?.added ?? []);
   const [separated, setSeparated] = useState<number[]>(() => draft.historicalEdits?.separated ?? []);
   const hybridReview = draft.lexicalScopes !== undefined;
+  const namesReview = draft.names !== undefined;
+  /** Hybrid and names reviews answer each question where it stands: no identity-map actions. */
+  const localReview = hybridReview || namesReview;
   const lexicalScopes = draft.lexicalScopes ?? [];
   const lexicalAutomatic = draft.lexicalAutomatic ?? 0;
   const [lexicalChoices, setLexicalChoices] = useState<LexicalChoice[]>(() => draft.historicalEdits?.lexicalChoices ?? []);
@@ -348,7 +352,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const neutralEligible = unresolved.filter(item => item.canMaskAmbiguousPerson === true);
   const current = occurrences.find((item) => item.index === index);
   const compatible = current ? matchingPassages(current, occurrences, decisions) : [];
-  const reviewLocalChoices = Boolean(current && (hybridReview || current.candidates.length > 1
+  const reviewLocalChoices = Boolean(current && (localReview || current.candidates.length > 1
     || current.candidates.some(candidate => candidate.individualOnly)));
   const group = current ? identifierGroup(current) : null;
   const sameIdentifier = !current || group === null ? [] : occurrences.filter((item) =>
@@ -431,7 +435,6 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const preparationError = currentPreparation?.error;
   const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
   const tr = (fr: string, en: string) => language === "fr" ? fr : en;
-  const namesReview = draft.names !== undefined;
   const namesToConfirm = draft.names?.names.filter(entry => entry.status === "ask").length ?? 0;
   /** Manual edits of the identity map are not part of a names review: Rust refuses them at approval. */
   function namesRefuse() {
@@ -439,6 +442,27 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setAliasError(tr("Cette revue passe par la carte des noms : les ajouts et modifications manuels de la carte d’identités ne sont pas pris en charge.",
       "This review uses the name map: manual additions and edits of the identity map are not supported."));
     return true;
+  }
+  /** The protective answer the screen proposes for a question; every one is also offered one by one. */
+  function proposal(item: Occurrence): ReviewDecision {
+    if (item.reason === "identifier") return { action: "substitute" };
+    return item.canMaskAmbiguousPerson === true ? { action: "mask_ambiguous_person" } : { action: "separate" };
+  }
+  const groupedQuestions: [ManualSpan["category"], Occurrence[]][] = [];
+  if (namesReview) {
+    const byCategory = new Map<ManualSpan["category"], Occurrence[]>();
+    for (const item of unresolved) byCategory.set(item.category, [...(byCategory.get(item.category) ?? []), item]);
+    for (const entry of byCategory) if (entry[1].length >= 2) groupedQuestions.push(entry);
+  }
+  /** One local update, hence one native check: nothing is answered across categories. */
+  function answerGroup(category: ManualSpan["category"], kind: "propose" | "keep") {
+    const items = unresolved.filter(item => item.category === category);
+    if (busy || items.length < 2) return;
+    const next = { ...explicitDecisions };
+    for (const item of items) next[item.index] = kind === "keep" ? { action: "keep" } : proposal(item);
+    setDecisions(next);
+    setIndex(undefined);
+    setGroupConfirm(null);
   }
   async function decideNames(nameDecisions: NameAction[]) {
     if (!onDecideNames || namesBusy) return;
@@ -1042,7 +1066,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     ? occurrences.filter(item => decisions[item.index]).length : 0;
   const remainingLexical = lexicalScopes.filter(scope => !lexicalChoices.some(choice => choice.scope === scope.index)).length;
   const remaining = unresolved.length + unmapped + waitingForChecks + remainingLexical + namesToConfirm;
-  const showEffort = !approved && !hybridReview && (draft.nemoProfile === "experimental_s2"
+  const showEffort = !approved && !localReview && (draft.nemoProfile === "experimental_s2"
     || Boolean(currentGroups.length));
   const effort = showEffort ? eligibleReviewEffort(groupAssessment,
     new Set([...unresolved, ...unmappedSpans, ...unassigned].map(spanKey))) : undefined;
@@ -1708,8 +1732,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               onFocusMention={key => { setSourceReveal(undefined); refocusSource(key); }} onDecisions={openDecisions}
               onRemoveAlias={onPrepare ? removeMapAlias : undefined}
               neutralCount={onPrepare ? neutralEligible.length : 0} onMaskNeutral={maskAmbiguousPeople}
-              onResolvePending={onPrepare && !hybridReview ? resolvePendingRows : undefined}
-              onReclassifyPending={onPrepare && !hybridReview ? reclassifyPendingRows : undefined}
+              onResolvePending={onPrepare && !localReview ? resolvePendingRows : undefined}
+              onReclassifyPending={onPrepare && !localReview ? reclassifyPendingRows : undefined}
               categoryLabels={copy.categories} onOriginal={() => { setExpandedPane(null); source.current?.focus(); }}
               onRemove={(row) => {
                 if (namesRefuse()) return;
@@ -1736,7 +1760,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                   <button type="button" className="text-button" aria-expanded={showSuggestions}
                     onClick={() => setShowSuggestions(!showSuggestions)}>{tr("Suggestions facultatives", "Optional suggestions")}</button>
                 </div>}
-                {(!onPrepare || hybridReview || current.reason === "identifier" || showSuggestions
+                {(!onPrepare || localReview || current.reason === "identifier" || showSuggestions
                   || reviewLocalChoices) && <DecisionCard key={current.index} item={current} choices={compatible} decision={decisions[current.index]}
                 text={draft.text} units={offsets.units} copy={copy} busy={busy}
                 identifierCopies={sameIdentifier.length + 1} heading={decisionHeading}
@@ -1764,6 +1788,28 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }} />}</>} />
           </div>
         </ReviewSplit>}
+        {!approved && groupedQuestions.length > 0 && <section className="review-frame review-meta names-groups" aria-label={tr("Réponses groupées", "Grouped answers")}>
+          <h2>{tr("Réponses groupées par catégorie", "Answers grouped by category")}</h2>
+          <p>{tr("Chaque action ne concerne que les questions encore ouvertes d’une seule catégorie. Chaque question reste modifiable ensuite.",
+            "Each action only covers the still-open questions of a single category. Each question stays editable afterwards.")}</p>
+          <ul>{groupedQuestions.map(([category, items]) => <li key={category}>
+            <strong>{copy.categories[category]}</strong> ({items.length}){" "}
+            <button type="button" className="button" disabled={busy}
+              onClick={() => setGroupConfirm({ category, kind: "propose" })}>{tr(`Appliquer la proposition à toutes (${items.length})`, `Apply the proposal to all (${items.length})`)}</button>{" "}
+            <button type="button" className="button" disabled={busy}
+              onClick={() => setGroupConfirm({ category, kind: "keep" })}>{tr(`Laisser en clair toutes (${items.length})`, `Leave all in clear (${items.length})`)}</button>
+            {groupConfirm !== null && groupConfirm.category === category && <div role="alertdialog" aria-label={tr("Confirmer l’action groupée", "Confirm the grouped action")}>
+              <p>{groupConfirm.kind === "keep"
+                ? tr(`${items.length} valeur(s) de la catégorie « ${copy.categories[category]} » resteront en clair dans le document exporté.`,
+                  `${items.length} value(s) of the “${copy.categories[category]}” category will stay in clear in the exported document.`)
+                : tr(`Appliquer la proposition à ${items.length} question(s) de la catégorie « ${copy.categories[category]} » : remplacement par un pseudonyme, ou masque neutre quand il est autorisé.`,
+                  `Apply the proposal to ${items.length} question(s) of the “${copy.categories[category]}” category: replacement by a pseudonym, or neutral mask where allowed.`)}</p>
+              <button type="button" className="button primary" disabled={busy}
+                onClick={() => answerGroup(category, groupConfirm.kind)}>{tr(`Confirmer (${items.length})`, `Confirm (${items.length})`)}</button>{" "}
+              <button type="button" className="text-button" onClick={() => setGroupConfirm(null)}>{tr("Annuler", "Cancel")}</button>
+            </div>}
+          </li>)}</ul>
+        </section>}
         {!approved && draft.names && <NamesMap names={draft.names} actions={draft.nameDecisions ?? []}
           droppedDecisions={droppedDecisions} busy={busy} english={language === "en"} error={namesError}
           onDecide={actions => void decideNames(actions)} />}

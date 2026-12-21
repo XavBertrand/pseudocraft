@@ -166,3 +166,57 @@ it("refuses manual identity-map edits in a names review, with a visible reason",
   fireEvent.click(screen.getByRole("button", { name: reviewStringsAdd }));
   expect(screen.getByText(/ne sont pas pris en charge/)).toBeTruthy();
 });
+
+it("lets the user answer every kind of standard question of a names review with the actions the screen offers", async () => {
+  const body = "Mme Alba signe. Bureau Corvé. M. Dorian. Mme Eglantine. Service 4521. Tel 01.23.45.67.89.";
+  const at = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length });
+  const compatible = { id: 1, original: "Eglantine", pseudonym: "Iris", saved: false, compatible: true };
+  const questions = [
+    { ...at("4521"), category: "sensitive_data" as const, reason: "identifier" as const, candidates: [] },
+    { ...at("Corvé"), category: "organization" as const, reason: "ambiguous_identity" as const, candidates: [] },
+    { ...at("Dorian"), category: "person" as const, reason: "identity_conflict" as const, candidates: [], canMaskAmbiguousPerson: true },
+    { ...at("Eglantine"), category: "person" as const, reason: "ambiguous_identity" as const, candidates: [compatible] },
+  ];
+  const phone = { index: 0, ...at("01.23.45.67.89"), category: "phone_number" as const, source: "rule" as const };
+  render(<ReviewWorkspace {...props} draft={{ ...reviewWith(map), text: body, entities: [phone], identifierReviews: questions, names: { ...map, names: [] } }}
+    onPrepare={vi.fn(async (): Promise<never> => { throw "review_required"; })} />);
+  for (let left = questions.length; left > 0; left--) {
+    expect(screen.getByRole("button", { name: `Décisions (${left})` })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `Décisions (${left})` }));
+    const card = document.getElementById("review-inline-decision")!;
+    const actions = within(card).getAllByRole("button").filter(button => !(button as HTMLButtonElement).disabled
+      && !/Conserver en clair/.test(button.textContent ?? ""));
+    expect(actions.length, `question ${questions.length - left} has no usable action`).toBeGreaterThan(0);
+    fireEvent.click(actions[0]);
+  }
+  expect(screen.getByRole("button", { name: "Décisions (0)" })).toBeTruthy();
+});
+
+it("answers a whole category in one confirmed action with a single native check, never across categories", async () => {
+  const body = "Service 1111. Service 2222. Service 3333. Bureau Corvé. Bureau Marlet.";
+  const at = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length });
+  const numbers = ["1111", "2222", "3333"].map(word => ({ ...at(word), category: "sensitive_data" as const, reason: "identifier" as const, candidates: [] }));
+  const orgs = ["Corvé", "Marlet"].map(word => ({ ...at(word), category: "organization" as const, reason: "ambiguous_identity" as const, candidates: [] }));
+  const onPrepare = vi.fn(async (): Promise<never> => { throw "review_required"; });
+  const onDecideNames = vi.fn();
+  render(<ReviewWorkspace {...props} draft={{ ...reviewWith({ ...map, names: [] }), text: body, entities: [], identifierReviews: [...numbers, ...orgs] }}
+    onPrepare={onPrepare} onDecideNames={onDecideNames} />);
+  expect(screen.queryByRole("button", { name: /toutes catégories/i })).toBeNull();
+  await waitFor(() => expect(onPrepare).toHaveBeenCalled());
+  await new Promise(resolve => setTimeout(resolve, 500));
+  const before = onPrepare.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Appliquer la proposition à toutes (3)" }));
+  expect(screen.getByRole("alertdialog").textContent).toContain("3 question(s)");
+  expect(onPrepare.mock.calls.length).toBe(before);
+  fireEvent.click(screen.getByRole("button", { name: "Confirmer (3)" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy());
+  await new Promise(resolve => setTimeout(resolve, 500));
+  expect(onPrepare.mock.calls.length).toBe(before + 1);
+  expect(onDecideNames).not.toHaveBeenCalled();
+  // The organizations are untouched and keep their own group.
+  fireEvent.click(screen.getByRole("button", { name: "Laisser en clair toutes (2)" }));
+  expect(screen.getByRole("alertdialog").textContent).toContain("2 valeur(s)");
+  expect(screen.getByRole("alertdialog").textContent).toContain("en clair");
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy();
+});
