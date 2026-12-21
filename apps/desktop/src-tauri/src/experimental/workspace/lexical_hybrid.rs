@@ -3,6 +3,7 @@ use super::{
     BTreeMap, BTreeSet, ByteSpan, Deserialize, DetectionReport, Error, ReviewEdits, Serialize,
     Store, TxtDraft,
 };
+use crate::experimental::nemo_engine::{ReviewStage, review_step_error};
 use anonym_core::txt::lexical_components::{ComponentClass, LexicalKind};
 
 #[derive(Serialize)]
@@ -33,7 +34,15 @@ pub(super) fn scopes(draft: &TxtDraft) -> Result<(Option<Vec<Scope>>, Option<usi
     if !draft.is_hybrid() {
         return Ok((None, None));
     }
-    let (plan, _) = draft.hybrid_lexical_plan()?;
+    let (plan, _) = draft.hybrid_lexical_plan().map_err(|error| {
+        let cause = super::export_cause(&error);
+        review_step_error(
+            draft.report().nemo_profile().is_some(),
+            ReviewStage::LexicalPlan,
+            cause,
+            error.into(),
+        )
+    })?;
     let automatic = plan.occurrences.len();
     let kinds = plan
         .residual

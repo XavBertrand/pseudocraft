@@ -261,6 +261,8 @@ impl<F: FnMut(NemoProgress)> InferenceEngine for Engine<'_, F> {
                 total: Some(total),
                 retries: 0,
             }),
+            stage: None,
+            cause: None,
         }));
     }
 }
@@ -303,6 +305,22 @@ pub(super) struct Diagnostic {
     phase: Phase,
     reason: Reason,
     progress: Option<Progress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<ReviewStage>,
+    /// Static variant name only, see `TxtError::code`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<&'static str>,
+}
+
+/// The review preparation step which failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(not(feature = "lexical-temporal-hybrid"), allow(dead_code))]
+pub(super) enum ReviewStage {
+    HybridStandardReview,
+    LexicalPlan,
+    StandardReview,
+    ReviewView,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -382,6 +400,8 @@ impl Diagnostic {
             phase,
             reason: Reason::Runtime(reason),
             progress,
+            stage: None,
+            cause: None,
         }
     }
 }
@@ -392,9 +412,31 @@ pub(super) fn review_error(is_nemo: bool, error: Error) -> Error {
             phase: Phase::Review,
             reason: Reason::Review(ReviewFailure::ReviewPreparation),
             progress: None,
+            stage: None,
+            cause: None,
         })
     } else {
         error
+    }
+}
+
+/// Label a review preparation failure with its first failing step. Errors which
+/// `review_error` leaves unchanged stay unchanged.
+pub(super) fn review_step_error(
+    is_nemo: bool,
+    stage: ReviewStage,
+    cause: &'static str,
+    error: Error,
+) -> Error {
+    match review_error(is_nemo, error) {
+        Error::NemoFailure(mut diagnostic)
+            if diagnostic.stage.is_none() && matches!(diagnostic.reason, Reason::Review(_)) =>
+        {
+            diagnostic.stage = Some(stage);
+            diagnostic.cause = Some(cause);
+            Error::NemoFailure(diagnostic)
+        }
+        other => other,
     }
 }
 
@@ -429,6 +471,21 @@ mod diagnostic_tests {
             Error::StaleRevision
         );
         assert_eq!(review_error(false, Error::Integrity), Error::Integrity);
+        let staged = review_step_error(
+            true,
+            ReviewStage::LexicalPlan,
+            "stale_report",
+            Error::Integrity,
+        );
+        // A later step never relabels the first failure.
+        let relabeled = review_step_error(true, ReviewStage::ReviewView, "integrity", staged);
+        assert_eq!(
+            serde_json::to_value(relabeled).unwrap(),
+            serde_json::json!({"nemo_failure":{
+                "phase":"review","reason":"review_preparation","progress":null,
+                "stage":"lexical_plan","cause":"stale_report"
+            }})
+        );
     }
 }
 

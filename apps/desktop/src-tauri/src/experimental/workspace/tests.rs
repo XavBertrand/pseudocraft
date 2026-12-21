@@ -2335,6 +2335,19 @@ fn desktop_opens_hybrid_review_without_a_legacy_snapshot() {
         Err(anonym_core::txt::TxtError::StaleReport)
     ));
 
+    // A report changed after sealing fails on a named step and opens nothing.
+    let mut tampered = draft.clone();
+    assert!(tampered.report_mut().entities.pop().is_some());
+    let Err(failure) = workspace.begin(&selection, revision.clone(), tampered) else {
+        panic!("a tampered sealed report must not open a review")
+    };
+    assert_eq!(
+        serde_json::to_value(failure).unwrap(),
+        serde_json::json!({"nemo_failure":{
+            "phase":"review","reason":"review_preparation","progress":null,
+            "stage":"hybrid_standard_review","cause":"stale_report"
+        }})
+    );
     let unprojected_reviews = draft.report().identifier_reviews().len();
     let opened = workspace.begin(&selection, revision, draft).unwrap();
     assert!(unprojected_reviews > opened.identifier_reviews.len());

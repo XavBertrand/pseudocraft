@@ -1,4 +1,5 @@
 use super::Error;
+use super::nemo_engine::{ReviewStage, review_step_error};
 mod canonical_labels;
 #[cfg(feature = "lexical-temporal-hybrid")]
 mod lexical_hybrid;
@@ -706,24 +707,55 @@ impl Workspace {
             return Err(Error::StaleRevision);
         }
         draft.check_scope(&selection.case_id, &revision_id)?;
+        let is_nemo = draft.report().nemo_profile().is_some();
+        let failed = |stage, error: ExportError| {
+            let cause = export_cause(&error);
+            review_step_error(is_nemo, stage, cause, error.into())
+        };
         // A hybrid draft carries its own sealed report. The legacy snapshot
         // rejects it intentionally and is only needed for historical reopen.
         let legacy_basis = if draft.is_hybrid() {
             None
         } else {
-            Some(ReviewBasis::capture(draft.report())?)
+            Some(
+                ReviewBasis::capture(draft.report())
+                    .map_err(|error| failed(ReviewStage::StandardReview, error.into()))?,
+            )
         };
         #[cfg(feature = "lexical-temporal-hybrid")]
         let hybrid_review = if draft.is_hybrid() {
-            Some(self.store()?.inspect_hybrid_standard_review(&draft)?)
+            Some(
+                self.store()?
+                    .inspect_hybrid_standard_review(&draft)
+                    .map_err(|error| failed(ReviewStage::HybridStandardReview, error))?,
+            )
         } else { None };
         #[cfg(not(feature = "lexical-temporal-hybrid"))]
         let hybrid_review: Option<(DetectionReport, ReviewPlan)> = None;
         let (plan, display_report) = match hybrid_review {
             Some((report,plan)) => (plan,Some(report)),
-            None => (self.store()?.prepare_txt_review(&selection.case_id, &revision_id, &mut draft)?,None),
+            None => (
+                self.store()?
+                    .prepare_txt_review(&selection.case_id, &revision_id, &mut draft)
+                    .map_err(|error| failed(ReviewStage::StandardReview, error))?,
+                None,
+            ),
         };
-        let review = review_view_with_report(selection, &revision_id, &draft, &plan, display_report.as_ref().unwrap_or(draft.report()))?;
+        let review = review_view_with_report(
+            selection,
+            &revision_id,
+            &draft,
+            &plan,
+            display_report.as_ref().unwrap_or(draft.report()),
+        )
+        .map_err(|error| {
+            let cause = if error == Error::Integrity {
+                "integrity"
+            } else {
+                "processing_failed"
+            };
+            review_step_error(is_nemo, ReviewStage::ReviewView, cause, error)
+        })?;
         self.operation = Some(ReviewOperation {
             revision_id,
             draft,
@@ -1667,6 +1699,17 @@ fn review_view_with_report(
             })
             .collect(),
     })
+}
+
+/// Content-free cause of a service failure.
+fn export_cause(error: &ExportError) -> &'static str {
+    match error {
+        ExportError::Txt(error) => error.code(),
+        ExportError::Store(_) => "store",
+        ExportError::File(_) => "file",
+        ExportError::SourceChanged => "source_changed",
+        _ => "service",
+    }
 }
 
 fn export_extension(draft: &TxtDraft, filename: &str) -> Result<&'static str, Error> {
