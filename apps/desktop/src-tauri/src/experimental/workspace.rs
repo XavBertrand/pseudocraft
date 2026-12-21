@@ -1582,6 +1582,12 @@ fn review_view_with_report(
     selection: &Selection, revision_id: &str, draft: &TxtDraft, plan: &ReviewPlan,
     display_report: &DetectionReport,
 ) -> Result<Review, Error> {
+    // A silent zip would drop rows and hide an obligation from the reviewer.
+    if display_report.entities.len() != plan.proposed.len()
+        || display_report.identifier_reviews().len() != plan.pending.len()
+    {
+        return Err(Error::Integrity);
+    }
     let filename = draft
         .path()
         .file_name()
