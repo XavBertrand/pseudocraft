@@ -690,6 +690,13 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
+    onDecideNames={backend.decideNames && draft.names ? async (nameDecisions, decisions) => {
+      const result = await backend.decideNames!(draft.selection, draft.token, draft.names!.revision, nameDecisions, decisions);
+      // The single reply replaces the whole review, unless the user moved on meanwhile.
+      if (sameSelection(selectionRef.current, draft.selection))
+        setDraft(current => current?.token === draft.token ? { ...result.review, selection: current.selection, revisionId: current.revisionId } : current);
+      return result;
+    } : undefined}
     assistance={draft.detectionEngine !== "nemo" && model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
     assistanceSelection={draft.selection}
     augmentationEnabled={draft.detectionEngine !== "nemo" && model.contextual?.augmentation_enabled === true}

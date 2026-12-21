@@ -238,6 +238,7 @@ export interface NameDecisionResult {
 export interface ReviewDraft {
   analysisRoute?: "n0_standard" | "c11_standard" | "c11_hybrid_cp4" | "c11_names";
   names?: NameMap;
+  nameDecisions?: NameAction[];
   lexicalAutomatic?: number;
   lexicalScopes?: { index: number; members: Pick<ManualSpan, "start" | "end">[]; canConfirm: boolean; canProtect: boolean }[];
   groupedReview?: GroupedReview[];
@@ -511,6 +512,9 @@ export interface CaseBackend {
   onImportProgress(handler: (event: ImportProgress) => void): Promise<() => void>;
   review(selection: CaseSelection, token: string | null): Promise<CaseReview | null>;
   assistance?: ReviewAssistance;
+  /** Only in builds with the name dictionary. One call replaces the whole review. */
+  decideNames?(selection: CaseSelection, token: string, revision: string, nameDecisions: NameAction[],
+    decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
   suggestGroupAlias?(selection: CaseSelection, token: string, groupId: number,
     spans: Pick<ManualSpan, "start" | "end">[], detached: boolean, currentAliases: string[], expectedAlias?: string): Promise<SuggestedReviewAlias>;
   confirmCandidateGroup?(selection: CaseSelection, token: string, groupId: number,

@@ -253,3 +253,19 @@ it("lets the user replace a saved detector this build does not provide", async (
   fireEvent.change(detector, { target: { value: "n0" } });
   await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nemo_detector: "n0" })));
 });
+
+it("offers the name dictionary detector only when the build provides it", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const contextual = {
+    cache: { state: "idle" as const }, contextual_enabled: false, automatic_downloads: false,
+    detection_engine: "nemo" as const, nemo_profile: "experimental_s2" as const, nemo_llm_enabled: false, s2_portable: true,
+  };
+  const { rerender } = render(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences}
+    model={{ state: "ready", ocr: { state: "ready" }, contextual }} />);
+  expect(screen.queryByRole("option", { name: /dictionnaire des noms/ })).toBeNull();
+  rerender(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences}
+    model={{ state: "ready", ocr: { state: "ready" }, contextual: { ...contextual, namesDictionaryAvailable: true } }} />);
+  fireEvent.change(screen.getByLabelText("Modèle de détection"), { target: { value: "gliner25_c11_names" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    nemo_detector: "gliner25_c11_names", nemo_profile: "experimental_s2" })));
+});

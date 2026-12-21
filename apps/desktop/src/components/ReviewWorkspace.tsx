@@ -6,11 +6,12 @@ import { englishReviewErrors, reviewStrings, type ReviewLanguage } from "./revie
 import { eligibleReviewEffort } from "./reviewEffort";
 import { groupEligibility, diagnosticGroupProjection, type GroupKind, type UiGroupBlock } from "./groupEligibility";
 import { ReviewSplit } from "./ReviewSplit";
+import { NamesMap } from "./NamesMap";
 import { IdentityMap, identityColor, targetKey, type MapAlias, type MapRow } from "./IdentityMap";
 import { messageFor } from "../lib/backend";
 import { useReviewAssistance } from "../hooks/useReviewAssistance";
 import type {
-  ApprovedReview, CanonicalLabel, ConfirmedGroupLink, GroupedReview, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias, CaseSelection, ReviewAssistance,
+  ApprovedReview, CanonicalLabel, ConfirmedGroupLink, GroupedReview, ManualSpan, MergedReviewMention, MappingEdit, MappingTarget, PendingOccurrence, PreparedReview, ReviewConflict, ReviewDecision, ReviewDraft, ReviewEdits, ReviewPreparation, ServiceError, SuggestedReviewAlias, CaseSelection, ReviewAssistance, NameAction, NameDecisionResult,
 } from "../types/workspace";
 
 type Range = Pick<ManualSpan, "start" | "end">;
@@ -211,7 +212,7 @@ function DecisionCard({ item, choices, decision, text, units, copy, busy, identi
 }
 
 export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exporting, previewRequested, error, conflict: approvalConflict, context, sourceRaster,
-  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, onSuggestGroupAlias, onConfirmCandidateGroup, onConfirmDraftIdentityGroup, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
+  exportCancelled, language, onLanguage, onClose, onApprove, onPrepare, onBack, onFilename, onExport, onResolveIssue, onSaveDiagnostic, onSuggestAlias, onSuggestGroupAlias, onConfirmCandidateGroup, onConfirmDraftIdentityGroup, onDecideNames, assistance, assistanceSelection, augmentationEnabled, validatorEnabled,
 }: {
   draft: ReviewDraft;
   approved: ApprovedReview | null;
@@ -229,6 +230,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   onClose(): void;
   onApprove(edits: ReviewEdits, direct: boolean, stamp?: string): void | Promise<PreparedReview | undefined>;
   onPrepare?(edits: ReviewEdits): Promise<ReviewPreparation>;
+  /** Sends every name decision in one call and resolves with the whole new review. */
+  onDecideNames?(nameDecisions: NameAction[], decisions: (ReviewDecision | { action: "automatic" })[]): Promise<NameDecisionResult>;
   assistance?: ReviewAssistance;
   assistanceSelection?: CaseSelection;
   augmentationEnabled?: boolean;
@@ -250,7 +253,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const title = useRef<HTMLHeadingElement>(null);
   const suggestActive = useRef(false);
   const [suggesting, setSuggesting] = useState(false);
-  const busy = workBusy || suggesting;
+  const [namesBusy, setNamesBusy] = useState(false);
+  const [droppedDecisions, setDroppedDecisions] = useState(0);
+  const [namesError, setNamesError] = useState<string | null>(null);
+  const busy = workBusy || suggesting || namesBusy;
   const [aliasSpellings, setAliasSpellings] = useState<Record<string, string>>({});
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [diagnosticState, setDiagnosticState] = useState<"saving" | "saved" | "failed">();
@@ -381,8 +387,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
       ...(unassigned.length > 0 && { unassigned }),
       ...((draft.identifierReviews?.length ?? 0) > 0 && {
         decisions: draft.identifierReviews!.map((_, i) => decisions[i] ?? { action: "automatic" }),
-      }) };
-  }, [draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural, iterationProofs, lexicalChoices]);
+      }),
+      ...((draft.nameDecisions?.length ?? 0) > 0 && { nameDecisions: draft.nameDecisions }) };
+  }, [draft.nameDecisions, draft.entities, draft.identifierReviews, excluded, added, separated, decisions, mapping, reclassified, merged, canonicalLabels, unassigned, unassignedKeys, structural, iterationProofs, lexicalChoices]);
   // The token is validated by Rust; this scope also detects edits made locally
   // while a proposal was awaiting its asynchronous reply.
   const proposalScope = useRef<{ token: string; edits: ReviewEdits; open: boolean } | null>(null);
@@ -424,6 +431,34 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   const preparationError = currentPreparation?.error;
   const emitted = new Map(prepared?.replacements.map(item => [spanKey(item), item]));
   const tr = (fr: string, en: string) => language === "fr" ? fr : en;
+  const namesReview = draft.names !== undefined;
+  const namesToConfirm = draft.names?.names.filter(entry => entry.status === "ask").length ?? 0;
+  /** Manual edits of the identity map are not part of a names review: Rust refuses them at approval. */
+  function namesRefuse() {
+    if (!namesReview) return false;
+    setAliasError(tr("Cette revue passe par la carte des noms : les ajouts et modifications manuels de la carte d’identités ne sont pas pris en charge.",
+      "This review uses the name map: manual additions and edits of the identity map are not supported."));
+    return true;
+  }
+  async function decideNames(nameDecisions: NameAction[]) {
+    if (!onDecideNames || namesBusy) return;
+    setNamesBusy(true);
+    setNamesError(null);
+    setAliasError(null);
+    try {
+      const result = await onDecideNames(nameDecisions,
+        (draft.identifierReviews ?? []).map((_, i) => decisions[i] ?? { action: "automatic" as const }));
+      // The reply is the whole truth: answers are replaced, never merged.
+      setDecisions(Object.fromEntries(result.decisions.flatMap((decision, i) =>
+        decision.action === "automatic" ? [] : [[i, decision as ReviewDecision]])));
+      setDroppedDecisions(result.droppedDecisions);
+      setIndex(undefined);
+    } catch (error) {
+      setNamesError(messageFor(error, tr("Cette décision n’a pas pu être appliquée.", "This decision could not be applied."), true, language));
+    } finally {
+      setNamesBusy(false);
+    }
+  }
   const mappingBySpan = useMemo(() => new Map([...mapping, ...iterationProofs].map(edit => [spanKey(edit.span), edit.target])), [mapping, iterationProofs]);
   const mapRows: MapRow[] = [];
   const mapAliases = new Map<string, MapAlias>();
@@ -556,6 +591,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     setLexicalChoices(state.lexicalChoices);
   }
   function updateLinks(rows: MapRow[], target: MappingTarget, preserveChoices = false) {
+    if (namesRefuse()) return;
     if (busy) return;
     saveMapEdit();
     const keys = new Set(rows.map(row => row.key));
@@ -577,6 +613,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     ]));
   }
   function removeMapAlias(alias: MapAlias) {
+    if (namesRefuse()) return;
     if (busy) return;
     const key = targetKey(alias.target);
     const rows = mapRows.filter(row => row.target && targetKey(row.target) === key && !provedKeys.has(row.key));
@@ -839,6 +876,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   async function linkMapRows(rows: MapRow[], target: MappingTarget) {
+    if (namesRefuse()) return;
     if (busy || rows.length === 0 || !rows.every(row => row.canLink && row.category === rows[0].category)) return;
     try {
       updateLinks(rows, target.kind === "new" && onSuggestAlias
@@ -849,6 +887,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   async function editMapAlias(alias: MapAlias, value?: string) {
+    if (namesRefuse()) return;
     const key = targetKey(alias.target);
     const rows = mapRows.filter(row => row.target && targetKey(row.target) === key && !provedKeys.has(row.key));
     if (!rows.length) return;
@@ -866,6 +905,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
 
   }
   function canonicalName(alias: MapAlias, label: string) {
+    if (namesRefuse()) return;
     const value = label.trim();
     if (busy || !value || value.length > 180) return;
     saveMapEdit();
@@ -874,6 +914,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function reclassifyRows(rows: MapRow[], category: ManualSpan["category"]) {
+    if (namesRefuse()) return;
     if (busy || !editableCategory(category) || !rows.length || rows.some(row => !row.canReclassify)) return;
     const changes = rows.filter(row => row.category !== category);
     if (!changes.length) return;
@@ -890,6 +931,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function mergeFragments(rows: MapRow[]) {
+    if (namesRefuse()) return;
     if (busy || rows.length < 2 || rows.some(row => !row.canMergeFragments)) return false;
     const sorted = [...rows].sort((a, b) => a.span.start - b.span.start);
     const keys = new Set(rows.map(row => row.key));
@@ -918,6 +960,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function excludeFromMap(row: MapRow) {
+    if (namesRefuse()) return;
     const item = draft.entities.find(item => spanKey(item) === row.key);
     if (busy || !item || !row.canExclude) return;
     saveMapEdit();
@@ -927,6 +970,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     toggleAutomatic(item.index, false);
   }
   function restoreExcluded(row: MapRow) {
+    if (namesRefuse()) return;
     const item = draft.entities.find(item => spanKey(item) === row.key);
     const pending = occurrences.find(item => spanKey(item) === row.key
       && decisions[item.index]?.action === "exclude_false_positive");
@@ -942,6 +986,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     toggleAutomatic(item.index, true);
   }
   async function addMapHits(hits: Range[], category: MapRow["category"]) {
+    if (namesRefuse()) return;
     if (busy) return;
     const spans: Range[] = [];
     for (const hit of hits) {
@@ -992,11 +1037,11 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     .filter(item => groupable(structural.types.get(spanKey(item)) ?? item.category)
       && !mappingBySpan.has(spanKey(item)) && !unassignedKeys.has(spanKey(item)));
   const unmapped = unmappedSpans.length + unassigned.length;
-  const previewDisabled = busy || unmapped > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length + unresolved.length + lexicalScopes.length + lexicalAutomatic === 0);
+  const previewDisabled = busy || unmapped > 0 || namesToConfirm > 0 || Boolean(showIssue) || Boolean(onPrepare && !prepared) || (active.length + unresolved.length + lexicalScopes.length + lexicalAutomatic === 0);
   const waitingForChecks = onPrepare && !prepared
     ? occurrences.filter(item => decisions[item.index]).length : 0;
   const remainingLexical = lexicalScopes.filter(scope => !lexicalChoices.some(choice => choice.scope === scope.index)).length;
-  const remaining = unresolved.length + unmapped + waitingForChecks + remainingLexical;
+  const remaining = unresolved.length + unmapped + waitingForChecks + remainingLexical + namesToConfirm;
   const showEffort = !approved && !hybridReview && (draft.nemoProfile === "experimental_s2"
     || Boolean(currentGroups.length));
   const effort = showEffort ? eligibleReviewEffort(groupAssessment,
@@ -1124,6 +1169,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }, [sourceChoice]);
 
   async function addSelection(useTarget: boolean) {
+    if (namesRefuse()) return;
     if (busy) return;
     const range = savedSelection.current ?? (source.current && selectedUnits(source.current));
     if (!range) { setLocalError("noSelection"); return; }
@@ -1181,6 +1227,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
   }
 
   function toggleAutomatic(index: number, include: boolean) {
+    if (namesRefuse()) return;
     const entity = draft.entities.find((item) => item.index === index)!;
     if (include && added.some((item) => item.start < entity.end && entity.start < item.end)) {
       setLocalError("invalidSelection");
@@ -1381,6 +1428,8 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
             <span>{approved ? copy.confirmed(approved.substitutions) : tr(
               `${activeCount} ${activeCount === 1 ? "substitution active" : "substitutions actives"}`,
               `${activeCount} active replacement${activeCount === 1 ? "" : "s"}`)}</span>
+            {!approved && namesReview && <span className={namesToConfirm > 0 ? "review-count-pending" : "review-decided"}>
+              {tr(`Noms à confirmer : ${namesToConfirm}`, `Names to confirm: ${namesToConfirm}`)}</span>}
             {!approved && hybridReview && <span>{tr(`Substitutions nominales automatiques prévues : ${lexicalAutomatic}`,
                 `Planned automatic name replacements: ${lexicalAutomatic}`)}</span>}
             {approved?.automaticMasks !== undefined ? <span>{copy.automaticMasks(approved.automaticMasks)}</span> : null}
@@ -1663,6 +1712,7 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
               onReclassifyPending={onPrepare && !hybridReview ? reclassifyPendingRows : undefined}
               categoryLabels={copy.categories} onOriginal={() => { setExpandedPane(null); source.current?.focus(); }}
               onRemove={(row) => {
+                if (namesRefuse()) return;
                 saveMapEdit();
                 setAdded(added.filter(item => spanKey(item) !== row.key));
                 setMerged(merged.filter(item => spanKey(item) !== row.key));
@@ -1714,6 +1764,9 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
                 }} />}</>} />
           </div>
         </ReviewSplit>}
+        {!approved && draft.names && <NamesMap names={draft.names} actions={draft.nameDecisions ?? []}
+          droppedDecisions={droppedDecisions} busy={busy} english={language === "en"} error={namesError}
+          onDecide={actions => void decideNames(actions)} />}
         {!approved && lexicalScopes.length > 0 && <section className="review-frame review-meta" aria-label={tr("Groupes lexicaux CP4", "CP4 lexical groups")}>
           <h2>{tr("Groupes lexicaux CP4", "CP4 lexical groups")}</h2>
           <p>{tr("Ces choix n’attribuent aucun titulaire. Rust vérifie les protections avant tout export.",

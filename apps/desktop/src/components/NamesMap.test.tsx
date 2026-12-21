@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { NameDecisionResult, NameMap, ReviewDraft } from "../types/workspace";
+import { NamesMap, sortCandidates } from "./NamesMap";
+import { ReviewWorkspace } from "./ReviewWorkspace";
+import { reviewStrings } from "./reviewStrings";
+
+const reviewStringsAdd = reviewStrings.fr.add;
+
+afterEach(cleanup);
+const noop = () => undefined;
+
+// Synthetic names only.
+const map: NameMap = {
+  revision: "r1",
+  names: [
+    { key: "armand", original: "Armand", pseudonym: "Lucien", role: "given", status: "auto", occurrences: 3, attachedAutomatically: false },
+    { key: "solvaret", original: "Solvaret", pseudonym: "Marbier", role: "surname", status: "auto", occurrences: 2, attachedAutomatically: false },
+    { key: "solvare", original: "Solvare", pseudonym: "Marbiere", role: "surname", status: "auto", occurrences: 1,
+      attachedTo: "solvaret", attachedAutomatically: true },
+    { key: "rose", original: "Rose", pseudonym: "Iris", role: "ambivalent", status: "ask", occurrences: 1, attachedAutomatically: false },
+  ],
+  candidates: [
+    { key: "brumelle", surface: "Brumelle", reason: "capitalized_unknown", occurrences: 9 },
+    { key: "armond", surface: "Armond", reason: "near_variant", near: "armand", occurrences: 1 },
+    { key: "vidal", surface: "Vidal", reason: "model_person_not_admitted", occurrences: 1 },
+    { key: "cormin", surface: "Cormin", reason: "capitalized_unknown", occurrences: 2 },
+  ],
+};
+
+function show(onDecide = vi.fn(), over: Partial<Parameters<typeof NamesMap>[0]> = {}) {
+  render(<NamesMap names={map} actions={[]} droppedDecisions={0} busy={false} english={false} onDecide={onDecide} {...over} />);
+  return onDecide;
+}
+
+it("shows one row per component with form, previewed pseudonym, role, occurrences and attachments", () => {
+  show();
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows).toHaveLength(4);
+  expect(within(rows[0]).getByText("Lucien").tagName).toBe("STRONG");
+  expect(rows[0].textContent).toContain("Armand → Lucien");
+  expect(rows[0].textContent).toContain("prénom");
+  expect(rows[0].textContent).toContain("3");
+  expect(rows[1].textContent).toContain("nom");
+  expect(rows[2].textContent).toContain("Rattaché automatiquement à « Solvaret »");
+  expect(within(rows[2]).getByRole("button", { name: "Détacher" })).toBeTruthy();
+  expect(within(rows[0]).queryByRole("button", { name: "Détacher" })).toBeNull();
+  expect(screen.getByRole("status", { name: "" }).textContent).toBe("Noms à confirmer avant l’export : 1");
+});
+
+it("sends one call per decision with the whole list, and can undo or detach", () => {
+  const onDecide = show(vi.fn(), { actions: [{ action: "is_name", key: "rose" }] });
+  fireEvent.click(within(screen.getAllByRole("row")[1]).getByRole("button", { name: "Pas un nom" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([
+    { action: "is_name", key: "rose" }, { action: "not_a_name", key: "armand" }]);
+  onDecide.mockClear();
+  fireEvent.click(within(screen.getAllByRole("row")[3]).getByRole("button", { name: "Détacher" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([
+    { action: "is_name", key: "rose" }, { action: "detach", key: "solvare" }]);
+  onDecide.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+it("lists possible gaps by likelihood and never adds one silently", () => {
+  expect(sortCandidates(map.candidates).map(item => item.surface)).toEqual(["Vidal", "Armond", "Brumelle", "Cormin"]);
+  const onDecide = show();
+  const items = screen.getAllByRole("listitem").map(item => item.textContent ?? "");
+  expect(items[0]).toContain("Vidal");
+  expect(items[0]).toContain("le modèle y voit une personne");
+  expect(items[1]).toContain("« Armand »");
+  expect(onDecide).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "C’est un nom" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "is_name", key: "vidal" }]);
+});
+
+it("explains the numbered rendering only for a manual attachment to an unrelated name", () => {
+  const onDecide = show();
+  const brumelle = screen.getByLabelText("Rattacher « Brumelle » à");
+  fireEvent.change(brumelle, { target: { value: "armand" } });
+  expect(screen.getByRole("note").textContent).toContain("Lucien-2");
+  fireEvent.click(screen.getByRole("button", { name: "Rattacher" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "attach", variant: "brumelle", base: "armand" }]);
+  fireEvent.change(brumelle, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Rattacher « Armond » à"), { target: { value: "armand" } });
+  expect(screen.queryByRole("note")).toBeNull();
+});
+
+it("reports dropped standard answers and blocks every decision while busy", () => {
+  show(vi.fn(), { droppedDecisions: 2, busy: true });
+  expect(screen.getByText(/2 réponse\(s\) à des questions standard ne s’appliquent plus/)).toBeTruthy();
+  for (const button of screen.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
+});
+
+const text = "Rose signe. Armand répond.";
+const entity = { index: 0, start: 12, end: 18, category: "person" as const, source: "nemo" as const };
+const reviewWith = (names: NameMap, over: Partial<ReviewDraft> = {}): ReviewDraft => ({
+  token: "synthetic-token", filename: "synthetic.txt", text, entities: [entity], names,
+  detectionEngine: "nemo", nemoProfile: "experimental_s2", nemoLlmEnabled: false, analysisRoute: "c11_names", ...over,
+});
+const props = {
+  approved: null, filename: "synthetic.txt", busy: false, exporting: false, previewRequested: false, exportCancelled: false,
+  error: null, conflict: null, language: "fr" as const, onLanguage: noop, onClose: noop, onApprove: noop, onBack: noop,
+  onFilename: noop, onExport: noop, onResolveIssue: noop,
+};
+
+it("blocks export while a name question is open and shows the counter", () => {
+  render(<ReviewWorkspace {...props} draft={reviewWith(map)}
+    onPrepare={vi.fn(async (): Promise<never> => { throw Error("not required"); })} />);
+  expect(screen.getByText("Noms à confirmer : 1")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Aperçu avant export" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: /Exporter|Publier/ }) as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
+});
+
+it("replaces answers and review with the single reply and reports dropped answers", async () => {
+  const resolved: NameMap = { ...map, revision: "r2", names: map.names.map(item => item.key === "rose" ? { ...item, status: "auto" as const } : item) };
+  const reply: NameDecisionResult = {
+    review: reviewWith(resolved, { nameDecisions: [{ action: "is_name", key: "rose" }] }),
+    decisions: [], droppedDecisions: 1,
+  };
+  const onDecideNames = vi.fn(async () => reply);
+  const { rerender } = render(<ReviewWorkspace {...props} draft={reviewWith(map)} onDecideNames={onDecideNames}
+    onPrepare={vi.fn(async (): Promise<never> => { throw Error("not required"); })} />);
+  fireEvent.click(within(screen.getAllByRole("row")[4]).getByRole("button", { name: "C’est un nom" }));
+  await waitFor(() => expect(onDecideNames).toHaveBeenCalledOnce());
+  expect(onDecideNames).toHaveBeenCalledWith([{ action: "is_name", key: "rose" }], []);
+  await waitFor(() => expect(screen.getByText(/1 réponse\(s\) à des questions standard/)).toBeTruthy());
+  rerender(<ReviewWorkspace {...props} draft={reply.review} onDecideNames={onDecideNames}
+    onPrepare={vi.fn(async (): Promise<never> => { throw Error("not required"); })} />);
+  expect(screen.getByText("Noms à confirmer : 0")).toBeTruthy();
+  expect(screen.getByText("Rose est un nom".replace("Rose", "« Rose »")) ).toBeTruthy();
+});
+
+it("refuses manual identity-map edits in a names review, with a visible reason", () => {
+  render(<ReviewWorkspace {...props} draft={reviewWith(map)}
+    onPrepare={vi.fn(async (): Promise<never> => { throw Error("not required"); })} />);
+  expect(screen.queryByText(/ne sont pas pris en charge/)).toBeNull();
+  fireEvent.click(screen.getByText("Autre ajout manuel"));
+  fireEvent.click(screen.getByRole("button", { name: reviewStringsAdd }));
+  expect(screen.getByText(/ne sont pas pris en charge/)).toBeTruthy();
+});
