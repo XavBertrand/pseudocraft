@@ -190,6 +190,13 @@ fn metric_counts_misses_splits_titles_and_false_positives() {
     assert_eq!(m.shared_surname_violations, Some(1));
     assert_eq!(m.civil_titles_replaced, Some(1));
     assert_eq!(m.fp_keys, Some(1));
+    // A missed occurrence which was asked about is not silent.
+    let asked = [ByteSpan {
+        start: source.len() - 4,
+        end: source.len(),
+    }];
+    let silent = |pending| metric::silently_clear_after_export(source, &gold, &edits, pending);
+    assert_eq!((silent(&[]), silent(&asked)), (2, 1));
 }
 
 #[test]

@@ -20,6 +20,8 @@ pub struct Report {
     pub metrics: Metrics,
     #[serde(flatten)]
     pub coverage: Coverage,
+    /// Null when nothing was exported.
+    pub gold_silently_clear_after_export: Option<usize>,
     /// Mandatory decisions before export, all categories.
     pub questions: usize,
     pub questions_nominal: usize,
@@ -122,6 +124,9 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
         std::str::from_utf8(&result.bytes)
             .is_ok_and(|out| session.restore(out).plain_text.as_bytes() == input)
     });
+    let silent = output
+        .as_ref()
+        .map(|_| metric::silently_clear_after_export(source, gold, &edits, &pending));
     let (metrics, detail) = metric::measure(
         source,
         gold,
@@ -138,6 +143,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
             inferences: 0,
             metrics,
             coverage,
+            gold_silently_clear_after_export: silent,
             questions: questions_nominal + questions_other,
             questions_nominal,
             questions_other,

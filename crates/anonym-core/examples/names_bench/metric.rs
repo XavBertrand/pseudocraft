@@ -188,6 +188,24 @@ pub fn coverage(
     out
 }
 
+/// Reference occurrences left in clear by the export without any question ever
+/// covering them.
+pub fn silently_clear_after_export(
+    source: &str,
+    gold: &Gold,
+    edits: &[Edit],
+    pending: &[ByteSpan],
+) -> usize {
+    let mut edits = edits.to_vec();
+    edits.sort_unstable_by_key(|e| e.source);
+    gold.occurrences(source)
+        .into_iter()
+        .filter(|&(span, _)| {
+            !covered(span, &edits) && !pending.iter().any(|&p| overlaps(p, span))
+        })
+        .count()
+}
+
 /// One emitted substitution, in body byte offsets (BOM excluded).
 #[derive(Clone, Copy)]
 pub struct Edit {
