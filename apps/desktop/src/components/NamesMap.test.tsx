@@ -220,3 +220,18 @@ it("answers a whole category in one confirmed action with a single native check,
   fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
   expect(screen.getByRole("button", { name: "Décisions (2)" })).toBeTruthy();
 });
+
+it("moves focus to the decision shown in line by the identity map when « Décisions » is used", async () => {
+  const body = "Mme Alba signe. Bureau Corvé répond.";
+  const at = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length });
+  const question = { ...at("Alba"), category: "person" as const, reason: "identity_conflict" as const, candidates: [], canMaskAmbiguousPerson: true };
+  const onPrepare = vi.fn(async (): Promise<never> => { throw "review_required"; });
+  render(<ReviewWorkspace {...props} draft={{ ...reviewWith(map), names: undefined, text: body, entities: [], identifierReviews: [question] }}
+    onPrepare={onPrepare} />);
+  await waitFor(() => expect(onPrepare).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Décisions (1)" }));
+  const inline = document.getElementById("review-inline-decision");
+  expect(inline).toBeTruthy();
+  expect(inline!.tagName).not.toBe("SECTION"); // the identity map's own in-line group, not the card
+  await waitFor(() => expect(document.activeElement).toBe(inline));
+});

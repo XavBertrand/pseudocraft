@@ -1087,8 +1087,10 @@ export function ReviewWorkspace({ draft, approved, filename, busy: workBusy, exp
     } else if (target === "preview" && !previewDisabled) {
       previewButton.current?.focus();
     } else if (target === "decision" || target === "preview") {
-      decisionHeading.current?.scrollIntoView?.({ block: "nearest" });
-      decisionHeading.current?.focus({ preventScroll: true });
+      // The card carries the heading; the identity map shows the decision in line otherwise.
+      const inline = decisionHeading.current ?? document.getElementById("review-inline-decision");
+      inline?.scrollIntoView?.({ block: "nearest" });
+      inline?.focus({ preventScroll: true });
     }
   });
 

@@ -812,7 +812,7 @@ export function IdentityMap({ rows, aliases, text, disabled, english, undo, redo
           setPendingPickerKey(row.key);
           setChoosingTarget(true); setTargetSearch(""); setTargetLimit(20);
         }
-        return <div id={showCompetingDecision ? undefined : "review-inline-decision"} className="identity-pending-actions review-controls"
+        return <div id={showCompetingDecision ? undefined : "review-inline-decision"} tabIndex={showCompetingDecision ? undefined : -1} className="identity-pending-actions review-controls"
           role="group" aria-label={tr("Décision pour cette mention", "Decision for this mention")}>
           {excluded.length > 0 && <button type="button" className="button" disabled={disabled}
             onClick={() => onResolvePending(excluded, "exclude")}>{tr("Écarter le faux positif", "Exclude false positive")}{amount(excluded)}</button>}
