@@ -239,10 +239,6 @@ fn open_review(
     selection: &Selection,
     path: &Path,
 ) -> Result<Imported, Error> {
-    let is_txt = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
-    if state.model_preferences().uses_hybrid() && !is_txt {
-        return Err(Error::NemoAnalysisIncomplete);
-    }
     let inspection = state.workspace()?.import_revision(selection)?;
     if state
         .ocr
@@ -254,8 +250,17 @@ fn open_review(
     }
     let mut job = Job::start(state, selection)?;
     job.stage(window, Stage::Identify)?;
-    match document::load(path)? {
+    let loaded = document::load(path)?;
+    // The hybrid route accepts admitted TXT content only, whatever the name says.
+    if state.model_preferences().uses_hybrid()
+        && !matches!(&loaded, document::Loaded::Review(input) if input.is_txt())
+    {
+        return Err(Error::NemoAnalysisIncomplete);
+    }
+    match loaded {
         document::Loaded::Review(input) => {
+            #[cfg(feature = "lexical-temporal-hybrid")]
+            let is_txt = input.is_txt();
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
             let draft =

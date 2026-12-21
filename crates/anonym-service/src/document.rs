@@ -22,6 +22,13 @@ pub struct ReviewInput {
     pub(crate) text: ReviewText,
 }
 
+impl ReviewInput {
+    /// Admitted nature of the verified content, not the file name.
+    pub fn is_txt(&self) -> bool {
+        matches!(self.text, ReviewText::Txt(_))
+    }
+}
+
 pub(crate) enum ReviewText {
     Txt(Vec<u8>),
     Pdf(pdf::Projection),
@@ -207,6 +214,7 @@ mod tests {
         let text = "\u{feff}Résumé\r\n";
         fs::write(&path, text).unwrap();
         let review = review(load(&path).unwrap());
+        assert!(review.is_txt());
         assert!(matches!(review.text, ReviewText::Txt(b) if b == text.as_bytes()));
         fs::write(&path, b"\xef\xbb\xbf %PDF-1.7\n").unwrap();
         assert!(matches!(
@@ -230,7 +238,8 @@ mod tests {
         fs::write(&path, native).unwrap();
         let review = review(load(&path).unwrap());
         assert!(
-            matches!(review.text, ReviewText::Pdf(p) if !p.text.is_empty() && !p.spans.is_empty())
+            !review.is_txt()
+                && matches!(review.text, ReviewText::Pdf(p) if !p.text.is_empty() && !p.spans.is_empty())
         );
     }
 
