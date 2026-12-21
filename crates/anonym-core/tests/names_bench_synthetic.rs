@@ -176,7 +176,8 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
             ("gold_silently_clear_after_export", 0.into()),
             ("protections_changed", 0.into()),
             ("admitted_keys_that_are_civil_titles", 0.into()),
-        ] as [(&str, serde_json::Value); 10]
+            ("gold_variants_unattached", 0.into()),
+        ] as [(&str, serde_json::Value); 11]
         {
             assert_eq!(report[criterion], expected, "{name} {criterion}");
         }
@@ -296,4 +297,21 @@ fn metric_claims_nothing_without_an_export() {
     let (m, _) = metric::measure("Paul Varnel", &gold, None, &[], &[]);
     assert_eq!(m.gold_capitalized_occurrences, 2);
     assert_eq!((m.replaced, m.recall, m.residual_in_output), (None, None, None));
+}
+
+#[test]
+fn spellings_of_a_reference_word_are_recognized() {
+    for (a, b) in [
+        ("varnel", "varnell"),
+        ("varnel", "varnl"),
+        ("varnel", "varnex"),
+        ("schœnberg", "schoenberg"),
+        ("hervé", "herve"),
+    ] {
+        assert!(metric::spelling_variant(a, b), "{a} {b}");
+        assert!(metric::spelling_variant(b, a), "{b} {a}");
+    }
+    for (a, b) in [("varnel", "varnelle"), ("varnel", "vranel"), ("varnel", "arnelx")] {
+        assert!(!metric::spelling_variant(a, b), "{a} {b}");
+    }
 }

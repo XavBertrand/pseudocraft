@@ -83,7 +83,47 @@ pub struct Gold {
     shared: BTreeSet<Component>,
 }
 
+/// Another spelling of a reference word: same typography once accents and
+/// ligatures are removed, or one letter apart. Written independently of the
+/// engine, which never measures itself.
+pub fn spelling_variant(a: &str, b: &str) -> bool {
+    let plain = |value: &str| -> Vec<char> {
+        fold(value)
+            .nfd()
+            .map(|(c, _)| c)
+            .filter(|&c| !is_combining_mark(c))
+            .collect::<String>()
+            .replace('œ', "oe")
+            .replace('æ', "ae")
+            .chars()
+            .collect()
+    };
+    let (a, b) = (plain(a), plain(b));
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let same = short.iter().zip(long.iter()).take_while(|(x, y)| x == y).count();
+    if same == short.len() {
+        return true;
+    }
+    let skip = usize::from(short.len() == long.len());
+    short[same + skip..] == long[same + 1..]
+}
+
 impl Gold {
+    /// Whether `word` is absent from the reference but spells one of its words.
+    pub fn varies(&self, word: &str) -> bool {
+        self.components
+            .iter()
+            .flatten()
+            .any(|own| spelling_variant(own, word))
+    }
+
+    pub fn holds(&self, word: &str) -> bool {
+        self.components.iter().flatten().any(|own| *own == fold(word))
+    }
+
     pub fn parse(list: &str) -> Self {
         let mut components = BTreeSet::new();
         let mut carriers = BTreeMap::<Component, usize>::new();
