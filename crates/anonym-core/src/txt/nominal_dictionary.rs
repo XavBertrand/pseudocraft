@@ -5,6 +5,10 @@
 mod admission;
 pub mod lexicon;
 #[allow(dead_code)]
+mod occurrences;
+#[allow(dead_code)]
+mod roles;
+#[allow(dead_code)]
 mod seeds;
 #[allow(dead_code)]
 mod tokens;
