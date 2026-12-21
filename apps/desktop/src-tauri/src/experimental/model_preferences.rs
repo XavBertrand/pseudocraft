@@ -423,10 +423,10 @@ mod tests {
             br#"{"contextual_enabled":false,"automatic_downloads":false}"#,
         )
         .unwrap();
-        assert_eq!(
-            saved.nemo_detector == NemoDetector::Gliner25C11Names,
-            cfg!(feature = "names-dictionary")
-        );
+        #[cfg(feature = "names-dictionary")]
+        assert_eq!(saved.nemo_detector, NemoDetector::Gliner25C11Names);
+        #[cfg(not(feature = "names-dictionary"))]
+        assert_eq!(saved.nemo_detector, NemoDetector::N0);
         assert_eq!(saved.nemo_detector, ModelPreferences::default().nemo_detector);
     }
 
