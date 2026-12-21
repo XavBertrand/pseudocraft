@@ -61,6 +61,7 @@ impl Workspace {
             &next.standard,
         )?;
         review.names = Some(next.map);
+        review.name_decisions = name_decisions.clone();
         let operation = self.operation.as_mut().expect("checked operation");
         operation.plan = next.plan;
         operation.hybrid_display_report = Some(next.standard);

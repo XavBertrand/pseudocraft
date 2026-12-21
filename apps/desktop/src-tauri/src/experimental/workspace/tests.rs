@@ -2569,6 +2569,16 @@ mod names_dictionary {
             [ReviewDecision::Automatic, ReviewDecision::Mask]
         ));
         assert_ne!(decided.review.names.as_ref().unwrap().revision, map.revision);
+        assert_eq!(decided.review.name_decisions, actions);
+        let reopened = workspace
+            .review(&selection, Some(&opened.token))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reopened.name_decisions, actions);
+        assert_eq!(
+            reopened.names.as_ref().unwrap().revision,
+            decided.review.names.as_ref().unwrap().revision
+        );
         // Approval must carry the decisions the displayed review depends on.
         assert!(matches!(
             workspace.approve(&selection, &opened.token, masks(2)),

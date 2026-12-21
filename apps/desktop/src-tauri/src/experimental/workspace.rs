@@ -130,6 +130,10 @@ pub struct Review {
     #[cfg(feature = "names-dictionary")]
     #[serde(skip_serializing_if = "Option::is_none")]
     names: Option<anonym_service::NameMap>,
+    /// The name decisions this review was computed with, in order.
+    #[cfg(feature = "names-dictionary")]
+    #[serde(rename = "nameDecisions", skip_serializing_if = "Vec::is_empty")]
+    name_decisions: Vec<anonym_service::NameAction>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     grouped_review: Vec<GroupedReview>,
     #[cfg(feature = "lexical-temporal-hybrid")]
@@ -983,6 +987,7 @@ impl Workspace {
                     view.historical_edits = operation.historical_edits.clone();
                     #[cfg(feature = "names-dictionary")]
                     if operation.draft.is_names() {
+                        view.name_decisions = operation.name_decisions.clone();
                         view.names = Some(
                             self.store()?
                                 .names_review(&operation.draft, &operation.name_decisions)?
@@ -1731,6 +1736,8 @@ fn review_view_with_report(
         analysis_route: analysis_route(draft),
         #[cfg(feature = "names-dictionary")]
         names: None,
+        #[cfg(feature = "names-dictionary")]
+        name_decisions: Vec::new(),
         grouped_review: if draft.is_hybrid() || draft.is_names() {
             Vec::new()
         } else {
