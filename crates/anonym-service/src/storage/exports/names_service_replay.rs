@@ -1,13 +1,20 @@
 //! `Store` → names inspection → decisions → export → restoration, from a C11
 //! capture and without inference. A unit test because durable export is only
 //! built for tests on Linux.
-use super::*;
+use super::{
+    names::{NameAction, NamesReview, carry_decisions},
+    *,
+};
 use crate::{
     Store,
     document::{self, Loaded},
     storage::tests::open,
 };
 use anonym_core::{
+    inference::{
+        EntitySpan, InferenceError, InferenceInput, NemoEntity, NemoOutput, NemoProfile,
+        nominal_evidence::NominalEvidence,
+    },
     nemo_replay::c11_archive::c11_replay_engine,
     txt::{
         Category,
@@ -286,4 +293,174 @@ fn private_reference_through_the_store() {
     assert_eq!(metrics.inconsistent_components, Some(0));
     assert_eq!(metrics.civil_titles_replaced, Some(0));
     assert_eq!(metrics.fp_keys, Some(0));
+}
+
+/// Stands in for the native C11 engine: every `(surface, label, role)` is one
+/// final row, a role marking the person evidence. The desktop Windows test uses
+/// the same fixture.
+struct Injected(
+    &'static [(&'static str, &'static str, &'static str)],
+    Option<NominalEvidence>,
+);
+
+impl InferenceEngine for Injected {
+    fn infer(&mut self, _: InferenceInput<'_>) -> Result<Vec<EntitySpan>, InferenceError> {
+        panic!("a names inspection uses the injected NeMo output")
+    }
+
+    fn final_nemo_entities(&mut self, text: &str) -> Result<Option<NemoOutput>, InferenceError> {
+        let (mut entities, mut rows) = (Vec::new(), Vec::new());
+        for &(surface, label, role) in self.0 {
+            let start = text.find(surface).unwrap();
+            let end = start + surface.len();
+            entities.push(NemoEntity {
+                start,
+                end,
+                label: label.into(),
+                score: Some(0.91),
+                source: "fallback".into(),
+            });
+            if !role.is_empty() {
+                rows.push(serde_json::json!(
+                    {"start": start, "end": end, "role": role, "score": 0.91}
+                ));
+            }
+        }
+        entities.sort_by_key(|e| e.start);
+        let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        self.1 = Some(
+            serde_json::from_value(serde_json::json!({"source_sha256": digest, "rows": rows}))
+                .unwrap(),
+        );
+        Ok(Some(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            evidence: Default::default(),
+            entities,
+        }))
+    }
+
+    fn take_c11_functional_nominal(&mut self) -> NominalEvidence {
+        self.1.take().unwrap()
+    }
+}
+
+const DOSSIER: &str = "M. Armand Solvaret signe.\r\nContact : premier@bureau.invalid.\r\n\
+    Le cabinet Solvaret conseille.\r\nLa société Brumelle Conseil facture.\r\n";
+
+#[test]
+fn a_name_decision_recomputes_the_standard_review_and_carries_its_answers() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("un.txt");
+    fs::write(&source, DOSSIER).unwrap();
+    let revision = store.case(&case).unwrap().active_revision;
+    let input = match document::load(&source).unwrap() {
+        Loaded::Review(input) => input,
+        #[cfg(feature = "ocr-preview")]
+        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
+    };
+    let mut engine = Injected(
+        &[
+            ("Armand Solvaret", "person_name", "full_name"),
+            ("cabinet Solvaret", "organization_name", ""),
+            ("Brumelle Conseil", "organization_name", ""),
+        ],
+        None,
+    );
+    let mut draft = store
+        .txt_inspection(&case, &revision)
+        .unwrap()
+        .inspect_loaded_names(input, &mut engine)
+        .unwrap();
+    let asked = |review: &NamesReview| -> Vec<&str> {
+        review
+            .standard
+            .identifier_reviews()
+            .iter()
+            .map(|d| &DOSSIER[d.span().start..d.span().end])
+            .collect()
+    };
+
+    let first = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(asked(&first), ["cabinet", "Brumelle Conseil"]);
+    assert!(first.map.names.iter().all(|n| n.status == "auto"));
+    let surname = first.map.names.iter().find(|n| n.key == "solvaret").unwrap();
+    assert_eq!((surname.original.as_str(), surname.role), ("Solvaret", "surname"));
+
+    let actions = [NameAction::NotAName {
+        key: "solvaret".into(),
+    }];
+    let next = store.names_review(&draft, &actions).unwrap();
+    assert_eq!(asked(&next), ["cabinet Solvaret", "Brumelle Conseil"]);
+    assert_ne!(first.map.revision, next.map.revision);
+    assert!(next.map.names.iter().all(|n| n.key != "solvaret"));
+
+    // Both answered: the fragment's answer is dropped, never moved elsewhere.
+    let (carried, dropped) = carry_decisions(
+        (&first.standard, &first.plan),
+        &[ReviewDecision::Mask, ReviewDecision::Mask],
+        (&next.standard, &next.plan),
+    )
+    .unwrap();
+    assert!(matches!(
+        carried[..],
+        [ReviewDecision::Automatic, ReviewDecision::Mask]
+    ));
+    assert_eq!(dropped, 1);
+    assert!(
+        carry_decisions(
+            (&first.standard, &first.plan),
+            &[ReviewDecision::Mask],
+            (&next.standard, &next.plan),
+        )
+        .is_err()
+    );
+
+    // An unanswered question blocks the export.
+    assert_eq!(
+        store.prepare_names_actions(&draft, &actions, &carried).err(),
+        Some(TxtError::ReviewRequired.into())
+    );
+    let prepared = store
+        .prepare_names_actions(&draft, &actions, &[ReviewDecision::Mask; 2])
+        .unwrap();
+    *draft.report_mut() = prepared;
+    let output = store.preview_txt(&case, &revision, &mut draft).unwrap().text;
+    let given = next.map.names.iter().find(|n| n.key == "armand").unwrap();
+    assert!(output.contains(&given.pseudonym), "the preview name is emitted");
+    assert!(output.contains("Solvaret signe"));
+    assert!(!output.contains("Armand") && !output.contains("Brumelle"));
+}
+
+#[test]
+fn an_open_name_question_blocks_the_export() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = open(&temp.path().join("cases.db"));
+    let case = store.create_case("synthetique").unwrap().id;
+    let source = temp.path().join("un.txt");
+    fs::write(&source, "Rose signe le bail.\r\n").unwrap();
+    let revision = store.case(&case).unwrap().active_revision;
+    let input = match document::load(&source).unwrap() {
+        Loaded::Review(input) => input,
+        #[cfg(feature = "ocr-preview")]
+        Loaded::Ocr(_) => panic!("a text file is reviewed directly"),
+    };
+    let draft = store
+        .txt_inspection(&case, &revision)
+        .unwrap()
+        .inspect_loaded_names(
+            input,
+            &mut Injected(&[("Rose", "person_name", "full_name")], None),
+        )
+        .unwrap();
+    let review = store.names_review(&draft, &[]).unwrap();
+    assert_eq!(review.map.names[0].status, "ask");
+    assert_eq!(
+        store.prepare_names_actions(&draft, &[], &[]).err(),
+        Some(TxtError::ReviewRequired.into())
+    );
+    let yes = [NameAction::IsName { key: "rose".into() }];
+    store.prepare_names_actions(&draft, &yes, &[]).unwrap();
 }

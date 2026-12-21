@@ -1,0 +1,242 @@
+//! What a host shows and sends for a names review. Decisions travel by key
+//! text, never by index, and are always re-applied to the sealed inspection.
+use super::*;
+use anonym_core::txt::nominal_dictionary::{
+    CandidateReason, Decision, KeyId, NameDecision, NamePlan, name_key, preview_pseudonyms,
+};
+use std::collections::BTreeMap;
+
+/// One explicit choice of the user about names.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NameAction {
+    IsName { key: String },
+    NotAName { key: String },
+    AddName { start: usize, end: usize },
+    Attach { variant: String, base: String },
+    Detach { key: String },
+}
+
+/// Holds document text: for local display, never to be logged or stored.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NameMap {
+    pub names: Vec<NameEntry>,
+    pub candidates: Vec<NameCandidate>,
+    /// Changes with every accepted set of decisions.
+    pub revision: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NameEntry {
+    pub key: String,
+    pub original: String,
+    /// Preview of the pseudonym base; the export allocates it.
+    pub pseudonym: String,
+    pub role: &'static str,
+    /// `auto`, or `ask` while the question is open.
+    pub status: &'static str,
+    pub occurrences: Vec<ByteSpan>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attached_to: Option<String>,
+    pub attached_automatically: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct NameCandidate {
+    pub key: String,
+    pub surface: String,
+    pub reason: &'static str,
+    /// The key a near variant resembles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
+    pub occurrences: Vec<ByteSpan>,
+}
+
+/// The name map and the review of everything else, computed together.
+pub struct NamesReview {
+    pub map: NameMap,
+    pub standard: DetectionReport,
+    pub plan: ReviewPlan,
+}
+
+/// Bind key texts to the indices of the plan without decisions.
+fn decisions(base: &NamePlan, actions: &[NameAction]) -> Result<Vec<Decision>, ExportError> {
+    let id = |key: &str| {
+        base.keys
+            .iter()
+            .position(|k| k.key == key)
+            .map(KeyId)
+            .ok_or(ExportError::from(TxtError::InvalidSpan))
+    };
+    actions
+        .iter()
+        .map(|action| {
+            let name = match action {
+                NameAction::IsName { key } => NameDecision::IsName { key: id(key)? },
+                NameAction::NotAName { key } => NameDecision::NotAName { key: id(key)? },
+                &NameAction::AddName { start, end } => NameDecision::AddName {
+                    span: ByteSpan { start, end },
+                },
+                NameAction::Attach { variant, base } => NameDecision::Attach {
+                    variant: id(variant)?,
+                    base: id(base)?,
+                },
+                NameAction::Detach { key } => NameDecision::Detach { key: id(key)? },
+            };
+            Ok(Decision {
+                revision: base.revision,
+                name,
+            })
+        })
+        .collect()
+}
+
+fn revision(base: &NamePlan, actions: &[NameAction]) -> Result<String, ExportError> {
+    let mut digest = Sha256::new();
+    digest.update(base.revision);
+    digest.update(serde_json::to_vec(actions).map_err(|_| TxtError::Integrity)?);
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn written(text: &str, span: ByteSpan) -> Result<&str, ExportError> {
+    text.get(span.start..span.end)
+        .ok_or_else(|| TxtError::InvalidSpan.into())
+}
+
+fn map(
+    text: &str,
+    plan: &NamePlan,
+    pseudonyms: &BTreeMap<String, String>,
+    revision: String,
+) -> Result<NameMap, ExportError> {
+    let key = |id: KeyId| plan.keys.get(id.0).map(|k| k.key.clone());
+    let names = plan
+        .keys
+        .iter()
+        .map(|k| {
+            Ok(NameEntry {
+                key: k.key.clone(),
+                original: k.original.clone(),
+                pseudonym: pseudonyms.get(&k.key).cloned().ok_or(TxtError::Integrity)?,
+                role: k.role,
+                status: if k.question { "ask" } else { "auto" },
+                occurrences: k.occurrences.clone(),
+                attached_to: k.attached_to.and_then(key),
+                attached_automatically: k.attached_automatically,
+            })
+        })
+        .collect::<Result<_, ExportError>>()?;
+    let mut grouped = BTreeMap::<(String, &'static str), Vec<ByteSpan>>::new();
+    for candidate in &plan.candidates {
+        let reason = match candidate.reason {
+            CandidateReason::Unlisted => "capitalized_unknown",
+            CandidateReason::ModelPersonNotAdmitted => "model_person_not_admitted",
+            CandidateReason::NearVariant => "near_variant",
+        };
+        grouped
+            .entry((name_key(written(text, candidate.span)?), reason))
+            .or_default()
+            .push(candidate.span);
+    }
+    let candidates = grouped
+        .into_iter()
+        .map(|((name, reason), occurrences)| {
+            let near = plan
+                .near_variants
+                .iter()
+                .find(|(variant, _)| key(*variant).as_deref() == Some(name.as_str()))
+                .and_then(|&(_, base)| key(base));
+            Ok(NameCandidate {
+                surface: written(text, occurrences[0])?.to_owned(),
+                near: near.filter(|_| reason == "near_variant"),
+                key: name,
+                reason,
+                occurrences,
+            })
+        })
+        .collect::<Result<_, ExportError>>()?;
+    Ok(NameMap {
+        names,
+        candidates,
+        revision,
+    })
+}
+
+impl Store {
+    /// Recompute the name map and the standard review under `actions`, with
+    /// the same checks as an export. Nothing is written or approved.
+    pub fn names_review(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+    ) -> Result<NamesReview, ExportError> {
+        let dictionary = self.names_dictionary(draft)?;
+        let base = draft.names_plan()?;
+        let decisions = decisions(&base, actions)?;
+        let plan = anonym_core::txt::nominal_dictionary::inspect_names(
+            &draft.input,
+            &draft.report,
+            &decisions,
+        )?;
+        let pseudonyms =
+            preview_pseudonyms(&dictionary, &draft.input, &draft.report, &decisions)?;
+        let (standard, review) = self.inspect_names_standard_review(draft, &decisions)?;
+        Ok(NamesReview {
+            map: map(draft.text(), &plan, &pseudonyms, revision(&base, actions)?)?,
+            standard,
+            plan: review,
+        })
+    }
+
+    pub fn prepare_names_actions(
+        &self,
+        draft: &TxtDraft,
+        actions: &[NameAction],
+        standard: &[ReviewDecision],
+    ) -> Result<DetectionReport, ExportError> {
+        let decisions = decisions(&draft.names_plan()?, actions)?;
+        self.prepare_names_export(draft, &decisions, standard)
+    }
+}
+
+/// Keep the standard answers whose question is unchanged in the new review.
+/// Returns them aligned on it, and how many given answers were dropped.
+pub fn carry_decisions(
+    (old_report, old_plan): (&DetectionReport, &ReviewPlan),
+    answers: &[ReviewDecision],
+    (new_report, new_plan): (&DetectionReport, &ReviewPlan),
+) -> Result<(Vec<ReviewDecision>, usize), ExportError> {
+    let questions = |report: &DetectionReport, plan: &ReviewPlan| {
+        if report.identifier_reviews().len() != plan.pending.len() {
+            return Err(TxtError::Integrity);
+        }
+        report
+            .identifier_reviews()
+            .iter()
+            .zip(&plan.pending)
+            .map(|(item, pending)| {
+                let pending = serde_json::to_string(pending).map_err(|_| TxtError::Integrity)?;
+                Ok((item.span(), item.category(), pending))
+            })
+            .collect::<Result<Vec<_>, TxtError>>()
+    };
+    let old = questions(old_report, old_plan)?;
+    if !answers.is_empty() && answers.len() != old.len() {
+        return Err(TxtError::InvalidSpan.into());
+    }
+    let new = questions(new_report, new_plan)?;
+    let mut carried = vec![ReviewDecision::Automatic; new.len()];
+    let mut dropped = 0;
+    for (question, &answer) in old.iter().zip(answers) {
+        if matches!(answer, ReviewDecision::Automatic) {
+            continue;
+        }
+        match new.iter().position(|other| other == question) {
+            Some(at) => carried[at] = answer,
+            None => dropped += 1,
+        }
+    }
+    Ok((carried, dropped))
+}

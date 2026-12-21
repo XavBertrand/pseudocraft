@@ -15,6 +15,10 @@ pub use storage::exports::{
 };
 #[cfg(feature = "ocr-preview")]
 pub use storage::exports::{MAX_OCR_REVIEW_TEXT, OcrReviewedPage};
+#[cfg(feature = "nominal-dictionary")]
+pub use storage::exports::names::{
+    NameAction, NameCandidate, NameEntry, NameMap, NamesReview, carry_decisions,
+};
 pub use storage::{
     Case, CaseDetails, LoadedCase, Revision, STORAGE_SCHEMA_VERSION, Store, StoreError,
 };

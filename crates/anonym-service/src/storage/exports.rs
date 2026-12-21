@@ -26,6 +26,8 @@ pub(crate) fn markdown_shape_for_research(
     )
 }
 
+#[cfg(feature = "nominal-dictionary")]
+pub(crate) mod names;
 #[cfg(all(
     test,
     target_os = "linux",
@@ -274,6 +276,7 @@ impl TxtDraft {
         Ok(anonym_core::txt::nominal_dictionary::inspect_names(
             &self.input,
             &self.report,
+            &[],
         )?)
     }
 
