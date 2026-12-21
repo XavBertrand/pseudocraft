@@ -432,3 +432,19 @@ fn an_address_found_by_a_rule_is_never_cut() {
     );
     assert!(!run.export(&[]).unwrap().contains(email));
 }
+
+/// More open roles than the dedicated pool holds.
+#[test]
+fn sixty_ambivalent_keys_fall_back_to_surnames_and_export() {
+    let letter = |i: usize| char::from(b'a' + u8::try_from(i).unwrap());
+    let names: Vec<String> = (0..60)
+        .map(|i| format!("Zorv{}{}x", letter(i / 26), letter(i % 26)))
+        .collect();
+    let text: String = names.iter().map(|n| format!("M. {n} signe.\n")).collect();
+    let mut run = Run::new(&text, &[]);
+    assert_eq!(run.plan().keys.len(), 60);
+    let output = run.export(&[]).unwrap();
+    assert!(names.iter().all(|n| !output.contains(n)));
+    let rendered: std::collections::BTreeSet<_> = output.lines().collect();
+    assert_eq!(rendered.len(), 60, "one distinct pseudonym per key");
+}

@@ -125,12 +125,12 @@ pub(super) fn roles(
 }
 
 /// The pseudonym base of every new key. Accent variants of one spelling share a
-/// base and render it with and without its accents. `reservoir` lists the pool
-/// of a role, `start` seeds the walk through it, and `free` accepts a base whose
+/// base and render it with and without its accents. `reservoir` lists the pools
+/// of a role, the second one used once the first is spent, `start` seeds the walk through it, and `free` accepts a base whose
 /// canonical form collides with nothing.
 pub(in crate::txt) fn bases(
     roles: &BTreeMap<String, Role>,
-    reservoir: impl Fn(Role) -> &'static [&'static str],
+    reservoir: impl Fn(Role) -> [&'static [&'static str]; 2],
     start: impl Fn(&str) -> usize,
     free: impl Fn(&str) -> bool,
 ) -> Option<BTreeMap<String, String>> {
@@ -142,9 +142,13 @@ pub(in crate::txt) fn bases(
     let mut bases = BTreeMap::new();
     for (plain, mut members) in groups {
         let role = roles[members[0]];
-        let pool = reservoir(role);
-        let from = start(&plain) % pool.len().max(1);
-        let walk = || (0..pool.len()).map(|i| pool[(from + i) % pool.len()]);
+        let seed = start(&plain);
+        let walk = || {
+            reservoir(role).into_iter().flat_map(|pool| {
+                let from = seed % pool.len().max(1);
+                (0..pool.len()).map(move |i| pool[(from + i) % pool.len()])
+            })
+        };
         let open = |base: &str, taken: &BTreeSet<String>| {
             let canonical = lexical_canonical(base);
             !taken.contains(&canonical) && free(&canonical)
@@ -226,12 +230,12 @@ mod tests {
         let roles: BTreeMap<_, _> = [("hervé", Role::Ambivalent), ("herve", Role::Ambivalent)]
             .map(|(k, r)| (k.to_owned(), r))
             .into();
-        let chosen = bases(&roles, |_| POOL, |_| 0, |_| true).unwrap();
+        let chosen = bases(&roles, |_| [POOL, &[]], |_| 0, |_| true).unwrap();
         assert_eq!(chosen["hervé"], "Gérard");
         assert_eq!(chosen["herve"], "Gerard");
         // A collision of either spelling moves both to another base.
-        let chosen = bases(&roles, |_| POOL, |_| 0, |word| word != "gerard").unwrap();
+        let chosen = bases(&roles, |_| [POOL, &[]], |_| 0, |word| word != "gerard").unwrap();
         assert_eq!((&*chosen["hervé"], &*chosen["herve"]), ("Benoît", "Benoit"));
-        assert!(bases(&roles, |_| POOL, |_| 0, |_| false).is_none());
+        assert!(bases(&roles, |_| [POOL, &[]], |_| 0, |_| false).is_none());
     }
 }

@@ -13,14 +13,20 @@ use crate::txt::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-fn reservoir(role: Role) -> &'static [&'static str] {
-    match role {
+/// The pool of a role, then the one it falls back to when spent.
+fn reservoir(role: Role) -> [&'static [&'static str]; 2] {
+    let fallback: &[&str] = match role {
+        Role::Ambivalent => PERSON_SURNAMES,
+        _ => &[],
+    };
+    let pool = match role {
         Role::Given(Gender::Feminine) => FEMININE_NAMES,
         Role::Given(Gender::Masculine) => MASCULINE_NAMES,
         Role::Given(Gender::Unknown) => EPICENE,
         Role::Surname => PERSON_SURNAMES,
         Role::Ambivalent => AMBIVALENT_NAMES,
-    }
+    };
+    [pool, fallback]
 }
 
 /// Bases already bound in this session, parts of bound compounds included.
