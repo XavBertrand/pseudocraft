@@ -59,6 +59,10 @@ pub struct Candidate {
 #[derive(Clone, Serialize)]
 pub struct PlanKey {
     pub key: String,
+    /// Its most frequent written form, for local display only.
+    pub original: String,
+    /// `given`, `surname` or `ambivalent`: the reservoir it draws from.
+    pub role: &'static str,
     /// "Is this a person's name here?" must be answered before export.
     pub question: bool,
     pub occurrences: Vec<ByteSpan>,
@@ -93,6 +97,7 @@ pub struct NominalPlan {
 }
 
 struct Computed {
+    originals: BTreeMap<String, String>,
     attached: BTreeMap<String, String>,
     automatic_attachments: BTreeSet<String>,
     near: Vec<(String, String)>,
@@ -258,6 +263,18 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         written.entry(part.key.clone()).or_default().push(part.span);
     }
     let roles = roles(text, &admission, &written);
+    let originals = written
+        .iter()
+        .filter_map(|(key, spans)| {
+            let mut forms = BTreeMap::<&str, usize>::new();
+            for span in spans {
+                *forms.entry(&text[span.start..span.end]).or_default() += 1;
+            }
+            // The smallest of the most frequent forms, for a stable display.
+            let best = forms.iter().max_by_key(|&(form, n)| (*n, std::cmp::Reverse(*form)));
+            best.map(|(form, _)| (key.clone(), (*form).to_owned()))
+        })
+        .collect();
 
     let counts: BTreeMap<String, usize> = written
         .iter()
@@ -327,6 +344,7 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
         }
     }
     Ok(Computed {
+        originals,
         attached,
         automatic_attachments,
         near,
@@ -376,6 +394,12 @@ impl Computed {
                 let holds = |o: &&Occurrence| o.parts.iter().any(|p| p.key == *k);
                 PlanKey {
                     key: k.clone(),
+                    original: self.originals.get(k).cloned().unwrap_or_else(|| k.clone()),
+                    role: match self.roles.get(k) {
+                        Some(Role::Given(_)) => "given",
+                        Some(Role::Surname) => "surname",
+                        Some(Role::Ambivalent) | None => "ambivalent",
+                    },
                     question: self.statuses[k] == Status::Ask
                         && self
                             .occurrences
@@ -449,10 +473,16 @@ fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError>
     check_sealed(report)
 }
 
-/// The name plan alone. It approves nothing, and export re-checks the session.
-pub fn inspect_names(input: &[u8], report: &DetectionReport) -> Result<NamePlan, TxtError> {
+/// The name plan alone, under `decisions`. It approves nothing, and export
+/// re-checks the session. `KeyId`s in decisions always refer to the plan
+/// without decisions; `revision` is that plan's too.
+pub fn inspect_names(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<NamePlan, TxtError> {
     check_sealed(report)?;
-    let computed = compute(input, report, &Applied::default())?;
+    let computed = decided(input, report, decisions)?.0;
     let spans = |pending: bool| {
         computed
             .occurrences
@@ -462,7 +492,7 @@ pub fn inspect_names(input: &[u8], report: &DetectionReport) -> Result<NamePlan,
             .collect()
     };
     Ok(NamePlan {
-        revision: computed.revision(report)?,
+        revision: compute(input, report, &Applied::default())?.revision(report)?,
         keys: computed.keys(),
         candidates: computed.candidates.clone(),
         near_variants: computed.near_ids(),
@@ -483,6 +513,20 @@ pub fn inspect_standard_review(
     let mut standard = decided(input, report, decisions)?.0.standard;
     let review = session.prepare_review(input, &mut standard)?;
     Ok((standard, review))
+}
+
+/// The base pseudonym each name key would get now, for a preview. Nothing is
+/// bound in the session.
+pub fn preview_pseudonyms(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<BTreeMap<String, String>, TxtError> {
+    check(session, report)?;
+    let (text, _) = decode(input)?;
+    let plan = decided(input, report, decisions)?.0.staging(decisions);
+    session.nominal_preview(text, &plan)
 }
 
 /// The plan under `decisions`, refused when they belong to another plan.

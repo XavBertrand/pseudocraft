@@ -143,6 +143,16 @@ fn assemble(
     Ok(value)
 }
 
+/// What `assign` would choose as bases, without binding anything.
+pub(super) fn preview(
+    seed: &[u8; 32],
+    dict: &Dictionary,
+    original: &str,
+    plan: &NominalStaging,
+) -> Result<BTreeMap<String, String>, TxtError> {
+    allocate(seed, dict, original, plan)
+}
+
 pub(super) fn assign(
     seed: &[u8; 32],
     dict: &mut Dictionary,

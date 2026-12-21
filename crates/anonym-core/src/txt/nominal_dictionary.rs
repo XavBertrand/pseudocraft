@@ -16,7 +16,12 @@ pub(in crate::txt) use occurrences::find;
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
 pub use report::{
     Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
-    inspect_standard_review, prepare_export,
+    inspect_standard_review, prepare_export, preview_pseudonyms,
 };
+
+/// The key under which a written name is planned.
+pub fn name_key(surface: &str) -> String {
+    tokens::key(surface)
+}
 pub(in crate::txt) use roles::{Gender, Role, bases};
 pub(in crate::txt) use variants::{derive, related, typographic_key};

@@ -321,6 +321,20 @@ impl TxtSession {
         Ok(report)
     }
 
+    #[cfg(feature = "nominal-dictionary")]
+    pub(in crate::txt) fn nominal_preview(
+        &self,
+        text: &str,
+        plan: &super::nominal_dictionary::NominalStaging,
+    ) -> Result<BTreeMap<String, String>, TxtError> {
+        nominal_assignments::preview(
+            &self.seed,
+            &self.revision.dictionary,
+            &canonical(text),
+            plan,
+        )
+    }
+
     /// Validate provenance when a host requires a revision-scoped inspection.
     pub fn check_inspection(&self, report: &DetectionReport) -> Result<(), TxtError> {
         if report.dictionary_digest != Some(self.dictionary_digest()?) {
