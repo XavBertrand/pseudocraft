@@ -60,6 +60,8 @@ fn native_nemo_export_restores_exactly() {
     let mut stages = Vec::new();
     let last_progress = Cell::new(None);
     let diagnostic = Cell::new(None);
+    #[cfg(feature = "s2-portable")]
+    let c11_review_evidence = Cell::new(None);
     let inspection = require_qualification(
         store.txt_inspection(&case.id, &case.active_revision),
         "open inspection",
@@ -70,6 +72,12 @@ fn native_nemo_export_restores_exactly() {
             &mut Engine {
                 models,
                 profile: NemoProfile::LegalFr,
+                #[cfg(feature = "s2-portable")]
+                use_c11: false,
+                #[cfg(feature = "s2-portable")]
+                c11_review_evidence: &c11_review_evidence,
+                #[cfg(feature = "s2-portable")]
+                c11_functional_nominal: Default::default(),
                 llm: Some(NemoLlmProfile::default()),
                 detection_device: anonym_core::inference::device::DevicePreference::Cpu,
                 cancel: &cancel,

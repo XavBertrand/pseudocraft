@@ -18,6 +18,8 @@ fn inspect_s2_test(
 ) -> TxtDraft {
     let last = Cell::new(None);
     let diagnostic = Cell::new(None);
+    #[cfg(feature = "s2-portable")]
+    let c11_review_evidence = Cell::new(None);
     let cancel = AtomicBool::new(false);
     let mut cpu_detected = false;
     let draft = store
@@ -28,6 +30,12 @@ fn inspect_s2_test(
             &mut Engine {
                 models: s2_test_models(),
                 profile,
+                #[cfg(feature = "s2-portable")]
+                use_c11: false,
+                #[cfg(feature = "s2-portable")]
+                c11_review_evidence: &c11_review_evidence,
+                #[cfg(feature = "s2-portable")]
+                c11_functional_nominal: Default::default(),
                 llm: None,
                 detection_device: anonym_core::inference::device::DevicePreference::Cpu,
                 cancel: &cancel,
