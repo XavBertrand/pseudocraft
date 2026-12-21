@@ -175,7 +175,8 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
             ("civil_titles_replaced", 0.into()),
             ("gold_silently_clear_after_export", 0.into()),
             ("protections_changed", 0.into()),
-        ] as [(&str, serde_json::Value); 9]
+            ("admitted_keys_that_are_civil_titles", 0.into()),
+        ] as [(&str, serde_json::Value); 10]
         {
             assert_eq!(report[criterion], expected, "{name} {criterion}");
         }

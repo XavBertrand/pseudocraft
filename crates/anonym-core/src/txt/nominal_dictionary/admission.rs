@@ -41,8 +41,13 @@ fn word_key(text: &str, word: ByteSpan) -> String {
     key(&text[word.start..word.end])
 }
 
+/// A title, also when the list only holds its dotted abbreviation.
+pub(super) fn title_key(key: &str) -> bool {
+    lexicon::is_civil_title(key) || lexicon::is_civil_title(&format!("{key}."))
+}
+
 fn refused(key: &str) -> bool {
-    lexicon::is_civil_title(key)
+    title_key(key)
         || lexicon::is_particle(key)
         || lexicon::is_legal_stopword(key)
         || lexicon::is_function_word(key)
@@ -73,7 +78,7 @@ fn classify(
     for (key, (proven, modelled, added)) in proposed {
         // The user may add a listed legal word, never a title or particle.
         let barred = if added {
-            lexicon::is_civil_title(&key) || lexicon::is_particle(&key) || !name_component(&key)
+            title_key(&key) || lexicon::is_particle(&key) || !name_component(&key)
         } else {
             refused(&key) || !written.contains(&key)
         };

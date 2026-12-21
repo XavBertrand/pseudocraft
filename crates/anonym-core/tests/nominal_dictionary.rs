@@ -470,3 +470,21 @@ fn grammatical_words_never_become_names_nor_questions() {
     }
     assert!(!output.contains("Varnel"));
 }
+
+#[test]
+fn the_added_civil_titles_stay_clear_and_never_become_keys() {
+    let text = "Mr Varnel, Mr. Varnel, MM. Varnel, Melle Varnel, Vve Varnel, \
+                Prof. Varnel et Docteure Varnel.";
+    let mut run = Run::new(
+        text,
+        &[("person", "Mr Varnel"), ("person", "Vve"), ("person", "Prof")],
+    );
+    let plan = run.plan();
+    let keys: Vec<_> = plan.keys.iter().map(|k| k.key.as_str()).collect();
+    assert_eq!(keys, ["varnel"]);
+    let output = run.export(&[]).unwrap();
+    for title in ["Mr ", "Mr. ", "MM. ", "Melle ", "Vve ", "Prof. ", "Docteure "] {
+        assert!(output.contains(title), "{title}");
+    }
+    assert!(!output.contains("Varnel"));
+}

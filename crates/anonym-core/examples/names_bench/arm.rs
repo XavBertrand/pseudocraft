@@ -36,6 +36,8 @@ pub struct Report {
     /// apart. Null for cp4 itself.
     pub protections_changed: Option<usize>,
     pub protections_split: Option<usize>,
+    /// Null for cp4, which has no dictionary keys.
+    pub admitted_keys_that_are_civil_titles: Option<usize>,
 }
 
 /// A careful user: the most protective answer `resolve_review` accepts for each
@@ -165,7 +167,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
 #[cfg(feature = "nominal-dictionary")]
 pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
     use anonym_core::txt::nominal_dictionary::{
-        Decision, KeyId, NameDecision, inspect, prepare_export,
+        Decision, KeyId, NameDecision, inspect, lexicon, prepare_export,
     };
     let session = TxtSession::with_seed([42; 32]);
     let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
@@ -210,7 +212,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         .map_err(|_| "invalid UTF-8".to_owned())?
         .trim_start_matches('\u{feff}');
     let keys = plan.keys.clone();
-    let (row, mut detail) = measured(
+    let (mut row, mut detail) = measured(
         "names",
         Planned {
             questions_nominal: answers.len(),
@@ -227,6 +229,14 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         |session| prepare_export(session, input, &report, &answers, &other),
     )?;
     detail.off_list = off_list(source, &keys, &detail.false_positive_keys);
+    row.admitted_keys_that_are_civil_titles = Some(
+        keys.iter()
+            .filter(|k| {
+                lexicon::is_civil_title(&k.key)
+                    || lexicon::is_civil_title(&format!("{}.", k.key))
+            })
+            .count(),
+    );
     Ok((row, detail))
 }
 
@@ -367,6 +377,7 @@ fn measured(
             restore_exact,
             protections_changed: protections.map(|(changed, _)| changed),
             protections_split: protections.map(|(_, split)| split),
+            admitted_keys_that_are_civil_titles: None,
         },
         detail,
     ))

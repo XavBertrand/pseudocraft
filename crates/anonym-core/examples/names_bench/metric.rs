@@ -10,22 +10,18 @@ const PARTICLES: &[&str] = &[
     "de", "du", "des", "d", "le", "la", "les", "van", "von", "der", "den", "di", "da", "del",
     "della", "dos", "das", "ben", "ibn", "mac", "mc", "saint", "sainte",
 ];
-/// "me" and "m" are only civil titles when written "Me" and "M.".
-const TITLES: &[&str] = &[
-    "monsieur",
-    "madame",
-    "mademoiselle",
-    "mme",
-    "mlle",
-    "maître",
-    "maitre",
-    "dr",
-    "docteur",
-    "pr",
-    "professeur",
-    "messieurs",
-    "mesdames",
-];
+/// The engine's own list, read here so that the metric follows its updates.
+const CIVIL_TITLES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/data/names/civil_titles.txt"
+));
+
+/// Listed bare or as a dotted abbreviation.
+fn title_word(folded: &str) -> bool {
+    CIVIL_TITLES
+        .lines()
+        .any(|t| t.strip_suffix('.').unwrap_or(t) == folded && t != "m.")
+}
 
 pub fn fold(value: &str) -> String {
     let composed: String = value.nfc().map(|(c, _)| c).collect();
@@ -72,7 +68,8 @@ fn joiner(value: &str) -> bool {
 
 fn is_title(source: &str, word: &Word<'_>) -> bool {
     let folded = fold(word.text);
-    TITLES.contains(&folded.as_str())
+    // "me" and "m" are only civil titles when written "Me" and "M.".
+    (title_word(&folded) && folded != "me")
         || word.text == "Me"
         || (word.text == "M" && source[word.span.end..].starts_with('.'))
 }
@@ -97,7 +94,7 @@ impl Gold {
                     let mut parts: Vec<String> =
                         words(token).iter().map(|w| fold(w.text)).collect();
                     while parts.first().is_some_and(|p| {
-                        PARTICLES.contains(&p.as_str()) || TITLES.contains(&p.as_str())
+                        PARTICLES.contains(&p.as_str()) || title_word(p)
                     }) {
                         parts.remove(0);
                     }
