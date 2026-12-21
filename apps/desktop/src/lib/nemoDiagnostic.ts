@@ -43,6 +43,7 @@ const reasons = {
 } as const;
 
 const stages = {
+  names_review: ["revue des noms", "name review"],
   hybrid_standard_review: ["revue standard hybride", "hybrid standard review"],
   lexical_plan: ["plan des noms", "name plan"],
   standard_review: ["revue standard", "standard review"],

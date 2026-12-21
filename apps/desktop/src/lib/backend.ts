@@ -25,6 +25,7 @@ const messages: Record<ServiceError, string> = {
   clipboard_failed: "Impossible de copier dans le presse-papiers. Réessayez.",
   folder_unavailable: "Impossible d’ouvrir le dossier de démonstration.",
   operation_unavailable: "Cette opération est indisponible dans ce mode.",
+  detector_unavailable: "Le détecteur enregistré n’existe pas dans cette version. Aucune analyse n’est lancée. Choisissez un détecteur dans Options.",
   nemo_analysis_incomplete: "L’analyse NeMo n’a pas pu être terminée. Aucun export n’est possible pour cette analyse. Réessayez ou choisissez explicitement le moteur M8 dans Options.",
   nemo_model_missing: "NeMo n’est pas prêt : GLiNER2 et le modèle de langue sélectionné doivent être installés et vérifiés. Consultez Options → Modèles locaux.",
   model_loading: "Le moteur local est en cours de chargement.",
@@ -81,6 +82,7 @@ const messages: Record<ServiceError, string> = {
 const pdfErrorsEn: Partial<Record<ServiceError, string>> = {
   ocr_unresolved: "A page could not be transcribed. Complete its text or exclude it in Details and options.",
   ocr_assets_missing: "The OCR runtime is missing. Extract the complete ZIP again.",
+  detector_unavailable: "The saved detector does not exist in this version. No analysis was started. Choose a detector in Options.",
   nemo_analysis_incomplete: "The NeMo analysis could not be completed. This analysis cannot be exported. Retry or explicitly select M8 in Options.",
   nemo_model_missing: "NeMo is not ready: GLiNER2 and the selected language model must be installed and verified. See Options → Local models.",
   ocr_model_missing: "This PDF needs OCR. Install or import the OCR models in Options → Local models, then reopen the document.",

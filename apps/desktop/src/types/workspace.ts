@@ -46,7 +46,7 @@ export type ServiceError =
   | "operation_unavailable"
   | "model_loading" | "model_missing" | "model_invalid" | "model_initialization"
   | "model_download" | "model_cache"
-  | "nemo_analysis_incomplete" | "nemo_model_missing"
+  | "nemo_analysis_incomplete" | "nemo_model_missing" | "detector_unavailable"
   | "inference_failed" | "input_limit" | "busy" | "review_pending" | "review_expired" | "historical_review_conflict" | "historical_review_unavailable"
   | "invalid_review" | "identifier_review_required" | "unmasked_sensitive" | "unmasked_critical" | "identity_conflict" | "no_substitutions" | "invalid_encoding" | "integrity" | "read_failed"
   | "pseudonym_collision" | "replacement_unavailable" | "review_values_changed"
@@ -79,7 +79,7 @@ export interface ModelPreferences {
   inference_device?: "auto" | "cpu" | "cuda";
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
-  nemo_detector?: "n0" | "c11" | "gliner25_c11_hybrid";
+  nemo_detector?: "n0" | "c11" | "gliner25_c11_hybrid" | "gliner25_c11_names" | "unavailable";
   nemo_llm?: NemoLlm;
   nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
@@ -90,7 +90,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; lexicalHybridAvailable?: boolean } };
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; lexicalHybridAvailable?: boolean; namesDictionaryAvailable?: boolean; detectorUnavailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -202,7 +202,42 @@ export interface GroupedReview {
 }
 
 export interface LexicalChoice { scope: number; action: "given" | "surname" | "protect"; }
+export type NameAction =
+  | { action: "is_name" | "not_a_name" | "detach"; key: string }
+  | { action: "add_name"; start: number; end: number }
+  | { action: "attach"; variant: string; base: string };
+
+export interface NameEntry {
+  key: string;
+  original: string;
+  pseudonym: string;
+  role: "given" | "surname" | "ambivalent";
+  status: "auto" | "ask";
+  occurrences: number;
+  attachedTo?: string;
+  attachedAutomatically: boolean;
+}
+
+export interface NameCandidate {
+  key: string;
+  surface: string;
+  reason: "capitalized_unknown" | "model_person_not_admitted" | "near_variant";
+  near?: string;
+  occurrences: number;
+}
+
+export interface NameMap { names: NameEntry[]; candidates: NameCandidate[]; revision: string; }
+
+/** Response of `decide_txt_names`: both views are recomputed together. */
+export interface NameDecisionResult {
+  review: ReviewDraft;
+  decisions: (ReviewDecision | { action: "automatic" })[];
+  droppedDecisions: number;
+}
+
 export interface ReviewDraft {
+  analysisRoute?: "n0_standard" | "c11_standard" | "c11_hybrid_cp4" | "c11_names";
+  names?: NameMap;
   lexicalAutomatic?: number;
   lexicalScopes?: { index: number; members: Pick<ManualSpan, "start" | "end">[]; canConfirm: boolean; canProtect: boolean }[];
   groupedReview?: GroupedReview[];
@@ -262,6 +297,7 @@ export interface MergedReviewMention extends ManualSpan {
 }
 
 export interface ReviewEdits {
+  nameDecisions?: NameAction[];
   lexicalChoices?: LexicalChoice[];
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
