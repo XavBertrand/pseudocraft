@@ -28,9 +28,9 @@ pub mod nemo_exact_group_research;
 pub mod dynamic_c11;
 mod nemo_identity;
 pub use nemo_identity::{FamilyAttributionProof, FamilyCompatibility};
-#[cfg(feature = "identity-diagnostics")]
 #[cfg(feature = "nominal-dictionary")]
 pub mod nominal_dictionary;
+#[cfg(feature = "identity-diagnostics")]
 mod nominal_summary;
 #[cfg(feature = "identity-diagnostics")]
 pub use nominal_summary::NominalSummary;
