@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild the two generated name lists from pinned open-data sources.
+"""Rebuild the three generated name lists from pinned open-data sources.
 
 Developer tool only: neither the application nor its build depends on it. The
 generated files are committed. A source which no longer matches its pinned
@@ -36,6 +36,9 @@ LEXIQUE = {
 }
 MIN_BEARERS = 50
 MIN_FREQUENCY_PER_MILLION = 1.0
+# Closed grammatical classes: articles, pronouns, prepositions, conjunctions,
+# and possessive, demonstrative, indefinite and interrogative adjectives.
+CLOSED_CLASSES = ("ART:", "PRO:", "PRE", "CON", "ADJ:pos", "ADJ:dem", "ADJ:ind", "ADJ:int")
 
 
 def fetch(source, directory):
@@ -78,12 +81,26 @@ def given_names(data):
     return shares, len(refused)
 
 
-def common_words(data):
-    totals = collections.Counter()
-    rows = csv.DictReader(
+def lexique(data):
+    return csv.DictReader(
         io.StringIO(data.decode("utf-8")), delimiter="\t", quoting=csv.QUOTE_NONE
     )
-    for row in rows:
+
+
+def function_words(data):
+    """Single lowercase forms of a closed class, whatever their frequency."""
+    forms = {
+        unicodedata.normalize("NFC", row["ortho"].strip())
+        for row in lexique(data)
+        if row["cgram"].startswith(CLOSED_CLASSES)
+    }
+    # Keys are single words: locutions and elided forms never match one.
+    return {f for f in forms if f and f == f.lower() and not set(f) & set(" '’")}
+
+
+def common_words(data):
+    totals = collections.Counter()
+    for row in lexique(data):
         form = unicodedata.normalize("NFC", row["ortho"].strip())
         # Any capital marks a possible proper noun: keep lowercase forms only.
         if not form or form != form.lower():
@@ -101,14 +118,17 @@ def main():
     parser.add_argument("--sources", type=Path, required=True, help="download cache directory")
     directory = parser.parse_args().sources
     directory.mkdir(parents=True, exist_ok=True)
-    insee, lexique = fetch(INSEE, directory), fetch(LEXIQUE, directory)
+    insee, lexicon = fetch(INSEE, directory), fetch(LEXIQUE, directory)
     shares, refused = given_names(insee)
-    words = common_words(lexique)
+    words = common_words(lexicon)
+    grammatical = function_words(lexicon)
     write("given_names.tsv", (f"{name}\t{shares[name]:.3f}" for name in sorted(shares)))
     write("common_words.txt", sorted(words))
+    write("function_words.txt", sorted(grammatical))
     size = sum(p.stat().st_size for p in OUTPUT.iterdir() if p.is_file())
     print(f"given names: {len(shares)} (refused titles or particles: {refused})")
     print(f"common words: {len(words)}")
+    print(f"function words: {len(grammatical)}")
     print(f"total data size: {size} bytes")
 
 

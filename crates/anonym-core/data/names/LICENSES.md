@@ -1,7 +1,7 @@
 # Listes de noms : sources et licences
 
 Ces fichiers sont embarqués dans PseudoCraft à la compilation. Aucun n’est
-téléchargé à l’exécution. `tools/names-lexicon/build.py` régénère les deux
+téléchargé à l’exécution. `tools/names-lexicon/build.py` régénère les trois
 listes dérivées à partir des sources épinglées (URL, SHA-256, date de
 téléchargement : 21 décembre 2026).
 
@@ -39,6 +39,18 @@ Modifications : seules les formes orthographiques entièrement en minuscules
 dont la fréquence cumulée `freqlivres + freqfilms2` atteint 1 par million sont
 conservées, sans autre information ; normalisation NFC, tri, dédoublonnage. Les
 auteurs de Lexique n’approuvent pas cette liste dérivée.
+
+## function_words.txt
+
+Source : **Lexique 3.83**, même fichier, mêmes auteurs et même référence que
+ci-dessus. Ce fichier dérivé est lui aussi distribué sous **CC BY-SA 4.0**.
+<https://creativecommons.org/licenses/by-sa/4.0/legalcode.fr>
+
+Modifications : formes en un seul mot et en minuscules des classes
+grammaticales fermées (articles, pronoms, prépositions, conjonctions, adjectifs
+possessifs, démonstratifs, indéfinis et interrogatifs), sans seuil de fréquence
+ni autre information ; normalisation NFC, tri, dédoublonnage. Les auteurs de
+Lexique n’approuvent pas cette liste dérivée.
 
 ## civil_titles.txt, particles.txt, legal_stoplist.txt
 

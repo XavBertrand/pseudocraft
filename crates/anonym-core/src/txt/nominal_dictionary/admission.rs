@@ -45,6 +45,7 @@ fn refused(key: &str) -> bool {
     lexicon::is_civil_title(key)
         || lexicon::is_particle(key)
         || lexicon::is_legal_stopword(key)
+        || lexicon::is_function_word(key)
         || key.chars().filter(|c| c.is_alphabetic()).count() < 2
         || !name_component(key)
 }

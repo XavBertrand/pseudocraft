@@ -70,7 +70,8 @@ fn run(text: &str, words: &[ByteSpan], from: usize, anchor: usize) -> Vec<usize>
             previous = tokens::title_end(text, word).unwrap_or(word.end);
             continue;
         }
-        if !upper_initial(surface) {
+        // A grammatical word ends a written name, whatever its capital.
+        if !upper_initial(surface) || lexicon::is_function_word(&key(surface)) {
             break;
         }
         found.push(i);
@@ -146,7 +147,9 @@ pub(super) fn deterministic(text: &str, words: &[ByteSpan]) -> Vec<Seed> {
 fn given_name(text: &str, word: ByteSpan) -> bool {
     let listed = |span: ByteSpan| {
         let key = key(&text[span.start..span.end]);
-        lexicon::female_share(&key).is_some() && !lexicon::is_legal_stopword(&key)
+        lexicon::female_share(&key).is_some()
+            && !lexicon::is_legal_stopword(&key)
+            && !lexicon::is_function_word(&key)
     };
     let parts = tokens::parts(text, word);
     !structural(text, word) && (listed(word) || (!parts.is_empty() && parts.into_iter().all(listed)))

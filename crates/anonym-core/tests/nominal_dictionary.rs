@@ -448,3 +448,25 @@ fn sixty_ambivalent_keys_fall_back_to_surnames_and_export() {
     let rendered: std::collections::BTreeSet<_> = output.lines().collect();
     assert_eq!(rendered.len(), 60, "one distinct pseudonym per key");
 }
+
+/// Grammatical words, some of them also listed given names.
+#[test]
+fn grammatical_words_never_become_names_nor_questions() {
+    let mut run = Run::new(
+        "Si Monsieur Varnel vient. Sa demande est là. Son conseil écrit. Car Varnel paie.",
+        &[
+            ("person", "Si"),
+            ("person", "Sa"),
+            ("person", "Son"),
+            ("person", "Car"),
+        ],
+    );
+    let plan = run.plan();
+    let keys: Vec<_> = plan.keys.iter().map(|k| (k.key.as_str(), k.question)).collect();
+    assert_eq!(keys, [("varnel", false)]);
+    let output = run.export(&[]).unwrap();
+    for kept in ["Si Monsieur ", "Sa demande", "Son conseil", "Car "] {
+        assert!(output.contains(kept), "{kept}");
+    }
+    assert!(!output.contains("Varnel"));
+}

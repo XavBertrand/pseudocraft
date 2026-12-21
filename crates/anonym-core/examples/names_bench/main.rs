@@ -48,6 +48,7 @@ fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
     serde_json::json!({
         "gold_components": keys.len(),
         "in_common_words": keys.iter().filter(|k| lexicon::is_common_word(k)).count(),
+        "in_function_words": keys.iter().filter(|k| lexicon::is_function_word(k)).count(),
         "in_given_names": keys.iter().filter(|k| lexicon::female_share(k).is_some()).count(),
     })
 }

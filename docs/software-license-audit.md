@@ -753,9 +753,10 @@ de données ouvertes, décrites dans
 | --- | --- | --- | --- |
 | `given_names.tsv` | Insee, fichier des prénoms, édition 2025 | Licence Ouverte 2.0 | Mentionner la source et la date de mise à jour |
 | `common_words.txt` | Lexique 3.83 | CC BY-SA 4.0 | Attribution ; le fichier dérivé reste sous CC BY-SA 4.0 ; signaler les modifications |
+| `function_words.txt` | Lexique 3.83 | CC BY-SA 4.0 | Mêmes obligations que `common_words.txt` |
 
-Le partage à l’identique porte sur `common_words.txt` et ses adaptations. Il
-est distribué comme fichier de données distinct dans le dépôt ; son inclusion
+Le partage à l’identique porte sur `common_words.txt`, `function_words.txt` et
+leurs adaptations. Ils sont distribués comme fichiers de données distincts dans le dépôt ; leur inclusion
 dans l’exécutable n’a pas fait l’objet d’un avis juridique, à obtenir avant une
 diffusion officielle. Le collecteur de notices copie `LICENSES.md` dans la
 distribution sous `NAME-LISTS-LICENSES.md`. Ce point complète l’audit ci-dessus,

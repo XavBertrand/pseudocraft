@@ -7,6 +7,7 @@ use std::{
 
 const GIVEN_NAMES: &str = include_str!("../../../data/names/given_names.tsv");
 const COMMON_WORDS: &str = include_str!("../../../data/names/common_words.txt");
+const FUNCTION_WORDS: &str = include_str!("../../../data/names/function_words.txt");
 const CIVIL_TITLES: &str = include_str!("../../../data/names/civil_titles.txt");
 const PARTICLES: &str = include_str!("../../../data/names/particles.txt");
 const LEGAL_STOPLIST: &str = include_str!("../../../data/names/legal_stoplist.txt");
@@ -26,6 +27,7 @@ static GIVEN: LazyLock<HashMap<&str, f32>> = LazyLock::new(|| {
         .collect()
 });
 static COMMON: LazyLock<HashSet<&str>> = LazyLock::new(|| set(COMMON_WORDS));
+static FUNCTION: LazyLock<HashSet<&str>> = LazyLock::new(|| set(FUNCTION_WORDS));
 static TITLES: LazyLock<HashSet<&str>> = LazyLock::new(|| set(CIVIL_TITLES));
 static PARTICLE: LazyLock<HashSet<&str>> = LazyLock::new(|| set(PARTICLES));
 static STOPLIST: LazyLock<HashSet<&str>> = LazyLock::new(|| set(LEGAL_STOPLIST));
@@ -36,6 +38,10 @@ pub fn female_share(key: &str) -> Option<f32> {
 }
 pub fn is_common_word(key: &str) -> bool {
     COMMON.contains(key)
+}
+/// A closed grammatical class word: never a given name or a surname here.
+pub fn is_function_word(key: &str) -> bool {
+    FUNCTION.contains(key)
 }
 pub fn is_civil_title(key: &str) -> bool {
     TITLES.contains(key)
@@ -61,6 +67,7 @@ mod tests {
         for keys in [
             given,
             COMMON_WORDS.lines().collect(),
+            FUNCTION_WORDS.lines().collect(),
             CIVIL_TITLES.lines().collect(),
             PARTICLES.lines().collect(),
             LEGAL_STOPLIST.lines().collect(),
