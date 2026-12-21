@@ -14,6 +14,9 @@ pub(in crate::txt) use admission::Status;
 pub use decisions::{Decision, KeyId, NameDecision};
 pub(in crate::txt) use occurrences::find;
 pub(in crate::txt) use report::{NominalStaging, staging_seal};
-pub use report::{Candidate, CandidateReason, NominalPlan, PlanKey, inspect, prepare_export};
+pub use report::{
+    Candidate, CandidateReason, NamePlan, NominalPlan, PlanKey, inspect, inspect_names,
+    inspect_standard_review, prepare_export,
+};
 pub(in crate::txt) use roles::{Gender, Role, bases};
 pub(in crate::txt) use variants::{derive, related, typographic_key};

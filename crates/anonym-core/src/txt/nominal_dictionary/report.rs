@@ -361,6 +361,13 @@ impl Computed {
             .map(KeyId)
     }
 
+    fn near_ids(&self) -> Vec<(KeyId, KeyId)> {
+        self.near
+            .iter()
+            .filter_map(|(v, b)| Some((self.id(v)?, self.id(b)?)))
+            .collect()
+    }
+
     fn keys(&self) -> Vec<PlanKey> {
         self.statuses
             .keys()
@@ -414,14 +421,85 @@ impl Computed {
     }
 }
 
-/// Only an untouched C11 inspection of this session may be planned.
-fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError> {
-    session.check_inspection(report)?;
+/// What the user decides about names, without the standard review.
+#[derive(Clone)]
+pub struct NamePlan {
+    pub revision: [u8; 32],
+    pub keys: Vec<PlanKey>,
+    pub candidates: Vec<Candidate>,
+    pub near_variants: Vec<(KeyId, KeyId)>,
+    /// Occurrences replaced without any question.
+    pub automatic: Vec<ByteSpan>,
+    /// Occurrences blocked until a name question is answered.
+    pub pending: Vec<ByteSpan>,
+}
+
+/// Only an untouched C11 inspection may be planned.
+fn check_sealed(report: &DetectionReport) -> Result<(), TxtError> {
     let seal = export_state_seal(report)?;
     if !matches!(report.lexical_staging, Some(ExportStaging::Unprepared(state)) if state == seal) {
         return Err(TxtError::StaleReport);
     }
     Ok(())
+}
+
+/// The same, for the session which made it.
+fn check(session: &TxtSession, report: &DetectionReport) -> Result<(), TxtError> {
+    session.check_inspection(report)?;
+    check_sealed(report)
+}
+
+/// The name plan alone. It approves nothing, and export re-checks the session.
+pub fn inspect_names(input: &[u8], report: &DetectionReport) -> Result<NamePlan, TxtError> {
+    check_sealed(report)?;
+    let computed = compute(input, report, &Applied::default())?;
+    let spans = |pending: bool| {
+        computed
+            .occurrences
+            .iter()
+            .filter(|o| computed.pending(o) == pending)
+            .map(|o| o.span)
+            .collect()
+    };
+    Ok(NamePlan {
+        revision: computed.revision(report)?,
+        keys: computed.keys(),
+        candidates: computed.candidates.clone(),
+        near_variants: computed.near_ids(),
+        automatic: spans(false),
+        pending: spans(true),
+    })
+}
+
+/// The non-name review as it stands under the name `decisions`: rows are cut
+/// around the accepted names, so the list to answer depends on them.
+pub fn inspect_standard_review(
+    session: &TxtSession,
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<(DetectionReport, ReviewPlan), TxtError> {
+    check(session, report)?;
+    let mut standard = decided(input, report, decisions)?.0.standard;
+    let review = session.prepare_review(input, &mut standard)?;
+    Ok((standard, review))
+}
+
+/// The plan under `decisions`, refused when they belong to another plan.
+fn decided(
+    input: &[u8],
+    report: &DetectionReport,
+    decisions: &[Decision],
+) -> Result<(Computed, Applied), TxtError> {
+    let (text, _) = decode(input)?;
+    let base = compute(input, report, &Applied::default())?;
+    let keys = base.keys();
+    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+    let applied = resolve(decisions, base.revision(report)?, &names)?;
+    for &span in &applied.added {
+        span.slice(text)?;
+    }
+    Ok((compute(input, report, &applied)?, applied))
 }
 
 /// Displays the plan and its obligations; nothing is approved.
@@ -447,11 +525,7 @@ pub fn inspect(
         revision: computed.revision(report)?,
         keys,
         candidates: computed.candidates.clone(),
-        near_variants: computed
-            .near
-            .iter()
-            .filter_map(|(v, b)| Some((computed.id(v)?, computed.id(b)?)))
-            .collect(),
+        near_variants: computed.near_ids(),
         automatic: spans(false),
         pending: spans(true),
         standard,
@@ -472,15 +546,9 @@ pub fn prepare_export(
     other: &[ReviewDecision],
 ) -> Result<DetectionReport, TxtError> {
     check(session, report)?;
+    #[cfg(feature = "lexical-temporal-hybrid")]
     let (text, _) = decode(input)?;
-    let base = compute(input, report, &Applied::default())?;
-    let keys = base.keys();
-    let names: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
-    let applied = resolve(decisions, base.revision(report)?, &names)?;
-    for &span in &applied.added {
-        span.slice(text)?;
-    }
-    let computed = compute(input, report, &applied)?;
+    let (computed, _) = decided(input, report, decisions)?;
     if computed.occurrences.iter().any(|o| computed.pending(o)) {
         return Err(TxtError::ReviewRequired);
     }
