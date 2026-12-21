@@ -174,13 +174,43 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
             ("shared_surname_violations", 0.into()),
             ("civil_titles_replaced", 0.into()),
             ("gold_silently_clear_after_export", 0.into()),
-        ] as [(&str, serde_json::Value); 8]
+            ("protections_changed", 0.into()),
+        ] as [(&str, serde_json::Value); 9]
         {
             assert_eq!(report[criterion], expected, "{name} {criterion}");
         }
         assert!(report["fp_keys"].as_u64().unwrap() <= 3, "{name}");
         assert!(report["questions_nominal"].as_u64().unwrap() <= 10, "{name}");
     }
+}
+
+#[cfg(feature = "nominal-dictionary")]
+#[test]
+fn a_lost_or_new_protection_is_counted() {
+    use anonym_core::{
+        nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
+        txt::{Category, TxtSession},
+    };
+    let fixture = FIXTURES
+        .iter()
+        .find(|f| f.name == "independent_protections")
+        .unwrap();
+    let session = TxtSession::with_seed([1; 32]);
+    let report =
+        replay_c11_hybrid_before_s2(fixture.text.as_bytes(), &capture(fixture), &session, &[])
+            .unwrap();
+    let mut weaker = report.clone();
+    let at = weaker
+        .entities
+        .iter()
+        .position(|d| d.category() == Category::Email)
+        .expect("a rule detection");
+    let lost = weaker.entities.remove(at).span();
+    assert_eq!(arm::compare_protections(&report, &report, &[]), (0, 0));
+    assert_eq!(arm::compare_protections(&report, &weaker, &[]), (1, 0));
+    assert_eq!(arm::compare_protections(&weaker, &report, &[]), (1, 0));
+    // Only a declared split explains a missing range.
+    assert_eq!(arm::compare_protections(&report, &weaker, &[lost]), (0, 1));
 }
 
 fn edit(source: &str, from: &str, output: &str, to: &str, n: usize) -> Edit {

@@ -32,6 +32,10 @@ pub struct Report {
     /// Variant name of the refusing step; never any document content.
     pub export_error: Option<String>,
     pub restore_exact: Option<bool>,
+    /// Non-person standard ranges which differ from the cp4 review, splits
+    /// apart. Null for cp4 itself.
+    pub protections_changed: Option<usize>,
+    pub protections_split: Option<usize>,
 }
 
 /// A careful user: the most protective answer `resolve_review` accepts for each
@@ -46,6 +50,36 @@ fn careful(standard: &DetectionReport) -> Vec<ReviewDecision> {
             _ => ReviewDecision::Substitute,
         })
         .collect()
+}
+
+#[cfg(feature = "nominal-dictionary")]
+/// `(changed, split)` between the non-person ranges of two standard reviews.
+/// A declared split range and the remainders inside it are not changes.
+pub fn compare_protections(
+    reference: &DetectionReport,
+    standard: &DetectionReport,
+    split: &[ByteSpan],
+) -> (usize, usize) {
+    let spans = |report: &DetectionReport| -> std::collections::BTreeSet<ByteSpan> {
+        report
+            .entities
+            .iter()
+            .chain(report.identifier_reviews())
+            .filter(|d| d.category() != Category::Person)
+            .map(|d| d.span())
+            .collect()
+    };
+    let (before, after) = (spans(reference), spans(standard));
+    let lost = before
+        .difference(&after)
+        .filter(|s| !split.contains(s))
+        .count();
+    let added = after
+        .difference(&before)
+        .filter(|s| !split.iter().any(|w| w.start <= s.start && s.end <= w.end))
+        .count();
+    let cut = before.iter().filter(|s| split.contains(s)).count();
+    (lost + added, cut)
 }
 
 fn independent(report: &DetectionReport) -> Vec<ByteSpan> {
@@ -110,6 +144,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
             automatic,
             pending,
             independent: independent(&report),
+            protections: None,
         },
         input,
         gold,
@@ -162,6 +197,9 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         .copied()
         .chain(plan.standard.identifier_reviews().iter().map(|d| d.span()))
         .collect();
+    let (reference, _) = inspect_standard_review(&session, input, &report)
+        .map_err(|e| refusal("standard_review", e))?;
+    let protections = compare_protections(&reference, &plan.standard, &plan.split);
     let others = plan
         .standard
         .entities
@@ -177,6 +215,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
             automatic,
             pending,
             independent: independent(&report),
+            protections: Some(protections),
         },
         input,
         gold,
@@ -194,6 +233,7 @@ struct Planned {
     pending: Vec<ByteSpan>,
     /// Non-nominal rule detections.
     independent: Vec<ByteSpan>,
+    protections: Option<(usize, usize)>,
 }
 
 /// Export, restoration and metrics, identical for every arm.
@@ -212,6 +252,7 @@ fn measured(
         automatic,
         pending,
         independent,
+        protections,
     } = planned;
     let offset = usize::from(input.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
     let source = std::str::from_utf8(&input[offset..]).map_err(|_| "invalid UTF-8".to_owned())?;
@@ -281,6 +322,8 @@ fn measured(
             export_ok: export_error.is_none(),
             export_error,
             restore_exact,
+            protections_changed: protections.map(|(changed, _)| changed),
+            protections_split: protections.map(|(_, split)| split),
         },
         detail,
     ))
