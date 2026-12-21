@@ -145,6 +145,38 @@ fn current_cp4_arm_is_measurable_on_every_fixture() {
     println!("{}", serde_json::to_string(&all).unwrap());
 }
 
+/// Acceptance criteria of the plan, on every fixture.
+#[cfg(feature = "nominal-dictionary")]
+#[test]
+fn names_arm_meets_the_criteria_on_every_fixture() {
+    let mut all = Vec::new();
+    for fixture in FIXTURES {
+        let gold = Gold::parse(fixture.gold);
+        let (report, _) =
+            arm::names(fixture.text.as_bytes(), &capture(fixture), &gold).expect(fixture.name);
+        all.push(serde_json::json!({ "fixture": fixture.name, "report": report }));
+    }
+    println!("{}", serde_json::to_string(&all).unwrap());
+    for row in &all {
+        let (name, report) = (&row["fixture"], &row["report"]);
+        for (criterion, expected) in [
+            ("export_ok", true.into()),
+            ("restore_exact", true.into()),
+            ("recall", serde_json::json!(1.0)),
+            ("residual_in_output", 0.into()),
+            ("inconsistent_components", 0.into()),
+            ("shared_surname_violations", 0.into()),
+            ("civil_titles_replaced", 0.into()),
+            ("gold_silently_clear_after_export", 0.into()),
+        ] as [(&str, serde_json::Value); 8]
+        {
+            assert_eq!(report[criterion], expected, "{name} {criterion}");
+        }
+        assert!(report["fp_keys"].as_u64().unwrap() <= 3, "{name}");
+        assert!(report["questions_nominal"].as_u64().unwrap() <= 10, "{name}");
+    }
+}
+
 fn edit(source: &str, from: &str, output: &str, to: &str, n: usize) -> Edit {
     let at = |text: &str, value: &str| {
         let (start, _) = text.match_indices(value).nth(n).expect("edit surface");

@@ -1,10 +1,11 @@
-//! The measured arms. `cp4` is the current product route with every pending
-//! decision answered conservatively, without any inference.
+//! The measured arms. `cp4` is the current product route and `names` the name
+//! dictionary; both answer every pending decision conservatively, without any
+//! inference.
 use super::metric::{self, Coverage, Detail, Edit, Exported, Gold, Metrics};
 use anonym_core::{
     nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
     txt::{
-        ByteSpan, Category, ReviewDecision, TxtError, TxtSession,
+        ByteSpan, Category, DetectionReport, ReviewDecision, TxtError, TxtSession,
         lexical_components::{
             inspect_revision, inspect_standard_review, prepare_export_with_protections,
         },
@@ -38,7 +39,7 @@ fn refusal(step: &str, error: TxtError) -> String {
 }
 
 pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
-    let mut session = TxtSession::with_seed([42; 32]);
+    let session = TxtSession::with_seed([42; 32]);
     let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
         .map_err(|_| "replay refused: capture does not match this source".to_owned())?;
     let (plan, revision) =
@@ -57,9 +58,6 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
         .map(|scope| revision.protect(scope))
         .collect();
     let decisions = vec![ReviewDecision::Mask; questions_other];
-    let offset = usize::from(input.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
-    let source = std::str::from_utf8(&input[offset..]).map_err(|_| "invalid UTF-8".to_owned())?;
-
     let automatic: Vec<ByteSpan> = plan
         .occurrences
         .iter()
@@ -79,19 +77,121 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
         .copied()
         .chain(standard.identifier_reviews().iter().map(|d| d.span()))
         .collect();
+    measured(
+        "cp4",
+        Planned {
+            questions_nominal,
+            questions_other,
+            automatic_occurrences,
+            automatic,
+            pending,
+        },
+        input,
+        gold,
+        session,
+        |session| {
+            prepare_export_with_protections(
+                session,
+                input,
+                &report,
+                &[],
+                &protections,
+                &decisions,
+            )
+        },
+    )
+}
+
+#[cfg(feature = "nominal-dictionary")]
+pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
+    use anonym_core::txt::nominal_dictionary::{
+        Decision, KeyId, NameDecision, inspect, prepare_export,
+    };
+    let session = TxtSession::with_seed([42; 32]);
+    let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
+        .map_err(|_| "replay refused: capture does not match this source".to_owned())?;
+    let plan = inspect(&session, input, &report).map_err(|e| refusal("nominal_plan", e))?;
+    // The conservative answer to "is this a person's name?" is yes.
+    let answers: Vec<Decision> = plan
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| key.question)
+        .map(|(i, _)| Decision {
+            revision: plan.revision,
+            name: NameDecision::IsName { key: KeyId(i) },
+        })
+        .collect();
+    let questions_other = plan.standard.identifier_reviews().len();
+    let other = vec![ReviewDecision::Mask; questions_other];
+    let masked = plan
+        .standard
+        .entities
+        .iter()
+        .filter(|d| d.category().requires_masking() && d.category() != Category::Person)
+        .map(|d| d.span());
+    let automatic: Vec<ByteSpan> = plan.automatic.iter().copied().chain(masked).collect();
+    let pending: Vec<ByteSpan> = plan
+        .pending
+        .iter()
+        .copied()
+        .chain(plan.standard.identifier_reviews().iter().map(|d| d.span()))
+        .collect();
+    let others = plan
+        .standard
+        .entities
+        .iter()
+        .filter(|d| d.category() != Category::Person)
+        .count();
+    measured(
+        "names",
+        Planned {
+            questions_nominal: answers.len(),
+            questions_other,
+            automatic_occurrences: plan.automatic.len() + others,
+            automatic,
+            pending,
+        },
+        input,
+        gold,
+        session,
+        |session| prepare_export(session, input, &report, &answers, &other),
+    )
+}
+
+/// What one arm decided before exporting.
+struct Planned {
+    questions_nominal: usize,
+    questions_other: usize,
+    automatic_occurrences: usize,
+    automatic: Vec<ByteSpan>,
+    pending: Vec<ByteSpan>,
+}
+
+/// Export, restoration and metrics, identical for every arm.
+fn measured(
+    arm: &'static str,
+    planned: Planned,
+    input: &[u8],
+    gold: &Gold,
+    mut session: TxtSession,
+    prepare: impl FnOnce(&TxtSession) -> Result<DetectionReport, TxtError>,
+) -> Result<(Report, Detail), String> {
+    let Planned {
+        questions_nominal,
+        questions_other,
+        automatic_occurrences,
+        automatic,
+        pending,
+    } = planned;
+    let offset = usize::from(input.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
+    let source = std::str::from_utf8(&input[offset..]).map_err(|_| "invalid UTF-8".to_owned())?;
     let coverage = metric::coverage(source, gold, &automatic, &pending);
 
     let mut export_error = None;
     let mut output = None;
     let mut person = Vec::<ByteSpan>::new();
-    match prepare_export_with_protections(
-        &session,
-        input,
-        &report,
-        &[],
-        &protections,
-        &decisions,
-    ) {
+    match prepare(&session) {
         Err(error) => export_error = Some(refusal("prepare_export", error)),
         Ok(staged) => {
             person = staged
@@ -139,7 +239,7 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
     Ok((
         Report {
             schema: 1,
-            arm: "cp4",
+            arm,
             inferences: 0,
             metrics,
             coverage,

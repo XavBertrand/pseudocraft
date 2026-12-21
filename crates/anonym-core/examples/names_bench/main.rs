@@ -53,7 +53,7 @@ fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
 }
 
 fn run() -> Result<(), String> {
-    let usage = "usage: names_bench --arm cp4 [--local-detail <path>] | --lexicon-coverage";
+    let usage = "usage: names_bench --arm cp4|names [--local-detail <path>] | --lexicon-coverage";
     if std::env::args_os().skip(1).eq(["--lexicon-coverage"]) {
         let list = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_NAMES_GOLD")?)
             .map_err(|_| "reference list is not UTF-8".to_owned())?;
@@ -76,6 +76,7 @@ fn run() -> Result<(), String> {
     let gold = metric::Gold::parse(&list);
     let (report, detail) = match selected.as_deref() {
         Some("cp4") => arm::cp4(&input, &archive, &gold)?,
+        Some("names") => arm::names(&input, &archive, &gold)?,
         _ => return Err(usage.to_owned()),
     };
     if let Some(path) = detail_path {
