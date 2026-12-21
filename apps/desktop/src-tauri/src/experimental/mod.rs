@@ -1104,9 +1104,8 @@ mod tests {
             ),
             nemo: ModelStatus::Idle,
         };
-        assert_eq!(
-            serde_json::to_value(status).unwrap(),
-            serde_json::json!({
+        #[cfg_attr(not(feature = "lexical-temporal-hybrid"), allow(unused_mut))]
+        let mut expected = serde_json::json!({
                 "state": "downloading",
                 "received": 10,
                 "total": 40,
@@ -1144,8 +1143,13 @@ mod tests {
                 } else {
                     serde_json::json!({ "contextual_enabled": false, "augmentation_enabled": false, "automatic_downloads": true, "provision_orientation": false, "provision_tables": false, "inference_device": "auto", "detection_engine": "m8", "nemo_profile": "reference", "nemo_llm": "qwen_2_5_1_5b", "qwen3_cache": {"state":"idle"}, "runtime_available": cfg!(feature = "local-llm"), "cache": { "state": "loading" } })
                 }
-            })
-        );
+            });
+        // The hybrid build also reports that its review is available.
+        #[cfg(feature = "lexical-temporal-hybrid")]
+        {
+            expected["contextual"]["lexicalHybridAvailable"] = true.into();
+        }
+        assert_eq!(serde_json::to_value(status).unwrap(), expected);
     }
 
     #[test]
