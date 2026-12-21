@@ -2,7 +2,7 @@
 //! A role is never a question.
 use super::{
     super::ByteSpan,
-    admission::Admission,
+    admission::{Admission, title_key},
     lexicon,
     tokens::{self, key},
     variants::{derive, related, typographic_key},
@@ -72,8 +72,11 @@ fn surname_flags(text: &str, name: &[(crate::txt::ByteSpan, Vec<String>)]) -> Ve
     (0..name.len()).map(|i| i + 1 == name.len()).collect()
 }
 
-fn votes(text: &str, admission: &Admission) -> BTreeMap<String, Votes> {
+/// The votes of each key and the word spans of the written names of two words
+/// or more: an occurrence outside all of them stands alone.
+fn votes(text: &str, admission: &Admission) -> (BTreeMap<String, Votes>, Vec<ByteSpan>) {
     let mut found = BTreeMap::<String, Votes>::new();
+    let mut multiword = Vec::new();
     for seed in &admission.seeds {
         // Refused words (titles, legal terms) are not part of the written name.
         let name: Vec<(crate::txt::ByteSpan, Vec<String>)> = seed
@@ -93,7 +96,10 @@ fn votes(text: &str, admission: &Admission) -> BTreeMap<String, Votes> {
             // A single word written after a civil title is the surname.
             1 if seed.source == super::seeds::SeedSource::Title => vec![true],
             1 => continue,
-            _ => surname_flags(text, &name),
+            _ => {
+                multiword.extend(name.iter().map(|(word, _)| *word));
+                surname_flags(text, &name)
+            }
         };
         for ((_, keys), surname) in name.iter().zip(flags) {
             for k in keys {
@@ -106,7 +112,7 @@ fn votes(text: &str, admission: &Admission) -> BTreeMap<String, Votes> {
             }
         }
     }
-    found
+    (found, multiword)
 }
 
 /// Gender a civil title written just before the name states, if any.
@@ -137,6 +143,35 @@ fn gender(text: &str, key: &str, occurrences: &[ByteSpan]) -> Gender {
                 _ => Gender::Unknown,
             }
         }
+    }
+}
+
+/// A tie between given name and surname. A listed name of known gender written
+/// mostly alone is a given name: occurrences alone with no civil title just
+/// before it count for it, those right after a civil title ("Madame Xxxx")
+/// count against it. Anything else stays ambivalent.
+fn tie(text: &str, key_: &str, written: &[ByteSpan], multiword: &[ByteSpan]) -> Role {
+    let known = lexicon::female_share(key_)
+        .is_some_and(|share| share >= GENDER_SHARE || share <= 1.0 - GENDER_SHARE);
+    let (mut bare, mut alone) = (0usize, 0usize);
+    for span in written {
+        if multiword.iter().any(|w| w.start <= span.start && span.end <= w.end) {
+            continue;
+        }
+        alone += 1;
+        let before = text[..span.start].trim_end();
+        let titled = before.len() < span.start
+            && before
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|word| title_key(&key(word)));
+        bare += usize::from(!titled);
+    }
+    let gender = gender(text, key_, written);
+    if known && bare * 2 > alone {
+        Role::Given(gender)
+    } else {
+        Role::Ambivalent(gender)
     }
 }
 
@@ -184,7 +219,7 @@ pub(super) fn roles(
     admission: &Admission,
     occurrences: &BTreeMap<String, Vec<ByteSpan>>,
 ) -> BTreeMap<String, Role> {
-    let votes = votes(text, admission);
+    let (votes, multiword) = votes(text, admission);
     admission
         .keys
         .keys()
@@ -198,7 +233,7 @@ pub(super) fn roles(
             } else if surname > given {
                 bound(text, written).map_or(Role::Surname, Role::Bound)
             } else {
-                Role::Ambivalent(gender(text, k, written))
+                tie(text, k, written, &multiword)
             };
             (k.clone(), role)
         })
@@ -377,6 +412,31 @@ mod tests {
             assert_eq!(role(text, &[], "Xxxx"), Role::Surname, "{text}");
         }
         assert_eq!(role("Le juge Xxxx statue.", &[("Xxxx", 0.9)], "Xxxx"), Role::Surname);
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_given_name_of_a_known_gender_written_mostly_alone() {
+        // One position each way, then two bare occurrences alone.
+        let text = "Mme Rose Pauline et Pauline Gaillard signent. Pauline répond. Pauline conteste.";
+        let (admission, written) = {
+            let admission = admit(text, &evidence(text, &[]), &[]).unwrap();
+            let spans: Vec<ByteSpan> = text
+                .match_indices("Pauline")
+                .map(|(start, found)| ByteSpan { start, end: start + found.len() })
+                .collect();
+            (admission, BTreeMap::from([(key("Pauline"), spans)]))
+        };
+        let map = roles(text, &admission, &written);
+        assert_eq!(map[&key("Pauline")], Role::Given(Gender::Feminine));
+        // The same tie, with the lone occurrences written right after "Madame".
+        let text = "Mme Rose Pauline et Pauline Zentil et Pauline Qorvex et Pauline Xyzor signent. Madame Pauline répond. Madame Pauline conteste.";
+        assert_eq!(role(text, &[], "Pauline"), Role::Ambivalent(Gender::Feminine));
+        // No tie: nothing changes, however many bare occurrences stand alone.
+        let text = "Mme Rose Pauline et Mme Jeanne Pauline signent. Pauline répond. Pauline conteste.";
+        assert_eq!(role(text, &[], "Pauline"), Role::Surname);
+        // A name of unknown gender never takes this path.
+        let text = "Mme Rose Camille et Camille Gaillard signent. Camille répond. Camille conteste.";
+        assert!(matches!(role(text, &[], "Camille"), Role::Ambivalent(_) | Role::Given(_)));
     }
 
     #[test]
