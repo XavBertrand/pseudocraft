@@ -156,11 +156,11 @@ impl ModelPreferences {
         self
     }
 
+    /// Without the S2 profile this build has one detector and no selector, so
+    /// a saved name cannot be shown or changed: it is N0, not a hidden block.
     #[cfg(not(feature = "s2-portable"))]
     pub(super) fn for_distribution(mut self) -> Self {
-        if self.nemo_detector != NemoDetector::Unavailable {
-            self.nemo_detector = NemoDetector::N0;
-        }
+        self.nemo_detector = NemoDetector::N0;
         self
     }
 
@@ -347,6 +347,14 @@ mod tests {
             .for_distribution();
         assert_eq!(saved.nemo_detector, NemoDetector::Unavailable);
         assert!(!saved.uses_c11() && !saved.uses_hybrid() && !saved.uses_names());
+    }
+
+    #[cfg(not(feature = "s2-portable"))]
+    #[test]
+    fn a_build_without_a_detector_selector_never_blocks_on_a_saved_name() {
+        let mut saved = ModelPreferences::default();
+        saved.nemo_detector = NemoDetector::Unavailable;
+        assert_eq!(saved.for_distribution().nemo_detector, NemoDetector::N0);
     }
 
     #[cfg(feature = "names-dictionary")]

@@ -130,13 +130,16 @@ export function ModelTools({ model, disabled, onDownload, onImport, onPreference
             </>}
           </select>
         </label>
-        {portableS2 && contextual.nemo_profile === "experimental_s2" && <>
+        {portableS2 && (contextual.nemo_profile === "experimental_s2" || contextual.nemo_detector === "unavailable") && <>
+          {contextual.nemo_detector === "unavailable" && <p role="alert">
+            Le détecteur enregistré n’existe pas dans cette version : aucune analyse n’est lancée. Choisissez un détecteur ci-dessous.</p>}
           <label>Modèle de détection
             <select value={contextual.nemo_detector ?? "n0"} onChange={(event) => {
               const detector = event.currentTarget.value;
               if (detector === "n0" || detector === "c11" || detector === "gliner25_c11_hybrid")
                 void changePreferences({ nemo_detector: detector });
             }}>
+              {contextual.nemo_detector === "unavailable" && <option value="unavailable" disabled>Détecteur enregistré indisponible</option>}
               <option value="n0">GLiNER2 N0 (par défaut)</option>
               <option value="c11">GLiNER2.5 C11 (expérimental)</option>
               {contextual.lexicalHybridAvailable && <option value="gliner25_c11_hybrid">GLiNER2.5 C11 hybride CP4 (expérimental)</option>}

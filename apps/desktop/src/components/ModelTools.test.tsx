@@ -235,3 +235,21 @@ it("offers C11 only on experimental S2 and keeps N0 the default", async () => {
   rerender(<ModelTools {...props} model={{ ...model, contextual: { ...model.contextual!, nemo_profile: "legal_fr" } }} />);
   expect(screen.queryByLabelText("Modèle de détection")).toBeNull();
 });
+
+it("lets the user replace a saved detector this build does not provide", async () => {
+  const onPreferences = vi.fn().mockResolvedValue(undefined);
+  const model: ModelStatus = {
+    state: "ready", ocr: { state: "ready" }, nemo: { state: "ready" },
+    contextual: {
+      cache: { state: "idle" }, contextual_enabled: false, automatic_downloads: false,
+      detection_engine: "nemo", nemo_profile: "legal_fr", nemo_llm_enabled: false,
+      s2_portable: true, nemo_detector: "unavailable", detectorUnavailable: true,
+    },
+  };
+  render(<ModelTools disabled={false} onDownload={vi.fn()} onImport={vi.fn()} onPreferences={onPreferences} model={model} />);
+  expect(screen.getByRole("alert").textContent).toMatch(/n’existe pas dans cette version/);
+  const detector = screen.getByLabelText<HTMLSelectElement>("Modèle de détection");
+  expect(detector.value).toBe("unavailable");
+  fireEvent.change(detector, { target: { value: "n0" } });
+  await waitFor(() => expect(onPreferences).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nemo_detector: "n0" })));
+});

@@ -807,4 +807,50 @@ mod tests {
         ));
         assert!(matches!(model.nemo_status, ModelStatus::Ready));
     }
+
+    /// A detector this build does not know is readable, refuses the import, and
+    /// stops refusing once the user selects another one in Options.
+    #[cfg(feature = "s2-portable")]
+    #[test]
+    fn an_unknown_saved_detector_is_readable_blocks_import_and_is_replaceable() {
+        use super::super::model_preferences::NemoDetector;
+        let state = State::default();
+        {
+            let mut model = state.contextual_model.lock().unwrap();
+            model.preferences = serde_json::from_str::<ModelPreferences>(
+                r#"{"contextual_enabled":false,"automatic_downloads":false,"nemo_detector":"from_a_newer_build"}"#,
+            )
+            .unwrap()
+            .for_distribution();
+            // A verified model cache is present: only the detector blocks.
+            model.nemo_cache = Some(PathBuf::from("verified-gliner2"));
+            reset_generation(&mut model);
+        }
+        let status = serde_json::to_value(state.contextual_status()).unwrap();
+        assert_eq!(status["nemo_detector"], "unavailable");
+        assert_eq!(status["detectorUnavailable"], true);
+        assert_eq!(status["cache"]["state"], "idle");
+        assert_eq!(state.nemo_models().err(), Some(Error::DetectorUnavailable));
+
+        // What `begin_contextual` does after the selector sends a valid detector.
+        {
+            let mut model = state.contextual_model.lock().unwrap();
+            let chosen = ModelPreferences {
+                nemo_detector: NemoDetector::C11,
+                ..model.preferences
+            }
+            .for_distribution();
+            assert_eq!(chosen.nemo_detector, NemoDetector::C11);
+            model.preferences = chosen;
+            model.nemo_cache = Some(PathBuf::from("verified-c11"));
+            reset_generation(&mut model);
+        }
+        let status = serde_json::to_value(state.contextual_status()).unwrap();
+        assert_eq!(status["nemo_detector"], "c11");
+        assert!(status.get("detectorUnavailable").is_none());
+        assert_eq!(
+            state.nemo_models().unwrap().1,
+            PathBuf::from("verified-c11")
+        );
+    }
 }
