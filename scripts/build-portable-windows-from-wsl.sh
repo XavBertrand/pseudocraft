@@ -5,10 +5,17 @@ fail() { printf 'Erreur : %s\n' "$*" >&2; exit 1; }
 
 backend=cpu
 backend_seen=false
+hybrid=false
 python_args=(-PythonExe 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe' -AllowPythonLauncherFallback)
-usage() { fail "Usage : ${0##*/} [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
+usage() { fail "Usage : ${0##*/} [--hybrid] [--backend cpu|cuda] [--python-exe <chemin Windows>]"; }
 python_seen=false
 while (($#)); do
+    if [[ $1 == --hybrid ]]; then
+        ! "$hybrid" || usage
+        hybrid=true
+        shift
+        continue
+    fi
     (( $# >= 2 )) && [[ -n $2 && $2 != --* ]] || usage
     case "$1" in
         --backend)
@@ -25,6 +32,11 @@ while (($#)); do
     esac
     shift 2
 done
+profile_args=(-S2)
+if "$hybrid"; then
+    [[ $backend == cpu ]] || fail "Le profil hybride expérimental nécessite le backend CPU."
+    profile_args=(-S2 -Hybrid)
+fi
 [[ -n ${WSL_DISTRO_NAME:-} ]] || fail "Lancez ce script dans le terminal WSL."
 for tool in git rsync wslpath mktemp sha256sum stat pwsh.exe; do
     command -v "$tool" >/dev/null || fail "Outil introuvable : $tool. Vérifiez le PATH WSL et, pour pwsh.exe, l’installation de PowerShell 7.4 ou supérieur côté Windows."
@@ -65,8 +77,7 @@ git ls-files -z --cached --others --exclude-standard --deduplicate |
 (
     cd -- "$snapshot"
     helper=$(wslpath -w "$PWD/scripts/build-portable-windows.ps1")
-    #pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${python_args[@]}"
-    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" -S2 "${python_args[@]}"
+    pwsh.exe -NoProfile -NonInteractive -File "$helper" -Backend "$backend" "${profile_args[@]}" "${python_args[@]}"
 ) || fail "Le build Windows a échoué. Consultez le diagnostic ci-dessus."
 
 zip_name=PseudoCraft-Windows-x64-Portable-DEV.zip

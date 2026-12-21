@@ -19,7 +19,7 @@ pub(super) fn inspect(
     window: &tauri::Window,
     job: Option<&Job<'_>>,
     revision: &str,
-    inspect: impl FnOnce(&mut dyn InferenceEngine) -> Result<TxtDraft, ExportError>,
+    inspect: impl FnOnce(&mut dyn InferenceEngine, bool) -> Result<TxtDraft, ExportError>,
 ) -> Result<TxtDraft, Error> {
     let selected_generation = state.model_generation();
     let preferences = state.model_preferences();
@@ -81,7 +81,7 @@ pub(super) fn inspect(
             },
             last_progress: &last_progress,
             diagnostic: &diagnostic,
-        })
+        }, preferences.uses_hybrid())
         .map_err(|error| {
             if matches!(
                 error,
@@ -131,7 +131,7 @@ pub(super) fn inspect(
         }
         let model = state.model.get().ok_or(Error::ModelLoading)?;
         let mut model = model.lock().map_err(|_| Error::InferenceFailed)?;
-        let draft = inspect(&mut *model)?;
+        let draft = inspect(&mut *model, false)?;
         if state.model_preferences().detection_engine != model_preferences::DetectionEngine::M8 {
             return Err(Error::NemoAnalysisIncomplete);
         }

@@ -239,6 +239,10 @@ fn open_review(
     selection: &Selection,
     path: &Path,
 ) -> Result<Imported, Error> {
+    let is_txt = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+    if state.model_preferences().uses_hybrid() && !is_txt {
+        return Err(Error::NemoAnalysisIncomplete);
+    }
     let inspection = state.workspace()?.import_revision(selection)?;
     if state
         .ocr
@@ -255,7 +259,14 @@ fn open_review(
             job.stage(window, Stage::Review)?;
             let revision = inspection.revision_id().to_owned();
             let draft =
-                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model| {
+                super::nemo_engine::inspect(state, window, Some(&job), &revision, |model, hybrid| {
+                    if hybrid {
+                        #[cfg(feature = "lexical-temporal-hybrid")]
+                        if is_txt {
+                            return inspection.inspect_loaded_hybrid(input, model);
+                        }
+                        return Err(anonym_service::ExportError::InterventionRequired);
+                    }
                     inspection.inspect_loaded(input, model)
                 })?;
             job.finish()?;

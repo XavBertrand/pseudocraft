@@ -112,6 +112,17 @@ pub(super) fn detect_with_history(
     history: Option<&Dictionary>,
     ocr_nir_fields: &[OcrNirField],
 ) -> Result<DetectionReport, TxtError> {
+    detect_with_policy(input, model, history, ocr_nir_fields, false, false)
+}
+
+pub(super) fn detect_with_policy(
+    input: &[u8],
+    model: &mut dyn InferenceEngine,
+    history: Option<&Dictionary>,
+    ocr_nir_fields: &[OcrNirField],
+    lexical: bool,
+    hybrid_temporal: bool,
+) -> Result<DetectionReport, TxtError> {
     let (text, _) = decode(input)?;
     let labels: Vec<_> = LABELS.iter().map(|(label, _)| label.to_string()).collect();
     let iban = rules::iban_amount_boundaries(text)?;
@@ -274,6 +285,9 @@ pub(super) fn detect_with_history(
             && !output.llm_enabled
             && functional_nominal.is_available()
             && functional_nominal.checked_for_source(text);
+        if lexical && !checked_c11_source {
+            return Err(TxtError::StaleReport);
+        }
         let mut report = super::nemo_adapter::integrate(
             input,
             text,
@@ -283,6 +297,8 @@ pub(super) fn detect_with_history(
                 pending: identifier_reviews,
                 malformed_ibans: &iban.malformed,
                 checked_c11_source,
+                lexical_temporal: lexical && cfg!(feature = "lexical-review-cp4-v5"),
+                hybrid_temporal: hybrid_temporal && lexical && cfg!(feature = "lexical-temporal-hybrid"),
             },
             observations,
             |reason, completed, total| model.report_nemo_product_failure(reason, completed, total),
@@ -291,12 +307,17 @@ pub(super) fn detect_with_history(
             if checked_c11_source {
                 report.c11_functional_nominal = functional_nominal.into();
             }
-            super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
-            if let Some(history) = history {
-                suggest_nemo_history(text, &protected, history, &mut report);
+            if !lexical {
+                super::nemo_identity::assign_established_people(text, &protected, history, &mut report);
+                if let Some(history) = history {
+                    suggest_nemo_history(text, &protected, history, &mut report);
+                }
             }
         }
         return Ok(report);
+    }
+    if lexical {
+        return Err(TxtError::StaleReport);
     }
     let mut deterministic_categories = BTreeMap::<ByteSpan, Option<Category>>::new();
     for item in candidates
@@ -612,6 +633,8 @@ pub(super) fn detect_with_history(
         nemo_product_observations: Default::default(),
         c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
+        #[cfg(feature = "lexical-components-v1")]
+        lexical_staging: None,
         nemo_native_evidence: Default::default(),
         entities,
         observations: observations.into_observations(),

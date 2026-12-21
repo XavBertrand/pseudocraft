@@ -363,6 +363,8 @@ impl Store {
                 std::mem::take(&mut payload.text).into_bytes(),
             )),
             report,
+            #[cfg(feature = "lexical-temporal-hybrid")]
+            hybrid: false,
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,

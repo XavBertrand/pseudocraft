@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap,BTreeSet},
     sync::{Arc, LazyLock},
 };
 
@@ -21,6 +21,7 @@ const ALIAS_OWNER_VERSION: u32 = 3;
 const IDENTITY_FORM_VERSION: u32 = 4;
 const REVIEWED_IDENTITY_VERSION: u32 = 5;
 const NEUTRAL_IDENTITY_VERSION: u32 = 6;
+const LEXICAL_VERSION: u32 = 7;
 
 /// Portable representation of a dictionary revision. Handle as confidential data.
 /// Inverse entries, collision reservations and the matcher are derived on load.
@@ -36,6 +37,8 @@ pub struct DictionarySnapshot {
     alias_owners: Vec<AliasOwner>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reviewed: Vec<ReviewedAssignment>,
+    #[serde(default, skip_serializing_if="BTreeMap::is_empty")]
+    lexical_bases: BTreeMap<String,String>,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -93,7 +96,8 @@ impl TxtSession {
     pub fn snapshot(&self) -> DictionarySnapshot {
         let dictionary = &self.revision.dictionary;
         DictionarySnapshot {
-            version: if dictionary
+            version: if !dictionary.lexical_bases.is_empty() { LEXICAL_VERSION }
+            else if dictionary
                 .reviewed
                 .values()
                 .any(|owners| owners.keys().any(|owner| masked_owner_id(owner).is_some()))
@@ -112,6 +116,7 @@ impl TxtSession {
             },
             seed: self.seed,
             date_shift: dictionary.date_shift,
+            lexical_bases: dictionary.lexical_bases.clone(),
             substitutions: Assignment::from_map(&dictionary.forward),
             name_bases: Assignment::from_map(&dictionary.names),
             alias_owners: dictionary
@@ -151,6 +156,7 @@ impl TxtSession {
             name_bases,
             alias_owners,
             reviewed,
+            lexical_bases,
         } = snapshot;
         if !matches!(
             version,
@@ -160,9 +166,19 @@ impl TxtSession {
                 | IDENTITY_FORM_VERSION
                 | REVIEWED_IDENTITY_VERSION
                 | NEUTRAL_IDENTITY_VERSION
+                | LEXICAL_VERSION
         ) {
             return Err(TxtError::UnsupportedDictionaryVersion);
         }
+        if (version==LEXICAL_VERSION)==lexical_bases.is_empty() {
+            return Err(TxtError::Integrity);
+        }
+        let version = if version != LEXICAL_VERSION { version }
+            else if reviewed.iter().any(|entry| masked_owner_id(&entry.owner).is_some()) { NEUTRAL_IDENTITY_VERSION }
+            else if !reviewed.is_empty() { REVIEWED_IDENTITY_VERSION }
+            else if alias_owners.iter().any(|entry| entry.form.is_some()) { IDENTITY_FORM_VERSION }
+            else if !alias_owners.is_empty() { ALIAS_OWNER_VERSION }
+            else { STRUCTURAL_SUFFIX_VERSION };
         if date_shift.is_some_and(|days| !(366..=3652).contains(&days.unsigned_abs()))
             || date_shift.is_some()
                 != substitutions
@@ -320,6 +336,30 @@ impl TxtSession {
             }
             owners.insert(folded, (category, canonical(&key.1)));
         }
+        // A lexical key must have at least one emitted, reversible surface.
+        // Names and roles are never decoded as a fictitious identity owner.
+        if !lexical_bases.is_empty() {
+            use crate::txt::surface::lexical_canonical;
+            let mut used=BTreeSet::new();
+            for (key,base) in &lexical_bases {
+                let base_key=lexical_canonical(base);
+                let explains=|alias:&str| {
+                    let rendered=lexical_canonical(alias.trim_end());
+                    rendered==base_key || rendered.strip_prefix(&base_key).and_then(|tail| tail.strip_prefix('-'))
+                        .is_some_and(|tail|tail.parse::<u16>().is_ok_and(|i| (1..=512).contains(&i)))
+                };
+                let emitted=dictionary.forward.iter().any(|((kind,surface),alias)|
+                    *kind==Category::Person && lexical_canonical(surface)==*key && explains(alias));
+                if !valid_surface(key) || lexical_canonical(key)!=*key || !valid_surface(base)
+                    || base_key==*key || !used.insert(base_key.clone())
+                    || dictionary.reserved_names.contains(&base_key)
+                    || dictionary.person_surnames.contains(&base_key) || !emitted
+                {
+                    return Err(TxtError::Integrity);
+                }
+            }
+        }
+        dictionary.lexical_bases=lexical_bases;
         let matcher = if dictionary.reverse.is_empty() {
             None
         } else {
@@ -362,6 +402,7 @@ impl TxtSession {
                         .all(|(owner, entry)| new.get(owner) == Some(entry))
                 })
             })
+            && prior_dictionary.lexical_bases.iter().all(|(key,value)|dictionary.lexical_bases.get(key)==Some(value))
             && prior_dictionary
                 .names
                 .iter()

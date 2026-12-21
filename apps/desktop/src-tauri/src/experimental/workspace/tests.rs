@@ -1297,6 +1297,7 @@ fn historical_markdown_round_trip(recategorize: bool) {
         merged: edits.merged,
         canonical_labels: edits.canonical_labels,
         unassigned: vec![],
+        ..ReviewEdits::default()
     };
     let unchanged = workspace
         .approve(&reopened_case.selection, &reopened.token, edits.clone())

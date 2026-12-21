@@ -223,6 +223,29 @@ impl DetectionReport {
         decisions: &[ReviewDecision],
         known: &DetectionReport,
     ) -> Result<usize, TxtError> {
+        self.resolve_export_review_inner(input,plan,decisions,known,None)
+    }
+
+    #[cfg(feature = "lexical-review-cp4-v2")]
+    pub(super) fn resolve_export_review_with_lexical_proofs(
+        &mut self,
+        input: &[u8],
+        plan: &ReviewPlan,
+        decisions: &[ReviewDecision],
+        known:&DetectionReport,
+        lexical_source:&DetectionReport,
+    )->Result<usize,TxtError> {
+        self.resolve_export_review_inner(input,plan,decisions,known,Some(lexical_source))
+    }
+
+    fn resolve_export_review_inner(
+        &mut self,
+        input:&[u8],
+        plan:&ReviewPlan,
+        decisions:&[ReviewDecision],
+        known:&DetectionReport,
+        _lexical_source:Option<&DetectionReport>,
+    )->Result<usize,TxtError>{
         let (text, _) = decode(input)?;
         let digest: [u8; 32] = Sha256::digest(input).into();
         if self.source_digest != digest
@@ -337,6 +360,17 @@ impl DetectionReport {
         } else {
             BTreeSet::new()
         };
+        #[cfg(feature = "lexical-review-cp4-v2")]
+        let certified_lexical = if let Some(raw)=_lexical_source {
+            if raw.source_digest != digest || raw.dictionary_digest != known.dictionary_digest {
+                return Err(TxtError::StaleReport);
+            }
+            super::lexical_components::guard_generic_proofs(input,raw)?
+        } else {
+            BTreeSet::new()
+        };
+        #[cfg(not(feature = "lexical-review-cp4-v2"))]
+        let certified_lexical:BTreeSet<ByteSpan>=BTreeSet::new();
         for (span, representative_anchor) in name_hits_with_role_proof(text, &anchors, role_proof)?
         {
             // Search literal source ranges only. A hit crossing a replacement
@@ -367,7 +401,7 @@ impl DetectionReport {
                 .take_while(|r| r.start < span.end)
                 .any(|r| r.end <= span.end)
                 && super::nemo_adapter::institutional_prose_fragment(text, span);
-            if (certified_prose.contains(&span) || certified_article_and_role)
+            if (certified_prose.contains(&span) || certified_article_and_role || certified_lexical.contains(&span))
                 && !required
                     .iter()
                     .any(|r| r.start < span.end && span.start < r.end)

@@ -239,14 +239,14 @@ fn c11_horizontal(c: char) -> bool {
 }
 
 #[cfg(feature = "nemo-c11")]
-fn c11_name_atom(value: &str) -> bool {
+pub(super) fn c11_name_atom(value: &str) -> bool {
     value.starts_with(char::is_uppercase)
         && super::identity::name_component(value)
         && value.chars().filter(|ch| ch.is_alphabetic()).count() >= 2
 }
 
 #[cfg(feature = "nemo-c11")]
-fn c11_surname(value: &str) -> bool {
+pub(super) fn c11_surname(value: &str) -> bool {
     let parts: Vec<_> = value
         .split(c11_horizontal)
         .filter(|v| !v.is_empty())
@@ -271,7 +271,7 @@ fn c11_title_before(source: &str, name_start: usize) -> Option<(usize, usize)> {
 }
 
 #[cfg(feature = "nemo-c11")]
-fn c11_full_name(source: &str, span: [usize; 2]) -> bool {
+pub(super) fn c11_full_name(source: &str, span: [usize; 2]) -> bool {
     let [start, end] = span;
     source.get(start..end).is_some_and(|value| {
         if value.contains(['\t', '\r', '\n']) || super::identity::person_title_end(value).is_some()

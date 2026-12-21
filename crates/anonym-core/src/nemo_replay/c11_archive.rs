@@ -169,21 +169,7 @@ pub fn replay_c11_before_s2(
     session: &TxtSession,
     fields: &[OcrNirField],
 ) -> Result<ProductPhase, ReplayError> {
-    let (source, raw, windows) = decode_archival_input(input, archive)?;
-    let offsets = source_offsets(source);
-    let (native, functional, _) = crate::nemo_c11::finalize_observed(source, &raw, windows, None)
-        .map_err(|_| ReplayError::Native)?;
-    let entities =
-        map_offsets(source, &offsets, &native.final_entities).ok_or(ReplayError::OffsetContract)?;
-    let mut engine = InjectedC11 {
-        output: Some(NemoOutput {
-            profile: NemoProfile::ExperimentalS2,
-            llm_enabled: false,
-            entities,
-            evidence: project(source, &offsets, &native.evidence, &native.final_entities),
-        }),
-        functional,
-    };
+    let (mut engine, total) = injected_archive(input, archive)?;
     let product = match session.detect_ocr_nir(input, &mut engine, fields) {
         Ok(mut report) => match session.prepare_review(input, &mut report) {
             Ok(review) => ProductPhase::Ready {
@@ -195,10 +181,48 @@ pub fn replay_c11_before_s2(
         Err(_) => ProductPhase::MappingBlocked {
             reason: None,
             completed: 0,
-            total: native.final_entities.entities.len(),
+            total,
         },
     };
     Ok(product)
+}
+
+fn injected_archive(input: &[u8], archive: &[u8]) -> Result<(InjectedC11,usize),ReplayError> {
+    let (source, raw, windows) = decode_archival_input(input, archive)?;
+    let offsets = source_offsets(source);
+    let (native, functional, _) = crate::nemo_c11::finalize_observed(source, &raw, windows, None)
+        .map_err(|_| ReplayError::Native)?;
+    let entities =
+        map_offsets(source, &offsets, &native.final_entities).ok_or(ReplayError::OffsetContract)?;
+    let engine = InjectedC11 {
+        output: Some(NemoOutput {
+            profile: NemoProfile::ExperimentalS2,
+            llm_enabled: false,
+            entities,
+            evidence: project(source, &offsets, &native.evidence, &native.final_entities),
+        }),
+        functional,
+    };
+    Ok((engine,native.final_entities.entities.len()))
+}
+
+/// Build an immutable B inspection from the same exact capture. This does
+/// not prepare identity proposals or allocate names in the A engine.
+#[cfg(feature = "lexical-components-v1")]
+pub fn replay_c11_lexical_before_s2(
+    input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
+) -> Result<crate::txt::DetectionReport,ReplayError> {
+    let (mut engine, _) = injected_archive(input,archive)?;
+    session.detect_c11_lexical(input,&mut engine,fields).map_err(|_| ReplayError::Native)
+}
+
+/// Run the new temporal policy on the same immutable C11 archive.
+#[cfg(feature = "lexical-temporal-hybrid")]
+pub fn replay_c11_hybrid_before_s2(
+    input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
+) -> Result<crate::txt::DetectionReport, ReplayError> {
+    let (mut engine, _) = injected_archive(input, archive)?;
+    session.detect_c11_hybrid(input, &mut engine, fields).map_err(|_| ReplayError::Native)
 }
 
 #[cfg(test)]

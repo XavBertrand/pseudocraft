@@ -40,6 +40,9 @@ pub(super) enum NemoDetector {
     #[default]
     N0,
     C11,
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    #[serde(rename = "gliner25_c11_hybrid")]
+    Gliner25C11Hybrid,
 }
 
 fn is_n0(model: &NemoDetector) -> bool {
@@ -132,7 +135,14 @@ impl ModelPreferences {
     }
 
     pub(super) fn uses_c11(self) -> bool {
-        self.nemo_detector == NemoDetector::C11
+        self.nemo_detector == NemoDetector::C11 || self.uses_hybrid()
+    }
+
+    pub(super) fn uses_hybrid(self) -> bool {
+        #[cfg(feature = "lexical-temporal-hybrid")]
+        { self.nemo_detector == NemoDetector::Gliner25C11Hybrid && self.nemo_profile == NemoProfile::ExperimentalS2 }
+        #[cfg(not(feature = "lexical-temporal-hybrid"))]
+        { false }
     }
 
     const SETTINGS: &str = if cfg!(feature = "s2-portable") {

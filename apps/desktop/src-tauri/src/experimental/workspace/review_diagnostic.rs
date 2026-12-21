@@ -37,6 +37,7 @@ fn label_key<'a>(label: &str, queries: &'a [String]) -> &'a str {
 
 fn disposition_key(disposition: NemoDisposition) -> &'static str {
     match disposition {
+        NemoDisposition::PreservedHybridTemporal => "preserved_hybrid_temporal",
         NemoDisposition::PreservedDocumentaryField => "preserved_documentary_field",
         NemoDisposition::PreservedByProfile => "preserved_by_profile",
         NemoDisposition::PreservedGenericNominalRole => "preserved_generic_nominal_role",

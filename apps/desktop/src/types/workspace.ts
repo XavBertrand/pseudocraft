@@ -79,7 +79,7 @@ export interface ModelPreferences {
   inference_device?: "auto" | "cpu" | "cuda";
   detection_engine?: DetectionEngine;
   nemo_profile?: NemoProfile;
-  nemo_detector?: "n0" | "c11";
+  nemo_detector?: "n0" | "c11" | "gliner25_c11_hybrid";
   nemo_llm?: NemoLlm;
   nemo_llm_enabled?: boolean;
   nemo_prompt_profile?: NemoPromptProfile;
@@ -90,7 +90,7 @@ export type InferenceDeviceStatus = {
   used: "cpu" | "cuda" | "metal" | "core_ml" | null;
   fallback: string | null;
 };
-export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean } };
+export type ModelStatus = ModelState & { cuda_compiled?: boolean; accelerator_probe?: AcceleratorProbe; inference_devices?: InferenceDeviceStatus[]; nemo_inference_device?: InferenceDeviceStatus; ocr: ModelState; orientation?: ModelState; slanet?: ModelState; nemo?: ModelState; contextual?: ModelPreferences & { cache: ModelState; qwen3_cache?: ModelState; runtime_available?: boolean; s2_portable?: boolean; lexicalHybridAvailable?: boolean } };
 
 export const categories = {
   sensitive_data: "Donnée sensible",
@@ -201,7 +201,10 @@ export interface GroupedReview {
   members: { span: Pick<ManualSpan, "start" | "end">; vetoes: string[]; candidate?: number }[];
 }
 
+export interface LexicalChoice { scope: number; action: "given" | "surname" | "protect"; }
 export interface ReviewDraft {
+  lexicalAutomatic?: number;
+  lexicalScopes?: { index: number; members: Pick<ManualSpan, "start" | "end">[]; canConfirm: boolean; canProtect: boolean }[];
   groupedReview?: GroupedReview[];
   detectionEngine?: DetectionEngine;
   nemoProfile?: NemoProfile;
@@ -224,6 +227,7 @@ export interface ReviewDraft {
   entities: (ManualSpan & { index: number; mayExclude?: boolean; source: "model" | "rule" | "propagation" | "manual" | "nemo"; group?: number; pseudonym?: string | null; canonicalPseudonym?: string })[];
   identifierReviews?: PendingOccurrence[];
   historicalEdits?: {
+    lexicalChoices?: LexicalChoice[];
     excluded: number[];
     added: ReviewEdits["added"];
     separated: number[];
@@ -258,6 +262,7 @@ export interface MergedReviewMention extends ManualSpan {
 }
 
 export interface ReviewEdits {
+  lexicalChoices?: LexicalChoice[];
   excluded: number[];
   added: (ManualSpan & { separate?: boolean })[];
   separated?: number[];

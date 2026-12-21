@@ -385,6 +385,9 @@ impl Default for ContextualModel {
 pub(super) struct ContextualStatus {
     #[cfg(feature = "s2-portable")]
     s2_portable: bool,
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    #[serde(rename = "lexicalHybridAvailable")]
+    lexical_hybrid_available: bool,
     #[serde(flatten)]
     preferences: ModelPreferences,
     runtime_available: bool,
@@ -462,6 +465,8 @@ impl State {
         ContextualStatus {
             #[cfg(feature = "s2-portable")]
             s2_portable: true,
+            #[cfg(feature = "lexical-temporal-hybrid")]
+            lexical_hybrid_available: true,
             preferences: model.preferences,
             runtime_available: contextual_runtime_available(),
             cache: model.status,

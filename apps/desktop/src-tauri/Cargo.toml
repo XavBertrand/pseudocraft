@@ -9,6 +9,7 @@ name = "pseudocraft"
 path = "src/main.rs"
 
 [features]
+lexical-temporal-hybrid = ["s2-portable", "anonym-service/lexical-temporal-hybrid"]
 experimental = ["anonym-core/identity-diagnostics", "dep:anonym-service", "anonym-service/ocr-preview", "anonym-core/native", "dep:dirs", "dep:serde_json", "dep:sha2", "dep:ureq", "dep:zip", "dep:zeroize", "local-llm"]
 
 s2-portable = ["experimental", "anonym-core/nemo-live-s2", "anonym-service/s2-storage", "anonym-service/c11-review-evidence"]

@@ -2275,6 +2275,37 @@ describe("Rust-proposed identity groups in the production review map", () => {
     return { service, map: within(screen.getByRole("region", { name: "Carte des identités" })) };
   }
 
+  it("brings up hybrid CP4 immediately and submits only an explicit lexical choice", async () => {
+    const { service } = await setup({
+      ...groupedDraft, identifierReviews: [], groupedReview: [],
+      lexicalScopes: [{ index: 4, members: spans.slice(0, 2), canConfirm: false, canProtect: true }],
+    });
+    const panel = within(screen.getByRole("region", { name: "Groupes lexicaux CP4" }));
+    const choice = panel.getByLabelText<HTMLSelectElement>("Décision pour le groupe 1");
+    expect(choice.value).toBe("");
+    expect([...choice.options].map(option => option.value)).toEqual(["", "protect"]);
+    await waitFor(() => expect(service.prepareReview).toHaveBeenCalled());
+    expect(vi.mocked(service.prepareReview!).mock.lastCall?.[2].lexicalChoices).toBeUndefined();
+    fireEvent.change(choice, { target: { value: "protect" } });
+    await waitFor(() => expect(service.prepareReview).toHaveBeenLastCalledWith(selection, groupedDraft.token,
+      expect.objectContaining({ lexicalChoices: [{ scope: 4, action: "protect" }] })));
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
+  it("prepares automatic CP4 substitutions even without any review rows", async () => {
+    const { service } = await setup({
+      ...groupedDraft, entities: [], identifierReviews: [], groupedReview: [],
+      lexicalScopes: [], lexicalAutomatic: 3,
+    });
+    expect(screen.getByText("Substitutions nominales automatiques prévues : 3")).toBeTruthy();
+    await waitFor(() => expect(service.prepareReview).toHaveBeenLastCalledWith(selection, groupedDraft.token, {
+      excluded: [], added: [],
+    }));
+    expect(service.approve).not.toHaveBeenCalled();
+    expect(service.exportFile).not.toHaveBeenCalled();
+  });
+
   it("uses the current case token, links only selected members in one update, and undoes both", async () => {
     const { service, map } = await setup();
     expect(map.getByText(/1 groupe à vérifier.*3 mentions dans ces groupes.*0 mentions sans groupe utilisable/)).toBeTruthy();

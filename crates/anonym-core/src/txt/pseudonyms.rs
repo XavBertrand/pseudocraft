@@ -28,6 +28,8 @@ mod snapshot;
 #[cfg(feature = "identity-diagnostics")]
 pub use identity_oracle::ExactIdentityMention;
 use review_assignments::assign_reviewed;
+#[cfg(feature = "lexical-components-v1")]
+mod lexical_assignments;
 pub use snapshot::DictionarySnapshot;
 
 pub(super) type Key = (Category, String);
@@ -43,6 +45,8 @@ pub(super) struct Dictionary {
     reviewed: BTreeMap<Key, ReviewedKeys>,
     reserved_names: BTreeSet<String>,
     person_surnames: BTreeSet<String>,
+    /// Separate lexical namespace. No key is interpreted as a person.
+    lexical_bases: BTreeMap<String, String>,
     date_shift: Option<i64>,
 }
 
@@ -278,6 +282,43 @@ impl TxtSession {
         Ok(report)
     }
 
+    /// B inspection only; fail closed if supplied model/source is not C11.
+    #[cfg(feature = "lexical-components-v1")]
+    pub fn detect_c11_lexical(
+        &self, input: &[u8], model: &mut dyn super::InferenceEngine, fields: &[OcrNirField],
+    ) -> Result<DetectionReport, TxtError> {
+        self.detect_c11_lexical_with_temporal_policy(input, model, fields, false)
+    }
+
+    /// Explicit opt-in; C11 hybrid preserves independently certified temporal
+    /// spans (including birthdays). No other profile takes this route.
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    pub fn detect_c11_hybrid(
+        &self,
+        input: &[u8],
+        model: &mut dyn super::InferenceEngine,
+        fields: &[OcrNirField],
+    ) -> Result<DetectionReport, TxtError> {
+        self.detect_c11_lexical_with_temporal_policy(input, model, fields, true)
+    }
+
+    #[cfg(feature = "lexical-components-v1")]
+    fn detect_c11_lexical_with_temporal_policy(
+        &self,
+        input: &[u8],
+        model: &mut dyn super::InferenceEngine,
+        fields: &[OcrNirField],
+        hybrid_temporal: bool,
+    ) -> Result<DetectionReport, TxtError> {
+        let mut report = super::detection::detect_with_policy(
+            input, model, Some(&self.revision.dictionary), fields, true, hybrid_temporal,
+        )?;
+        report.dictionary_digest = Some(self.dictionary_digest()?);
+        report.lexical_staging = Some(super::lexical_components::ExportStaging::Unprepared(
+            super::lexical_components::export_state_seal(&report)?));
+        Ok(report)
+    }
+
     /// Validate provenance when a host requires a revision-scoped inspection.
     pub fn check_inspection(&self, report: &DetectionReport) -> Result<(), TxtError> {
         if report.dictionary_digest != Some(self.dictionary_digest()?) {
@@ -312,6 +353,10 @@ impl TxtSession {
         if report.dictionary_digest.is_some() {
             self.check_inspection(&report)?;
         }
+        #[cfg(feature = "lexical-components-v1")]
+        if matches!(report.lexical_staging.as_ref(), Some(super::lexical_components::ExportStaging::Unprepared(_))) {
+            return Err(TxtError::ReviewRequired);
+        }
         if !report.identifier_reviews().is_empty() {
             return Err(TxtError::ReviewRequired);
         }
@@ -323,6 +368,15 @@ impl TxtSession {
                 return Err(TxtError::InvalidSpan);
             }
             end = detection.span.end;
+        }
+
+        #[cfg(feature = "lexical-components-v1")]
+        if let Some(super::lexical_components::ExportStaging::Ready{slots,state}) = &report.lexical_staging
+            && (*state!=super::lexical_components::export_state_seal(&report)? || slots.keys().any(|span| !report.entities.iter().any(|entity| entity.span == *span
+                && entity.category == Category::Person && entity.identity.is_none()
+                && !report.review_choices.contains_key(span))))
+        {
+            return Err(TxtError::UnmaskedSensitive);
         }
 
         report.verify_export_coverage()?;
@@ -480,6 +534,13 @@ impl TxtSession {
                     if mismatch.is_some() || keys.next().is_some() || restored.plain_text != text {
                         return Err(TxtError::Integrity);
                     }
+                    if !revision.dictionary.lexical_bases.is_empty() {
+                        let check = Self { seed: self.seed, revision: revision.clone() };
+                        let reopened = Self::from_snapshot(check.snapshot())?;
+                        if reopened.restore(&output).plain_text != text {
+                            return Err(TxtError::Integrity);
+                        }
+                    }
                     let mut bytes = Vec::with_capacity(output.len() + usize::from(bom) * 3);
                     if bom {
                         bytes.extend_from_slice(b"\xef\xbb\xbf");
@@ -576,7 +637,14 @@ fn assign_report(
     report: &DetectionReport,
     conflicts: &mut AssignmentConflicts,
 ) -> Result<Vec<String>, TxtError> {
-    if report.review_choices.is_empty() {
+    #[cfg(feature = "lexical-components-v1")]
+    let lexical = match report.lexical_staging.as_ref() {
+        Some(super::lexical_components::ExportStaging::Ready{slots,..}) => Some(slots),
+        _ => None,
+    };
+    #[cfg(not(feature = "lexical-components-v1"))]
+    let lexical: Option<&BTreeMap<super::ByteSpan, ()>> = None;
+    if report.review_choices.is_empty() && lexical.is_none() {
         return assign(
             seed,
             dictionary,
@@ -589,11 +657,18 @@ fn assign_report(
     let automatic: Vec<_> = report
         .entities
         .iter()
-        .filter(|item| !report.review_choices.contains_key(&item.span))
+        .filter(|item| !report.review_choices.contains_key(&item.span)
+                && lexical.is_none_or(|slots| !slots.contains_key(&item.span)))
         .cloned()
         .collect();
     let replacements = assign(seed, dictionary, text, original, &automatic, conflicts)?;
     let mut automatic = replacements.into_iter();
+    #[cfg(feature = "lexical-components-v1")]
+    let lexical_emitted = if let Some(slots) = lexical {
+        lexical_assignments::assign(seed,dictionary,text,original,slots)?
+    } else {
+        BTreeMap::new()
+    };
     let mut reserved: BTreeSet<_> = dictionary
         .reverse
         .keys()
@@ -652,7 +727,13 @@ fn assign_report(
                 }
                 assign_choice(item, choice)
             }
-            None => Ok(automatic.next().expect("assigned automatic occurrence")),
+            None => {
+                #[cfg(feature = "lexical-components-v1")]
+                if let Some(emitted) = lexical_emitted.get(&item.span) {
+                    return Ok(emitted.clone());
+                }
+                Ok(automatic.next().expect("assigned automatic occurrence"))
+            },
         })
         .collect()
 }
@@ -1223,7 +1304,7 @@ fn given_name(person: &str) -> Option<&str> {
         .next()
 }
 
-fn fold_name(name: &str) -> String {
+pub(super) fn fold_name(name: &str) -> String {
     name.nfd()
         .map(|(character, _)| character)
         .filter(|&character| !is_combining_mark(character))
@@ -1231,7 +1312,7 @@ fn fold_name(name: &str) -> String {
         .collect()
 }
 
-fn given_name_gender(folded: &str) -> Option<GivenNameGender> {
+pub(super) fn given_name_gender(folded: &str) -> Option<GivenNameGender> {
     static GENDERS: LazyLock<BTreeMap<String, GivenNameGender>> = LazyLock::new(|| {
         [
             (FEMININE_NAMES, GivenNameGender::Feminine),

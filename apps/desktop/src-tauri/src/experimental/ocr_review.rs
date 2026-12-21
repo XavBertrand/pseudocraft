@@ -342,7 +342,8 @@ pub(super) async fn approve_ocr_review(
             None
         };
         let draft =
-            super::nemo_engine::inspect(state, &window, job.as_ref(), &revision, |model| {
+            super::nemo_engine::inspect(state, &window, job.as_ref(), &revision, |model, hybrid| {
+                if hybrid { return Err(anonym_service::ExportError::InterventionRequired); }
                 inspection.inspect_ocr(session.original.clone(), pages, model)
             })?;
         if let Some(job) = job.as_mut() {

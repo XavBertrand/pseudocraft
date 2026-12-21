@@ -97,6 +97,8 @@ impl TxtSession {
             nemo_product_observations: Default::default(),
             c11_functional_nominal: Default::default(),
             family_attribution_proofs: Default::default(),
+            #[cfg(feature = "lexical-components-v1")]
+            lexical_staging: None,
             nemo_native_evidence: Default::default(),
             entities,
             homonym_reviews,

@@ -2,10 +2,12 @@ param(
     [string] $PythonExe = 'C:\Users\bertr\miniforge3\envs\py311_llm\python.exe',
     [switch] $AllowPythonLauncherFallback,
     [ValidateSet("cpu", "cuda")] [string] $Backend = "cpu",
-    [switch] $S2
+    [switch] $S2,
+    [switch] $Hybrid
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Hybrid -and !$S2) { throw 'Le profil hybride expérimental nécessite -S2.' }
 if ($S2 -and $Backend -ne 'cpu') { throw 'Le profil portable S2 est uniquement qualifié sur CPU.' }
 $PSNativeCommandUseErrorActionPreference = $false
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -170,7 +172,7 @@ try {
     $env:PSEUDOCRAFT_PDFIUM_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker).Hash.ToLowerInvariant()
 
     $cudaWorker = $null
-    $features = if ($S2) { 's2-portable' } else { 'experimental' }
+    $features = if ($Hybrid) { 'lexical-temporal-hybrid' } elseif ($S2) { 's2-portable' } else { 'experimental' }
     $tauriConfig = if ($S2) { 'src-tauri/tauri.s2-portable.conf.json' } else { 'src-tauri/tauri.m3b-experimental.conf.json' }
     Remove-Item Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_SHA256, Env:PSEUDOCRAFT_EVAL_QWEN_CUDA_WORKER_BYTES -ErrorAction SilentlyContinue
     if ($Backend -eq 'cuda') {

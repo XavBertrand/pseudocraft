@@ -168,6 +168,8 @@ pub struct TxtDraft {
     digest: [u8; 32],
     input: Arc<Zeroizing<Vec<u8>>>,
     report: DetectionReport,
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    hybrid: bool,
     preview_digest: Option<[u8; 32]>,
     // Ephemeral: never included in an export or a stored review.
     #[cfg(feature = "c11-review-evidence")]
@@ -229,6 +231,19 @@ impl TxtDraft {
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
     pub fn is_ocr(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
+    }
+
+    pub fn is_hybrid(&self) -> bool {
+        #[cfg(feature = "lexical-temporal-hybrid")]
+        { self.hybrid }
+        #[cfg(not(feature = "lexical-temporal-hybrid"))]
+        { false }
+    }
+
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    pub fn hybrid_lexical_plan(&self) -> Result<(anonym_core::txt::lexical_components::LexicalPlan, anonym_core::txt::lexical_components::LexicalRevision), ExportError> {
+        if !self.hybrid { return Err(TxtError::StaleReport.into()); }
+        Ok(anonym_core::txt::lexical_components::inspect_revision(&self.input, &self.report)?)
     }
 
     /// Reconcile local suggestions without editing the report or dictionary.
@@ -303,6 +318,15 @@ impl TxtInspection {
         input: ReviewInput,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_loaded_mode(input, model, false)
+    }
+
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    pub fn inspect_loaded_hybrid(self, input: ReviewInput, model: &mut dyn InferenceEngine) -> Result<TxtDraft, ExportError> {
+        self.inspect_loaded_mode(input, model, true)
+    }
+
+    fn inspect_loaded_mode(self, input: ReviewInput, model: &mut dyn InferenceEngine, hybrid: bool) -> Result<TxtDraft, ExportError> {
         let (bytes, evidence) = match input.text {
             ReviewText::Txt(bytes) => (bytes, None),
             ReviewText::Pdf(pdf::Projection {
@@ -329,7 +353,7 @@ impl TxtInspection {
                 (text.into_bytes(), Some(Arc::new(evidence)))
             }
         };
-        self.inspect_projection(input.source, input.digest, bytes, evidence, model)
+        self.inspect_projection_mode(input.source, input.digest, bytes, evidence, model, hybrid)
     }
 
     /// Bind the explicitly reviewed transcription to the same original PDF
@@ -553,6 +577,18 @@ impl TxtInspection {
         pdf: Option<Arc<PdfEvidence>>,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
+        self.inspect_projection_mode(source, digest, bytes, pdf, model, false)
+    }
+
+    fn inspect_projection_mode(
+        self,
+        source: files::Source,
+        digest: [u8; 32],
+        bytes: Vec<u8>,
+        pdf: Option<Arc<PdfEvidence>>,
+        model: &mut dyn InferenceEngine,
+        #[allow(unused_variables)] hybrid: bool,
+    ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
         #[cfg(feature = "ocr-preview")]
         let fields = pdf
@@ -565,16 +601,21 @@ impl TxtInspection {
                     .map(|text| geometry::ocr_nir_fields(geometry, text))
             })
             .unwrap_or_default();
-        #[cfg(feature = "ocr-preview")]
-        let mut report = if fields.is_empty() {
+        #[cfg(not(feature = "ocr-preview"))]
+        let fields = [];
+        let mut report = if hybrid {
+            #[cfg(feature = "lexical-temporal-hybrid")]
+            { self.revision.dictionary.detect_c11_hybrid(&bytes, model, &fields)? }
+            #[cfg(not(feature = "lexical-temporal-hybrid"))]
+            { return Err(TxtError::StaleReport.into()); }
+        } else if fields.is_empty() {
             self.revision.dictionary.detect(&bytes, model)?
         } else {
             self.revision
                 .dictionary
                 .detect_ocr_nir(&bytes, model, &fields)?
         };
-        #[cfg(not(feature = "ocr-preview"))]
-        let mut report = self.revision.dictionary.detect(&bytes, model)?;
+
         if pdf
             .as_ref()
             .is_some_and(|evidence| evidence.ocr_pages.is_some())
@@ -602,6 +643,8 @@ impl TxtInspection {
             digest,
             input: Arc::new(bytes),
             report,
+            #[cfg(feature = "lexical-temporal-hybrid")]
+            hybrid,
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,
@@ -743,6 +786,30 @@ impl Store {
             draft.verify_source()?;
         }
         Ok(dictionary.prepare_review(&draft.input, &mut draft.report)?)
+    }
+
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    pub fn inspect_hybrid_standard_review(&self, draft: &TxtDraft) -> Result<(DetectionReport, ReviewPlan), ExportError> {
+        if !draft.hybrid { return Err(TxtError::StaleReport.into()); }
+        let dictionary = self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        draft.verify_source()?;
+        Ok(anonym_core::txt::lexical_components::inspect_standard_review(&dictionary, &draft.input, &draft.report)?)
+    }
+
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    pub fn prepare_hybrid_export(
+        &self, draft: &TxtDraft,
+        approvals: &[anonym_core::txt::lexical_components::LexicalApproval],
+        protections: &[anonym_core::txt::lexical_components::LexicalProtection],
+        decisions: &[ReviewDecision],
+    ) -> Result<DetectionReport, ExportError> {
+        if !draft.hybrid || decisions.iter().any(|d| matches!(d, ReviewDecision::Automatic)) {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let dictionary = self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        draft.verify_source()?;
+        Ok(anonym_core::txt::lexical_components::prepare_export_with_protections(
+            &dictionary, &draft.input, &draft.report, approvals, protections, decisions)?)
     }
 
     pub fn preview_txt_with_conflict(

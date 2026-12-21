@@ -42,6 +42,8 @@ pub enum NemoDisposition {
     Accepted,
     /// A complete typed documentary field was independently identified.
     PreservedDocumentaryField,
+    /// Exact date, age, duration, time or period in the explicit hybrid profile.
+    PreservedHybridTemporal,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -190,14 +192,19 @@ impl NemoProductObservation {
     /// Recompute local meaning using the source-bound bytes. Returns a fixed
     /// code only; it is not an edit, authority, or identity proposal.
     pub fn semantic_meaning(&self, source: &str) -> Option<NemoObservationMeaning> {
-        semantic_meaning(source, interval(&self.raw), &self.raw.label)
+        let span = interval(&self.raw);
+        if cfg!(feature = "lexical-review-cp4-v5") && standalone_public_date_label(source, span, &self.raw.label) {
+            Some(NemoObservationMeaning::ProceduralDateInProse)
+        } else {
+            semantic_meaning(source, span, &self.raw.label)
+        }
     }
 }
 
 // Only exact, complete fields with an explicit documentary heading are
 // preservation proofs. A malformed address, a date merely near a marker, or
 // a mixed value never qualifies. Existing independent masks take precedence.
-fn document_field(text: &str, span: ByteSpan) -> Option<String> {
+pub(super) fn document_field(text: &str, span: ByteSpan) -> Option<String> {
     let value = span.slice(text).ok()?;
     if value.len() > 96 || value.trim() != value || value.contains(['\n', '\r', '\t']) {
         return None;
@@ -278,6 +285,56 @@ fn correspondence_medium_in_prose(text: &str, span: ByteSpan, surface: &str) -> 
             && right.starts_with("à "),
         _ => false,
     }
+}
+
+// A standalone, explicitly marked public procedural document reference.
+// Do not use a near match, a colon with another claim, or a date inside
+// running prose where it might also denote a personal event.
+fn standalone_procedural_date(text: &str, span: ByteSpan) -> bool {
+    if !restoration_boundary(text, span.start, span.end) {
+        return false;
+    }
+    let left = text[..span.start]
+        .rsplit(['\r', '\n'])
+        .next()
+        .unwrap_or_default();
+    if left.len() > 96 || !left.ends_with(char::is_whitespace) {
+        return false;
+    }
+    let right = text[span.end..]
+        .split(['\r', '\n'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if !matches!(right, "" | "." | ":") {
+        return false;
+    }
+    let head = super::surface::canonical(left)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        head.as_str(),
+        "audience publique du" | "jugement rendu le" | "ordonnance rendue le" | "arrêt rendu le"
+    )
+}
+
+fn standalone_public_date_label(text: &str, span: ByteSpan, label: &str) -> bool {
+    label == "date_of_birth"
+        && span
+            .slice(text)
+            .ok()
+            .and_then(super::date::ParsedDate::parse)
+            .is_some()
+        && standalone_procedural_date(text, span)
+}
+
+fn c11_certain_birth(text: &str, span: ByteSpan, label: &str, lexical_temporal: bool) -> bool {
+    semantic_meaning(text, span, label).is_some_and(|meaning| {
+        (meaning == NemoObservationMeaning::BirthDateInProse
+            || (lexical_temporal && meaning == NemoObservationMeaning::BirthDate))
+            && c11_proof_enabled(meaning)
+    })
 }
 
 fn semantic_meaning(text: &str, span: ByteSpan, label: &str) -> Option<NemoObservationMeaning> {
@@ -618,7 +675,7 @@ fn titled_fallback_name(
 // Positive, exact evidence that a *nominal fallback* captured a French role
 // description instead of a name. Unqualified terms, names inside the span,
 // and all non-nominal labels still follow the existing review path.
-fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool {
+pub(super) fn generic_role_surface(text: &str, span: ByteSpan, category: Category) -> bool {
     if !matches!(category, Category::Person | Category::Organization) {
         return false;
     }
@@ -1161,7 +1218,7 @@ fn contextual_nominal_surface(text: &str, span: ByteSpan, category: Category) ->
 // A small set of positive grammatical proofs, on the full exact span.
 // These are deliberately not export-guard exemptions: an independent mask,
 // a residual name hit, or any separate review stays authoritative.
-fn bounded_linguistic_proof(
+pub(super) fn bounded_linguistic_proof(
     text: &str,
     span: ByteSpan,
     label: &str,
@@ -1264,7 +1321,7 @@ fn bounded_linguistic_proof(
     None
 }
 
-fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
+pub(super) fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>) -> bool {
     let Some(next) = next else {
         return false;
     };
@@ -1295,10 +1352,30 @@ fn standalone_civil_title(text: &str, span: ByteSpan, next: Option<&NemoEntity>)
         && restoration_boundary(text, next.start, next.end)
 }
 
+#[cfg(feature = "lexical-temporal-hybrid")]
+fn temporal_query(label: &str) -> bool {
+    matches!(
+        label,
+        "date_of_birth" | "sensitive_date" | "document_date" | "expiration_date"
+            | "transaction_date" | "date" | "date_time" | "time"
+    )
+}
+
+#[cfg(feature = "lexical-temporal-hybrid")]
+pub(in crate::txt) fn hybrid_temporal_proof(text: &str, span: ByteSpan, label: &str) -> bool {
+    temporal_query(label)
+        && restoration_boundary(text, span.start, span.end)
+        && span.slice(text).is_ok_and(|value| super::temporal_lexical::classify(
+            value, &text[..span.start], &text[span.end..],
+        ).is_some())
+}
+
 pub(super) struct IndependentReviews<'a> {
     pub(super) pending: Vec<Detection>,
     pub(super) malformed_ibans: &'a [ByteSpan],
     pub(super) checked_c11_source: bool,
+    pub(super) lexical_temporal: bool,
+    pub(super) hybrid_temporal: bool,
 }
 
 pub(super) fn integrate(
@@ -1314,8 +1391,17 @@ pub(super) fn integrate(
         mut pending,
         malformed_ibans,
         checked_c11_source,
+        lexical_temporal,
+        hybrid_temporal,
     } = reviews;
     let bad = || TxtError::Inference(InferenceError::IncompleteAnalysis);
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    let original_protections = if hybrid_temporal {
+        rules.iter().filter(|row| row.category != Category::Date)
+            .map(Detection::span).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let common = reconcile(rules, |_, _| {});
     pending.extend(common.review);
     let mut independent = common.automatic;
@@ -1346,12 +1432,57 @@ pub(super) fn integrate(
         })?;
         last_end = raw.end;
     }
+    // A temporal label is not evidence that the actual source is a date.
+    // The feature AND explicit runtime route are required. Independent
+    // protections win, including a partial date/identity or date/ID overlap.
+    #[cfg(feature = "lexical-temporal-hybrid")]
+    let temporal: std::collections::BTreeSet<_> = if hybrid_temporal && checked_c11_source
+        && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
+    {
+        output.entities.iter().filter_map(|raw| {
+            let span = interval(raw);
+            #[cfg(feature = "identity-diagnostics")]
+            if temporal_query(&raw.label) {
+                let reason = if !hybrid_temporal_proof(text, span, &raw.label) {
+                    span.slice(text).ok().filter(|_| restoration_boundary(text, span.start, span.end))
+                        .map_or("invalid_utf8_or_restoration_boundary", |value| {
+                            super::temporal_lexical::diagnostic(value, &text[..span.start], &text[span.end..])
+                        })
+                } else if original_protections.iter().any(|r| intersects(*r, span)) {
+                    "independent_non_temporal_rule_overlaps"
+                } else if pending.iter().any(|r| intersects(r.span, span)) {
+                    "independent_mandatory_review_overlaps"
+                } else if independent.iter().any(|r| intersects(r.span, span)
+                    && !(r.span == span && r.category == Category::Date))
+                {
+                    "independent_range_conflict"
+                } else if protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span) {
+                    "protected_range_overlaps"
+                } else {
+                    "temporal_proof_verified"
+                };
+                super::cp4_decision_trace::note(span,"temporal_qualification",reason);
+            }
+            (hybrid_temporal_proof(text, span, &raw.label)
+                && !original_protections.iter().any(|r| intersects(*r, span))
+                && !pending.iter().any(|r| intersects(r.span, span))
+                && !independent.iter().any(|r| intersects(r.span, span)
+                    && !(r.span == span && r.category == Category::Date))
+                && !protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span))
+                .then_some(span)
+        }).collect()
+    } else { Default::default() };
+    #[cfg(not(feature = "lexical-temporal-hybrid"))]
+    let temporal = {
+        let _ = hybrid_temporal;
+        std::collections::BTreeSet::<ByteSpan>::new()
+    };
+    independent.retain(|d| !(d.category == Category::Date && temporal.contains(&d.span)));
     // An exact independent date proposal and an authenticated C11 birth
     // observation agree on the bytes. The explicit local birth grammar
     // resolves the type conflict in favour of mandatory protection. Never
     // absorb a partial overlap or an independent pending decision.
     if checked_c11_source && output.profile == NemoProfile::ExperimentalS2 && !output.llm_enabled
-        && c11_proof_enabled(NemoObservationMeaning::BirthDateInProse)
     {
         for item in independent.iter_mut().filter(|item| item.category == Category::Date) {
             let span = item.span;
@@ -1359,10 +1490,12 @@ pub(super) fn integrate(
                 .ok().map(|index| &output.entities[index]);
             if matched.is_some_and(|raw| interval(raw) == span && raw.label == "date_of_birth"
                 && raw.source == "fallback"
-                && semantic_meaning(text, span, &raw.label) == Some(NemoObservationMeaning::BirthDateInProse))
+                && c11_certain_birth(text, span, &raw.label, lexical_temporal))
                 && !pending.iter().any(|row| intersects(row.span, span))
                 && !protected.get_or_init(|| ProtectedRanges::find(text)).overlaps(span)
             {
+                #[cfg(all(feature = "lexical-temporal-hybrid", feature = "identity-diagnostics"))]
+                super::cp4_decision_trace::note(span, "independent", "v5_explicit_birth_promotes_independent_date_mask");
                 item.category = Category::SensitiveData;
             }
         }
@@ -1382,6 +1515,9 @@ pub(super) fn integrate(
                 // not grant a claim or reuse another alias slot.
                 Some(Category::Person)
             } else {
+                // Hybrid certifies additional exact temporal values early.
+                // Otherwise keep the prior mapping; a generic temporal
+                // query alone is not evidence of an identifier.
                 product_category(&raw.label, output.profile)
             }
         })
@@ -1483,8 +1619,22 @@ pub(super) fn integrate(
         .peekable();
     while let Some((index, (raw, mapped_category))) = final_rows.next() {
         let span = interval(&raw);
+        #[cfg(feature = "lexical-temporal-hybrid")]
+        let checked_temporal_label = hybrid_temporal && temporal_query(&raw.label);
+        #[cfg(not(feature = "lexical-temporal-hybrid"))]
+        let checked_temporal_label = false;
+        macro_rules! audit_rule {
+            ($rule:literal) => {
+                #[cfg(all(feature = "lexical-temporal-hybrid", feature = "identity-diagnostics"))]
+                super::cp4_decision_trace::note(span, "product", $rule);
+            };
+        }
         let disposition = if let Some(disposition) = grouped[index] {
+            audit_rule!("independent_group_or_malformed_iban");
             disposition
+        } else if temporal.contains(&span) {
+            audit_rule!("authenticated_exact_temporal_certificate");
+            NemoDisposition::PreservedHybridTemporal
         } else if let Some(category) = mapped_category {
             let independent = automatic_overlaps(&independent, span);
             let common_pending = &pending[..pending_independent];
@@ -1494,11 +1644,13 @@ pub(super) fn integrate(
                     && (!category.requires_masking() || d.category.requires_masking())
             }) && !needs_independent_review
             {
+                audit_rule!("existing_independent_mask_covers_span");
                 NemoDisposition::CoveredByIndependentRule
             } else if common_pending
                 .iter()
                 .any(|d| d.span == span && d.category == category && category.requires_masking())
             {
+                audit_rule!("existing_mandatory_independent_review");
                 // An existing mandatory decision still protects this exact span.
                 NemoDisposition::ReviewRequired
             } else if !independent.is_empty() || needs_independent_review {
@@ -1523,17 +1675,23 @@ pub(super) fn integrate(
                     }
                 };
                 if gaps.is_empty() {
+                    audit_rule!("independent_gaps_empty");
                     NemoDisposition::CoveredByIndependentRule
                 } else {
                     let neutral_fragments = gaps.len();
                     pending.extend(gaps.into_iter().map(neutral_review));
+                    audit_rule!("partial_independent_mask_creates_neutral_review");
                     NemoDisposition::PartialIndependentCoverage { neutral_fragments }
                 }
             } else if output.profile == NemoProfile::ExperimentalS2
                 && !output.llm_enabled
                 && raw.source == "fallback"
-                && documentary_field_proof(text, span, &raw.label, checked_c11_source)
+                && (documentary_field_proof(text, span, &raw.label, checked_c11_source)
+                    || (checked_c11_source && lexical_temporal
+                        && standalone_public_date_label(text, span, &raw.label)
+                        && c11_proof_enabled(NemoObservationMeaning::ProceduralDateInProse)))
             {
+                audit_rule!("v5_bounded_documentary_preservation");
                 NemoDisposition::PreservedDocumentaryField
             } else if output.profile == NemoProfile::ExperimentalS2
                 && !output.llm_enabled
@@ -1561,6 +1719,7 @@ pub(super) fn integrate(
             {
                 // Keep the raw observation for audit. This does not discharge
                 // any independent mask or pending review.
+                audit_rule!("bounded_linguistic_preservation");
                 NemoDisposition::PreservedGenericNominalRole
             } else if !generator_accepts(category, span.slice(text)?)
                 || (output.profile == NemoProfile::ExperimentalS2
@@ -1581,6 +1740,7 @@ pub(super) fn integrate(
                 ) {
                     Ok(gaps) if !gaps.is_empty() => {
                         pending.extend(gaps.into_iter().map(neutral_review));
+                        audit_rule!("generator_rejects_typed_value_use_neutral_review");
                         NemoDisposition::NeutralGeneratorReview
                     }
                     result => {
@@ -1613,6 +1773,7 @@ pub(super) fn integrate(
                 {
                     item.span = name;
                     pending.push(item);
+                    audit_rule!("title_trimmed_from_person_review");
                     NemoDisposition::CivilTitleReview
                 } else if output.profile == NemoProfile::ExperimentalS2
                     && !output.llm_enabled
@@ -1620,9 +1781,9 @@ pub(super) fn integrate(
                     && raw.label == "date_of_birth"
                     && raw.source == "fallback"
                     && category == Category::SensitiveData
-                    && semantic_meaning(text, span, &raw.label) == Some(NemoObservationMeaning::BirthDateInProse)
-                    && c11_proof_enabled(NemoObservationMeaning::BirthDateInProse)
+                    && c11_certain_birth(text, span, &raw.label, lexical_temporal)
                 {
+                    audit_rule!("v5_birth_date_mandatory_automatic");
                     // This is a validated mandatory protective value, not
                     // an identity attribution. The usual allocator and exact
                     // inverse dictionary checks still apply.
@@ -1631,6 +1792,11 @@ pub(super) fn integrate(
                 } else if identity_category(category)
                     || (!output.llm_enabled && raw.source == "fallback")
                 {
+                    if checked_temporal_label {
+                        audit_rule!("temporal_certificate_absent_fallback_review");
+                    } else {
+                        audit_rule!("fallback_or_identity_requires_review");
+                    }
                     // Fallback-only output does not become an automatic mask
                     // in the explicit no-Qwen mode. A coalesced candidate
                     // with an accepted independent origin cannot have source
@@ -1639,11 +1805,13 @@ pub(super) fn integrate(
                     pending.push(item);
                     NemoDisposition::ReviewRequired
                 } else {
+                    audit_rule!("typed_generator_accepted");
                     accepted.push(item);
                     NemoDisposition::Accepted
                 }
             }
         } else {
+            audit_rule!("v5_profile_leaves_query_unmapped");
             NemoDisposition::PreservedByProfile
         };
         product_observations.push(NemoProductObservation {
@@ -1716,6 +1884,8 @@ pub(super) fn integrate(
         nemo_product_observations: product_observations.into(),
         c11_functional_nominal: Default::default(),
         family_attribution_proofs: Default::default(),
+        #[cfg(feature = "lexical-components-v1")]
+        lexical_staging: None,
         nemo_native_evidence: output.evidence.into(),
         identifier_reviews: pending,
         homonym_reviews,
@@ -4455,6 +4625,8 @@ mod tests {
                 pending: vec![],
                 malformed_ibans: &[],
                 checked_c11_source: false,
+                lexical_temporal: false,
+                hybrid_temporal: false,
             },
             observations,
             |reason, _, _| panic!("unexpected failure: {reason:?}"),
@@ -4675,6 +4847,8 @@ mod tests {
                     pending: vec![],
                     malformed_ibans: &[],
                     checked_c11_source: false,
+                    lexical_temporal: false,
+                hybrid_temporal: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),
@@ -4789,6 +4963,8 @@ mod tests {
                 pending: vec![],
                 malformed_ibans: &[],
                 checked_c11_source: false,
+                lexical_temporal: false,
+                hybrid_temporal: false,
             },
             ObservationRegistry::default(),
             |reason, index, total| observed = Some((reason, index, total)),
@@ -4836,6 +5012,8 @@ mod tests {
                     pending,
                     malformed_ibans: &[],
                     checked_c11_source: false,
+                    lexical_temporal: false,
+                hybrid_temporal: false,
                 },
                 ObservationRegistry::default(),
                 |reason, index, total| observed = Some((reason, index, total)),

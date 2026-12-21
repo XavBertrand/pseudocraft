@@ -16,6 +16,17 @@ pub(super) fn fold_grapheme(part: &str) -> impl Iterator<Item = char> + '_ {
         .flat_map(char::to_lowercase)
 }
 
+/// Canonicalization used by the lexical snapshot, including readers that
+/// do not enable lexical detection. Never remove accent marks.
+pub(super) fn lexical_canonical(surface:&str)->String{
+    surface.graphemes(true).flat_map(lexical_fold_grapheme).collect()
+}
+
+pub(super) fn lexical_fold_grapheme(part:&str)->impl Iterator<Item=char>+'_ {
+    fold_grapheme(part).map(|c| if name_hyphen(c) { '-' }
+        else if super::nominal_context::horizontal(c) { ' ' } else { c })
+}
+
 pub(super) fn word(c: char) -> bool {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w$").unwrap());
     WORD.is_match(c.encode_utf8(&mut [0; 4]))

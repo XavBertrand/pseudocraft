@@ -1,4 +1,11 @@
 //! Headless TXT processing. Sensitive values live in the source, output and active session.
+#[cfg(feature = "lexical-temporal-hybrid")]
+mod temporal_lexical;
+#[cfg(all(feature = "lexical-temporal-hybrid", feature = "identity-diagnostics"))]
+mod cp4_decision_trace;
+#[cfg(all(feature = "lexical-temporal-hybrid", feature = "identity-diagnostics"))]
+pub use cp4_decision_trace::{Cp4DecisionTrace, collect_cp4_decision_trace};
+
 mod arbitration;
 pub mod augmentation;
 pub mod contextual;
@@ -9,6 +16,8 @@ mod detection;
 pub(crate) mod experimental_s2;
 mod export_guard;
 mod identity;
+#[cfg(feature = "lexical-components-v1")]
+pub mod lexical_components;
 #[cfg(feature = "identity-diagnostics")]
 pub mod identity_diagnostics;
 mod name_recovery;
@@ -206,6 +215,9 @@ pub struct DetectionReport {
     family_attribution_proofs: std::sync::Arc<[FamilyAttributionProof]>,
     #[serde(skip)]
     nemo_native_evidence: std::sync::Arc<crate::inference::nemo_evidence::NemoEvidence>,
+    #[cfg(feature = "lexical-components-v1")]
+    #[serde(skip)]
+    lexical_staging: Option<lexical_components::ExportStaging>,
     identifier_reviews: Vec<Detection>,
     #[serde(skip)]
     homonym_reviews: std::collections::BTreeSet<ByteSpan>,
