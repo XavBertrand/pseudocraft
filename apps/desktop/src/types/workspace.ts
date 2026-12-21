@@ -225,6 +225,8 @@ export interface NameCandidate {
   reason: "capitalized_unknown" | "model_person_not_admitted" | "near_variant";
   near?: string;
   occurrences: { start: number; end: number }[];
+  /** A common word which is not a listed given name (informational). */
+  commonWord?: boolean;
 }
 
 export interface NameMap { names: NameEntry[]; candidates: NameCandidate[]; revision: string; }

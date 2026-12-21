@@ -2,7 +2,7 @@
 //! text, never by index, and are always re-applied to the sealed inspection.
 use super::*;
 use anonym_core::txt::nominal_dictionary::{
-    CandidateReason, Decision, KeyId, NameDecision, NamePlan, name_key, preview_pseudonyms,
+    CandidateReason, Decision, KeyId, NameDecision, NamePlan, lexicon, name_key, preview_pseudonyms,
 };
 use std::collections::BTreeMap;
 
@@ -52,6 +52,10 @@ pub struct NameCandidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<String>,
     pub occurrences: Vec<ByteSpan>,
+    /// A common word which is not a listed given name. Informs the screen only:
+    /// no candidate is added, removed or reclassified because of it.
+    #[serde(rename = "commonWord")]
+    pub common_word: bool,
 }
 
 /// The name map and the review of everything else, computed together.
@@ -148,7 +152,9 @@ fn map(
                 .iter()
                 .find(|(variant, _)| key(*variant).as_deref() == Some(name.as_str()))
                 .and_then(|&(_, base)| key(base));
+            let common_word = lexicon::is_common_word(&name) && lexicon::female_share(&name).is_none();
             Ok(NameCandidate {
+                common_word,
                 surface: written(text, occurrences[0])?.to_owned(),
                 near: near.filter(|_| reason == "near_variant"),
                 key: name,

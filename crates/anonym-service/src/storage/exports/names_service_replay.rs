@@ -304,6 +304,13 @@ fn private_reference_through_the_store() {
     assert_eq!(metrics.fp_keys, Some(0));
 }
 
+/// The screen folds capitalized unknown words, and a word the model saw as a
+/// person when it is a common word and not a listed given name. Nothing is
+/// filtered: the folded entries stay one click away.
+fn folded_by_default(c: &names::NameCandidate) -> bool {
+    c.reason == "capitalized_unknown" || (c.reason == "model_person_not_admitted" && c.common_word)
+}
+
 /// What the review screen lists under "Manques possibles", in aggregate: its
 /// size, its split by sorting category, how many entries are reference
 /// components (a missed name) or spell one, and how it is spread by frequency.
@@ -330,6 +337,16 @@ fn gap_report(
             "once": count(&|c| c.occurrences.len() == 1),
             "twice_to_four": count(&|c| (2..=4).contains(&c.occurrences.len())),
             "five_or_more": count(&|c| c.occurrences.len() >= 5),
+        },
+        "initial_view": {
+            "entries": count(&|c| !folded_by_default(c)),
+            "model_person_not_admitted": count(&|c| c.reason == "model_person_not_admitted" && !folded_by_default(c)),
+            "near_variant": count(&|c| c.reason == "near_variant"),
+        },
+        "folded": {
+            "entries": count(&|c| folded_by_default(c)),
+            "model_seen_common_word": count(&|c| c.reason == "model_person_not_admitted" && c.common_word),
+            "reference_components_folded": count(&|c| folded_by_default(c) && parts_hold(c)),
         },
         "document_words": words,
     });

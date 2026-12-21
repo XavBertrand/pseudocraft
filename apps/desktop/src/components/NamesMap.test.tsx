@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NameDecisionResult, NameMap, ReviewDraft } from "../types/workspace";
-import { NamesMap, sortCandidates } from "./NamesMap";
+import { NamesMap, foldedByDefault, sortCandidates } from "./NamesMap";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { reviewStrings } from "./reviewStrings";
 
@@ -28,6 +28,10 @@ const map: NameMap = {
     { key: "armond", surface: "Armond", reason: "near_variant", near: "armand", occurrences: spans(1) },
     { key: "vidal", surface: "Vidal", reason: "model_person_not_admitted", occurrences: spans(1) },
     { key: "cormin", surface: "Cormin", reason: "capitalized_unknown", occurrences: spans(2) },
+    // Seen as a person by the model, but a common word and not a given name.
+    { key: "procureur", surface: "Procureur", reason: "model_person_not_admitted", occurrences: spans(4), commonWord: true },
+    // A given name which is also a common word: the engine does not flag it.
+    { key: "rosalie", surface: "Rosalie", reason: "model_person_not_admitted", occurrences: spans(1), commonWord: false },
   ],
 };
 
@@ -65,20 +69,38 @@ it("sends one call per decision with the whole list, and can undo or detach", ()
   expect(onDecide).toHaveBeenCalledExactlyOnceWith([]);
 });
 
-it("lists possible gaps by likelihood and never adds one silently", () => {
-  expect(sortCandidates(map.candidates).map(item => item.surface)).toEqual(["Vidal", "Armond", "Brumelle", "Cormin"]);
+it("shows the model's people and close spellings first and folds the rest behind a counted button", () => {
+  expect(sortCandidates(map.candidates).map(item => item.surface))
+    .toEqual(["Procureur", "Rosalie", "Vidal", "Armond", "Brumelle", "Cormin"]);
   const onDecide = show();
-  const items = screen.getAllByRole("listitem").map(item => item.textContent ?? "");
-  expect(items[0]).toContain("Vidal");
-  expect(items[0]).toContain("le modèle y voit une personne");
-  expect(items[1]).toContain("« Armand »");
+  const visible = () => screen.getAllByRole("listitem").map(item => item.textContent ?? "");
+  expect(visible().map(text => text.split("le modèle")[0].split("écrit")[0].trim()).slice(0, 3)).toEqual(["Rosalie", "Vidal", "Armond"]);
+  expect(visible()).toHaveLength(3);
+  expect(screen.queryByText("Procureur")).toBeNull();
+  expect(screen.queryByText("Brumelle")).toBeNull();
+  const button = screen.getByRole("button", { name: "Voir les 3 autres mots" });
+  expect(button.getAttribute("aria-expanded")).toBe("false");
   expect(onDecide).not.toHaveBeenCalled();
-  fireEvent.click(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "C’est un nom" }));
-  expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "is_name", key: "vidal" }]);
+  fireEvent.click(button);
+  const others = within(screen.getByRole("list", { name: "Autres mots" })).getAllByRole("listitem");
+  expect(others.map(item => item.querySelector("strong")?.textContent)).toEqual(["Procureur", "Brumelle", "Cormin"]);
+  expect(screen.getByRole("button", { name: "Masquer les autres mots" }).getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(within(others[0]).getByRole("button", { name: "C’est un nom" }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith([{ action: "is_name", key: "procureur" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Masquer les autres mots" }));
+  expect(screen.queryByText("Brumelle")).toBeNull();
+});
+
+it("keeps a given name that is also a common word visible and folds only the common-word hits", () => {
+  expect(foldedByDefault({ key: "rose", surface: "Rose", reason: "model_person_not_admitted", occurrences: [], commonWord: false })).toBe(false);
+  expect(foldedByDefault({ key: "juge", surface: "Juge", reason: "model_person_not_admitted", occurrences: [], commonWord: true })).toBe(true);
+  expect(foldedByDefault({ key: "juge", surface: "Juge", reason: "near_variant", occurrences: [], commonWord: true })).toBe(false);
+  expect(foldedByDefault({ key: "x", surface: "X", reason: "capitalized_unknown", occurrences: [] })).toBe(true);
 });
 
 it("explains the numbered rendering only for a manual attachment to an unrelated name", () => {
   const onDecide = show();
+  fireEvent.click(screen.getByRole("button", { name: "Voir les 3 autres mots" }));
   const brumelle = screen.getByLabelText("Rattacher « Brumelle » à");
   fireEvent.change(brumelle, { target: { value: "armand" } });
   expect(screen.getByRole("note").textContent).toContain("Lucien-2");
@@ -92,7 +114,9 @@ it("explains the numbered rendering only for a manual attachment to an unrelated
 it("reports dropped standard answers and blocks every decision while busy", () => {
   show(vi.fn(), { droppedDecisions: 2, busy: true });
   expect(screen.getByText(/2 réponse\(s\) à des questions standard ne s’appliquent plus/)).toBeTruthy();
-  for (const button of screen.getAllByRole("button")) expect((button as HTMLButtonElement).disabled).toBe(true);
+  const decisions = screen.getAllByRole("button").filter(button => !/autres mots/.test(button.textContent ?? ""));
+  expect(decisions.length).toBeGreaterThan(0);
+  for (const button of decisions) expect((button as HTMLButtonElement).disabled).toBe(true);
 });
 
 const text = "Rose signe. Armand répond.";

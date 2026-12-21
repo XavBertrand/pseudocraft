@@ -6,6 +6,18 @@ const rank: Record<NameCandidate["reason"], number> = {
   model_person_not_admitted: 0, near_variant: 1, capitalized_unknown: 2,
 };
 
+/**
+ * Shown at once: what the model saw as a person, and spellings close to an
+ * admitted name. Folded behind a button, never filtered out: unknown capitalized
+ * words, and a word the model saw as a person which is a common word and not a
+ * given name ("procureur", "juge"). A given name which is also a common word
+ * ("Rose") stays visible.
+ */
+export function foldedByDefault(candidate: NameCandidate): boolean {
+  return candidate.reason === "capitalized_unknown"
+    || (candidate.reason === "model_person_not_admitted" && candidate.commonWord === true);
+}
+
 export function sortCandidates(candidates: NameCandidate[]): NameCandidate[] {
   return [...candidates].sort((a, b) => rank[a.reason] - rank[b.reason]
     || b.occurrences.length - a.occurrences.length || a.surface.localeCompare(b.surface));
@@ -36,6 +48,7 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
 }) {
   const tr = (fr: string, en: string) => english ? en : fr;
   const pick = (pair: readonly [string, string]) => tr(pair[0], pair[1]);
+  const [showAll, setShowAll] = useState(false);
   const [attaching, setAttaching] = useState<Record<string, string>>({});
   const byKey = new Map(names.names.map(entry => [entry.key, entry]));
   const label = (key: string) => byKey.get(key)?.original ?? key;
@@ -52,6 +65,30 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
       case "add_name": return tr("Nom ajouté dans le texte", "Name added in the text");
     }
   };
+  const sorted = sortCandidates(names.candidates);
+  const shown = sorted.filter(candidate => !foldedByDefault(candidate));
+  const folded = sorted.filter(foldedByDefault);
+  function gap(candidate: NameCandidate) {
+        const base = attaching[candidate.key] ?? "";
+        return <li key={`${candidate.key}:${candidate.reason}`}>
+          <strong>{candidate.surface}</strong>{" "}
+          <span>{pick(reasons[candidate.reason])}{candidate.near !== undefined && ` (« ${label(candidate.near)} »)`}
+            {" · "}{candidate.occurrences.length} occurrence(s)</span>{" "}
+          <button type="button" className="button" disabled={busy}
+            onClick={() => decide({ action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>
+          {bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}
+            <select value={base} disabled={busy} aria-label={tr(`Rattacher « ${candidate.surface} » à`, `Attach “${candidate.surface}” to`)}
+              onChange={event => setAttaching({ ...attaching, [candidate.key]: event.currentTarget.value })}>
+              <option value="">—</option>
+              {bases.map(entry => <option key={entry.key} value={entry.key}>{entry.original}</option>)}
+            </select></label>}
+          {base !== "" && <>{" "}<button type="button" className="button" disabled={busy}
+            onClick={() => decide({ action: "attach", variant: candidate.key, base })}>{tr("Rattacher", "Attach")}</button>
+            {candidate.near !== base && <small role="note" className="names-attach-note">{" "}{tr(
+              `Ce mot ne ressemble pas à « ${label(base)} » : son pseudonyme sera celui de la base suivi d’un numéro, par exemple « ${byKey.get(base)?.pseudonym ?? "Base"}-2 ». Le numéro garde la restauration sans ambiguïté.`,
+              `This word does not resemble “${label(base)}”: its pseudonym will be the base followed by a number, for example “${byKey.get(base)?.pseudonym ?? "Base"}-2”. The number keeps restoration unambiguous.`)}</small>}</>}
+        </li>;
+      }
   function row(entry: NameEntry) {
     const attached = entry.attachedTo !== undefined;
     return <tr key={entry.key} className={attached ? "names-attached" : undefined}>
@@ -103,28 +140,14 @@ export function NamesMap({ names, actions, droppedDecisions, busy, english, erro
     </div>}
     <h3>{tr("Manques possibles", "Possible gaps")}</h3>
     {names.candidates.length === 0 ? <p>{tr("Aucun mot capitalisé non admis.", "No unadmitted capitalized word.")}</p> : <>
-      <p>{tr("Ces mots ne sont pas pseudonymisés. Rien n’est ajouté sans votre décision. Triés : d’abord ceux que le modèle voit comme des personnes, puis les graphies proches d’un nom, puis les autres, par fréquence.",
-        "These words are not pseudonymized. Nothing is added without your decision. Sorted: first those the model sees as people, then close spellings, then the rest, by frequency.")}</p>
-      <ul className="names-gaps">{sortCandidates(names.candidates).map(candidate => {
-        const base = attaching[candidate.key] ?? "";
-        return <li key={`${candidate.key}:${candidate.reason}`}>
-          <strong>{candidate.surface}</strong>{" "}
-          <span>{pick(reasons[candidate.reason])}{candidate.near !== undefined && ` (« ${label(candidate.near)} »)`}
-            {" · "}{candidate.occurrences.length} occurrence(s)</span>{" "}
-          <button type="button" className="button" disabled={busy}
-            onClick={() => decide({ action: "is_name", key: candidate.key })}>{tr("C’est un nom", "It is a name")}</button>
-          {bases.length > 0 && <label>{" "}{tr("Rattacher à", "Attach to")}{" "}
-            <select value={base} disabled={busy} aria-label={tr(`Rattacher « ${candidate.surface} » à`, `Attach “${candidate.surface}” to`)}
-              onChange={event => setAttaching({ ...attaching, [candidate.key]: event.currentTarget.value })}>
-              <option value="">—</option>
-              {bases.map(entry => <option key={entry.key} value={entry.key}>{entry.original}</option>)}
-            </select></label>}
-          {base !== "" && <>{" "}<button type="button" className="button" disabled={busy}
-            onClick={() => decide({ action: "attach", variant: candidate.key, base })}>{tr("Rattacher", "Attach")}</button>
-            {candidate.near !== base && <small role="note" className="names-attach-note">{" "}{tr(
-              `Ce mot ne ressemble pas à « ${label(base)} » : son pseudonyme sera celui de la base suivi d’un numéro, par exemple « ${byKey.get(base)?.pseudonym ?? "Base"}-2 ». Le numéro garde la restauration sans ambiguïté.`,
-              `This word does not resemble “${label(base)}”: its pseudonym will be the base followed by a number, for example “${byKey.get(base)?.pseudonym ?? "Base"}-2”. The number keeps restoration unambiguous.`)}</small>}</>}
-        </li>;
-      })}</ul></>}
+      <p>{tr("Ces mots ne sont pas pseudonymisés. Rien n’est ajouté sans votre décision. Triés : d’abord ceux que le modèle voit comme des personnes, puis les graphies proches d’un nom, par fréquence.",
+        "These words are not pseudonymized. Nothing is added without your decision. Sorted: first those the model sees as people, then close spellings, by frequency.")}</p>
+      {shown.length === 0 && <p>{tr("Aucun mot à examiner d’emblée.", "No word to examine at first.")}</p>}
+      <ul className="names-gaps">{shown.map(gap)}</ul>
+      {folded.length > 0 && <>
+        <button type="button" className="text-button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
+          {showAll ? tr("Masquer les autres mots", "Hide the other words")
+            : tr(`Voir les ${folded.length} autres mots`, `See the ${folded.length} other words`)}</button>
+        {showAll && <ul className="names-gaps" aria-label={tr("Autres mots", "Other words")}>{folded.map(gap)}</ul>}</>}</>}
   </section>;
 }
