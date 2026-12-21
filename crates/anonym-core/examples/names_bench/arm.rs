@@ -44,6 +44,11 @@ pub struct Report {
     pub gold_variants_unattached: Option<usize>,
     /// Role accuracy against the owner's reference, counts only. Null without it.
     pub roles: Option<RoleAccuracy>,
+    /// Standard questions about a person or organization, which the bench
+    /// answers with a neutral mask. The screen offers that answer only when a
+    /// question declares it; the core report does not carry that flag, so the
+    /// count is the share of answers the service test must confirm.
+    pub name_questions_masked: Option<usize>,
 }
 
 /// `P` given name, `N` surname. A component the plan does not hold as a key
@@ -281,6 +286,13 @@ pub fn names(
     row.gold_variants_attached = Some(attached);
     row.gold_variants_unattached = Some(unattached);
     row.roles = roles_reference.map(|table| role_accuracy(table, &keys));
+    row.name_questions_masked = Some(
+        plan.standard
+            .identifier_reviews()
+            .iter()
+            .filter(|item| matches!(item.category(), Category::Person | Category::Organization))
+            .count(),
+    );
     detail.off_list = off_list(source, &keys, &detail.false_positive_keys);
     row.admitted_keys_that_are_civil_titles = Some(
         keys.iter()
@@ -434,6 +446,7 @@ fn measured(
             gold_variants_attached: None,
             gold_variants_unattached: None,
             roles: None,
+            name_questions_masked: None,
         },
         detail,
     ))
