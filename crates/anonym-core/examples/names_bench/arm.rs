@@ -206,7 +206,11 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         .iter()
         .filter(|d| d.category() != Category::Person)
         .count();
-    measured(
+    let source = std::str::from_utf8(input)
+        .map_err(|_| "invalid UTF-8".to_owned())?
+        .trim_start_matches('\u{feff}');
+    let keys = plan.keys.clone();
+    let (row, mut detail) = measured(
         "names",
         Planned {
             questions_nominal: answers.len(),
@@ -221,7 +225,46 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
         gold,
         session,
         |session| prepare_export(session, input, &report, &answers, &other),
-    )
+    )?;
+    detail.off_list = off_list(source, &keys, &detail.false_positive_keys);
+    Ok((row, detail))
+}
+
+/// Replaced words absent from the reference, numbered in order of appearance.
+#[cfg(feature = "nominal-dictionary")]
+fn off_list(
+    source: &str,
+    keys: &[anonym_core::txt::nominal_dictionary::PlanKey],
+    words: &[String],
+) -> Vec<metric::OffList> {
+    let context = |span: ByteSpan| {
+        let from = source.floor_char_boundary(span.start.saturating_sub(40));
+        let to = source.floor_char_boundary((span.end + 40).min(source.len()));
+        source[from..to].replace(['\r', '\n', '\t'], " ")
+    };
+    let mut found: Vec<_> = words
+        .iter()
+        .map(|word| {
+            let key = keys.iter().find(|k| metric::fold(&k.key) == *word);
+            let spans = key.map_or(&[][..], |k| &k.occurrences);
+            (spans.first().map(|s| s.start), word, key, spans)
+        })
+        .collect();
+    found.sort_by_key(|row| (row.0.is_none(), row.0));
+    found
+        .into_iter()
+        .enumerate()
+        .map(|(i, (_, word, key, spans))| metric::OffList {
+            number: i + 1,
+            key: word.clone(),
+            admission: key.map_or_else(Vec::new, |k| k.origins.clone()),
+            common_word: key.is_some_and(|k| k.common_word),
+            listed_given_name: key.is_some_and(|k| k.listed_given_name),
+            asked: key.is_some_and(|k| k.question),
+            occurrences: spans.len(),
+            contexts: spans.iter().take(2).map(|&s| context(s)).collect(),
+        })
+        .collect()
 }
 
 /// What one arm decided before exporting.

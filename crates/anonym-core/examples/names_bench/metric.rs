@@ -245,6 +245,20 @@ pub struct Metrics {
 pub struct Detail {
     pub components: Vec<ComponentDetail>,
     pub false_positive_keys: Vec<String>,
+    /// The same keys, numbered for review. Filled by the names arm.
+    pub off_list: Vec<OffList>,
+}
+
+#[derive(serde::Serialize)]
+pub struct OffList {
+    pub number: usize,
+    pub key: String,
+    pub admission: Vec<&'static str>,
+    pub common_word: bool,
+    pub listed_given_name: bool,
+    pub asked: bool,
+    pub occurrences: usize,
+    pub contexts: Vec<String>,
 }
 #[derive(serde::Serialize)]
 pub struct ComponentDetail {
@@ -323,6 +337,7 @@ pub fn measure(
     let mut detail = Detail {
         components: Vec::new(),
         false_positive_keys: Vec::new(),
+        off_list: Vec::new(),
     };
     let Some(exported) = exported else {
         return (metrics, detail);

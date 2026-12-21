@@ -23,6 +23,19 @@ pub(super) enum SeedSource {
     Added,
 }
 
+impl SeedSource {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Title => "civil_title",
+            Self::GivenName => "given_name_pattern",
+            Self::Field => "document_field",
+            Self::Adjacent => "adjacency",
+            Self::Added => "user",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Seed {
     /// In written order; a hyphen compound is one entry.

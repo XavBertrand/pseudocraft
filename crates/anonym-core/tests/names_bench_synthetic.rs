@@ -186,6 +186,27 @@ fn names_arm_meets_the_criteria_on_every_fixture() {
 
 #[cfg(feature = "nominal-dictionary")]
 #[test]
+fn replaced_words_outside_the_reference_are_numbered_with_their_motive() {
+    let fixture = &Fixture {
+        name: "off_list",
+        text: "M. Qorvex signe. Mme Zentil paie, puis Qorvex.",
+        gold: "",
+        seen: &[],
+    };
+    let gold = Gold::parse(fixture.gold);
+    let (_, detail) =
+        arm::names(fixture.text.as_bytes(), &capture(fixture), &gold).expect("synthetic export");
+    let rows: Vec<_> = detail
+        .off_list
+        .iter()
+        .map(|r| (r.number, r.key.as_str(), r.occurrences, r.contexts.len()))
+        .collect();
+    assert_eq!(rows, [(1, "qorvex", 2, 2), (2, "zentil", 1, 1)]);
+    assert_eq!(detail.off_list[0].admission, ["civil_title"]);
+}
+
+#[cfg(feature = "nominal-dictionary")]
+#[test]
 fn a_lost_or_new_protection_is_counted() {
     use anonym_core::{
         nemo_replay::c11_archive::replay_c11_hybrid_before_s2,

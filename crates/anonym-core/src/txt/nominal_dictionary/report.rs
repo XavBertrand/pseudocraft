@@ -59,6 +59,10 @@ pub struct PlanKey {
     /// "Is this a person's name here?" must be answered before export.
     pub question: bool,
     pub occurrences: Vec<ByteSpan>,
+    /// Which kinds of seed proposed the key.
+    pub origins: Vec<&'static str>,
+    pub common_word: bool,
+    pub listed_given_name: bool,
 }
 
 /// The inspected plan. It holds document text: never log or persist it.
@@ -81,6 +85,7 @@ pub struct NominalPlan {
 }
 
 struct Computed {
+    origins: BTreeMap<String, BTreeSet<&'static str>>,
     statuses: BTreeMap<String, Status>,
     occurrences: Vec<Occurrence>,
     roles: BTreeMap<String, Role>,
@@ -266,7 +271,19 @@ fn compute(input: &[u8], report: &DetectionReport, applied: &Applied) -> Result<
             }
         }
     }
+    let mut origins = BTreeMap::<String, BTreeSet<&'static str>>::new();
+    for seed in &admission.seeds {
+        for &word in &seed.words {
+            for span in std::iter::once(word).chain(tokens::parts(text, word)) {
+                origins
+                    .entry(tokens::key(&text[span.start..span.end]))
+                    .or_default()
+                    .insert(seed.source.name());
+            }
+        }
+    }
     Ok(Computed {
+        origins,
         statuses: admission.keys,
         occurrences,
         roles,
@@ -304,6 +321,15 @@ impl Computed {
                             .filter(holds)
                             .any(|o| !o.proven_compound),
                     occurrences: self.occurrences.iter().filter(holds).map(|o| o.span).collect(),
+                    origins: self
+                        .origins
+                        .get(k)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .collect(),
+                    common_word: super::lexicon::is_common_word(k),
+                    listed_given_name: super::lexicon::female_share(k).is_some(),
                 }
             })
             .collect()
