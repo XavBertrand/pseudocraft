@@ -27,6 +27,52 @@ pub(super) fn lexical_fold_grapheme(part:&str)->impl Iterator<Item=char>+'_ {
         else if super::nominal_context::horizontal(c) { ' ' } else { c })
 }
 
+/// One Unicode-aware multi-pattern pass over lexically folded text. A hit can
+/// only start and end at a whole source grapheme; `accept` applies the caller's
+/// boundaries. Two different accent sequences are never equated.
+#[cfg(feature = "lexical-components-v1")]
+pub(super) fn multi_hits(
+    text: &str,
+    patterns: &[&str],
+    accept: impl Fn(super::ByteSpan) -> bool,
+) -> Result<Vec<(super::ByteSpan, usize)>, super::TxtError> {
+    use super::{ByteSpan, TxtError};
+    if patterns.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut folded = String::new();
+    let mut alignment = Vec::new();
+    for (offset, g) in text.grapheme_indices(true) {
+        alignment.push((folded.len(), offset));
+        folded.extend(lexical_fold_grapheme(g));
+    }
+    alignment.push((folded.len(), text.len()));
+    let source = |at| {
+        alignment
+            .binary_search_by_key(&at, |&(f, _)| f)
+            .ok()
+            .map(|idx| alignment[idx].1)
+    };
+    let dict = aho_corasick::AhoCorasick::new(patterns).map_err(|_| TxtError::Integrity)?;
+    let mut hits = Vec::new();
+    for found in dict.find_overlapping_iter(&folded) {
+        if let (Some(start), Some(end)) = (source(found.start()), source(found.end())) {
+            let span = ByteSpan { start, end };
+            if accept(span) {
+                hits.push((span, found.pattern().as_usize()));
+            }
+        }
+        // Never silently truncate a plan or expose a partial result. The
+        // linear envelope covers the repository's existing document limits
+        // while rejecting pathological pattern explosions.
+        if hits.len() > text.len() {
+            return Err(TxtError::Integrity);
+        }
+    }
+    hits.sort_unstable_by_key(|(span, k)| (span.start, std::cmp::Reverse(span.end), *k));
+    Ok(hits)
+}
+
 pub(super) fn word(c: char) -> bool {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w$").unwrap());
     WORD.is_match(c.encode_utf8(&mut [0; 4]))

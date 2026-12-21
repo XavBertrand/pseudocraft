@@ -8,11 +8,9 @@ use crate::txt::{
     identity::{name_component, surname_particle},
     nominal_context::horizontal,
     pseudonyms::GivenNameGender,
-    surface::{lexical_canonical, lexical_fold_grapheme, name_hyphen, word},
+    surface::{lexical_canonical, multi_hits, name_hyphen, word},
 };
-use aho_corasick::AhoCorasick;
 use std::collections::{BTreeMap, BTreeSet};
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,45 +137,9 @@ fn propagated_role(text: &str, span: ByteSpan, class: ComponentClass) -> bool {
     }
 }
 
-/// One Unicode-aware multi-pattern pass. A hit can only start and end at a
-/// whole source grapheme. Apostrophes and hyphens enforce compound boundaries;
-/// two different accent sequences are never equated by removing accents.
 fn exact_hits(text: &str, keys: &[LexicalKey]) -> Result<Vec<(ByteSpan, usize)>, TxtError> {
-    if keys.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut folded = String::new();
-    let mut alignment = Vec::new();
-    for (offset, g) in text.grapheme_indices(true) {
-        alignment.push((folded.len(), offset));
-        folded.extend(lexical_fold_grapheme(g));
-    }
-    alignment.push((folded.len(), text.len()));
-    let source = |at| {
-        alignment
-            .binary_search_by_key(&at, |&(f, _)| f)
-            .ok()
-            .map(|idx| alignment[idx].1)
-    };
-    let dict =
-        AhoCorasick::new(keys.iter().map(|k| k.key.as_str())).map_err(|_| TxtError::Integrity)?;
-    let mut hits = Vec::new();
-    for found in dict.find_overlapping_iter(&folded) {
-        if let (Some(start), Some(end)) = (source(found.start()), source(found.end())) {
-            let span = ByteSpan { start, end };
-            if strict_boundary(text, span) {
-                hits.push((span, found.pattern().as_usize()));
-            }
-        }
-        // Never silently truncate a plan or expose a partial result. The
-        // linear envelope covers the repository's existing document limits
-        // while rejecting pathological pattern explosions.
-        if hits.len() > text.len() {
-            return Err(TxtError::Integrity);
-        }
-    }
-    hits.sort_unstable_by_key(|(span, k)| (span.start, std::cmp::Reverse(span.end), *k));
-    Ok(hits)
+    let patterns: Vec<&str> = keys.iter().map(|k| k.key.as_str()).collect();
+    multi_hits(text, &patterns, |span| strict_boundary(text, span))
 }
 
 /// CP3 diagnostics for explicit B evaluation. This does not install a
