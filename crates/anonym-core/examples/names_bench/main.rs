@@ -17,8 +17,9 @@ fn private_input(variable: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|_| format!("{variable} cannot be read"))
 }
 
-fn write_detail(path: &Path, detail: &metric::Detail) -> Result<(), String> {
-    let refused = || "local detail must be a new file outside the repository".to_owned();
+/// A new file outside the repository, readable by its owner only.
+fn private_file(path: &Path) -> Result<std::fs::File, String> {
+    let refused = || "local file must be new and outside the repository".to_owned();
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -36,9 +37,29 @@ fn write_detail(path: &Path, detail: &metric::Detail) -> Result<(), String> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path).map_err(|_| refused())?;
-    let bytes = serde_json::to_vec_pretty(detail).map_err(|_| refused())?;
-    file.write_all(&bytes).map_err(|_| refused())
+    options.open(path).map_err(|_| refused())
+}
+
+fn write_detail(path: &Path, detail: &metric::Detail) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(detail).map_err(|_| "detail encoding".to_owned())?;
+    private_file(path)?
+        .write_all(&bytes)
+        .map_err(|_| "detail cannot be written".to_owned())
+}
+
+/// One line per reference component with an empty role column (P given name,
+/// N surname) for the owner to fill in. Prints a count, never a component.
+fn write_roles_template(path: &Path, gold: &metric::Gold) -> Result<usize, String> {
+    let mut keys: Vec<String> = gold.component_keys().collect();
+    keys.sort();
+    let mut text = String::from("component\trole\n");
+    for key in &keys {
+        text.push_str(&format!("{key}\t\n"));
+    }
+    private_file(path)?
+        .write_all(text.as_bytes())
+        .map_err(|_| "template cannot be written".to_owned())?;
+    Ok(keys.len())
 }
 
 /// How many reference components the embedded lists already know.
@@ -54,7 +75,17 @@ fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
 }
 
 fn run() -> Result<(), String> {
-    let usage = "usage: names_bench --arm cp4|names [--local-detail <path>] | --lexicon-coverage";
+    let usage = "usage: names_bench --arm cp4|names [--local-detail <path>] [--roles-reference <path>] \
+        | --lexicon-coverage | --roles-template <path>";
+    if let [flag, path] = &std::env::args_os().skip(1).collect::<Vec<_>>()[..]
+        && flag == "--roles-template"
+    {
+        let list = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_NAMES_GOLD")?)
+            .map_err(|_| "reference list is not UTF-8".to_owned())?;
+        let rows = write_roles_template(Path::new(path), &metric::Gold::parse(&list))?;
+        println!("{{\"roles_template_rows\": {rows}}}");
+        return Ok(());
+    }
     if std::env::args_os().skip(1).eq(["--lexicon-coverage"]) {
         let list = String::from_utf8(private_input("PSEUDOCRAFT_PRIVATE_NAMES_GOLD")?)
             .map_err(|_| "reference list is not UTF-8".to_owned())?;
@@ -62,11 +93,12 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let mut args = std::env::args_os().skip(1);
-    let (mut selected, mut detail_path) = (None, None::<PathBuf>);
+    let (mut selected, mut detail_path, mut roles_path) = (None, None::<PathBuf>, None::<PathBuf>);
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--arm") => selected = args.next().and_then(|v| v.into_string().ok()),
             Some("--local-detail") => detail_path = args.next().map(PathBuf::from),
+            Some("--roles-reference") => roles_path = args.next().map(PathBuf::from),
             _ => return Err(usage.to_owned()),
         }
     }
@@ -77,7 +109,12 @@ fn run() -> Result<(), String> {
     let gold = metric::Gold::parse(&list);
     let (report, detail) = match selected.as_deref() {
         Some("cp4") => arm::cp4(&input, &archive, &gold)?,
-        Some("names") => arm::names(&input, &archive, &gold)?,
+        Some("names") => {
+            let roles = roles_path
+                .map(|p| std::fs::read_to_string(p).map_err(|_| "roles reference cannot be read".to_owned()))
+                .transpose()?;
+            arm::names(&input, &archive, &gold, roles.as_deref())?
+        },
         _ => return Err(usage.to_owned()),
     };
     if let Some(path) = detail_path {

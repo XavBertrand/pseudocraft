@@ -42,6 +42,45 @@ pub struct Report {
     /// do not. Null for cp4.
     pub gold_variants_attached: Option<usize>,
     pub gold_variants_unattached: Option<usize>,
+    /// Role accuracy against the owner's reference, counts only. Null without it.
+    pub roles: Option<RoleAccuracy>,
+}
+
+/// `P` given name, `N` surname. A component the plan does not hold as a key
+/// (compounds, refused words) is `not_planned`; a tie is `ambivalent`.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct RoleAccuracy {
+    pub filled: usize,
+    pub correct: usize,
+    pub given_as_surname: usize,
+    pub surname_as_given: usize,
+    pub ambivalent: usize,
+    pub not_planned: usize,
+    pub exactness: Option<f64>,
+}
+
+fn role_accuracy(table: &str, keys: &[anonym_core::txt::nominal_dictionary::PlanKey]) -> RoleAccuracy {
+    let mut out = RoleAccuracy::default();
+    for line in table.lines().skip(1) {
+        let Some((component, expected)) = line.split_once('\t') else { continue };
+        let expected = expected.trim();
+        if expected != "P" && expected != "N" {
+            continue;
+        }
+        out.filled += 1;
+        let Some(found) = keys.iter().find(|k| k.key == component) else {
+            out.not_planned += 1;
+            continue;
+        };
+        match (expected, found.role) {
+            ("P", "given") | ("N", "surname") => out.correct += 1,
+            ("P", "surname") => out.given_as_surname += 1,
+            ("N", "given") => out.surname_as_given += 1,
+            _ => out.ambivalent += 1,
+        }
+    }
+    out.exactness = (out.filled > 0).then(|| out.correct as f64 / out.filled as f64);
+    out
 }
 
 /// A careful user: the most protective answer `resolve_review` accepts for each
@@ -169,7 +208,12 @@ pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail)
 }
 
 #[cfg(feature = "nominal-dictionary")]
-pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
+pub fn names(
+    input: &[u8],
+    archive: &[u8],
+    gold: &Gold,
+    roles_reference: Option<&str>,
+) -> Result<(Report, Detail), String> {
     use anonym_core::txt::nominal_dictionary::{
         Decision, KeyId, NameDecision, inspect, lexicon, prepare_export,
     };
@@ -236,6 +280,7 @@ pub fn names(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detai
     row.metrics.fp_keys = row.metrics.fp_keys.map(|_| detail.false_positive_keys.len());
     row.gold_variants_attached = Some(attached);
     row.gold_variants_unattached = Some(unattached);
+    row.roles = roles_reference.map(|table| role_accuracy(table, &keys));
     detail.off_list = off_list(source, &keys, &detail.false_positive_keys);
     row.admitted_keys_that_are_civil_titles = Some(
         keys.iter()
@@ -388,6 +433,7 @@ fn measured(
             admitted_keys_that_are_civil_titles: None,
             gold_variants_attached: None,
             gold_variants_unattached: None,
+            roles: None,
         },
         detail,
     ))
