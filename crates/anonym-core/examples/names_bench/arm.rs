@@ -1,0 +1,151 @@
+//! The measured arms. `cp4` is the current product route with every pending
+//! decision answered conservatively, without any inference.
+use super::metric::{self, Coverage, Detail, Edit, Exported, Gold, Metrics};
+use anonym_core::{
+    nemo_replay::c11_archive::replay_c11_hybrid_before_s2,
+    txt::{
+        ByteSpan, Category, ReviewDecision, TxtError, TxtSession,
+        lexical_components::{
+            inspect_revision, inspect_standard_review, prepare_export_with_protections,
+        },
+    },
+};
+
+#[derive(Debug, serde::Serialize)]
+pub struct Report {
+    pub schema: u8,
+    pub arm: &'static str,
+    pub inferences: u8,
+    #[serde(flatten)]
+    pub metrics: Metrics,
+    #[serde(flatten)]
+    pub coverage: Coverage,
+    /// Mandatory decisions before export, all categories.
+    pub questions: usize,
+    pub questions_nominal: usize,
+    pub questions_other: usize,
+    pub automatic_occurrences: usize,
+    pub export_ok: bool,
+    /// Variant name of the refusing step; never any document content.
+    pub export_error: Option<String>,
+    pub restore_exact: Option<bool>,
+}
+
+fn refusal(step: &str, error: TxtError) -> String {
+    format!("{step}:{error:?}")
+}
+
+pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
+    let mut session = TxtSession::with_seed([42; 32]);
+    let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
+        .map_err(|_| "replay refused: capture does not match this source".to_owned())?;
+    let (plan, revision) =
+        inspect_revision(input, &report).map_err(|e| refusal("lexical_plan", e))?;
+    let (standard, _) = inspect_standard_review(&session, input, &report)
+        .map_err(|e| refusal("standard_review", e))?;
+    let questions_nominal = plan.review_scopes.len();
+    let questions_other = standard.identifier_reviews().len();
+    let automatic_occurrences = plan.occurrences.len()
+        + standard
+            .entities
+            .iter()
+            .filter(|d| d.category() != Category::Person)
+            .count();
+    let protections: Vec<_> = (0..questions_nominal)
+        .map(|scope| revision.protect(scope))
+        .collect();
+    let decisions = vec![ReviewDecision::Mask; questions_other];
+    let offset = usize::from(input.starts_with(&[0xef, 0xbb, 0xbf])) * 3;
+    let source = std::str::from_utf8(&input[offset..]).map_err(|_| "invalid UTF-8".to_owned())?;
+
+    let automatic: Vec<ByteSpan> = plan
+        .occurrences
+        .iter()
+        .map(|o| o.span)
+        .chain(
+            standard
+                .entities
+                .iter()
+                .filter(|d| d.category().requires_masking() && d.category() != Category::Person)
+                .map(|d| d.span()),
+        )
+        .collect();
+    let pending: Vec<ByteSpan> = plan
+        .review_scopes
+        .iter()
+        .flatten()
+        .copied()
+        .chain(standard.identifier_reviews().iter().map(|d| d.span()))
+        .collect();
+    let coverage = metric::coverage(source, gold, &automatic, &pending);
+
+    let mut export_error = None;
+    let mut output = None;
+    let mut person = Vec::<ByteSpan>::new();
+    match prepare_export_with_protections(
+        &session,
+        input,
+        &report,
+        &[],
+        &protections,
+        &decisions,
+    ) {
+        Err(error) => export_error = Some(refusal("prepare_export", error)),
+        Ok(staged) => {
+            person = staged
+                .entities
+                .iter()
+                .filter(|d| d.category() == Category::Person)
+                .map(|d| d.span())
+                .collect();
+            match session.rewrite(input, staged) {
+                Err(error) => export_error = Some(refusal("rewrite", error)),
+                Ok(result) => output = Some(result),
+            }
+        }
+    }
+    let edits: Vec<Edit> = output
+        .iter()
+        .flat_map(|r| r.replacement_spans())
+        .map(|r| Edit {
+            source: r.source,
+            output: r.output,
+        })
+        .collect();
+    let text = match &output {
+        Some(result) => Some(
+            std::str::from_utf8(&result.bytes[offset..]).map_err(|_| "invalid output".to_owned())?,
+        ),
+        None => None,
+    };
+    let restore_exact = output.as_ref().map(|result| {
+        std::str::from_utf8(&result.bytes)
+            .is_ok_and(|out| session.restore(out).plain_text.as_bytes() == input)
+    });
+    let (metrics, detail) = metric::measure(
+        source,
+        gold,
+        text.map(|output| Exported {
+            output,
+            edits: &edits,
+        }),
+        &person,
+    );
+    Ok((
+        Report {
+            schema: 1,
+            arm: "cp4",
+            inferences: 0,
+            metrics,
+            coverage,
+            questions: questions_nominal + questions_other,
+            questions_nominal,
+            questions_other,
+            automatic_occurrences,
+            export_ok: export_error.is_none(),
+            export_error,
+            restore_exact,
+        },
+        detail,
+    ))
+}
