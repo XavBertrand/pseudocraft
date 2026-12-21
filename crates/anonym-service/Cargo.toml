@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [features]
 lexical-temporal-hybrid = ["anonym-core/lexical-temporal-hybrid"]
+nominal-dictionary = ["lexical-temporal-hybrid", "anonym-core/nominal-dictionary"]
 s2-storage = []
 c11-review-evidence = ["anonym-core/nemo-c11"]
 pdf-compat-research = ["ocr-preview"]
@@ -44,6 +45,7 @@ zeroize = "1"
 tempfile = "3"
 
 [dev-dependencies]
+unicode-normalization-alignments = "0.1"
 anonym-core = { path = "../anonym-core", features = ["identity-diagnostics"] }
 
 [target.'cfg(windows)'.dependencies]

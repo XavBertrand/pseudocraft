@@ -26,6 +26,13 @@ pub(crate) fn markdown_shape_for_research(
     )
 }
 
+#[cfg(all(
+    test,
+    target_os = "linux",
+    feature = "nominal-dictionary",
+    feature = "neural-replay"
+))]
+mod names_service_replay;
 #[cfg(any(windows, all(test, target_os = "linux")))]
 mod protocol;
 #[cfg(any(windows, all(test, target_os = "linux")))]
@@ -158,6 +165,15 @@ const OCR_MANUSCRIPT: &str = "[ZONE MANUSCRITE NON TRANSCRITE]";
 const OCR_UNREADABLE: &str = "[PASSAGE ILLISIBLE NON TRANSCRIT]";
 const OCR_MARKERS: [&str; 3] = [OCR_OMITTED_PAGE, OCR_MANUSCRIPT, OCR_UNREADABLE];
 
+/// How a draft was inspected, hence how it may be reviewed and exported.
+#[derive(Clone, Copy, Eq, PartialEq)]
+#[allow(dead_code)]
+enum Route {
+    Standard,
+    Hybrid,
+    Names,
+}
+
 #[derive(Clone)]
 pub struct TxtDraft {
     source: files::Source,
@@ -170,6 +186,9 @@ pub struct TxtDraft {
     report: DetectionReport,
     #[cfg(feature = "lexical-temporal-hybrid")]
     hybrid: bool,
+    /// Inspected for the name dictionary: its own review and export route.
+    #[cfg(feature = "nominal-dictionary")]
+    names: bool,
     preview_digest: Option<[u8; 32]>,
     // Ephemeral: never included in an export or a stored review.
     #[cfg(feature = "c11-review-evidence")]
@@ -231,6 +250,31 @@ impl TxtDraft {
     /// True only for a human-reviewed OCR projection with the original PDF bound by digest.
     pub fn is_ocr(&self) -> bool {
         self.pdf.as_ref().is_some_and(|pdf| pdf.ocr_pages.is_some())
+    }
+
+    pub fn is_names(&self) -> bool {
+        #[cfg(feature = "nominal-dictionary")]
+        {
+            self.names
+        }
+        #[cfg(not(feature = "nominal-dictionary"))]
+        {
+            false
+        }
+    }
+
+    /// The name map of a names inspection. It approves nothing.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn names_plan(
+        &self,
+    ) -> Result<anonym_core::txt::nominal_dictionary::NamePlan, ExportError> {
+        if !self.names {
+            return Err(TxtError::StaleReport.into());
+        }
+        Ok(anonym_core::txt::nominal_dictionary::inspect_names(
+            &self.input,
+            &self.report,
+        )?)
     }
 
     pub fn is_hybrid(&self) -> bool {
@@ -318,15 +362,25 @@ impl TxtInspection {
         input: ReviewInput,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
-        self.inspect_loaded_mode(input, model, false)
+        self.inspect_loaded_mode(input, model, Route::Standard)
     }
 
     #[cfg(feature = "lexical-temporal-hybrid")]
     pub fn inspect_loaded_hybrid(self, input: ReviewInput, model: &mut dyn InferenceEngine) -> Result<TxtDraft, ExportError> {
-        self.inspect_loaded_mode(input, model, true)
+        self.inspect_loaded_mode(input, model, Route::Hybrid)
     }
 
-    fn inspect_loaded_mode(self, input: ReviewInput, model: &mut dyn InferenceEngine, hybrid: bool) -> Result<TxtDraft, ExportError> {
+    /// The same C11 detection as the hybrid route, reviewed as a name map.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn inspect_loaded_names(
+        self,
+        input: ReviewInput,
+        model: &mut dyn InferenceEngine,
+    ) -> Result<TxtDraft, ExportError> {
+        self.inspect_loaded_mode(input, model, Route::Names)
+    }
+
+    fn inspect_loaded_mode(self, input: ReviewInput, model: &mut dyn InferenceEngine, route: Route) -> Result<TxtDraft, ExportError> {
         let (bytes, evidence) = match input.text {
             ReviewText::Txt(bytes) => (bytes, None),
             ReviewText::Pdf(pdf::Projection {
@@ -353,7 +407,7 @@ impl TxtInspection {
                 (text.into_bytes(), Some(Arc::new(evidence)))
             }
         };
-        self.inspect_projection_mode(input.source, input.digest, bytes, evidence, model, hybrid)
+        self.inspect_projection_mode(input.source, input.digest, bytes, evidence, model, route)
     }
 
     /// Bind the explicitly reviewed transcription to the same original PDF
@@ -577,7 +631,7 @@ impl TxtInspection {
         pdf: Option<Arc<PdfEvidence>>,
         model: &mut dyn InferenceEngine,
     ) -> Result<TxtDraft, ExportError> {
-        self.inspect_projection_mode(source, digest, bytes, pdf, model, false)
+        self.inspect_projection_mode(source, digest, bytes, pdf, model, Route::Standard)
     }
 
     fn inspect_projection_mode(
@@ -587,7 +641,7 @@ impl TxtInspection {
         bytes: Vec<u8>,
         pdf: Option<Arc<PdfEvidence>>,
         model: &mut dyn InferenceEngine,
-        #[allow(unused_variables)] hybrid: bool,
+        #[allow(unused_variables)] route: Route,
     ) -> Result<TxtDraft, ExportError> {
         let bytes = Zeroizing::new(bytes);
         #[cfg(feature = "ocr-preview")]
@@ -603,7 +657,7 @@ impl TxtInspection {
             .unwrap_or_default();
         #[cfg(not(feature = "ocr-preview"))]
         let fields = [];
-        let mut report = if hybrid {
+        let mut report = if route != Route::Standard {
             #[cfg(feature = "lexical-temporal-hybrid")]
             { self.revision.dictionary.detect_c11_hybrid(&bytes, model, &fields)? }
             #[cfg(not(feature = "lexical-temporal-hybrid"))]
@@ -644,7 +698,9 @@ impl TxtInspection {
             input: Arc::new(bytes),
             report,
             #[cfg(feature = "lexical-temporal-hybrid")]
-            hybrid,
+            hybrid: route == Route::Hybrid,
+            #[cfg(feature = "nominal-dictionary")]
+            names: route == Route::Names,
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,
@@ -810,6 +866,58 @@ impl Store {
         draft.verify_source()?;
         Ok(anonym_core::txt::lexical_components::prepare_export_with_protections(
             &dictionary, &draft.input, &draft.report, approvals, protections, decisions)?)
+    }
+
+    /// The review of everything but names, under the current name decisions.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn inspect_names_standard_review(
+        &self,
+        draft: &TxtDraft,
+        names: &[anonym_core::txt::nominal_dictionary::Decision],
+    ) -> Result<(DetectionReport, ReviewPlan), ExportError> {
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(anonym_core::txt::nominal_dictionary::inspect_standard_review(
+            &dictionary,
+            &draft.input,
+            &draft.report,
+            names,
+        )?)
+    }
+
+    /// Seal explicit decisions into the report `preview_txt` and `export_txt`
+    /// accept. Nothing is written and no answer is guessed.
+    #[cfg(feature = "nominal-dictionary")]
+    pub fn prepare_names_export(
+        &self,
+        draft: &TxtDraft,
+        names: &[anonym_core::txt::nominal_dictionary::Decision],
+        decisions: &[ReviewDecision],
+    ) -> Result<DetectionReport, ExportError> {
+        if decisions
+            .iter()
+            .any(|d| matches!(d, ReviewDecision::Automatic))
+        {
+            return Err(TxtError::ReviewRequired.into());
+        }
+        let dictionary = self.names_dictionary(draft)?;
+        Ok(anonym_core::txt::nominal_dictionary::prepare_export(
+            &dictionary,
+            &draft.input,
+            &draft.report,
+            names,
+            decisions,
+        )?)
+    }
+
+    #[cfg(feature = "nominal-dictionary")]
+    fn names_dictionary(&self, draft: &TxtDraft) -> Result<TxtSession, ExportError> {
+        if !draft.names {
+            return Err(TxtError::StaleReport.into());
+        }
+        let dictionary =
+            self.inspected_txt_dictionary(&draft.case_id, &draft.revision_id, draft)?;
+        draft.verify_source()?;
+        Ok(dictionary)
     }
 
     pub fn preview_txt_with_conflict(

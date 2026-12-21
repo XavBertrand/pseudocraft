@@ -365,6 +365,8 @@ impl Store {
             report,
             #[cfg(feature = "lexical-temporal-hybrid")]
             hybrid: false,
+            #[cfg(feature = "nominal-dictionary")]
+            names: false,
             preview_digest: None,
             #[cfg(feature = "c11-review-evidence")]
             c11_review_evidence: None,

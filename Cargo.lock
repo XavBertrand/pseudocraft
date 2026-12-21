@@ -116,6 +116,7 @@ dependencies = [
  "tempfile",
  "unicode-bidi",
  "unicode-normalization",
+ "unicode-normalization-alignments",
  "unicode-segmentation",
  "ureq",
  "webpki-roots 1.0.12",
