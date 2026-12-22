@@ -101,7 +101,16 @@ body { min-width: 320px; }
 .first-start { margin-inline: auto; max-width: 640px; }
 .reading-screen { min-height: 70dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 18px; }
 .reading-progress { width: min(540px, 100%); margin-inline: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.reading-progress progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.reading-progress progress { appearance: none; width: 100%; height: 10px; border: 0; border-radius: 9px; background: var(--gris); overflow: hidden; }
+.reading-progress progress::-webkit-progress-bar { background: transparent; }
+.reading-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 9px; }
+/* Unknown amount of work: a segment on the track, still when motion is reduced. */
+.reading-progress progress:indeterminate { background: linear-gradient(var(--accent), var(--accent)) center / 35% 100% no-repeat var(--gris); }
+@media (prefers-reduced-motion: no-preference) {
+  .reading-progress progress::-webkit-progress-value { transition: width 250ms linear; }
+  .reading-progress progress:indeterminate { animation: reading-sweep 1.4s ease-in-out infinite alternate; }
+}
+@keyframes reading-sweep { from { background-position: left; } to { background-position: right; } }
 .settings-page { display: flex; flex-direction: column; gap: 22px; max-width: 760px; }
 .settings-page .review-language { justify-self: start; max-width: 16rem; }
 .settings-page .result-actions { justify-content: flex-start; }

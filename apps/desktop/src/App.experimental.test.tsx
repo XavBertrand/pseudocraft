@@ -1306,6 +1306,17 @@ describe("persistent TXT desktop workspace", () => {
     expect(button("Créer un dossier")).toBeTruthy();
   });
 
+  it("leaves the welcome screen for the name form when a new case is asked from the sidebar", async () => {
+    const service = backend();
+    vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });
+    vi.mocked(service.modelStatus).mockResolvedValue({ state: "failed", error: "model_missing", ocr: { state: "ready" } });
+    renderBackend(service);
+    await screen.findByRole("heading", { name: "Bienvenue dans PseudoCraft" });
+    fireEvent.click(button("Nouveau dossier"));
+    expect(screen.queryByRole("heading", { name: "Bienvenue dans PseudoCraft" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Nom du dossier" })).toBeTruthy();
+  });
+
   it("tells a first start where the C11 pack goes, which has no installation action", async () => {
     const service = backend();
     vi.mocked(service.initialize).mockResolvedValue({ cases: [], issues: [] });

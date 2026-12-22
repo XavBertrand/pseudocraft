@@ -716,7 +716,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         onSelect={(id) => { if (!blocked && !draft && !ocr) setPage("case"); void open(id); }} onDelete={(id) => {
           setDeleting(startup?.cases.find((item) => item.id === id) ?? null);
           setDeleteError(null);
-        }} canCreate={storageReady} onCreate={() => { setPage("case"); setNameForm({ mode: "create", value: "" }); }}
+        }} canCreate={storageReady} onCreate={() => { setPage("case"); setWelcomeSkipped(true); setNameForm({ mode: "create", value: "" }); }}
         onSettings={() => setPage("settings")} settingsOpen={page === "settings" && !draft}
         settingsDisabled={Boolean(draft || ocr || dropping || (work && work !== "model"))} />
       {draft ?
