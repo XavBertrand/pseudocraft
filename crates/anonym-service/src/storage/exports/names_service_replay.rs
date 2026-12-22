@@ -181,6 +181,7 @@ fn a_question_declares_keep_in_clear_exactly_when_the_export_accepts_it() {
         let result = store.prepare_names_actions(&draft, &[], &answers);
         assert_eq!(result.is_ok(), flag, "question {i}");
     }
+    assert!(grouped_actions(&store, &case, &path, &capture(text, &seen)) >= 2);
 }
 
 const FIRST: &str = "\u{feff}M. Xyzor Qorvex signe le bail.\r\nQorvex paie le loyer.";
@@ -266,6 +267,63 @@ fn only_an_explicit_current_decision_on_an_unchanged_source_is_exported() {
     );
 }
 
+/// The grouped actions of the screen: on each category of two questions or more,
+/// "apply the proposal to all", and "leave all in clear" where a question
+/// declares it; then every offered "leave in clear" at once. The other questions
+/// get the proposal, one by one. Every preparation must succeed and give each
+/// automatic row its replacement. Returns how many sequences were run.
+fn grouped_actions(store: &Store, case: &str, path: &Path, archive: &[u8]) -> usize {
+    let review = store.names_review(&import(store, case, path, archive), &[]).unwrap();
+    let rows: Vec<(Category, bool, ReviewDecision)> = review
+        .standard
+        .identifier_reviews()
+        .iter()
+        .zip(&review.plan.pending)
+        .map(|(row, pending)| {
+            let flags = serde_json::to_value(pending).unwrap();
+            let proposal = if flags["reason"] == "identifier" {
+                ReviewDecision::Substitute
+            } else if flags["canMaskAmbiguousPerson"] == true {
+                ReviewDecision::MaskAmbiguousPerson
+            } else {
+                ReviewDecision::Separate
+            };
+            (row.category(), flags["canKeepInClear"] == true, proposal)
+        })
+        .collect();
+    let mut categories: Vec<Category> = rows.iter().map(|r| r.0).collect();
+    categories.sort_by_key(|c| format!("{c:?}"));
+    categories.dedup();
+    categories.retain(|&c| rows.iter().filter(|r| r.0 == c).count() >= 2);
+    // `None` as a category stands for every category.
+    let mut sequences = vec![(None, true)];
+    for &category in &categories {
+        sequences.push((Some(category), false));
+        if rows.iter().any(|r| r.0 == category && r.1) {
+            sequences.push((Some(category), true));
+        }
+    }
+    for &(category, keep) in &sequences {
+        let answers: Vec<_> = rows
+            .iter()
+            .map(|(own, keepable, proposal)| match category.is_none_or(|c| c == *own) {
+                true if keep && *keepable => ReviewDecision::Keep,
+                _ => proposal.clone(),
+            })
+            .collect();
+        let mut draft = import(store, case, path, archive);
+        let revision = draft.revision_id.clone();
+        let prepared = store.prepare_names_actions(&draft, &[], &answers);
+        *draft.report_mut() = prepared
+            .unwrap_or_else(|e| panic!("{category:?} keep={keep}: preparation refused: {e:?}"));
+        let preview = store.preview_txt(case, &revision, &mut draft).unwrap();
+        let missing = review.standard.entities.iter();
+        let missing = missing.filter(|d| preview.rendered_replacement(d.span()).is_none());
+        assert_eq!(missing.count(), 0, "{category:?} keep={keep}: rows without replacement");
+    }
+    sequences.len()
+}
+
 /// Counters only. The case database and the output hold private text under a
 /// test protector, in a temporary directory removed with the test.
 #[test]
@@ -296,6 +354,7 @@ fn private_reference_through_the_store() {
         .filter(|d| d.category() != Category::Person)
         .map(|d| d.span())
         .collect();
+    let grouped = grouped_actions(&store, &case, &path, &archive);
     let exported = export(&mut store, draft, &temp.path().join("out.txt"));
     let source = std::str::from_utf8(&input)
         .unwrap()
@@ -319,6 +378,7 @@ fn private_reference_through_the_store() {
             "metrics": metrics,
             "questions_nominal": affirm(&plan).len(),
             "questions_other": exported.other_questions,
+            "grouped_action_sequences": grouped,
             "gold_variants_attached": attached,
             "gold_variants_unattached": unattached,
             "possible_gaps": gaps.0,
