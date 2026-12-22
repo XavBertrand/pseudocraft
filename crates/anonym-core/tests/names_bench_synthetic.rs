@@ -1,7 +1,7 @@
 //! Fictitious documents for the name dictionary bench. Every name below is
 //! invented. The captures imitate a detector with deliberate omissions.
 #![cfg(all(
-    any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"),
+    feature = "nominal-dictionary",
     feature = "nemo-replay",
     feature = "identity-diagnostics"
 ))]
@@ -137,22 +137,6 @@ fn capture(fixture: &Fixture) -> Vec<u8> {
     .unwrap()
 }
 
-#[cfg(feature = "lexical-components-v1")]
-#[test]
-fn current_cp4_arm_is_measurable_on_every_fixture() {
-    let mut all = Vec::new();
-    for fixture in FIXTURES {
-        let gold = Gold::parse(fixture.gold);
-        let (report, _) =
-            arm::cp4(fixture.text.as_bytes(), &capture(fixture), &gold).expect(fixture.name);
-        assert!(report.metrics.gold_capitalized_occurrences > 0, "{}", fixture.name);
-        assert_ne!(report.restore_exact, Some(false), "{}", fixture.name);
-        all.push(serde_json::json!({ "fixture": fixture.name, "report": report }));
-    }
-    println!("{}", serde_json::to_string(&all).unwrap());
-}
-
-/// Acceptance criteria of the plan, on every fixture.
 #[cfg(feature = "nominal-dictionary")]
 #[test]
 fn names_arm_meets_the_criteria_on_every_fixture() {

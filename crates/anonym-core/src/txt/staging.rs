@@ -1,20 +1,9 @@
 //! What a detection still owes before export, sealed with the report it is for.
-#[cfg(feature = "lexical-components-v1")]
-use super::lexical_components::LexicalKey;
-#[cfg(feature = "lexical-components-v1")]
-use super::ByteSpan;
 use super::{Category, DetectionReport, TxtError};
-#[cfg(feature = "lexical-components-v1")]
-use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(in crate::txt) enum ExportStaging {
     Unprepared([u8; 32]),
-    #[cfg(feature = "lexical-components-v1")]
-    Ready {
-        slots: BTreeMap<ByteSpan, LexicalKey>,
-        state: [u8; 32],
-    },
     #[cfg(feature = "nominal-dictionary")]
     Nominal {
         plan: std::sync::Arc<crate::txt::nominal_dictionary::NominalStaging>,

@@ -77,7 +77,7 @@ fn lexicon_coverage(gold: &metric::Gold) -> serde_json::Value {
 }
 
 fn run() -> Result<(), String> {
-    let usage = "usage: names_bench --arm cp4|names|infos [--local-detail <path>] [--roles-reference <path>] \
+    let usage = "usage: names_bench --arm names|infos [--local-detail <path>] [--roles-reference <path>] \
         | --lexicon-coverage | --roles-template <path>";
     if let [flag, path] = &std::env::args_os().skip(1).collect::<Vec<_>>()[..]
         && flag == "--roles-template"
@@ -126,8 +126,6 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let (report, detail) = match selected.as_deref() {
-        #[cfg(feature = "lexical-components-v1")]
-        Some("cp4") => arm::cp4(&input, &archive, &gold)?,
         Some("names") => {
             let roles = roles_path
                 .map(|p| std::fs::read_to_string(p).map_err(|_| "roles reference cannot be read".to_owned()))

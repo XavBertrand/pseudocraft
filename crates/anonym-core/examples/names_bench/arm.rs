@@ -1,5 +1,4 @@
-//! The measured arms. `cp4` is the current product route and `names` the name
-//! dictionary; both answer every pending decision conservatively, without any
+//! The measured arm, `names`, is the name dictionary. It answers every pending decision conservatively, without any
 //! inference.
 use super::metric::{self, Coverage, Detail, Edit, Exported, Gold, Metrics};
 use anonym_core::{
@@ -7,10 +6,6 @@ use anonym_core::{
     txt::{
         ByteSpan, Category, DetectionReport, DetectionSource, ReviewDecision, TxtError, TxtSession,
     },
-};
-#[cfg(feature = "lexical-components-v1")]
-use anonym_core::txt::lexical_components::{
-    inspect_revision, inspect_standard_review, prepare_export_with_protections,
 };
 
 #[derive(Debug, serde::Serialize)]
@@ -33,14 +28,14 @@ pub struct Report {
     /// Variant name of the refusing step; never any document content.
     pub export_error: Option<String>,
     pub restore_exact: Option<bool>,
-    /// Non-person standard ranges which differ from the cp4 review, splits
-    /// apart. Null for cp4 itself.
+    /// Non-person standard ranges which differ from the reference review, splits
+    /// apart.
     pub protections_changed: Option<usize>,
     pub protections_split: Option<usize>,
-    /// Null for cp4, which has no dictionary keys.
+    /// Null when nothing was measured.
     pub admitted_keys_that_are_civil_titles: Option<usize>,
     /// Spellings of a reference word sharing its pseudonym, then those which
-    /// do not. Null for cp4.
+    /// do not.
     pub gold_variants_attached: Option<usize>,
     pub gold_variants_unattached: Option<usize>,
     /// Role accuracy against the owner's reference, counts only. Null without it.
@@ -304,73 +299,6 @@ fn independent(report: &DetectionReport) -> Vec<ByteSpan> {
 
 fn refusal(step: &str, error: TxtError) -> String {
     format!("{step}:{error:?}")
-}
-
-#[cfg(feature = "lexical-components-v1")]
-pub fn cp4(input: &[u8], archive: &[u8], gold: &Gold) -> Result<(Report, Detail), String> {
-    let session = TxtSession::with_seed([42; 32]);
-    let report = replay_c11_hybrid_before_s2(input, archive, &session, &[])
-        .map_err(|_| "replay refused: capture does not match this source".to_owned())?;
-    let (plan, revision) =
-        inspect_revision(input, &report).map_err(|e| refusal("lexical_plan", e))?;
-    let (standard, _) = inspect_standard_review(&session, input, &report)
-        .map_err(|e| refusal("standard_review", e))?;
-    let questions_nominal = plan.review_scopes.len();
-    let questions_other = standard.identifier_reviews().len();
-    let automatic_occurrences = plan.occurrences.len()
-        + standard
-            .entities
-            .iter()
-            .filter(|d| d.category() != Category::Person)
-            .count();
-    let protections: Vec<_> = (0..questions_nominal)
-        .map(|scope| revision.protect(scope))
-        .collect();
-    let decisions = careful(&standard);
-    let automatic: Vec<ByteSpan> = plan
-        .occurrences
-        .iter()
-        .map(|o| o.span)
-        .chain(
-            standard
-                .entities
-                .iter()
-                .filter(|d| d.category().requires_masking() && d.category() != Category::Person)
-                .map(|d| d.span()),
-        )
-        .collect();
-    let pending: Vec<ByteSpan> = plan
-        .review_scopes
-        .iter()
-        .flatten()
-        .copied()
-        .chain(standard.identifier_reviews().iter().map(|d| d.span()))
-        .collect();
-    measured(
-        "cp4",
-        Planned {
-            questions_nominal,
-            questions_other,
-            automatic_occurrences,
-            automatic,
-            pending,
-            independent: independent(&report),
-            protections: None,
-        },
-        input,
-        gold,
-        session,
-        |session| {
-            prepare_export_with_protections(
-                session,
-                input,
-                &report,
-                &[],
-                &protections,
-                &decisions,
-            )
-        },
-    )
 }
 
 #[cfg(feature = "nominal-dictionary")]

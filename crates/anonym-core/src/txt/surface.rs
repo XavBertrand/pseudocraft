@@ -30,7 +30,7 @@ pub(super) fn lexical_fold_grapheme(part:&str)->impl Iterator<Item=char>+'_ {
 /// One Unicode-aware multi-pattern pass over lexically folded text. A hit can
 /// only start and end at a whole source grapheme; `accept` applies the caller's
 /// boundaries. Two different accent sequences are never equated.
-#[cfg(any(feature = "lexical-components-v1", feature = "nominal-dictionary"))]
+#[cfg(feature = "nominal-dictionary")]
 pub(super) fn multi_hits(
     text: &str,
     patterns: &[&str],

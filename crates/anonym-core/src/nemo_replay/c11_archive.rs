@@ -224,16 +224,7 @@ pub fn c11_replay_engine(
 
 /// Build an immutable B inspection from the same exact capture. This does
 /// not prepare identity proposals or allocate names in the A engine.
-#[cfg(feature = "lexical-components-v1")]
-pub fn replay_c11_lexical_before_s2(
-    input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
-) -> Result<crate::txt::DetectionReport,ReplayError> {
-    let (mut engine, _) = injected_archive(input,archive)?;
-    session.detect_c11_lexical(input,&mut engine,fields).map_err(|_| ReplayError::Native)
-}
-
-/// Run the new temporal policy on the same immutable C11 archive.
-#[cfg(any(feature = "lexical-temporal-hybrid", feature = "nominal-dictionary"))]
+#[cfg(feature = "nominal-dictionary")]
 pub fn replay_c11_hybrid_before_s2(
     input: &[u8], archive: &[u8], session: &TxtSession, fields: &[OcrNirField],
 ) -> Result<crate::txt::DetectionReport, ReplayError> {

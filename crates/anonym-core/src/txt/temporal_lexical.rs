@@ -257,7 +257,7 @@ pub(super) fn classify(fragment: &str, left: &str, right: &str) -> Option<Tempor
 }
 
 #[cfg(feature = "identity-diagnostics")]
-#[cfg(any(feature = "lexical-temporal-hybrid", test))]
+#[cfg(test)]
 pub(super) fn diagnostic(fragment: &str, left: &str, right: &str) -> &'static str {
     match classify_inner(fragment, left, right, true) {
         Ok(_) => "temporal_proof_verified",
