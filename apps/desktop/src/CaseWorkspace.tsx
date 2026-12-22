@@ -1,6 +1,7 @@
 import { isNemoFailure } from "./lib/nemoDiagnostic";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Clipboard, FileUp, FolderOpen, LoaderCircle } from "lucide-react";
+import { NamesReview } from "./components/names/NamesReview";
 import { OcrPreview } from "./components/OcrPreview";
 import { ModelPreparation, ModelTools } from "./components/ModelTools";
 import { ThemeChoice } from "./components/ThemeChoice";
@@ -16,7 +17,7 @@ import { textes } from "./lib/textes";
 import { messageFor } from "./lib/backend";
 import type {
   ApprovedReview, BackendInfo, CaseBackend, CaseDropEvent, CaseReview, CaseSelection,
-  CaseStartup, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
+  CaseStartup, FrontendGroupProjection, NameAction, CaseSummary, CaseView, ImportedDocument, ImportProgress, ModelKind, ModelPreferences, ModelStatus, OcrApprovalPage, OcrPreviewPage, PreparedReview, ReviewConflict, ReviewEdits,
 } from "./types/workspace";
 
 type Notice = { text: string; error?: boolean };
@@ -458,6 +459,19 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
   const prepareReview = useCallback((edits: ReviewEdits) =>
     backend.prepareReview!(draft!.selection, draft!.token, edits), [backend, draft]);
 
+  const decideNames = draft?.names && backend.decideNames
+    ? async (nameDecisions: NameAction[], decisions: Parameters<NonNullable<CaseBackend["decideNames"]>>[4]) => {
+      const result = await backend.decideNames!(draft.selection, draft.token, draft.names!.revision, nameDecisions, decisions);
+      // The single reply replaces the whole review, unless the user moved on meanwhile.
+      if (sameSelection(selectionRef.current, draft.selection))
+        setDraft(current => current?.token === draft.token ? { ...result.review, selection: current.selection, revisionId: current.revisionId } : current);
+      return result;
+    } : undefined;
+  const saveDiagnostic = draft && backend.saveReviewDiagnostic && draft.nemoProfile === "experimental_s2"
+    && draft.nemoLlmEnabled === false
+    ? (advanced?: boolean, clientProjection?: FrontendGroupProjection) =>
+      backend.saveReviewDiagnostic!(draft.selection, draft.token, advanced, clientProjection) : undefined;
+
   async function finishReview(edits?: ReviewEdits, direct = false, stamp?: string) {
     if (!draft || !sameSelection(selectionRef.current, draft.selection)) return;
     const pending = draft.identifierReviews?.length ?? 0;
@@ -719,7 +733,14 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
         }} canCreate={storageReady} onCreate={() => { setPage("case"); setWelcomeSkipped(true); setNameForm({ mode: "create", value: "" }); }}
         onSettings={() => setPage("settings")} settingsOpen={page === "settings" && !draft}
         settingsDisabled={Boolean(draft || ocr || dropping || (work && work !== "model"))} />
-      {draft ?
+      {draft?.names ?
+        <NamesReview key={draft.token} draft={draft} approved={approved} busy={blocked} language={reviewLanguage}
+          exporting={work === "export" || directPublishing} exportCancelled={exportCancelled} error={reviewError}
+          conflict={reviewConflict} context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
+          onPrepare={backend.prepareReview ? prepareReview : undefined} onDecideNames={decideNames}
+          onBack={() => void resumeReview()} onExport={() => void exportFile()} onSaveDiagnostic={saveDiagnostic}
+          onResolveIssue={() => setReviewConflict(null)} /> :
+      draft ?
         <ReviewWorkspace key={draft.token} draft={draft} approved={approved} filename={filename}
     sourceRaster={reviewRaster?.token === draft.token ? reviewRaster : null}
     language={reviewLanguage} onLanguage={setReviewLanguage} busy={blocked}
@@ -727,13 +748,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     exportCancelled={exportCancelled} error={reviewError} conflict={reviewConflict}
     context={active?.case.name} onClose={() => void finishReview()} onApprove={finishReview}
     onPrepare={backend.prepareReview ? prepareReview : undefined}
-    onDecideNames={backend.decideNames && draft.names ? async (nameDecisions, decisions) => {
-      const result = await backend.decideNames!(draft.selection, draft.token, draft.names!.revision, nameDecisions, decisions);
-      // The single reply replaces the whole review, unless the user moved on meanwhile.
-      if (sameSelection(selectionRef.current, draft.selection))
-        setDraft(current => current?.token === draft.token ? { ...result.review, selection: current.selection, revisionId: current.revisionId } : current);
-      return result;
-    } : undefined}
+    onDecideNames={decideNames}
     assistance={draft.detectionEngine !== "nemo" && model.contextual?.runtime_available && model.contextual.cache.state === "ready" ? backend.assistance : undefined}
     assistanceSelection={draft.selection}
     augmentationEnabled={draft.detectionEngine !== "nemo" && model.contextual?.augmentation_enabled === true}
@@ -741,8 +756,7 @@ export function CaseWorkspace({ backend, info }: { backend: CaseBackend; info: B
     onBack={() => void resumeReview()} onFilename={setFilename} onExport={() => void exportFile()}
     onSuggestAlias={backend.suggestMappingAlias ? (span, category, currentAliases) =>
       backend.suggestMappingAlias!(draft.selection, draft.token, span, category, currentAliases) : undefined}
-    onSaveDiagnostic={backend.saveReviewDiagnostic && draft.nemoProfile === "experimental_s2" && draft.nemoLlmEnabled === false
-      ? (advanced, clientProjection) => backend.saveReviewDiagnostic!(draft.selection, draft.token, advanced, clientProjection) : undefined}
+    onSaveDiagnostic={saveDiagnostic}
     onSuggestGroupAlias={backend.suggestGroupAlias && backend.prepareReview ?
       (groupId, spans, detached, currentAliases, expectedAlias) =>
         backend.suggestGroupAlias!(draft.selection, draft.token, groupId, spans, detached, currentAliases, expectedAlias) : undefined}
